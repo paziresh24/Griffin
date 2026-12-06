@@ -36,7 +36,7 @@ function get({ host, path }, proxy, timeoutMs) {
     const createConnection = () => {
       // A socket we open ourselves: egress.mjs leaves tls.connect alone when one is given, so "direct"
       // really is direct even when the Cursor/Anthropic tunnel is installed.
-      const raw = proxy ? connectTunnel(new URL(proxy), host, 443) : net.connect(443, host);
+      const raw = proxy ? connectTunnel(new URL(proxy), host, 443) : net.connect({ host, port: 443, family: 4 });
       raw.on("error", (e) => done({ error: proxy && e.code === "ECONNREFUSED" ? `proxy: ${e.code}` : String(e.code || e.message) }));
       return tls.connect({ socket: raw, servername: host, ALPNProtocols: ["http/1.1"] });
     };

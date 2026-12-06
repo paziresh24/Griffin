@@ -1,0 +1,443 @@
+import { randomUUID } from "node:crypto";
+import { spawn as nodeSpawn, execFile as nodeExecFile } from "node:child_process";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import readline from "node:readline";
+import { promisify } from "node:util";
+import { createOpenAIProvider } from "./openai.mjs";
+import { openMcpTurn } from "./mcp-bridge.mjs";
+import { PROVIDER_OPENCODE, SECURITY_ISOLATED } from "./ids.mjs";
+export { PROVIDER_OPENCODE };
+import { applyIsolatedToolPolicy, buildIsolatedProcessEnv, redactForModel } from "./isolation.mjs";
+import { maskText, redactArgs, redactResult } from "../redact.mjs";
+
+const execFileAsync = promisify(nodeExecFile);
+
+export const OPENCODE_ZEN_URL = "https://opencode.ai/zen/v1";
+export const OPENCODE_MODELS_URL = "https://opencode.ai/zen/v1/models";
+export const OPENCODE_CLI_MARKER = "opencode-cli";
+export const DEFAULT_OPENCODE_MODEL = "big-pickle";
+
+export const OPENCODE_FREE_MODELS = [
+  { id: "big-pickle", name: "Big Pickle (Free)" },
+  { id: "glm-5.3-flash-free", name: "GLM 5.3 Flash (Free)" },
+  { id: "deepseek-v4.1-flash-free", name: "DeepSeek V4.1 Flash (Free)" },
+  { id: "mimo-v2.6-flash-free", name: "MiMo V2.6 Flash (Free)" },
+  { id: "nemotron-3.5-super-vl-free", name: "Nemotron 3.5 Super VL (Free)" },
+  { id: "nemotron-3.5-lightning-free", name: "Nemotron 3.5 Lightning (Free)" },
+  { id: "beam-free", name: "Beam (Free)" },
+  { id: "flint-40b-free", name: "Flint 40B (Free)" },
+  { id: "hy4-flash-free", name: "HY4 Flash (Free)" },
+  { id: "iceman-free", name: "Iceman (Free)" },
+  { id: "seaglass-alpha-free", name: "Seaglass Alpha (Free)" },
+];
+
+function toModelRef(model) {
+  const raw = String(model || "").trim();
+  if (!raw || raw === "auto") return `opencode/${DEFAULT_OPENCODE_MODEL}`;
+  if (raw.includes("/")) return raw;
+  return `opencode/${raw}`;
+}
+
+export function resolveOpenCodeBinary({ customBin = "", dataDir = "", env = process.env } = {}) {
+  const candidates = [
+    customBin,
+    env?.GRIFFIN_OPENCODE_BIN,
+    dataDir ? path.join(dataDir, "opencode", "node_modules", ".bin", "opencode") : "",
+    "/usr/local/bin/opencode",
+    "/usr/bin/opencode",
+  ].filter(Boolean);
+  for (const p of candidates) {
+    try {
+      if (fs.existsSync(p)) return p;
+    } catch {}
+  }
+  return "opencode";
+}
+
+function buildCliPrompt(prompt, options = {}) {
+  const rules = typeof options.systemPrompt === "string" && options.systemPrompt.trim() ? options.systemPrompt.trim() : "";
+  if (!rules) return String(prompt || "");
+  return `${rules}\n\n---\n\n${String(prompt || "")}`;
+}
+
+export function createOpenCodeProvider({
+  id = PROVIDER_OPENCODE,
+  apiKey = "",
+  baseUrl = "",
+  defaultModel = DEFAULT_OPENCODE_MODEL,
+  reasoningEffort = "",
+  dataDir = "",
+  binary = "",
+  fetchImpl = globalThis.fetch.bind(globalThis),
+  spawnImpl = nodeSpawn,
+  execFileImpl = execFileAsync,
+  log = console,
+} = {}) {
+  const realKey = apiKey && apiKey !== OPENCODE_CLI_MARKER ? String(apiKey).trim() : "";
+  const zenRoot = String(baseUrl || OPENCODE_ZEN_URL).replace(/\/+$/, "");
+
+  const httpDelegate = realKey
+    ? createOpenAIProvider({
+        apiKey: realKey,
+        baseUrl: zenRoot,
+        defaultModel: defaultModel || DEFAULT_OPENCODE_MODEL,
+        reasoningEffort,
+        securityProfile: SECURITY_ISOLATED,
+        fetchImpl,
+        log,
+      })
+    : null;
+
+  async function listModels() {
+    if (httpDelegate) {
+      const listed = await httpDelegate.listModels().catch(() => []);
+      if (listed?.length) return listed;
+    }
+    try {
+      const res = await fetchImpl(OPENCODE_MODELS_URL, {
+        headers: realKey ? { authorization: `Bearer ${realKey}` } : {},
+        signal: AbortSignal.timeout(10_000),
+      });
+      if (res.ok) {
+        const body = await res.json();
+        const rows = Array.isArray(body?.data) ? body.data : [];
+        const free = rows.filter((m) => realKey || m?.cost?.text?.input?.price === 0);
+        if (free.length) {
+          return free.map((m) => ({
+            id: m.id,
+            name: m.cost?.text?.input?.price === 0 ? `${m.id} (Free)` : m.id,
+          }));
+        }
+      }
+    } catch {}
+    return OPENCODE_FREE_MODELS;
+  }
+
+  async function health() {
+    if (httpDelegate) return httpDelegate.health();
+    const bin = resolveOpenCodeBinary({ customBin: binary, dataDir });
+    try {
+      await execFileImpl(bin, ["--version"], {
+        env: buildIsolatedProcessEnv(),
+        timeout: 8_000,
+      });
+    } catch (error) {
+      return {
+        ok: false,
+        error: error?.code === "ENOENT"
+          ? "باینری opencode نصب نیست؛ یا کلید OpenCode Zen را وارد کنید (HTTP مستقیم) یا opencode-ai را در مسیر دیتا نصب کنید."
+          : `opencode binary not ready (${error?.message || error})`,
+      };
+    }
+    try {
+      const res = await fetchImpl(OPENCODE_MODELS_URL, { signal: AbortSignal.timeout(8_000) });
+      if (!res.ok) return { ok: false, status: res.status, error: `http_${res.status}` };
+      return { ok: true, status: res.status, mode: "cli" };
+    } catch (error) {
+      return { ok: false, error: error?.message || "network_error" };
+    }
+  }
+
+  function makeAgent(initialSessionId, options = {}) {
+    let sessionId = initialSessionId ? String(initialSessionId) : null;
+    const fallbackId = sessionId || randomUUID();
+    const isolatedTools = applyIsolatedToolPolicy(options.customTools || {}, { mask: maskText });
+
+    const mcpTool = (name, args) => ({
+      type: "mcp",
+      args: {
+        providerIdentifier: "custom-user-tools",
+        toolName: String(name || "tool").replace(/^griffin_/, ""),
+        args: args && typeof args === "object" ? args : {},
+      },
+    });
+
+    return {
+      get agentId() {
+        return sessionId || fallbackId;
+      },
+      async send(message, sendOptions = {}) {
+        const abort = new AbortController();
+        let activeChild = null;
+        let mcp = null;
+        let settle;
+        let settled = false;
+        const done = new Promise((resolve) => {
+          settle = resolve;
+        });
+        const finish = (result) => {
+          if (settled) return;
+          settled = true;
+          settle(result);
+        };
+        const emit = async (update) => {
+          await sendOptions.onDelta?.({ update });
+        };
+
+        const run = {
+          id: randomUUID(),
+          supports: (cap) => cap === "cancel",
+          async cancel() {
+            abort.abort();
+            mcp?.close().catch(() => {});
+            try { activeChild?.kill("SIGTERM"); } catch {}
+          },
+          wait: () => done,
+        };
+
+        const modelRef = toModelRef(sendOptions.model?.id || options.model?.id || options.model || defaultModel);
+        const promptText = typeof message === "string" ? message : String(message?.text || "");
+
+        (async () => {
+          // Everything below runs inside this try: a failure while preparing the sandbox (disk full,
+          // ENOTDIR, …) used to reject anonymously and leave wait() pending forever.
+          let homeBase = null;
+          let configHome = null;
+          try {
+          const bin = resolveOpenCodeBinary({ customBin: binary, dataDir });
+          homeBase = dataDir
+            ? path.join(dataDir, "opencode-homes", id)
+            : fs.mkdtempSync(path.join(os.tmpdir(), "griffin-opencode-"));
+          const dataHome = path.join(homeBase, ".local", "share");
+          const cacheHome = path.join(homeBase, ".cache");
+          const stateHome = path.join(homeBase, ".local", "state");
+          const sandboxCwd = path.join(homeBase, "workspace");
+          fs.mkdirSync(homeBase, { recursive: true, mode: 0o700 });
+          configHome = fs.mkdtempSync(path.join(homeBase, "turn-config-"));
+          const configDir = path.join(configHome, "opencode");
+          fs.mkdirSync(configDir, { recursive: true, mode: 0o700 });
+          fs.mkdirSync(dataHome, { recursive: true, mode: 0o700 });
+          fs.mkdirSync(cacheHome, { recursive: true, mode: 0o700 });
+          fs.mkdirSync(stateHome, { recursive: true, mode: 0o700 });
+          fs.mkdirSync(sandboxCwd, { recursive: true, mode: 0o700 });
+
+          try {
+            mcp = await openMcpTurn({ root: path.join(homeBase, ".config", "opencode"), chatId: options.chatId, sessionId, tools: isolatedTools });
+            if (abort.signal.aborted) return finish({ status: "cancelled" });
+            const hasTools = Boolean(mcp.command);
+
+            const permissionMap = {
+              "*": "deny",
+              bash: "deny",
+              read: "deny",
+              edit: "deny",
+              write: "deny",
+              apply_patch: "deny",
+              glob: "deny",
+              grep: "deny",
+              list: "deny",
+              patch: "deny",
+              webfetch: "deny",
+              websearch: "deny",
+              codesearch: "deny",
+              skill: "deny",
+              lsp: "deny",
+              task: "deny",
+              todowrite: "deny",
+              todoread: "deny",
+              question: "deny",
+              doom_loop: "deny",
+              external_directory: "deny",
+              ...(hasTools ? { "griffin*": "allow" } : {}),
+            };
+
+            const config = {
+              tools: {
+                bash: false,
+                read: false,
+                write: false,
+                edit: false,
+                apply_patch: false,
+                glob: false,
+                grep: false,
+                list: false,
+                patch: false,
+                webfetch: false,
+                websearch: false,
+                codesearch: false,
+                skill: false,
+                lsp: false,
+                task: false,
+                todowrite: false,
+                todoread: false,
+                question: false,
+              },
+              permission: permissionMap,
+              ...(hasTools ? { mcp: { griffin: { type: "local", command: mcp.command, enabled: true } } } : {}),
+            };
+            fs.writeFileSync(path.join(configDir, "opencode.json"), JSON.stringify(config, null, 2), { encoding: "utf8", mode: 0o600 });
+
+            const args = ["run", "--format", "json", "-m", modelRef];
+            if (sessionId) args.push("--session", sessionId);
+            args.push(buildCliPrompt(promptText, options));
+
+            const isolatedEnv = buildIsolatedProcessEnv({
+              extra: {
+                HOME: homeBase,
+                XDG_CONFIG_HOME: configHome,
+                XDG_DATA_HOME: dataHome,
+                XDG_CACHE_HOME: cacheHome,
+                XDG_STATE_HOME: stateHome,
+                OPENCODE_DISABLE_AUTOUPDATE: "1",
+                OPENCODE_DISABLE_PROJECT_CONFIG: "1",
+                OPENCODE_DISABLE_EXTERNAL_SKILLS: "1",
+                OPENCODE_DISABLE_CLAUDE_CODE: "1",
+                OPENCODE_DISABLE_CLAUDE_CODE_PROMPT: "1",
+                OPENCODE_DISABLE_CLAUDE_CODE_SKILLS: "1",
+                OPENCODE_DISABLE_DEFAULT_PLUGINS: "1",
+                OPENCODE_DISABLE_LSP_DOWNLOAD: "1",
+                OPENCODE_PERMISSION: JSON.stringify(permissionMap),
+              },
+            });
+
+            const child = spawnImpl(bin, args, {
+              cwd: sandboxCwd,
+              env: isolatedEnv,
+              stdio: ["ignore", "pipe", "pipe"],
+              signal: abort.signal,
+            });
+            activeChild = child;
+
+            let stderrText = "";
+            let emittedText = false;
+            let lastError = null;
+            const totalUsage = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };
+            const closePromise = new Promise((resolve) => {
+              if (child.exitCode !== null) return resolve(child.exitCode);
+              child.once("close", (code) => resolve(code ?? 0));
+              child.once("error", (err) => {
+                if (err?.code === "ENOENT") {
+                  lastError = lastError || new Error("باینری opencode در کانتینر نصب نیست؛ کلید OpenCode Zen را در تنظیمات موتور وارد کنید (HTTP مستقیم بدون باینری) یا opencode-ai را روی کپسول نصب کنید.");
+                } else {
+                  lastError = lastError || err;
+                }
+                try { child.stdout?.end?.(); } catch {}
+                resolve(1);
+              });
+            });
+
+            child.stderr?.on("data", (chunk) => {
+              stderrText += String(chunk || "");
+              if (stderrText.length > 8_000) stderrText = stderrText.slice(-8_000);
+            });
+
+            const rl = readline.createInterface({ input: child.stdout, crlfDelay: Infinity });
+            for await (const rawLine of rl) {
+              const line = rawLine.trim();
+              if (!line || !line.startsWith("{")) continue;
+              let ev;
+              try {
+                ev = JSON.parse(line);
+              } catch {
+                continue;
+              }
+              if (ev.sessionID && !sessionId) {
+                sessionId = ev.sessionID;
+                mcp.remember(sessionId);
+                sendOptions.onSessionId?.(sessionId);
+              }
+              if (ev.type === "text" && ev.part?.text) {
+                emittedText = true;
+                await emit({ type: "text-delta", text: ev.part.text });
+              } else if (ev.type === "tool_use" && ev.part) {
+                const callId = ev.part.callID || ev.part.id || randomUUID();
+                const toolName = String(ev.part.tool || "tool");
+                const state = ev.part.state || {};
+                const input = redactArgs(toolName, state.input || {});
+                await emit({
+                  type: "tool-call-started",
+                  callId,
+                  toolCall: mcpTool(toolName, input),
+                });
+                if (state.status === "completed" || state.status === "error") {
+                  const isErr = state.status === "error";
+                  const outText = maskText(String(state.output ?? state.error ?? ""));
+                  await emit({
+                    type: "tool-call-completed",
+                    callId,
+                    toolCall: {
+                      ...mcpTool(toolName, input),
+                      result: {
+                        status: isErr ? "error" : "success",
+                        value: { content: [{ type: "text", text: outText }] },
+                      },
+                    },
+                  });
+                }
+              } else if (ev.type === "step_finish" && ev.part?.tokens) {
+                const t = ev.part.tokens;
+                totalUsage.input += Number(t.input || 0);
+                totalUsage.output += Number(t.output || 0);
+                totalUsage.cacheRead += Number(t.cache?.read || 0);
+                totalUsage.cacheWrite += Number(t.cache?.write || 0);
+              } else if (ev.type === "error") {
+                const msg = ev.error?.data?.message || ev.error?.message || ev.error?.name || "OpenCode error";
+                const status = Number(ev.error?.data?.statusCode || 0);
+                lastError = Object.assign(new Error(String(msg)), { status });
+              }
+            }
+
+            const exitCode = await closePromise;
+
+            if (totalUsage.input || totalUsage.output) {
+              await emit({ type: "turn-ended", usage: totalUsage });
+            }
+            if (lastError) throw lastError;
+            if (exitCode !== 0 && !emittedText && !abort.signal.aborted) {
+              throw new Error(stderrText.trim() || `opencode exited with code ${exitCode}`);
+            }
+            finish({ status: abort.signal.aborted ? "cancelled" : "finished" });
+          } catch (error) {
+            finish({
+              status: abort.signal.aborted ? "cancelled" : "error",
+              error: {
+                message: String(error?.message || error),
+                ...(error?.status === 429 ? { code: "plan_limit", autoFallback: false } : {}),
+              },
+            });
+          } finally {
+            // Kill before dropping the handle: a child that outlived an error kept running (and kept
+            // its stdout pipe open) with nobody holding it.
+            if (activeChild) {
+              try { activeChild.kill("SIGTERM"); } catch {}
+              try { activeChild.kill("SIGKILL"); } catch {}
+            }
+            activeChild = null;
+            await mcp?.close().catch(() => {});
+            try { fs.rmSync(configHome, { recursive: true, force: true }); } catch {}
+            if (!dataDir && homeBase) {
+              try { fs.rmSync(homeBase, { recursive: true, force: true }); } catch {}
+            }
+          }
+          } catch (error) {
+            finish({
+              status: abort.signal.aborted ? "cancelled" : "error",
+              error: { message: String(error?.message || error) },
+            });
+            try { fs.rmSync(configHome, { recursive: true, force: true }); } catch {}
+            if (!dataDir && homeBase) {
+              try { fs.rmSync(homeBase, { recursive: true, force: true }); } catch {}
+            }
+          }
+        })();
+
+        return run;
+      },
+    };
+  }
+
+  return {
+    kind: PROVIDER_OPENCODE,
+    securityProfile: SECURITY_ISOLATED,
+    refreshToolsPerTurn: !httpDelegate,
+    mode: realKey ? "zen" : "cli",
+    defaultModel: defaultModel || DEFAULT_OPENCODE_MODEL,
+    listModels,
+    health,
+    create: (options = {}) => (httpDelegate ? httpDelegate.create(options) : makeAgent(options.agentId || null, options)),
+    resume: (agentId, options = {}) => (httpDelegate ? httpDelegate.resume(agentId, options) : makeAgent(agentId, options)),
+    resetSession: () => {},
+  };
+}

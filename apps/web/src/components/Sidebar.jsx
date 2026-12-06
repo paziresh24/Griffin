@@ -2,15 +2,24 @@ import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useGradual } from "../gradual.js";
 import { PushNudge } from "./PushNudge.jsx";
 import { readProfileCache, writeProfileCache } from "../profile.js";
-import { Popover } from "radix-ui";
+import { DropdownMenu, Popover } from "radix-ui";
 import {
   Archive, ArchiveRestore, ArrowDownAZ, ArrowUpDown, Bot, Check, ChevronDown, ChevronRight,
-  BellRing, CircleHelp, ExternalLink, Filter, FolderInput, FolderPlus, FolderTree, Mail, MailOpen, MoreHorizontal, Pencil, Pin, PinOff, Plus, RotateCcw, Search,
-  Box, Inbox, LayoutDashboard, PanelRightClose, Server, Settings2, Store, Trash2, Users, X,
+  BellRing, CircleHelp, ExternalLink, Filter, FolderInput, FolderPlus, FolderTree, ListFilter, Mail, MailOpen, MoreHorizontal, Pencil, Pin, PinOff, Plus, RotateCcw, Search,
+  Box, ChevronLeft, Inbox, LayoutDashboard, Moon, PanelRightClose, Server, Settings2, Store, Sun, Trash2, Users, X,
 } from "lucide-react";
 import { toast } from "sonner";
 import { api, navigate, usePolling } from "../api.js";
 import { BRAND, agentMeta, iconUrl, readSetting, writeSetting } from "../brand.js";
+import {
+  AnthroIcon, NOVA_SECTION_GLYPHS,
+  NovaChevronDown, NovaChevronLeft, NovaChevronRight, NovaCheckIcon, NovaFilterIcon,
+  NovaFolderPlusIcon, NovaHelpIcon, NovaInfoIcon, NovaLogoutIcon, NovaMoonIcon,
+  NovaMoreIcon, NovaNewIcon, NovaSearchIcon, NovaSettingsIcon, NovaSidebarIcon,
+  NovaSunIcon, NovaUserIcon,
+} from "./NovaIcons.jsx";
+import { NovaMascot } from "./NovaMascot.jsx";
+import { NovaSheet, useIsMobile } from "./NovaSheet.jsx";
 import { PROFILE_EVENT, ownerView } from "../profile.js";
 import { textDir } from "../dir.js";
 import { FILTERS, GROUPS, SORTS, ago, chatState, filterChats, groupChats, reminderLabel, searchChats, sortChats } from "../chat-list.js";
@@ -36,7 +45,7 @@ import { FeedbackBarButton, PROFILE_ITEMS, profileAction } from "./Feedback.jsx"
 import { useListChoice, useSectionOrder } from "../list-prefs.js";
 import { groupOrder, sectionDrag } from "../drag.js";
 import { chatDragProps, groupDragProps, useSectionDrop } from "./SidebarDrag.jsx";
-import { NavLauncher, NavSlot, PaletteKey, PinnedRow, SectionMenuFoot, SectionMenuItems, navStyleOf, useSections } from "./SectionNav.jsx";
+import { NavLauncher, NavSlot, PaletteKey, PinnedRow, SectionMenuFoot, SectionMenuItems, navStyleOf, openSearchPalette, useSections } from "./SectionNav.jsx";
 import { locale, t, isRtl } from "../i18n.js";
 import { askConfirm, askPrompt } from "../dialog.jsx";
 
@@ -57,9 +66,11 @@ const SECTIONS = {
 const sourceOf = (chat) => (chat.global ? "telegram" : chat.source || "manual");
 const sectionOfPage = (page) => Object.keys(SECTIONS).find((k) => SECTIONS[k].page === page && page) || null;
 
-export function Sidebar({ chats, archived, groups = [], looseAt = null, loading = false, failed = false, onRetry = null, filter = "all", onFilter, onNewChat = null, activeId, activeSource = null, activePersonId = null, page = null, agent, onAgentChange, onClose, onHide }) {
+export function Sidebar({ chats, archived, groups = [], looseAt = null, loading = false, failed = false, onRetry = null, filter = "all", onFilter, onNewChat = null, activeId, activeSource = null, activePersonId = null, page = null, agent, onAgentChange, onClose, onHide, theme = "dark", onTheme = null }) {
   const { look, flags } = useUiPrefs();
   const k = look === "karsara";
+  // «نوا»: Claude desktop's sidebar — an icon row, «جدید» and «جستجو» as rows, two-line chats.
+  const nova = look === "nova";
   // «یک فهرست برای همه»: the owner's chats, the job runs and the peers' chats share one list, which stays
   // on screen when a job run or a peer chat is open (and on the jobs and peers pages).
   const listSource = flags.oneList && (activeSource === "job" || activeSource === "peer") ? "manual" : activeSource;
@@ -82,7 +93,11 @@ export function Sidebar({ chats, archived, groups = [], looseAt = null, loading 
   // lists. «فضای کار» (was «جدید» with a robot, a colleague 2026-10-24) and its «+» both open the home page:
   // what waits for the owner above, a new chat's box below.
   const nav = {
-    top: (
+    top: nova ? (
+      <div className="g-nova-top mt-1 px-2">
+        <NavButton active={!page && !activeId} icon={Plus} novaGlyph={nova ? "\ue001" : ""} href="#/" label={t("جدید")} onClick={() => startChat(null)} badge={flags.homeBoard ? inbox.count : 0} />
+      </div>
+    ) : (
       <div className="mt-2 flex items-center gap-1 px-2">
         <div className="min-w-0 flex-1">
           <NavButton k={k} active={!page && !activeId} icon={LayoutDashboard} href="#/" label={t("فضای کار")} onClick={() => startChat(null)} badge={flags.homeBoard ? inbox.count : 0} />
@@ -98,18 +113,37 @@ export function Sidebar({ chats, archived, groups = [], looseAt = null, loading 
           title={t("گفتگوی جدید")}
           aria-label={t("گفتگوی جدید")}
         >
-          <Plus className="size-4" />
+          {nova ? <NovaNewIcon size={17} /> : <Plus className="size-4" />}
           {/* A bare «+» beside «فضای کار» read as «new workspace» (a colleague 2026-11-02): say what it makes. */}
           <span>{t("چت جدید")}</span>
         </a>
       </div>
     ),
     // The one list marks a section by the page alone (an open job run keeps «جاب» unmarked, as Karsara does).
-    sections: <SidebarNav section={oneList ? sectionOfPage(page) : section} go={go} k={k} flags={flags} />,
+    sections: <SidebarNav section={oneList ? sectionOfPage(page) : section} go={go} k={k} flags={flags} nova={nova} />,
   };
 
   return (
-    <aside className={k ? "flex h-full w-full flex-col bg-background" : "g-sidebar flex h-full w-full flex-col bg-card"}>
+    <aside className={k ? "flex h-full w-full flex-col bg-background" : "g-sidebar flex h-full w-full flex-col bg-card"} data-nova={nova ? "" : undefined}>
+      {nova ? (
+        <div className="g-nova-bar flex min-w-0 items-center gap-0.5 px-2.5 pb-1 pt-[max(env(safe-area-inset-top),0.5rem)]">
+          {onHide ? (
+            <button type="button" onClick={onHide} className="g-nova-icon hidden md:inline-flex" aria-label={t("پنهان کردن فهرست گفتگوها")} title={t("پنهان کردن فهرست گفتگوها (Ctrl+B یا ⌘B)")}>
+              <NovaSidebarIcon />
+            </button>
+          ) : null}
+          {onClose ? (
+            <button type="button" onClick={onClose} className="g-nova-icon md:hidden" aria-label={t("بستن")}><X /></button>
+          ) : null}
+          <button type="button" onClick={() => window.history.back()} className="g-nova-icon hidden md:inline-flex" aria-label={t("قبلی")} title={t("قبلی")}>
+            {isRtl ? <NovaChevronRight size={16} /> : <NovaChevronLeft size={16} />}
+          </button>
+          <button type="button" onClick={() => window.history.forward()} className="g-nova-icon hidden md:inline-flex" aria-label={t("بعدی")} title={t("بعدی")}>
+            {isRtl ? <NovaChevronLeft size={16} /> : <NovaChevronRight size={16} />}
+          </button>
+          <span className="flex-1" />
+        </div>
+      ) : (
       <div className={`flex min-w-0 items-center ${k ? "gap-2 px-2 pb-2 pt-[max(env(safe-area-inset-top),0.6rem)]" : "gap-3 px-3 pb-3 pt-[max(env(safe-area-inset-top),0.85rem)]"}`}>
         {/* The logo goes home, to a new chat (a colleague 2026-10-24: «لوگوهای بالا به صفحهٔ جدید هدایت نمی‌کنند»). */}
         {k ? null : (
@@ -140,9 +174,10 @@ export function Sidebar({ chats, archived, groups = [], looseAt = null, loading 
           </button>
         ) : null}
       </div>
+      )}
 
       {oneList ? (
-        <OneList chats={chats} archived={archived} groups={groups} looseAt={looseAt} loading={loading} failed={failed} onRetry={onRetry} onNewChat={onNewChat} activeId={activeId} onClose={onClose} nav={nav} karsara={k} />
+        <OneList chats={chats} archived={archived} groups={groups} looseAt={looseAt} loading={loading} failed={failed} onRetry={onRetry} onNewChat={onNewChat} activeId={activeId} onClose={onClose} nav={nav} karsara={k} nova={nova} />
       ) : (
         <TabList
           section={section}
@@ -161,19 +196,20 @@ export function Sidebar({ chats, archived, groups = [], looseAt = null, loading 
           startChat={startChat}
           onClose={onClose}
           k={k}
+          nova={nova}
           inboxOn={flags.inboxRow}
         />
       )}
 
-      {member ? null : (<><HostNotice /><PushNudge /><TwoStepNotice /><SettingsNudge /><UpdateNotice /></>)}
-      {flags.userMenu ? <UserMenu onNavigate={onClose} /> : <UserBar onNavigate={onClose} k={k} />}
+      {member || nova ? null : (<><HostNotice /><PushNudge /><TwoStepNotice /><SettingsNudge /><UpdateNotice /></>)}
+      {flags.userMenu ? <UserMenu onNavigate={onClose} /> : <UserBar onNavigate={onClose} k={k} nova={nova} theme={theme} onTheme={onTheme} />}
     </aside>
   );
 }
 
 // Each tab's own list (the one list off): «گفتگو» is what the owner started by hand; Telegram-born,
 // peer, ops-room and job threads live under their tabs.
-function TabList({ section, chats, archived, groups, looseAt, loading, failed, onRetry, filter, onFilter, activeId, activePersonId, nav, startChat, onClose, k, inboxOn }) {
+function TabList({ section, chats, archived, groups, looseAt, loading, failed, onRetry, filter, onFilter, activeId, activePersonId, nav, startChat, onClose, k, nova = false, inboxOn }) {
   const [query, setQuery] = useState("");
   const [sort, setSort] = useListChoice("sort", "griffin.sidebar.sort", "updated", SORTS);
   const [sectionOrders, setSectionOrder] = useSectionOrder(); // sections dragged into the owner's order (drag.js)
@@ -184,6 +220,9 @@ function TabList({ section, chats, archived, groups, looseAt, loading, failed, o
     try { return JSON.parse(readSetting("griffin.sidebar.groupBy", "{}")) || {}; } catch { return {}; }
   });
   const defaultGroupBy = section === "telegram" || section === "peer" ? "owner" : "none";
+  const [activityRange, setActivityRange] = useState("all");
+  const [listFolded, setListFolded] = useState(false);
+  const [viewAll, setViewAll] = useState(false);
   const groupBy = (GROUPS.some((g) => g.id === groupChoice[section]) && groupChoice[section]) || defaultGroupBy;
   const setGroupBy = (value) => setGroupChoice((g) => {
     const next = { ...g, [section]: value };
@@ -261,12 +300,21 @@ function TabList({ section, chats, archived, groups, looseAt, loading, failed, o
   }, [query]);
   const prepared = useMemo(() => {
     const q = query.trim();
-    const items = searchChats(list, query, bodyHits.q === q ? bodyHits.hits : null);
+    let items = searchChats(list, query, bodyHits.q === q ? bodyHits.hits : null);
+    if (nova && activityRange !== "all") {
+      const now = Date.now();
+      const cutoff = activityRange === "today" ? now - 86_400_000 : activityRange === "week" ? now - 7 * 86_400_000 : now - 30 * 86_400_000;
+      items = items.filter((c) => {
+        if (c.id === activeId) return true;
+        const ts = Date.parse(c.updatedAt || c.createdAt || "");
+        return Number.isFinite(ts) && ts >= cutoff;
+      });
+    }
     // A search is ranked (title first, then messages), not re-sorted: the best hit stays on top.
     if (q) return filterChats(items, section === "telegram" ? "all" : filter, isUnread, { keepId: activeId });
     // The Telegram tab has no sort/filter controls, so a choice made on another tab must not apply here.
     return sortChats(filterChats(items, section === "telegram" ? "all" : filter, isUnread, { keepId: activeId }), section === "telegram" ? "updated" : sort, isUnread);
-  }, [list, query, bodyHits, sort, filter, activeId, section, seenVersion]);
+  }, [list, query, bodyHits, sort, filter, activeId, section, seenVersion, nova, activityRange]);
 
   const sections = useMemo(
     () =>
@@ -301,19 +349,27 @@ function TabList({ section, chats, archived, groups, looseAt, loading, failed, o
 
   return (
     <>
+      <div className={nova ? "flex flex-col-reverse" : "contents"}>
       <div className="px-2">
-        <label className="g-sidebar-search flex items-center gap-1 rounded-lg bg-muted py-0.5 pe-0.5 ps-2.5">
-          <Search className="size-4 shrink-0 text-muted-foreground" />
+        <label
+          data-nova={nova ? "" : undefined}
+          onClick={nova ? (e) => { if (e.target.tagName !== "BUTTON" && !e.target.closest("button")) { e.preventDefault(); openSearchPalette(); } } : undefined}
+          className="g-sidebar-search flex cursor-pointer items-center gap-1 rounded-lg bg-muted py-0.5 pe-0.5 ps-2.5"
+        >
+          {nova ? <NovaSearchIcon className="size-[16px] shrink-0 text-muted-foreground" /> : <Search className="size-4 shrink-0 text-muted-foreground" />}
           <input
             data-reload-safe=""
             value={query}
+            readOnly={nova}
+            onFocus={nova ? (e) => { e.target.blur(); openSearchPalette(); } : undefined}
             onChange={(e) => setQuery(e.target.value)}
             onKeyDown={(e) => {
               if (e.key === "Escape") setQuery("");
             }}
-            placeholder={t("جستجوی گفتگوها")}
-            className="w-full min-w-0 bg-transparent py-1 text-sm outline-none placeholder:text-muted-foreground"
+            placeholder={nova ? t("جستجو") : t("جستجوی گفتگوها")}
+            className={`w-full min-w-0 bg-transparent py-1 text-sm outline-none placeholder:text-muted-foreground ${nova ? "cursor-pointer" : ""}`}
           />
+          {nova ? <kbd className="g-nova-kbd shrink-0" dir="ltr">Ctrl K</kbd> : null}
           {query ? (
             <button type="button" className="rounded p-0.5 text-muted-foreground hover:bg-background" aria-label={t("پاک کردن جستجو")} onClick={() => setQuery("")}>
               <X className="size-3.5" />
@@ -330,12 +386,13 @@ function TabList({ section, chats, archived, groups, looseAt, loading, failed, o
       {/* Only «جدید» and the search stay fixed; everything else scrolls with the chat list (from Karsara).
           It stays under Telegram too: it is the way back to the owner's own chats. */}
       {nav.top}
+      </div>
 
       <nav className="scrollbar-thin mt-0.5 min-h-0 flex-1 overflow-y-auto px-2 pb-2">
         <SidebarSuggestions refreshKey={chats} onNavigate={onClose} karsara={k} />
         {query.trim() ? null : nav.sections}
 
-        <div className="my-4 flex items-center justify-center" aria-hidden>
+        <div className={nova ? "h-3" : "my-4 flex items-center justify-center"} aria-hidden>
           <span className="size-1 rounded-full bg-border" />
         </div>
 
@@ -361,45 +418,120 @@ function TabList({ section, chats, archived, groups, looseAt, loading, failed, o
           </>
         ) : (
           <>
-          <h2 className="truncate px-1 text-start text-xs font-medium text-muted-foreground">
-            {showArchived ? t("بایگانی") : SECTIONS[section].label}
-          </h2>
-          <div className="mt-2" />
-          {inboxChat ? <InboxRow row={inboxChat} active={inboxChat.chatId === activeId} onOpen={open} /> : null}
-          {filter !== "all" ? (
-            <button
-              type="button"
-              onClick={() => setFilter("all")}
-              className="g-filter-chip mb-2 inline-flex max-w-full items-center gap-1 rounded-full bg-muted px-2.5 py-0.5 text-[11px] text-muted-foreground hover:text-foreground"
-              title={t("برداشتن فیلتر")}
-            >
-              <Filter className="size-3 shrink-0" />
-              <span className="truncate">{t("فیلتر: {v} ✕", { v: FILTERS.find((f) => f.id === filter)?.label || filter })}</span>
-            </button>
-          ) : null}
-          {sections.map((item) => (
-            <Section
-              key={item.key || item.title || "recent"}
-              title={item.title}
-              group={item.groupId ? groups.find((g) => g.id === item.groupId) : null}
-              chats={item.chats}
-              repo={item.repo}
-              groups={groups}
-              activeId={activeId}
-              onOpen={open}
-              dropTarget={showArchived ? null : item.key === "pinned" ? { kind: "pinned" } : item.groupId ? { kind: "group", id: item.groupId } : item.loose ? { kind: "loose" } : null}
-              drag={dragOf(item)}
-              collapsible={item.collapsible || Boolean(item.title)}
-              collapsed={(item.collapsible || Boolean(item.title)) && Boolean(collapsed[item.key])}
-              limit={item.title ? SECTION_LIMIT : 0}
-              more={Boolean(expanded[`${section}/${item.key}`])}
-              onMore={() => toggleMore(`${section}/${item.key}`)}
-              onToggle={() => toggleGroup(item.key)}
-              onGroupCreated={groupCreated}
-              onNewChat={showArchived ? null : startChat}
-              newLoose={item.key === "group:none"}
-            />
-          ))}
+          {nova ? (
+            <div className="g-nova-list-head flex items-center gap-1">
+              <button
+                type="button"
+                onClick={() => setListFolded((v) => !v)}
+                aria-expanded={!listFolded}
+                className="g-nova-list-toggle inline-flex min-w-0 items-center gap-1 rounded-md px-1 py-0.5 text-start text-[13px] font-semibold text-foreground hover:bg-muted/60"
+              >
+                <span className="truncate">{showArchived ? t("بایگانی") : section === "manual" ? t("گفتگوها") : SECTIONS[section].label}</span>
+                <NovaChevronDown size={13} className={`text-muted-foreground transition-transform ${listFolded ? (isRtl ? "rotate-90" : "-rotate-90") : ""}`} />
+              </button>
+              <span className="flex-1" />
+              <NovaListMenu
+                showArchived={showArchived}
+                archivedCount={archivedHere.length}
+                onShowArchived={setShowArchived}
+                filter={filter}
+                onFilter={setFilter}
+                activityRange={activityRange}
+                onActivityRange={setActivityRange}
+                groupBy={groupBy}
+                defaultGroupBy={defaultGroupBy}
+                onGroupBy={setGroupBy}
+                sort={sort}
+                onSort={setSort}
+                onNewGroup={showArchived ? null : () => newGroup()}
+              />
+            </div>
+          ) : (
+            <h2 className="truncate px-1 text-start text-xs font-medium text-muted-foreground">
+              {showArchived ? t("بایگانی") : SECTIONS[section].label}
+            </h2>
+          )}
+          <div className={nova ? "mt-1.5" : "mt-2"} />
+          {nova && listFolded ? null : (
+            <>
+              {inboxChat ? <InboxRow row={inboxChat} active={inboxChat.chatId === activeId} onOpen={open} /> : null}
+              {filter !== "all" || (nova && activityRange !== "all") ? (
+                <div className="mb-2 flex flex-wrap gap-1">
+                  {filter !== "all" ? (
+                    <button
+                      type="button"
+                      onClick={() => setFilter("all")}
+                      className="g-filter-chip inline-flex max-w-full items-center gap-1 rounded-full bg-muted px-2.5 py-0.5 text-[11px] text-muted-foreground hover:text-foreground"
+                      title={t("برداشتن فیلتر")}
+                    >
+                      <Filter className="size-3 shrink-0" />
+                      <span className="truncate">{t("فیلتر: {v} ✕", { v: FILTERS.find((f) => f.id === filter)?.label || filter })}</span>
+                    </button>
+                  ) : null}
+                  {nova && activityRange !== "all" ? (
+                    <button
+                      type="button"
+                      onClick={() => setActivityRange("all")}
+                      className="g-filter-chip inline-flex max-w-full items-center gap-1 rounded-full bg-muted px-2.5 py-0.5 text-[11px] text-muted-foreground hover:text-foreground"
+                      title={t("برداشتن فیلتر")}
+                    >
+                      <span className="truncate">{activityRange === "today" ? t("امروز") : activityRange === "week" ? t("۷ روز اخیر") : t("۳۰ روز اخیر")} ✕</span>
+                    </button>
+                  ) : null}
+                </div>
+              ) : null}
+              {(() => {
+                const novaFlat = nova && groupBy === "none" && !query.trim() && filter === "all" && activityRange === "all";
+                const FLAT_CAP = 7;
+                const flatList = novaFlat ? sections.flatMap((s) => s.chats) : null;
+                if (novaFlat && flatList && flatList.length > 0) {
+                  const shown = viewAll ? flatList : flatList.slice(0, FLAT_CAP);
+                  const hiddenCount = flatList.length - shown.length;
+                  return (
+                    <>
+                      <ul className="space-y-0.5">
+                        {shown.map((chat) => (
+                          <ChatItem key={chat.id} chat={chat} groups={groups} active={chat.id === activeId} onOpen={open} onGroupCreated={groupCreated} />
+                        ))}
+                      </ul>
+                      {flatList.length > FLAT_CAP ? (
+                        <button
+                          type="button"
+                          onClick={() => setViewAll((v) => !v)}
+                          className="g-nova-view-all mt-1.5 px-2.5 py-1 text-start text-[13px] text-muted-foreground hover:text-foreground"
+                        >
+                          {viewAll ? t("نمایش کمتر") : t("مشاهدهٔ همه")}
+                        </button>
+                      ) : null}
+                    </>
+                  );
+                }
+                return sections.map((item) => (
+                  <Section
+                    key={item.key || item.title || "recent"}
+                    title={item.title}
+                    group={item.groupId ? groups.find((g) => g.id === item.groupId) : null}
+                    chats={item.chats}
+                    repo={item.repo}
+                    groups={groups}
+                    activeId={activeId}
+                    onOpen={open}
+                    dropTarget={showArchived ? null : item.key === "pinned" ? { kind: "pinned" } : item.groupId ? { kind: "group", id: item.groupId } : item.loose ? { kind: "loose" } : null}
+                    drag={dragOf(item)}
+                    collapsible={item.collapsible || Boolean(item.title)}
+                    collapsed={(item.collapsible || Boolean(item.title)) && Boolean(collapsed[item.key])}
+                    limit={item.title ? SECTION_LIMIT : 0}
+                    more={Boolean(expanded[`${section}/${item.key}`])}
+                    onMore={() => toggleMore(`${section}/${item.key}`)}
+                    onToggle={() => toggleGroup(item.key)}
+                    onGroupCreated={groupCreated}
+                    onNewChat={showArchived ? null : startChat}
+                    newLoose={item.key === "group:none"}
+                  />
+                ));
+              })()}
+            </>
+          )}
           {groupBy === "custom" && !showArchived ? (
             <button type="button" onClick={() => newGroup()} className="mt-1 flex w-full items-center gap-2 rounded-lg px-3 py-2 text-xs text-muted-foreground hover:bg-muted">
               <FolderPlus className="size-3.5" />
@@ -444,7 +576,270 @@ function TabList({ section, chats, archived, groups, looseAt, loading, failed, o
   );
 }
 
-function SortMenu({ sort, groupBy, defaultGroupBy = "none", onSort, onGroupBy, k: karsara = false }) {
+
+// «نوا»: Claude Desktop's unified sidebar list menu (Type, Status, Last activity / Group by, Sort by)
+// with cascading submenus triggered by the single ListFilter button next to «گفتگوها».
+function NovaListMenu({
+  showArchived, archivedCount = 0, onShowArchived,
+  filter, onFilter,
+  activityRange, onActivityRange,
+  groupBy, defaultGroupBy = "none", onGroupBy,
+  sort, onSort,
+  onNewGroup = null,
+}) {
+  const mobile = useIsMobile();
+  const [sheetOpen, setSheetOpen] = useState(false);
+  const [sheetSub, setSheetSub] = useState(null);
+  const active = showArchived || filter !== "all" || activityRange !== "all";
+  const SubChevron = isRtl ? NovaChevronLeft : NovaChevronRight;
+  const typeLabel = showArchived ? t("بایگانی") : t("همه");
+  const statusLabel = filter === "all" ? t("فعال") : (FILTERS.find((f) => f.id === filter)?.label || filter);
+  const activityOptions = [
+    { id: "all", label: t("همه") },
+    { id: "today", label: t("امروز") },
+    { id: "week", label: t("۷ روز اخیر") },
+    { id: "month", label: t("۳۰ روز اخیر") },
+  ];
+  const activityLabel = activityOptions.find((a) => a.id === activityRange)?.label || t("همه");
+  const groupLabel = groupBy === "none" ? t("بدون گروه‌بندی") : (GROUPS.find((g) => g.id === groupBy)?.label || groupBy);
+  const sortLabel = sort === "updated" ? t("آخرین فعالیت") : (SORTS.find((s) => s.id === sort)?.label || sort);
+
+  if (mobile) {
+    const closeSheet = () => { setSheetOpen(false); setSheetSub(null); };
+    const rowCls = "flex min-h-[48px] w-full items-center justify-between gap-3 rounded-xl px-3.5 py-2.5 text-[15px] text-foreground active:bg-muted";
+    const pickCls = "flex min-h-[46px] w-full items-center gap-2.5 rounded-xl px-3.5 py-2.5 text-start text-[15px] text-foreground active:bg-muted";
+    const subTitles = { type: t("نوع"), status: t("وضعیت"), activity: t("آخرین فعالیت"), group: t("گروه‌بندی"), sort: t("مرتب‌سازی") };
+    return (
+      <>
+        <button
+          type="button"
+          onClick={() => { setSheetSub(null); setSheetOpen(true); }}
+          title={t("مرتب‌سازی و فیلتر")}
+          aria-label={t("مرتب‌سازی و فیلتر")}
+          className={`g-nova-head-btn press relative flex size-8 items-center justify-center rounded-lg ${active ? "is-active" : ""}`}
+        >
+          <NovaFilterIcon />
+          {active ? <span className="absolute end-1.5 top-1.5 size-1.5 rounded-full bg-foreground/75" aria-hidden="true" /> : null}
+        </button>
+        <NovaSheet open={sheetOpen} onOpenChange={(o) => { setSheetOpen(o); if (!o) setSheetSub(null); }} title={sheetSub ? subTitles[sheetSub] : t("مرتب‌سازی و فیلتر")} onBack={sheetSub ? () => setSheetSub(null) : null}>
+          {!sheetSub ? (
+            <div className="space-y-0.5">
+              <button type="button" onClick={() => setSheetSub("type")} className={rowCls}>
+                <span>{t("نوع")}</span>
+                <span className="flex items-center gap-1 text-[13.5px] text-muted-foreground"><span>{typeLabel}</span><SubChevron className="size-4 opacity-70" /></span>
+              </button>
+              <button type="button" onClick={() => setSheetSub("status")} className={rowCls}>
+                <span>{t("وضعیت")}</span>
+                <span className="flex items-center gap-1 text-[13.5px] text-muted-foreground"><span>{statusLabel}</span><SubChevron className="size-4 opacity-70" /></span>
+              </button>
+              <button type="button" onClick={() => setSheetSub("activity")} className={rowCls}>
+                <span>{t("آخرین فعالیت")}</span>
+                <span className="flex items-center gap-1 text-[13.5px] text-muted-foreground"><span>{activityLabel}</span><SubChevron className="size-4 opacity-70" /></span>
+              </button>
+              <div className="my-1.5 border-t border-border/60" />
+              <button type="button" onClick={() => setSheetSub("group")} className={rowCls}>
+                <span>{t("گروه‌بندی")}</span>
+                <span className="flex items-center gap-1 text-[13.5px] text-muted-foreground"><span>{groupLabel}</span><SubChevron className="size-4 opacity-70" /></span>
+              </button>
+              <button type="button" onClick={() => setSheetSub("sort")} className={rowCls}>
+                <span>{t("مرتب‌سازی")}</span>
+                <span className="flex items-center gap-1 text-[13.5px] text-muted-foreground"><span>{sortLabel}</span><SubChevron className="size-4 opacity-70" /></span>
+              </button>
+            </div>
+          ) : sheetSub === "type" ? (
+            <div className="space-y-0.5">
+              <button type="button" onClick={() => { onShowArchived(false); closeSheet(); }} className={pickCls}><span className="flex-1">{t("همه")}</span>{!showArchived ? <Check className="size-4 text-primary" /> : null}</button>
+              <button type="button" onClick={() => { onShowArchived(true); closeSheet(); }} className={pickCls}><span className="flex-1">{archivedCount > 0 ? `${t("بایگانی")} (${archivedCount.toLocaleString(locale)})` : t("بایگانی")}</span>{showArchived ? <Check className="size-4 text-primary" /> : null}</button>
+            </div>
+          ) : sheetSub === "status" ? (
+            <div className="space-y-0.5">
+              {FILTERS.map((f) => (
+                <button key={f.id} type="button" onClick={() => { onFilter(f.id); closeSheet(); }} className={pickCls}>
+                  <span className="flex-1">{f.id === "all" ? t("فعال") : f.label}</span>
+                  {filter === f.id ? <Check className="size-4 text-primary" /> : null}
+                </button>
+              ))}
+            </div>
+          ) : sheetSub === "activity" ? (
+            <div className="space-y-0.5">
+              {activityOptions.map((a) => (
+                <button key={a.id} type="button" onClick={() => { onActivityRange(a.id); closeSheet(); }} className={pickCls}>
+                  <span className="flex-1">{a.label}</span>
+                  {activityRange === a.id ? <Check className="size-4 text-primary" /> : null}
+                </button>
+              ))}
+            </div>
+          ) : sheetSub === "group" ? (
+            <div className="space-y-0.5">
+              {GROUPS.map((g) => (
+                <button key={g.id} type="button" onClick={() => { onGroupBy(g.id); closeSheet(); }} className={pickCls}>
+                  <span className="flex-1">{g.label}</span>
+                  {groupBy === g.id ? <Check className="size-4 text-primary" /> : null}
+                </button>
+              ))}
+              {onNewGroup ? (
+                <>
+                  <div className="my-1.5 border-t border-border/60" />
+                  <button type="button" onClick={() => { closeSheet(); onGroupBy("custom"); onNewGroup(); }} className={pickCls}>
+                    <FolderPlus className="size-4 text-muted-foreground" />
+                    <span className="flex-1">{t("گروه جدید")}</span>
+                  </button>
+                </>
+              ) : null}
+            </div>
+          ) : (
+            <div className="space-y-0.5">
+              {SORTS.map((s) => (
+                <button key={s.id} type="button" onClick={() => { onSort(s.id); closeSheet(); }} className={pickCls}>
+                  <span className="flex-1">{s.id === "updated" ? t("آخرین فعالیت") : s.label}</span>
+                  {sort === s.id ? <Check className="size-4 text-primary" /> : null}
+                </button>
+              ))}
+            </div>
+          )}
+        </NovaSheet>
+      </>
+    );
+  }
+
+  const subTriggerCls = "g-nova-sub-trigger flex w-full cursor-pointer select-none items-center justify-between gap-3 rounded-lg px-2.5 py-2 text-[13.5px] text-foreground outline-none data-[highlighted]:bg-muted data-[state=open]:bg-muted";
+  const subContentCls = "g-menu g-nova-submenu pop z-50 min-w-44 overflow-hidden rounded-xl border bg-popover p-1 text-[13px] text-popover-foreground shadow-xl";
+  const itemCls = "flex w-full cursor-pointer select-none items-center gap-2 rounded-lg px-2.5 py-1.5 text-start outline-none data-[highlighted]:bg-muted";
+
+  return (
+    <DropdownMenu.Root dir={isRtl ? "rtl" : "ltr"}>
+      <DropdownMenu.Trigger asChild>
+        <button
+          type="button"
+          title={t("مرتب‌سازی و فیلتر")}
+          aria-label={t("مرتب‌سازی و فیلتر")}
+          className={`g-nova-head-btn press relative flex size-7 items-center justify-center rounded-lg ${active ? "is-active" : ""}`}
+        >
+          <NovaFilterIcon />
+          {active ? <span className="absolute end-1 top-1 size-1.5 rounded-full bg-foreground/75" aria-hidden="true" /> : null}
+        </button>
+      </DropdownMenu.Trigger>
+      <DropdownMenu.Portal>
+        <DropdownMenu.Content side={isRtl ? "left" : "right"} align="start" sideOffset={10} collisionPadding={10} className="g-menu g-nova-list-menu pop z-50 w-60 overflow-hidden rounded-xl border bg-popover p-1.5 text-popover-foreground shadow-2xl">
+          <DropdownMenu.Sub>
+            <DropdownMenu.SubTrigger className={subTriggerCls}>
+              <span>{t("نوع")}</span>
+              <span className="flex items-center gap-1 text-[12.5px] text-muted-foreground">
+                <span className="max-w-28 truncate">{typeLabel}</span>
+                <SubChevron size={13} className="opacity-70" />
+              </span>
+            </DropdownMenu.SubTrigger>
+            <DropdownMenu.Portal>
+              <DropdownMenu.SubContent sideOffset={6} collisionPadding={8} className={subContentCls}>
+                <DropdownMenu.Item onSelect={() => onShowArchived(false)} className={itemCls}>
+                  <span className="flex-1">{t("همه")}</span>
+                  {!showArchived ? <NovaCheckIcon size={14} className="text-primary" /> : null}
+                </DropdownMenu.Item>
+                <DropdownMenu.Item onSelect={() => onShowArchived(true)} className={itemCls}>
+                  <span className="flex-1">{archivedCount > 0 ? `${t("بایگانی")} (${archivedCount.toLocaleString(locale)})` : t("بایگانی")}</span>
+                  {showArchived ? <NovaCheckIcon size={14} className="text-primary" /> : null}
+                </DropdownMenu.Item>
+              </DropdownMenu.SubContent>
+            </DropdownMenu.Portal>
+          </DropdownMenu.Sub>
+
+          <DropdownMenu.Sub>
+            <DropdownMenu.SubTrigger className={subTriggerCls}>
+              <span>{t("وضعیت")}</span>
+              <span className="flex items-center gap-1 text-[12.5px] text-muted-foreground">
+                <span className="max-w-28 truncate">{statusLabel}</span>
+                <SubChevron size={13} className="opacity-70" />
+              </span>
+            </DropdownMenu.SubTrigger>
+            <DropdownMenu.Portal>
+              <DropdownMenu.SubContent sideOffset={6} collisionPadding={8} className={subContentCls}>
+                {FILTERS.map((f) => (
+                  <DropdownMenu.Item key={f.id} onSelect={() => onFilter(f.id)} className={itemCls}>
+                    <span className="flex-1">{f.id === "all" ? t("فعال") : f.label}</span>
+                    {filter === f.id ? <NovaCheckIcon size={14} className="text-primary" /> : null}
+                  </DropdownMenu.Item>
+                ))}
+              </DropdownMenu.SubContent>
+            </DropdownMenu.Portal>
+          </DropdownMenu.Sub>
+
+          <DropdownMenu.Sub>
+            <DropdownMenu.SubTrigger className={subTriggerCls}>
+              <span>{t("آخرین فعالیت")}</span>
+              <span className="flex items-center gap-1 text-[12.5px] text-muted-foreground">
+                <span className="max-w-28 truncate">{activityLabel}</span>
+                <SubChevron size={13} className="opacity-70" />
+              </span>
+            </DropdownMenu.SubTrigger>
+            <DropdownMenu.Portal>
+              <DropdownMenu.SubContent sideOffset={6} collisionPadding={8} className={subContentCls}>
+                {activityOptions.map((a) => (
+                  <DropdownMenu.Item key={a.id} onSelect={() => onActivityRange(a.id)} className={itemCls}>
+                    <span className="flex-1">{a.label}</span>
+                    {activityRange === a.id ? <NovaCheckIcon size={14} className="text-primary" /> : null}
+                  </DropdownMenu.Item>
+                ))}
+              </DropdownMenu.SubContent>
+            </DropdownMenu.Portal>
+          </DropdownMenu.Sub>
+
+          <DropdownMenu.Separator className="my-1.5 h-px bg-border" />
+
+          <DropdownMenu.Sub>
+            <DropdownMenu.SubTrigger className={subTriggerCls}>
+              <span>{t("گروه‌بندی")}</span>
+              <span className="flex items-center gap-1 text-[12.5px] text-muted-foreground">
+                <span className="max-w-28 truncate">{groupLabel}</span>
+                <SubChevron size={13} className="opacity-70" />
+              </span>
+            </DropdownMenu.SubTrigger>
+            <DropdownMenu.Portal>
+              <DropdownMenu.SubContent sideOffset={6} collisionPadding={8} className={subContentCls}>
+                {GROUPS.map((g) => (
+                  <DropdownMenu.Item key={g.id} onSelect={() => onGroupBy(g.id)} className={itemCls}>
+                    <span className="flex-1">{g.label}</span>
+                    {groupBy === g.id ? <NovaCheckIcon size={14} className="text-primary" /> : null}
+                  </DropdownMenu.Item>
+                ))}
+                {onNewGroup ? (
+                  <>
+                    <DropdownMenu.Separator className="my-1 h-px bg-border" />
+                    <DropdownMenu.Item onSelect={() => { onGroupBy("custom"); onNewGroup(); }} className={itemCls}>
+                      <NovaFolderPlusIcon size={15} className="text-muted-foreground" />
+                      <span className="flex-1">{t("گروه جدید")}</span>
+                    </DropdownMenu.Item>
+                  </>
+                ) : null}
+              </DropdownMenu.SubContent>
+            </DropdownMenu.Portal>
+          </DropdownMenu.Sub>
+
+          <DropdownMenu.Sub>
+            <DropdownMenu.SubTrigger className={subTriggerCls}>
+              <span>{t("مرتب‌سازی")}</span>
+              <span className="flex items-center gap-1 text-[12.5px] text-muted-foreground">
+                <span className="max-w-28 truncate">{sortLabel}</span>
+                <SubChevron size={13} className="opacity-70" />
+              </span>
+            </DropdownMenu.SubTrigger>
+            <DropdownMenu.Portal>
+              <DropdownMenu.SubContent sideOffset={6} collisionPadding={8} className={subContentCls}>
+                {SORTS.map((s) => (
+                  <DropdownMenu.Item key={s.id} onSelect={() => onSort(s.id)} className={itemCls}>
+                    <span className="flex-1">{s.id === "updated" ? t("آخرین فعالیت") : s.label}</span>
+                    {sort === s.id ? <NovaCheckIcon size={14} className="text-primary" /> : null}
+                  </DropdownMenu.Item>
+                ))}
+              </DropdownMenu.SubContent>
+            </DropdownMenu.Portal>
+          </DropdownMenu.Sub>
+        </DropdownMenu.Content>
+      </DropdownMenu.Portal>
+    </DropdownMenu.Root>
+  );
+}
+
+function SortMenu({ sort, groupBy, defaultGroupBy = "none", onSort, onGroupBy, k: karsara = false, nova = false, onNewGroup = null }) {
   const [open, setOpen] = useState(false);
   const active = sort !== "updated" || groupBy !== defaultGroupBy;
   return (
@@ -452,19 +847,21 @@ function SortMenu({ sort, groupBy, defaultGroupBy = "none", onSort, onGroupBy, k
       <Popover.Trigger asChild>
         <button
           type="button"
-          title={t("مرتب‌سازی")}
+          title={t("مرتب‌سازی و گروه‌بندی")}
           aria-label={t("مرتب‌سازی")}
-          className={`press flex items-center justify-center rounded-lg ${
-            karsara
-              ? `size-7 hover:bg-muted ${active ? "text-primary" : "text-muted-foreground hover:text-foreground"}`
-              : `size-8 ${active || open ? "bg-primary/12 text-primary" : "text-muted-foreground hover:bg-muted hover:text-foreground"}`
+          className={`press flex items-center justify-center ${
+            nova
+              ? `g-nova-head-btn size-6 rounded-md ${active || open ? "is-active" : ""}`
+              : karsara
+                ? `size-7 rounded-lg hover:bg-muted ${active ? "text-primary" : "text-muted-foreground hover:text-foreground"}`
+                : `size-8 rounded-lg ${active || open ? "bg-primary/12 text-primary" : "text-muted-foreground hover:bg-muted hover:text-foreground"}`
           }`}
         >
-          <ArrowUpDown className={karsara ? "size-3.5" : "size-4"} />
+          <ArrowUpDown className={nova || karsara ? "size-3.5" : "size-4"} />
         </button>
       </Popover.Trigger>
       <Popover.Portal>
-        <Popover.Content align="start" sideOffset={6} className="g-menu pop z-50 w-52 overflow-hidden rounded-xl border bg-card p-1 text-sm shadow-xl">
+        <Popover.Content align={nova ? "end" : "start"} sideOffset={6} collisionPadding={10} className="g-menu pop scrollbar-thin z-50 max-h-[min(72vh,var(--radix-popover-content-available-height))] w-56 overflow-y-auto rounded-xl border bg-card p-1 text-sm shadow-xl">
           <p className="px-2.5 py-1.5 text-[11px] font-medium text-muted-foreground">{t("مرتب‌سازی")}</p>
           {SORTS.map((item) => (
             <MenuPick key={item.id} icon={item.id === "title" ? ArrowDownAZ : ArrowUpDown} label={item.label} selected={sort === item.id} onClick={() => { onSort(item.id); setOpen(false); }} />
@@ -476,13 +873,22 @@ function SortMenu({ sort, groupBy, defaultGroupBy = "none", onSort, onGroupBy, k
           {GROUPS.map((item) => (
             <MenuPick key={item.id} label={item.label} selected={groupBy === item.id} onClick={() => { onGroupBy(item.id); setOpen(false); }} />
           ))}
+          {onNewGroup ? (
+            <>
+              <div className="my-1 border-t" />
+              <button type="button" onClick={() => { setOpen(false); onGroupBy("custom"); onNewGroup(); }} className="g-menu-row flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-start hover:bg-muted">
+                <FolderPlus className="size-3.5 text-muted-foreground" />
+                <span className="flex-1">{t("گروه جدید")}</span>
+              </button>
+            </>
+          ) : null}
         </Popover.Content>
       </Popover.Portal>
     </Popover.Root>
   );
 }
 
-function FilterMenu({ filter, onFilter, k: karsara = false }) {
+function FilterMenu({ filter, onFilter, k: karsara = false, nova = false }) {
   const [open, setOpen] = useState(false);
   const active = filter !== "all";
   return (
@@ -492,13 +898,15 @@ function FilterMenu({ filter, onFilter, k: karsara = false }) {
           type="button"
           title={t("فیلتر")}
           aria-label={t("فیلتر")}
-          className={`press flex items-center justify-center rounded-lg ${
-            karsara
-              ? `size-7 hover:bg-muted ${active ? "text-primary" : "text-muted-foreground hover:text-foreground"}`
-              : `size-8 ${active || open ? "bg-primary/12 text-primary" : "text-muted-foreground hover:bg-muted hover:text-foreground"}`
+          className={`press flex items-center justify-center ${
+            nova
+              ? `g-nova-head-btn size-6 rounded-md ${active || open ? "is-active" : ""}`
+              : karsara
+                ? `size-7 rounded-lg hover:bg-muted ${active ? "text-primary" : "text-muted-foreground hover:text-foreground"}`
+                : `size-8 rounded-lg ${active || open ? "bg-primary/12 text-primary" : "text-muted-foreground hover:bg-muted hover:text-foreground"}`
           }`}
         >
-          <Filter className={karsara ? "size-3.5" : "size-4"} />
+          <Filter className={nova || karsara ? "size-3.5" : "size-4"} />
         </button>
       </Popover.Trigger>
       <Popover.Portal>
@@ -525,7 +933,7 @@ function MenuPick({ icon: Icon, label, selected, onClick }) {
 // The bottom of the sidebar (owner, 2026-10-14: «منوی پایین رو حذف کن همه چی بره تو تنظیمات، آیکون
 // تنظیمات بمونه فقط و خروج», then «چرا پروفایل رفت؟»): his name and photo (opens Settings → حساب), the
 // Settings icon and log out; agents, token usage and the rest live in Settings.
-function UserBar({ onNavigate, k: karsara = false }) {
+function UserBar({ onNavigate, k: karsara = false, nova = false, theme = "dark", onTheme = null }) {
   const member = isMember();
   const updateDot = useUpdateDot(); // «آپدیت فقط در تنظیمات»: a new release waits there
   // Something to connect (no engine with a working key): marked here, so it is seen without opening Settings.
@@ -587,10 +995,71 @@ function UserBar({ onNavigate, k: karsara = false }) {
     onNavigate?.();
   };
   const [menu, setMenu] = useState(false);
+  const mobile = useIsMobile();
   const button = "press relative flex size-11 shrink-0 items-center justify-center rounded-xl text-muted-foreground hover:bg-muted hover:text-foreground";
 
+  if (nova && mobile) {
+    return (
+      <div className="g-nova-foot flex items-center gap-1 border-t px-2 py-2 pb-[max(env(safe-area-inset-bottom),0.5rem)]">
+        <button
+          type="button"
+          onClick={() => setMenu(true)}
+          className="g-user-bar press flex min-h-11 min-w-0 flex-1 items-center gap-2.5 rounded-xl px-2 py-1.5 text-start active:bg-muted"
+          title={t("پروفایل")}
+          aria-label={t("منوی پروفایل")}
+        >
+          <img
+            src={owner.photo}
+            alt=""
+            className={`size-6 shrink-0 rounded-full ${owner.isPhoto ? "object-cover" : ""}`}
+            onError={owner.isPhoto ? onPhotoError : undefined}
+          />
+          <span className="min-w-0 truncate text-sm font-medium" dir="auto">{profile ? owner.name : <span className="inline-block h-3 w-20 animate-pulse rounded bg-muted align-middle" aria-hidden />}</span>
+          <NovaChevronDown size={13} className="text-muted-foreground" />
+          <span className="flex-1" />
+          {setupMissing || updateDot ? <span className={`size-2 shrink-0 rounded-full ${setupMissing ? "bg-warn" : "bg-primary"}`} aria-hidden /> : null}
+        </button>
+        <NovaSheet open={menu} onOpenChange={setMenu} title={owner.name}>
+          <div className="space-y-1">
+            {onTheme ? (
+              <div className="mb-1.5 flex items-center justify-between gap-2 rounded-xl bg-muted/40 px-3.5 py-2.5">
+                <span className="text-sm font-medium text-muted-foreground">{t("پوستهٔ رنگ")}</span>
+                <div className="g-nova-seg" role="radiogroup" aria-label={t("تغییر تم")}>
+                  <button type="button" role="radio" aria-checked={theme === "light"} onClick={() => onTheme("light")} className={theme === "light" ? "is-active" : ""}>
+                    <NovaSunIcon size={14} /><span>{t("روشن")}</span>
+                  </button>
+                  <button type="button" role="radio" aria-checked={theme === "dark"} onClick={() => onTheme("dark")} className={theme === "dark" ? "is-active" : ""}>
+                    <NovaMoonIcon size={14} /><span>{t("تیره")}</span>
+                  </button>
+                </div>
+              </div>
+            ) : null}
+            <button type="button" onClick={() => { setMenu(false); openSettings(updateDot ? "health" : undefined); }} className="flex min-h-[48px] w-full items-center gap-3 rounded-xl px-3.5 py-2.5 text-start text-[15px] active:bg-muted">
+              <NovaSettingsIcon size={18} className="text-muted-foreground" />
+              <span className="flex-1">{t("تنظیمات")}</span>
+              {setupMissing ? <span className="size-2 rounded-full bg-warn" aria-hidden /> : updateDot ? <span className="size-2 rounded-full bg-primary" aria-hidden /> : null}
+            </button>
+            <div className="my-1 border-t border-border/60" />
+            {PROFILE_ITEMS.map(({ id, icon: Icon, label, rule }) => {
+              if (member && id !== "profile" && id !== "logout") return null;
+              return (
+                <div key={id}>
+                  {rule ? <div className="my-1 border-t border-border/60" /> : null}
+                  <button type="button" className={`flex min-h-[48px] w-full items-center gap-3 rounded-xl px-3.5 py-2.5 text-start text-[15px] active:bg-muted ${id === "logout" ? "text-bad" : ""}`} onClick={() => { setMenu(false); profileAction(id, { editProfile: () => openSettings("account") }); }}>
+                    <Icon className={`size-[18px] ${id === "logout" ? "-scale-x-100" : "text-muted-foreground"}`} />
+                    <span>{label}</span>
+                  </button>
+                </div>
+              );
+            })}
+          </div>
+        </NovaSheet>
+      </div>
+    );
+  }
+
   return (
-    <div className="flex items-center gap-1 border-t px-2 py-2 pb-[max(env(safe-area-inset-bottom),0.5rem)]">
+    <div className={`flex items-center gap-1 border-t px-2 py-2 pb-[max(env(safe-area-inset-bottom),0.5rem)] ${nova ? "g-nova-foot" : ""}`}>
       {/* The profile opens its own menu (owner 2026-10-18: profile and settings went to one place). */}
       <Popover.Root open={menu} onOpenChange={setMenu}>
         <Popover.Trigger asChild>
@@ -603,16 +1072,50 @@ function UserBar({ onNavigate, k: karsara = false }) {
             <img
               src={owner.photo}
               alt=""
-              className={`${karsara ? "size-6" : "size-9"} shrink-0 rounded-full ${owner.isPhoto ? "object-cover" : ""}`}
+              className={`${karsara || nova ? "size-5" : "size-9"} shrink-0 rounded-full ${owner.isPhoto ? "object-cover" : ""}`}
               onError={owner.isPhoto ? onPhotoError : undefined}
             />
-            <span className={`min-w-0 flex-1 truncate text-sm ${karsara ? "" : "font-medium"}`} dir="auto">{profile ? owner.name : <span className="inline-block h-3 w-20 animate-pulse rounded bg-muted align-middle" aria-hidden />}</span>
+            <span className={`min-w-0 truncate text-sm ${nova ? "font-medium" : karsara ? "flex-1" : "flex-1 font-medium"}`} dir="auto">{profile ? owner.name : <span className="inline-block h-3 w-20 animate-pulse rounded bg-muted align-middle" aria-hidden />}</span>
+            {nova ? <NovaChevronDown size={13} className="text-muted-foreground" /> : null}
+            {nova ? <span className="flex-1" /> : null}
+            {nova && (setupMissing || updateDot) ? (
+              <span className={`size-2 shrink-0 rounded-full ${setupMissing ? "bg-warn" : "bg-primary"}`} aria-hidden />
+            ) : null}
           </button>
         </Popover.Trigger>
         <Popover.Portal>
           <Popover.Content side="top" align="start" sideOffset={8} collisionPadding={8} className="g-menu pop z-50 w-56 overflow-hidden rounded-xl border bg-card p-1 text-sm shadow-lg" dir={isRtl ? "rtl" : "ltr"}>
             {/* «جای بخش‌ها: منوی کاربر»: the sections first (SectionNav.jsx); nothing otherwise. */}
             <SectionMenuItems onPick={() => { setMenu(false); onNavigate?.(); }} rowClass="press flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-start hover:bg-muted" />
+            {nova ? (
+              <>
+                {onTheme ? (
+                  <div className="mb-1 flex items-center justify-between gap-2 rounded-lg px-2 py-1.5">
+                    <span className="text-xs font-medium text-muted-foreground">{t("پوستهٔ رنگ")}</span>
+                    <div className="g-nova-seg" role="radiogroup" aria-label={t("تغییر تم")}>
+                      <button type="button" role="radio" aria-checked={theme === "light"} onClick={() => onTheme("light")} className={theme === "light" ? "is-active" : ""}>
+                        <NovaSunIcon size={14} />
+                        <span>{t("روشن")}</span>
+                      </button>
+                      <button type="button" role="radio" aria-checked={theme === "dark"} onClick={() => onTheme("dark")} className={theme === "dark" ? "is-active" : ""}>
+                        <NovaMoonIcon size={14} />
+                        <span>{t("تیره")}</span>
+                      </button>
+                    </div>
+                  </div>
+                ) : null}
+                <button
+                  type="button"
+                  onClick={() => { setMenu(false); openSettings(updateDot ? "health" : undefined); }}
+                  className="press flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-start hover:bg-muted"
+                >
+                  <NovaSettingsIcon size={16} className="text-muted-foreground" />
+                  <span className="flex-1">{t("تنظیمات")}</span>
+                  {setupMissing ? <span className="size-2 rounded-full bg-warn" aria-hidden /> : updateDot ? <span className="size-2 rounded-full bg-primary" aria-hidden /> : null}
+                </button>
+                <div className="my-1 border-t" />
+              </>
+            ) : null}
             {PROFILE_ITEMS.map(({ id, icon: Icon, label, rule }) => {
               if (member && id !== "profile" && id !== "logout") return null;
               return (
@@ -629,12 +1132,14 @@ function UserBar({ onNavigate, k: karsara = false }) {
           </Popover.Content>
         </Popover.Portal>
       </Popover.Root>
+      {nova ? null : (
       <button type="button" onClick={() => openSettings(updateDot ? "health" : undefined)} className={button} title={updateDot ? t("تنظیمات · نسخهٔ تازه آماده است") : t("تنظیمات")} aria-label={t("تنظیمات")}>
         <Settings2 className="size-4" />
         {updateDot && !setupMissing ? <span className="absolute end-2 top-2 size-2 rounded-full bg-primary" role="img" aria-label={t("نسخهٔ تازه آماده است")} /> : null}
         {setupMissing ? <span className="absolute end-2 top-2 size-2 rounded-full bg-warn" role="img" aria-label={t("اتصالی ناقص است")} title={t("اتصالی ناقص است")} /> : null}
       </button>
-      {member ? null : <FeedbackBarButton className={button} />}
+      )}
+      {member || nova ? null : <FeedbackBarButton className={button} />}
     </div>
   );
 }
@@ -644,7 +1149,7 @@ function UserBar({ onNavigate, k: karsara = false }) {
 // The top sections, as the owner set them in Settings → ظاهر (sidebar-nav.js): rows, or one row of
 // icons; hidden ones under «بیشتر», and shown anyway while one of them is the open page.
 
-function SidebarNav({ section, go, k: karsara = false, flags }) {
+function SidebarNav({ section, go, k: karsara = false, flags, nova = false }) {
   const [more, setMore] = useState(false);
   // Every section that is on, in the order the owner dragged them into (SectionNav.jsx).
   const { items, ids, hidden, moduleSection, reorder } = useSections();
@@ -711,7 +1216,7 @@ function SidebarNav({ section, go, k: karsara = false, flags }) {
           }
           aria-current={openInMore ? "page" : undefined}
         >
-          <MoreIcon className="size-4 shrink-0" />
+          {nova ? <AnthroIcon code={NOVA_SECTION_GLYPHS[openInMore?.id] || "\ue061"} size={17} /> : <MoreIcon className="size-4 shrink-0" />}
           {icons ? null : <span className="min-w-0 truncate">{openInMore ? openInMore.label : t("بیشتر")}</span>}
         </button>
       </Popover.Trigger>
@@ -773,16 +1278,16 @@ function SidebarNav({ section, go, k: karsara = false, flags }) {
     <div className={karsara ? undefined : "space-y-0.5"}>
       {shown.map(({ id, label, icon, path, section: target, badge }) => (
         <NavSlot key={id} id={id} ids={ids} onOrder={reorder}>
-          <NavButton active={activeSection === target} icon={icon} href={`#${path}`} label={label} onClick={() => go(path)} k={karsara} badge={badge || 0} />
+          <NavButton active={activeSection === target} icon={icon} novaGlyph={nova ? (NOVA_SECTION_GLYPHS[id] || NOVA_SECTION_GLYPHS[String(id).replace(/^m:/, "")] || (String(id).includes("fanoos") ? "\ue0c9" : String(id).includes("ticket") ? "\ue100" : "\ue017")) : ""} href={`#${path}`} label={label} onClick={() => go(path)} k={karsara} badge={badge || 0} />
         </NavSlot>
       ))}
       {moreMenu}
-      {storeLink}
+      {nova ? null : storeLink}
     </div>
   );
 }
 
-function NavButton({ active, icon: Icon, href, label, onClick, k = false, badge = 0 }) {
+function NavButton({ active, icon: Icon, novaGlyph = "", href, label, onClick, k = false, badge = 0 }) {
   return (
     <a
       href={href}
@@ -794,7 +1299,7 @@ function NavButton({ active, icon: Icon, href, label, onClick, k = false, badge 
       aria-current={active ? "page" : undefined}
       className={k ? "kc-list-row w-full justify-start" : `g-nav-row flex w-full items-center justify-start gap-2.5 rounded-lg px-3 py-2 text-sm font-medium ${active ? "bg-primary/12 text-primary" : "text-foreground/80 hover:bg-muted/70 hover:text-foreground"}`}
     >
-      <Icon className={k ? "size-4 shrink-0 kc-muted" : "size-4 shrink-0"} />
+      {novaGlyph ? <AnthroIcon code={novaGlyph} size={17} /> : <Icon className={k ? "size-4 shrink-0 kc-muted" : "size-4 shrink-0"} />}
       <span>{label}</span>
       {badge > 0 ? (
         <span className="g-badge ms-auto rounded-full bg-warn px-1.5 text-[10px] leading-4 text-background" aria-label={t("{badge} مورد منتظر شما", { badge })}>{badge.toLocaleString(locale)}</span>
@@ -821,6 +1326,7 @@ const groupFailed = () => {
 const SECTION_LIMIT = 5;
 
 function Section({ title, group = null, repo = null, chats, groups, activeId, onOpen, dropTarget = null, drag = null, collapsible = false, collapsed = false, onToggle, onGroupCreated, onNewChat, newLoose = false, limit = 0, more = false, onMore }) {
+  const nova = useUiPrefs().look === "nova";
   const [menu, setMenu] = useState(false);
   const drop = useSectionDrop({ target: dropTarget, slots: drag?.slots || [] });
   const handle = drag?.handle ? groupDragProps(drag.handle.id, drag.handle.scope) : {};
@@ -851,7 +1357,7 @@ function Section({ title, group = null, repo = null, chats, groups, activeId, on
             type="button"
             onClick={onToggle}
             aria-expanded={!collapsed}
-            className="flex min-w-0 flex-1 items-center gap-1.5 rounded-md px-3 pb-1 pt-2 text-[11px] font-medium text-muted-foreground hover:text-foreground"
+            className="flex min-w-0 flex-1 items-center gap-1.5 overflow-hidden rounded-md px-2.5 pb-1 pt-2 text-[11.5px] font-medium text-muted-foreground hover:text-foreground"
           >
             <ChevronDown className={`size-3 shrink-0 transition-transform ${collapsed ? "-rotate-90 rtl:rotate-90" : ""}`} />
             <span className="min-w-0 truncate text-start" dir="auto">{title}</span>
@@ -893,7 +1399,7 @@ function Section({ title, group = null, repo = null, chats, groups, activeId, on
               className="me-1 rounded p-1 text-muted-foreground hover:bg-muted hover:text-foreground md:opacity-0 md:focus-visible:opacity-100 md:group-hover:opacity-100"
               aria-label={t("گزینه‌های گروه {name}", { name: group.name })}
             >
-              <MoreHorizontal className="size-3.5" />
+              {nova ? <NovaMoreIcon size={15} /> : <MoreHorizontal className="size-3.5" />}
             </button>
           ) : null}
           {menu ? (
@@ -926,6 +1432,8 @@ function Section({ title, group = null, repo = null, chats, groups, activeId, on
 
 // Memoized: a list reload keeps unchanged rows' objects (chats-cache.js), so only the row that changed draws again.
 const ChatItem = memo(function ChatItem({ chat, active, onOpen, groups = [], onGroupCreated }) {
+  const nova = useUiPrefs().look === "nova";
+  const mobile = useIsMobile();
   const timeAgo = useFlag("timeAgo");
   const logos = useFlag("agentLogos"); // «لوگوی ایجنت‌ها کنار هر گفتگو» (ui-prefs.js)
   const [menu, setMenu] = useState(false);
@@ -977,8 +1485,37 @@ const ChatItem = memo(function ChatItem({ chat, active, onOpen, groups = [], onG
             markSeen(chat.id, chat.updatedAt); // also the open chat, after «علامت خوانده‌نشده»
             onOpen(chat.id);
           }}
-          className="flex min-w-0 flex-1 items-center gap-2 px-3 py-2 text-start text-sm"
+          className={nova ? "g-nova-chat flex min-w-0 flex-1 items-center gap-2 px-2 py-1 text-start" : "flex min-w-0 flex-1 items-center gap-2 px-3 py-2 text-start text-sm"}
         >
+          {nova ? (
+            // Claude desktop's crisp 32px single-line row: status circle on start, title with edge fade mask, quiet time/state on end (yields to ... on hover).
+            <>
+              <span
+                className={`g-nova-status shrink-0 ${
+                  state.id === "running"
+                    ? "is-running"
+                    : state.id === "ask"
+                      ? "is-wait"
+                      : state.failed
+                        ? "is-err"
+                        : unread
+                          ? "is-unread"
+                          : ""
+                }`}
+                title={state.id === "running" ? state.label : state.id === "ask" ? t("منتظر شما") : unread ? t("محتوای دیده‌نشده") : undefined}
+                aria-hidden="true"
+              />
+              <span className={`g-nova-title min-w-0 flex-1 ${unread ? "font-medium" : ""} ${state.id === "running" ? "title-shimmer" : ""}`} dir={textDir(chat.title)}>
+                {chat.title}
+              </span>
+              {(state.id === "ask" || state.failed || chat.pinned) ? (
+                <span className="g-nova-meta inline-flex shrink-0 items-center gap-1.5 md:group-focus-within:invisible md:group-hover:invisible">
+                  {state.id === "ask" ? <span className="g-nova-wait">{t("منتظر شما")}</span> : state.failed ? <span className="g-nova-err">{t("خطا")}</span> : null}
+                  {chat.pinned ? <Pin className="size-3 shrink-0 rotate-45 text-muted-foreground/75" aria-label={t("سنجاق‌شده")} title={t("سنجاق‌شده")} /> : null}
+                </span>
+              ) : null}
+            </>
+          ) : <>
           {logos ? <ChatAgentGlyphs agents={agents} /> : null}
           {/* At work, the title itself shimmers (like Claude Code) — nothing jumps beside it (owner 2026-10-31). */}
           <span
@@ -998,6 +1535,7 @@ const ChatItem = memo(function ChatItem({ chat, active, onOpen, groups = [], onG
           <span className="shrink-0 text-[11px] tabular-nums text-muted-foreground md:group-focus-within:invisible md:group-hover:invisible" title={exactTime(chat.updatedAt || chat.createdAt)}>
             {timeAgo ? shortAgo(chat.updatedAt || chat.createdAt) : ago(chat.updatedAt || chat.createdAt)}
           </span>
+          </>}
         </a>
         <button
           type="button"
@@ -1009,7 +1547,47 @@ const ChatItem = memo(function ChatItem({ chat, active, onOpen, groups = [], onG
           <MoreHorizontal className="size-4" />
         </button>
       </div>
-      {menu ? (
+      {menu && nova && mobile ? (
+        <NovaSheet open onOpenChange={(o) => { if (!o) closeMenu(); }} title={moving ? t("انتقال به گروه") : (chat.title || t("گزینه‌ها"))} onBack={moving ? () => setMoving(false) : null}>
+          {moving ? (
+            <div className="space-y-0.5">
+              {groups.map((g) => (
+                <button key={g.id} type="button" onClick={() => moveTo(g.id)} className="flex min-h-[46px] w-full items-center gap-2.5 rounded-xl px-3.5 py-2.5 text-[15px] active:bg-muted">
+                  <span className="min-w-0 flex-1 truncate text-start" dir="auto">{g.name}</span>
+                  {chat.groupId === g.id ? <Check className="size-4 text-primary" /> : null}
+                </button>
+              ))}
+              {groups.length ? <div className="my-1.5 border-t border-border/60" /> : null}
+              <button type="button" onClick={() => moveTo(null)} className="flex min-h-[46px] w-full items-center gap-2.5 rounded-xl px-3.5 py-2.5 text-[15px] active:bg-muted">
+                <span className="flex-1 text-start">{t("بدون گروه")}</span>
+                {!groups.some((g) => g.id === chat.groupId) ? <Check className="size-4 text-primary" /> : null}
+              </button>
+              <button type="button" onClick={moveToNew} className="flex min-h-[46px] w-full items-center gap-2.5 rounded-xl px-3.5 py-2.5 text-[15px] active:bg-muted">
+                <FolderPlus className="size-4 text-muted-foreground" />
+                <span className="flex-1 text-start">{t("گروه جدید…")}</span>
+              </button>
+            </div>
+          ) : (
+            <div className="space-y-0.5">
+              {state.failed || chat.kept?.length ? (
+                <>
+                  <button type="button" onClick={() => { closeMenu(); api(`/api/chats/${chat.id}/retry`, { method: "POST" }).catch(failed); }} className="flex min-h-[46px] w-full items-center gap-3 rounded-xl px-3.5 py-2.5 text-[15px] active:bg-muted"><RotateCcw className="size-4 text-muted-foreground" /><span>{t("دوباره")}</span></button>
+                  <button type="button" onClick={() => { closeMenu(); api(`/api/chats/${chat.id}/resolve`, { method: "POST" }).then(() => toast.success(t("حل شد")), failed); }} className="flex min-h-[46px] w-full items-center gap-3 rounded-xl px-3.5 py-2.5 text-[15px] active:bg-muted"><Check className="size-4 text-muted-foreground" /><span>{t("حل شد")}</span></button>
+                  <div className="my-1.5 border-t border-border/60" />
+                </>
+              ) : null}
+              <button type="button" onClick={() => { closeMenu(); patch({ pinned: !chat.pinned }); }} className="flex min-h-[46px] w-full items-center gap-3 rounded-xl px-3.5 py-2.5 text-[15px] active:bg-muted">{chat.pinned ? <PinOff className="size-4 text-muted-foreground" /> : <Pin className="size-4 text-muted-foreground" />}<span>{chat.pinned ? t("برداشتن سنجاق") : t("سنجاق")}</span></button>
+              <button type="button" onClick={rename} className="flex min-h-[46px] w-full items-center gap-3 rounded-xl px-3.5 py-2.5 text-[15px] active:bg-muted"><Pencil className="size-4 text-muted-foreground" /><span>{t("تغییر نام")}</span></button>
+              {chat.runStatus === "running" ? null : (
+                <button type="button" onClick={() => { closeMenu(); if (unread) markSeen(chat.id, chat.updatedAt); else markUnread(chat.id); }} className="flex min-h-[46px] w-full items-center gap-3 rounded-xl px-3.5 py-2.5 text-[15px] active:bg-muted">{unread ? <MailOpen className="size-4 text-muted-foreground" /> : <Mail className="size-4 text-muted-foreground" />}<span>{unread ? t("علامت خوانده‌شده") : t("علامت خوانده‌نشده")}</span></button>
+              )}
+              <button type="button" onClick={() => setMoving(true)} className="flex min-h-[46px] w-full items-center gap-3 rounded-xl px-3.5 py-2.5 text-[15px] active:bg-muted"><FolderInput className="size-4 text-muted-foreground" /><span>{t("انتقال به گروه")}</span></button>
+              <button type="button" onClick={() => { closeMenu(); patch({ archived: !chat.archived }); }} className="flex min-h-[46px] w-full items-center gap-3 rounded-xl px-3.5 py-2.5 text-[15px] active:bg-muted">{chat.archived ? <ArchiveRestore className="size-4 text-muted-foreground" /> : <Archive className="size-4 text-muted-foreground" />}<span>{chat.archived ? t("خروج از بایگانی") : t("بایگانی")}</span></button>
+              {chat.archived ? <button type="button" onClick={() => { closeMenu(); deleteForGood(chat); }} className="flex min-h-[46px] w-full items-center gap-3 rounded-xl px-3.5 py-2.5 text-[15px] text-bad active:bg-muted"><Trash2 className="size-4" /><span>{t("حذف دائم")}</span></button> : null}
+            </div>
+          )}
+        </NovaSheet>
+      ) : menu ? (
         <>
           <div
             className="fixed inset-0 z-10"
@@ -1021,7 +1599,7 @@ const ChatItem = memo(function ChatItem({ chat, active, onOpen, groups = [], onG
           />
           {moving ? (
             <div className="g-menu scrollbar-thin absolute end-2 top-9 z-20 max-h-80 w-56 overflow-y-auto rounded-lg border bg-card text-sm shadow-lg">
-              <ChatMenuItem icon={ChevronRight} onClick={() => setMoving(false)}>{t("انتقال به گروه")}</ChatMenuItem>
+              <ChatMenuItem icon={isRtl ? ChevronRight : ChevronLeft} onClick={() => setMoving(false)}>{t("انتقال به گروه")}</ChatMenuItem>
               <div className="my-1 border-t" />
               {groups.map((g) => (
                 <button key={g.id} type="button" onClick={() => moveTo(g.id)} className="g-menu-row flex w-full items-center gap-2 px-3 py-2 hover:bg-muted">

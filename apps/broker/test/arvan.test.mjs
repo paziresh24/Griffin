@@ -595,3 +595,142 @@ test("arvan_security_rules rejects a host off the domain, a bad ip and a bad sec
   assert.equal(only.firewall, undefined);
   assert.ok(only.ddos);
 });
+
+test("arvan_ssl_status returns ssl settings, domainInfo, optional certificates/orders, GET-only, and strips private keys/secrets", async () => {
+  const { tools, calls } = setup({
+    responses: {
+      "/cdn/4.0/domains/example.com/ssl": () =>
+        Response.json({
+          data: {
+            ssl_status: true,
+            certificate: "managed",
+            https_redirect: true,
+            min_tls_version: "1.2",
+            hsts_status: true,
+            hsts_max_age: 31536000,
+            hsts_subdomain: false,
+            hsts_preload: false,
+            replace_http: true,
+            private_key: "-----BEGIN RSA PRIVATE KEY-----\nTOPSECRET_MAIN\n-----END RSA PRIVATE KEY-----",
+            key: "RAW_KEY_VALUE",
+            pem_key: "PEM_KEY_VALUE",
+            csr: "-----BEGIN CERTIFICATE REQUEST-----\nCSR_SECRET\n-----END CERTIFICATE REQUEST-----",
+            api_token: "TOKEN_SECRET",
+            certificates: [
+              {
+                id: "c1",
+                status: "active",
+                certificate: "-----BEGIN CERTIFICATE-----\nPUBLIC_CERT\n-----END CERTIFICATE-----",
+                private_key: "CERT_PRIVATE_SECRET",
+                key: "CERT_KEY_SECRET",
+                pem_key: "CERT_PEM_KEY_SECRET",
+                csr: "CERT_CSR_SECRET",
+                notes: "-----BEGIN PRIVATE KEY-----\nINLINE_SECRET\n-----END PRIVATE KEY-----",
+              },
+            ],
+          },
+        }),
+      "/cdn/4.0/domains/example.com": () =>
+        Response.json({
+          data: {
+            id: "dom-1",
+            domain: "example.com",
+            status: "active",
+            plan_level: 3,
+            cname_setup: false,
+          },
+        }),
+      "/cdn/4.0/domains/example.com/ssl/certificates": () =>
+        Response.json({
+          data: [
+            {
+              id: "c2",
+              issuer: "Let's Encrypt",
+              private_key: "SUB_PRIVATE_KEY",
+              key: "SUB_KEY",
+              pem_key: "SUB_PEM_KEY",
+              csr: "SUB_CSR",
+              secret: "SUB_SECRET",
+            },
+          ],
+        }),
+      "/cdn/4.0/domains/example.com/ssl/orders": () =>
+        Response.json({
+          data: [{ id: "o1", status: "issued", auto_renew: true, token: "ORDER_TOKEN" }],
+        }),
+    },
+  });
+
+  const out = await tools.arvan_ssl_status.execute({ domain: "example.com" });
+  assert.ok(calls.length === 4 && calls.every((c) => c.method === "GET"));
+  assert.equal(out.domain, "example.com");
+  assert.equal(out.source, "arvan-api");
+  assert.equal(out.ssl.ssl_status, true);
+  assert.equal(out.ssl.certificate, "managed");
+  assert.equal(out.ssl.https_redirect, true);
+  assert.equal(out.ssl.min_tls_version, "1.2");
+  assert.equal(out.ssl.private_key, undefined);
+  assert.equal(out.ssl.key, undefined);
+  assert.equal(out.ssl.pem_key, undefined);
+  assert.equal(out.ssl.csr, undefined);
+  assert.equal(out.ssl.api_token, "***");
+  assert.equal(out.ssl.certificates[0].certificate, "-----BEGIN CERTIFICATE-----\nPUBLIC_CERT\n-----END CERTIFICATE-----");
+  assert.equal(out.ssl.certificates[0].notes, "[REDACTED]");
+  assert.equal(out.ssl.certificates[0].private_key, undefined);
+  assert.equal(out.ssl.certificates[0].key, undefined);
+  assert.equal(out.ssl.certificates[0].pem_key, undefined);
+  assert.equal(out.ssl.certificates[0].csr, undefined);
+  assert.deepEqual(out.domainInfo, {
+    id: "dom-1",
+    domain: "example.com",
+    status: "active",
+    plan_level: 3,
+    cname_setup: false,
+  });
+  assert.equal(out.certificates[0].id, "c2");
+  assert.equal(out.certificates[0].secret, "***");
+  assert.equal(out.certificates[0].private_key, undefined);
+  assert.equal(out.orders[0].id, "o1");
+  assert.equal(out.orders[0].token, "***");
+
+  const serialized = JSON.stringify(out);
+  for (const leak of ["TOPSECRET_MAIN", "RAW_KEY_VALUE", "PEM_KEY_VALUE", "CSR_SECRET", "TOKEN_SECRET", "CERT_PRIVATE_SECRET", "CERT_KEY_SECRET", "CERT_PEM_KEY_SECRET", "CERT_CSR_SECRET", "INLINE_SECRET", "SUB_PRIVATE_KEY", "SUB_KEY", "SUB_PEM_KEY", "SUB_CSR", "SUB_SECRET", "ORDER_TOKEN", "test-key"]) {
+    assert.ok(!serialized.includes(leak), `leaked secret: ${leak}`);
+  }
+});
+
+test("arvan_ssl_status ignores 404/405 on optional endpoints and best-effort domainInfo failure, and validates domain", async () => {
+  const { tools } = setup({
+    responses: {
+      "/cdn/4.0/domains/example.com/ssl": () => Response.json({ data: { ssl_status: false, certificate: "off" } }),
+      "/cdn/4.0/domains/example.com": () => new Response("Not Found", { status: 404 }),
+      "/cdn/4.0/domains/example.com/ssl/certificates": () => new Response("Not Found", { status: 404 }),
+      "/cdn/4.0/domains/example.com/ssl/orders": () => new Response("Method Not Allowed", { status: 405 }),
+    },
+  });
+
+  await assert.rejects(tools.arvan_ssl_status.execute({ domain: "bad domain!" }), ToolInputError);
+  const out = await tools.arvan_ssl_status.execute({ domain: "EXAMPLE.COM" });
+  assert.equal(out.domain, "example.com");
+  assert.deepEqual(out.ssl, { ssl_status: false, certificate: "off" });
+  assert.equal(out.domainInfo, undefined);
+  assert.equal(out.certificates, undefined);
+  assert.equal(out.orders, undefined);
+  assert.equal(out.source, "arvan-api");
+});
+
+test("arvan_ssl_status omits empty certificates/orders arrays", async () => {
+  const { tools } = setup({
+    responses: {
+      "/cdn/4.0/domains/example.com/ssl": () => Response.json({ data: { ssl_status: true } }),
+      "/cdn/4.0/domains/example.com": () => Response.json({ data: { id: "d1", status: "active" } }),
+      "/cdn/4.0/domains/example.com/ssl/certificates": () => Response.json({ data: [] }),
+      "/cdn/4.0/domains/example.com/ssl/orders": () => Response.json({ data: {} }),
+    },
+  });
+  const out = await tools.arvan_ssl_status.execute({ domain: "example.com" });
+  assert.equal(out.certificates, undefined);
+  assert.equal(out.orders, undefined);
+  assert.equal(out.domainInfo.status, "active");
+});
+

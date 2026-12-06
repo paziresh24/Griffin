@@ -46,15 +46,30 @@ export const accountMoveNote = (hop, done = null) =>
 
 // Z.ai says when it resets: «Your limit will reset at 2026-10-13 18:00:00» (Inferred: Beijing time).
 // Claude: «You've hit your weekly limit · resets Nov 3, 2am (UTC)», the next such date.
+// Antigravity: «Resets in 108h21m19s.» / «Your quota will reset after 2h12m15s.»
 export function resetFromText(text, now = Date.now()) {
-  const c = String(text || "").match(/resets ([A-Z][a-z]{2}) (\d{1,2}), (\d{1,2})(?::(\d{2}))?(am|pm) \(UTC\)/);
+  const s = String(text || "");
+  const c = s.match(/resets ([A-Z][a-z]{2}) (\d{1,2}), (\d{1,2})(?::(\d{2}))?(am|pm) \(UTC\)/);
   if (c) {
     const hour = (Number(c[3]) % 12) + (c[5] === "pm" ? 12 : 0);
     const year = new Date(now).getUTCFullYear();
     const at = (y) => Date.parse(`${c[1]} ${c[2]} ${y} ${hour}:${c[4] || "00"}:00 UTC`);
     return Number.isFinite(at(year)) ? (at(year) > now ? at(year) : at(year + 1)) : null;
   }
-  const m = String(text || "").match(/reset at (\d{4}-\d{2}-\d{2})[ T](\d{2}:\d{2}(?::\d{2})?)/i);
+  const rel = s.match(/(?:resets?\s+in|reset\s+after)\s+((?:\d+\s*[dhms]\s*)+)/i);
+  if (rel) {
+    let ms = 0;
+    for (const [, n, u] of rel[1].matchAll(/(\d+)\s*([dhms])/gi)) {
+      const v = Number(n);
+      if (u.toLowerCase() === "d") ms += v * 86_400_000;
+      else if (u.toLowerCase() === "h") ms += v * 3_600_000;
+      else if (u.toLowerCase() === "m") ms += v * 60_000;
+      else if (u.toLowerCase() === "s") ms += v * 1_000;
+    }
+    if (ms > 0) return now + ms;
+  }
+  // «Your limit will reset at …» (1308/1310) and «Resets at …» (Z.ai 1316-1321, extra usage windows).
+  const m = s.match(/resets?\s+at\s+(\d{4}-\d{2}-\d{2})[ T](\d{2}:\d{2}(?::\d{2})?)/i);
   if (!m) return null;
   const at = Date.parse(`${m[1]}T${m[2].length === 5 ? `${m[2]}:00` : m[2]}+08:00`);
   return Number.isFinite(at) ? at : null;
@@ -171,16 +186,32 @@ export const saidWait = (selected) => Array.isArray(selected) && selected[0] ===
 // the chat stays on its own engine (and hits the limit again, which asks again) until the owner
 // says yes on the card, which pins the chat to the engine he chose.
 // broken(id): the account's login was refused — no waiting brings it back, so even ask mode moves on.
-export function pickRoute(list, { usable, enabled, keyed = () => true, ask = false, kindOf = (id) => id, broken = () => false }) {
+export function pickRoute(list, { usable, enabled, keyed = () => true, ask = false, kindOf = (id) => id, sameGroup = null, broken = () => false, pinnedModel = null }) {
   if (ask) {
     const home = list.find((c) => enabled(c.provider) && keyed(c.provider));
-    // The same model on another usable account is not a switch: taken without asking.
+    // The same model on another usable account of the same pool is not a switch: taken without asking.
     if (home && !usable(home.provider)) {
-      const alt = list.find((c) => usable(c.provider) && sameModelAccount(home, c, kindOf));
+      const alt = list.find((c) => usable(c.provider) && sameModelAccount(home, c, kindOf, sameGroup));
       if (alt) return alt;
       if (broken(home.provider)) return list.find((c) => usable(c.provider)) || home;
     }
     return home || list.find((c) => enabled(c.provider)) || list[0] || null;
+  }
+  // A chat that pinned a model keeps it (owner 2026-11-28: «با اینکه مدل دیگه‌ای انتخاب شده ولی
+  // با یک مدل خیلی ضعیف‌تر کار پیش می‌ره»). Among the candidates running THAT model — its own
+  // account and its copies on the sibling accounts (keepPinnedModel) — the first usable one runs.
+  // When every one of them is at its plan limit or out of credit, still the chosen model: the
+  // account that frees soonest (rankByState put it first), so the run hits its limit and the card
+  // asks — never some account's weaker default. Another model is reached only when no account
+  // running the chosen one has anything to wait for (a refused login), or none runs it at all.
+  // `pinnedModel` is how index.mjs names the pin: the pinned account may already be filtered out of
+  // `list` as full, so it cannot always be read from the list; else the chat's own first candidate is it.
+  const first = list.find((c) => enabled(c.provider) && keyed(c.provider)) || list[0];
+  const pinnedModelId = pinnedModel || (first?.model && first.model !== "auto" ? first.model : null);
+  const same = pinnedModelId ? list.filter((c) => c.model === pinnedModelId) : [];
+  const waiting = same.filter((c) => enabled(c.provider) && keyed(c.provider) && !broken(c.provider));
+  if (same.length && (same.some((c) => usable(c.provider)) || waiting.length)) {
+    return same.find((c) => usable(c.provider)) || waiting[0];
   }
   return list.find((c) => usable(c.provider)) || list.find((c) => enabled(c.provider)) || list[0] || null;
 }
@@ -190,12 +221,16 @@ export function pickRoute(list, { usable, enabled, keyed = () => true, ask = fal
 // Claude accounts only (they share one Claude Code config folder, so the session carries over),
 // and only an explicit, identical model: two OpenAI-kind accounts can be different vendors, and
 // «auto» names no model at all. Anything else goes through the card.
-export const sameModelAccount = (home, c, kindOf) =>
-  c.provider !== home.provider && kindOf(c.provider) === "claude" && kindOf(home.provider) === "claude" && Boolean(home.model) && home.model !== "auto" && c.model === home.model;
-export function pickAccountHop(list, route, { enabled, keyed = () => true, usable, nameOf, kindOf = (id) => id }) {
+export const sameModelAccount = (home, c, kindOf, sameGroup = null) =>
+  c.provider !== home.provider &&
+  (sameGroup ? sameGroup(home.provider, c.provider) : kindOf(c.provider) === "claude" && kindOf(home.provider) === "claude") &&
+  Boolean(home.model) &&
+  home.model !== "auto" &&
+  c.model === home.model;
+export function pickAccountHop(list, route, { enabled, keyed = () => true, usable, nameOf, kindOf = (id) => id, sameGroup = null }) {
   const home = list.find((c) => enabled(c.provider) && keyed(c.provider));
   if (!home || usable(home.provider)) return null;
-  const alt = list.find((c) => usable(c.provider) && sameModelAccount(home, c, kindOf));
+  const alt = list.find((c) => usable(c.provider) && sameModelAccount(home, c, kindOf, sameGroup));
   if (!alt || (route && route.provider !== alt.provider)) return null;
   return { provider: alt.provider, from: nameOf(home.provider) || home.provider, account: nameOf(alt.provider) || alt.provider };
 }

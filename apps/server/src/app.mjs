@@ -13,6 +13,7 @@ import { autoTitle } from "./titles.mjs";
 import { servingHeaders } from "./media.mjs";
 import { AGENTS, DEFAULT_AGENT } from "./agents/registry.mjs";
 import { DEFAULT_PROVIDER, normalizeProvider, PROVIDERS } from "./providers/index.mjs";
+import { modelContextWindow } from "./model-window.mjs";
 import { EFFORTS, effortOf, splitModel } from "./providers/ids.mjs";
 import { chatAdvice, spendAdvice } from "./usage-advice.mjs";
 import { heavyKey, isHeavyEffort, isHeavyModel, modelHoldOn, needsConfirm, shownChoice } from "./model-policy.mjs";
@@ -27,6 +28,7 @@ import { compress } from "hono/compress";
 import { streamSSE } from "hono/streaming";
 import { BusyError, fastWanted, keptIds, ownerTyped, setFastWanted } from "./runner.mjs";
 import { branchName, branchOfTree } from "./worktrees.mjs";
+import { publicCommands, repoCommands } from "./slash-commands.mjs";
 import { deliverPeer, thirdPartyKey } from "./related.mjs";
 import { proposalKey, routeKey } from "./proposals.mjs";
 import { addTurn, forkChat } from "./fork.mjs";
@@ -113,7 +115,7 @@ let live = null;
 let bootCommit;
 const runningCommit = () => (bootCommit === undefined ? (bootCommit = readBuildCommit()) : bootCommit);
 
-export function createApp({ store, runner, heldToDefaults = () => false, timelines = createTimelineCache({ store }), isValidRepo = () => false, defaultRepo = () => null, folderSwitch = null, asks, models = async () => [], usage = async () => ({ providers: [] }), extraRoutes, auth, version = "dev", uploadsDir = join(tmpdir(), `griffin-uploads-${process.pid}`), movedHosts = [], publicUrl = "", onNoteRun = null, sideChat = () => true, privateShare = () => false, guestTelegram = null, onGuestActivity = null, nextStepReturns = () => false, enterKey = () => "enter", searchMessages = () => false, iconVersion = () => "", buildCommit = runningCommit(), sessionRecheckMs = 60_000, updates = null, previews = null, mentionNote = () => "" }) {
+export function createApp({ store, runner, heldToDefaults = () => false, timelines = createTimelineCache({ store }), isValidRepo = () => false, defaultRepo = () => null, folderSwitch = null, asks, models = async () => [], usage = async () => ({ providers: [] }), contextWindowOf = () => null, extraRoutes, auth, version = "dev", uploadsDir = join(tmpdir(), `griffin-uploads-${process.pid}`), movedHosts = [], publicUrl = "", onNoteRun = null, sideChat = () => true, privateShare = () => false, guestTelegram = null, onGuestActivity = null, nextStepReturns = () => false, enterKey = () => "enter", searchMessages = () => false, iconVersion = () => "", buildCommit = runningCommit(), sessionRecheckMs = 60_000, updates = null, previews = null, mentionNote = () => "", repoDirOf = null }) {
   const app = new Hono();
   const sendingByClientId = new Map(); // "<chatId>:<clientId>" -> the send still in flight
   const uploads = createUploads(uploadsDir);
@@ -186,11 +188,16 @@ export function createApp({ store, runner, heldToDefaults = () => false, timelin
     };
   }
 
-  // quietSec: seconds since the last thing happened in any chat (0 while a run is open). griffin-pull's
+  // quietSec: seconds since the last thing happened in any chat (0 while a run is working). griffin-pull's
   // automatic update waits for it, so an install is not restarted under someone who is mid-conversation.
   // Newest event by primary key: cheap even on a huge events table.
+  // A run parked on a question to a person does not hold it at 0 (2026-11-28: six chats parked on an
+  // answer for hours kept one install «not quiet» all morning; the release fixing its engine
+  // was never taken). The question they asked is itself the last event. Working runs hold it at 0.
   const quietSec = () => {
-    if (runner.activeCount() > 0) return 0;
+    // workingRuns, the same as a press waits for: parked runs (waiting for a person) are not work.
+    const working = typeof runner.workingCount === "function" ? runner.workingCount() : runner.activeCount();
+    if (working > 0) return 0;
     try {
       const last = store.db.prepare("SELECT at FROM events ORDER BY id DESC LIMIT 1").get();
       const t = last ? Date.parse(last.at) : NaN;
@@ -703,8 +710,8 @@ export function createApp({ store, runner, heldToDefaults = () => false, timelin
   });
 
   // Context gauge (Karsara C7, engine-agnostic): the last run's prompt tokens over the window.
-  // ponytail: one window for every model (GRIFFIN_CONTEXT_WINDOW, default 200k); a per-model table
-  // when models with other windows are in use. «خلاصه‌سازی» is the existing /compact command.
+  // The window is the owner's own number for that model (Engines page), else the model family's real
+  // window (model-window.mjs), else GRIFFIN_CONTEXT_WINDOW. «خلاصه‌سازی» is the existing /compact command.
   app.get("/api/chats/:id/context", async (c) => {
     const chat = store.getChat(c.req.param("id"));
     if (!chat) return c.json({ error: "not found" }, 404);
@@ -718,8 +725,9 @@ export function createApp({ store, runner, heldToDefaults = () => false, timelin
       return c.json({ available: true, exact: true, used, window, percent: Math.min(100, Math.round((used / window) * 100)), model: exact.model || null });
     }
     const last = (await timelines.get(chat.id)).timeline.messages.findLast((m) => m.role === "assistant" && m.usage?.context);
-    const window = Number(process.env.GRIFFIN_CONTEXT_WINDOW) || 200_000;
-    if (!last) return c.json({ available: false, used: 0, window, percent: 0 });
+    const activeModel = last?.model || chat.model || "";
+    const window = modelContextWindow({ model: activeModel, configWindow: contextWindowOf?.(chat.provider, activeModel), envWindow: process.env.GRIFFIN_CONTEXT_WINDOW });
+    if (!last) return c.json({ available: false, used: 0, window, percent: 0, model: activeModel || null });
     const used = Number(last.usage.context) || 0;
     return c.json({ available: true, used, window, percent: Math.min(100, Math.round((used / window) * 100)), model: last.model || null });
   });
@@ -1426,7 +1434,12 @@ export function createApp({ store, runner, heldToDefaults = () => false, timelin
       { name: "clear", description: "گفتگوی تازه", argumentHint: "", local: true },
       ...(engine === "openai" ? [{ name: "compact", description: "فشرده کردن گفتگو: نوبت بعد فقط با متن گفتگو شروع می‌شود", argumentHint: "", local: true }] : []),
     ];
-    const own = engine === "claude" ? runner.commandsFor?.(chat) || [] : [];
+    // Claude: the live session list (runner.commandsFor, cached from onCommands). Every other
+    // engine: the repo's own command files, read from disk (slash-commands.mjs) — a chat without
+    // a repo gets nothing extra, as before. Same names, so the menu no longer depends on the engine.
+    const own = engine === "claude"
+      ? runner.commandsFor?.(chat) || []
+      : publicCommands(repoCommands(repoDirOf?.(chat)));
     return c.json({ engine, commands: [...own, ...local.filter((l) => !own.some((o) => o.name === l.name))] });
   });
 

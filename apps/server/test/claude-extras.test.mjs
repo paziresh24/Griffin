@@ -120,6 +120,33 @@ test("auto-continue is for the owner's own chats, and not when another engine to
   }
 });
 
+test("a finished turn clears that account's stale «limited» mark, a failed one does not (2026-12-03)", async () => {
+  const { store, done } = setup();
+  let result = { status: "finished" };
+  const { sdk } = fakeSdk(() => result);
+  const served = [];
+  const runner = createRunner({
+    store,
+    sdk,
+    agentOptions: () => ({}),
+    log: {},
+    runLabel: () => ({ provider: "openai-antigravity2", model: "gemini-4-hydrogen" }),
+    onTurnServed: (id) => served.push(id),
+  });
+  try {
+    const chat = store.createChat({ title: "t", model: "openai-antigravity2:gemini-4-hydrogen" });
+    await runner.send(chat.id, { text: "سلام" });
+    await until(() => runsDone(store, chat.id, 1));
+    assert.deepEqual(served, ["openai-antigravity2"], "the account that served the turn is reported");
+    result = { status: "error", error: { message: "boom" } };
+    await runner.send(chat.id, { text: "دوباره" });
+    await until(() => runsDone(store, chat.id, 2));
+    assert.deepEqual(served, ["openai-antigravity2"], "a failed run clears nothing");
+  } finally {
+    done();
+  }
+});
+
 test("Claude extras on an owner chat: commands list, next-message suggestion, fast mode", async () => {
   const { store, done } = setup();
   const { sdk, sends } = fakeSdk(async (n, options) => {

@@ -76,10 +76,30 @@ function rawGit(args, cwd, { input, timeout = 60_000, who = gitIdentity() } = {}
 
 const clip = (text, max = 60_000) => (text.length > max ? `${text.slice(0, max)}\n… (${text.length - max} more characters cut)` : text);
 
+// Whether this install's broker can fetch and push for the repo tools. They are made by the server
+// (createRepoChatTools), not by the broker, so the broker's allowlist (BROKER_TOOLS, broker
+// server.mjs) does not hide them: on a host install that serves debug_exec only, repo_push reached a
+// broker with no git_push and failed with a bare «unknown tool git_push» (2026-11-28), and the
+// 10-minute refresh logged the same for git_fetch. `listBrokerNames` is toolSource.listNames — the
+// cached GET /tools the tool catalog is built from (an unreachable broker gives [], not a throw).
+export async function brokerGitTools(listBrokerNames) {
+  try {
+    const names = await listBrokerNames();
+    return Array.isArray(names) && names.includes("git_push") && names.includes("git_fetch");
+  } catch {
+    return false;
+  }
+}
+
+export const PUSH_UNAVAILABLE = "repo_push is not available on this install: its broker serves no git tools (BROKER_TOOLS), so the branch cannot reach GitLab. The commit stays in the worktree; pushing needs the broker's git_push/git_fetch enabled and a GitLab token in the vault.";
+
 // `author` (optional): async () => {name, email} of the GitLab user the pushes go out as. Owner
 // 2026-10-29: Platform's author watch flagged pushes made with a person's token whose commits said
 // «Kian» — the persona name. The broker re-makes such commits at push time too (repos.mjs).
-export function createRepoChatTools({ dir, repo, branch, push, author = null }) {
+// `pushUnavailable` (optional): why the broker cannot push for this install (git tools missing).
+// The tools still exist, so the model's rules stay true; repo_push says this instead of
+// the broker's bare «unknown tool git_push» (2026-11-28).
+export function createRepoChatTools({ dir, repo, branch, push, author = null, pushUnavailable = null }) {
   const root = path.resolve(dir);
   let realRoot = root;
   try {
@@ -218,6 +238,7 @@ export function createRepoChatTools({ dir, repo, branch, push, author = null }) 
         additionalProperties: false,
       },
       async execute(args = {}) {
+        if (pushUnavailable) throw new Error(pushUnavailable);
         if (args?.toDefault === true) return push({ repo, branch, toDefault: true });
         return push({ repo, branch, ...(args?.mrTitle ? { mrTitle: String(args.mrTitle), mrDescription: String(args.mrDescription || "") } : {}) });
       },

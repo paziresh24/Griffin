@@ -165,7 +165,7 @@
   "تبدیل صدا به متن: مدل": "Speech to text: model",
   "تبدیل صدا به متن: زبان": "Speech to text: language",
   "دانش خودکار": "Automatic knowledge",
-  "هر یادداشتی که ایجنت می‌نویسد بی‌سؤال ذخیره و تأیید می‌شود و به گفتگوها می‌رسد؛ صفحهٔ دانش فقط برای پاک‌کردن است. پیش‌فرض خاموش.": "Every note the agent writes is saved and approved without asking and reaches the chats; the knowledge page is only for deleting. Off by default.",
+  "هر یادداشتی که ایجنت می‌نویسد بی‌سؤال ذخیره و تأیید می‌شود و به گفتگوها می‌رسد؛ صفحهٔ دانش فقط برای پاک‌کردن است. پیش‌فرض روشن.": "Every note the agent writes is saved and approved without asking and reaches the chats; the knowledge page is only for deleting. On by default.",
   "کلید ارسال پیام": "Send key",
   "اینتر: اینتر می‌فرستد و شیفت+اینتر خط بعد می‌رود. شیفت+اینتر: شیفت+اینتر می‌فرستد و اینتر فقط می‌رود خط بعد. روی گوشی لمسی همیشه اینتر خط بعد است.": "Enter: Enter sends and Shift+Enter adds a new line. Shift+Enter: Shift+Enter sends and Enter only adds a new line. On a touch phone Enter is always a new line.",
   "اینتر": "Enter",

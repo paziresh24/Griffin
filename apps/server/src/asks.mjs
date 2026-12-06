@@ -535,7 +535,7 @@ export function createAsks({ store = null, onSettled = () => {}, log = console, 
       const released = [];
       for (const item of queue) {
         if (item.sourceChatId === chatId) {
-          item.resolve({ answered: false, reason: "the owner stopped the run before answering" });
+          item.resolve({ answered: false, reason: "the question closed without an answer (the run was stopped or the server restarted) — this is NOT a refusal; if the step is still needed, ask again once with ask_owner" });
           cancelled = true;
           released.push(item);
         } else keep.push(item);

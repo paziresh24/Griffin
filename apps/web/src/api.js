@@ -292,9 +292,36 @@ function askPolled(path) {
     });
   return entry.asking;
 }
+// Pages that used to start empty and wait on the server when opened (owner 2026-12-03: Engines and Accounting
+// took minutes). They are asked for once at the app's start and kept for the page to draw at once; the page
+// then asks again behind what it shows. Accounting exists on the maintainer's install only: a 404 is fine.
+const PRELOADED = ["/api/providers", "/api/accounting"];
+/** The last answer for a path, or null: a page draws this first, then asks again. */
+export function peekPolled(path) {
+  return polledEntry(path).data;
+}
+/** Ask now (shared with any request already in flight) and remember the answer for the next page. */
+export function refreshPolled(path) {
+  return askPolled(path);
+}
 /** At the app's start: the composer's lists are in hand before any composer needs them. */
 export function preloadPolls() {
   for (const path of KEPT_POLLS) askPolled(path).catch(() => {});
+  // a little later, so the first screen's own requests go first
+  setTimeout(() => {
+    for (const path of PRELOADED) askPolled(path).catch(() => {});
+  }, 1_500);
+}
+// An engine added, switched or removed: the model menu and the Engines page follow at once, not at the
+// next ten-minute poll (owner 2026-12-03: a new engine took 5–6 minutes to appear in the list).
+if (typeof window !== "undefined") {
+  window.addEventListener("griffin:settings-changed", (ev) => {
+    const kind = ev?.detail?.kind || "all";
+    if (kind !== "providers" && kind !== "settings" && kind !== "all") return;
+    for (const path of ["/api/models?provider=all", "/api/providers", "/api/agents"]) {
+      if (polled.has(path)) askPolled(path).catch(() => {});
+    }
+  });
 }
 
 export function usePolling(path, intervalMs) {

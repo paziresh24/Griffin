@@ -499,3 +499,64 @@ test("a tail page never stringifies the whole timeline", async () => {
     cleanup();
   }
 });
+
+// Measured on the live install (2026-12-03): the 4 GB event log reads ~1 s per 2000 events from a busy disk, so a
+// chat that fell out of memory (every release, or the 256 MB limit) took minutes to open. A snapshot of the fold
+// is kept in the database: a cold open reads that one row and only the events after it.
+test("a cold open starts from the saved snapshot and reads only the events after it", async () => {
+  const { store, timelines, read, cleanup } = setup();
+  try {
+    const { chat } = bigChat(store, 400);
+    const cache1 = createTimelineCache({ store, pageSize: PAGE, snapMinEvents: 100 });
+    await cache1.get(chat.id);
+    for (let i = 0; i < 50 && !store.getTimelineSnap(chat.id); i += 1) await new Promise((r) => setTimeout(r, 20));
+    assert.ok(store.getTimelineSnap(chat.id), "a big fold leaves a snapshot behind");
+
+    // two more events arrive; the process "restarts" (a cache with nothing in memory)
+    const run2 = store.startRun(chat.id);
+    store.appendEvent(chat.id, run2, "run.started", { model: "m" });
+    store.appendEvent(chat.id, run2, "text", { text: "بعد" });
+    read.rows = 0;
+    const cold = createTimelineCache({ store, pageSize: PAGE, snapMinEvents: 100 });
+    const { timeline } = await cold.get(chat.id);
+    assert.equal(read.rows, 2, "only the two newer events are read");
+    assert.deepEqual(timeline, fullFold(store, chat.id));
+  } finally {
+    cleanup();
+  }
+});
+
+test("a snapshot is not used after a rewind, a deletion, or by other folding code", async () => {
+  const { store, read, cleanup } = setup();
+  try {
+    const { chat } = bigChat(store, 400);
+    const make = () => createTimelineCache({ store, pageSize: PAGE, snapMinEvents: 100 });
+    const first = make();
+    await first.get(chat.id);
+    for (let i = 0; i < 50 && !store.getTimelineSnap(chat.id); i += 1) await new Promise((r) => setTimeout(r, 20));
+    const snap = store.getTimelineSnap(chat.id);
+    assert.ok(snap);
+
+    // rewinding drops the snapshot
+    const events = store.eventsAfter(chat.id, 0, 10000);
+    store.rewindChat(chat.id, events[events.length - 5].id);
+    assert.equal(store.getTimelineSnap(chat.id), null, "the cache forgets the snapshot on a rewind");
+    const afterRewind = await make().get(chat.id);
+    assert.deepEqual(afterRewind.timeline, fullFold(store, chat.id));
+
+    // a snapshot pointing at an event that no longer exists is ignored (a rewrite that sent no signal)
+    store.putTimelineSnap(chat.id, { fold: snap.fold, lastEventId: 999999999, jsonBytes: 1, body: snap.body });
+    read.rows = 0;
+    const stale = await make().get(chat.id);
+    assert.ok(read.rows > 100, "folded from the log, not from the stale snapshot");
+    assert.deepEqual(stale.timeline, fullFold(store, chat.id));
+
+    // other folding code
+    store.putTimelineSnap(chat.id, { fold: "old-code", lastEventId: stale.timeline.lastEventId, jsonBytes: 1, body: snap.body });
+    read.rows = 0;
+    await make().get(chat.id);
+    assert.ok(read.rows > 100, "a snapshot of other folding code is not used");
+  } finally {
+    cleanup();
+  }
+});

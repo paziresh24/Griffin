@@ -569,6 +569,9 @@ test("review: curly apostrophes and bare wording still count; «reached your con
   assert.equal(autoMovesOn("x", { status: "rejected" }), true);
   assert.equal(new Date(resetFromText("You've hit your weekly limit · resets Nov 3, 2am (UTC)", Date.UTC(2026, 10, 1))).toISOString(), "2026-11-03T02:00:00.000Z");
   assert.equal(new Date(resetFromText("· resets Jan 2, 12pm (UTC)", Date.UTC(2026, 11, 30))).toISOString(), "2027-01-02T12:00:00.000Z");
+  // Z.ai's own reset wording: «Your limit will reset at …» and «Resets at …» (1316-1321), Beijing time.
+  assert.equal(new Date(resetFromText("Usage limit reached for 5 hour. Your limit will reset at 2026-12-04 17:13:04")).toISOString(), "2026-12-04T09:13:04.000Z");
+  assert.equal(new Date(resetFromText("Usage limit reached for the past 5 hours. Extra usage is not available due to monthly spend limit. Resets at 2026-12-05 03:00:00.")).toISOString(), "2026-12-04T19:00:00.000Z");
   // Every spent plan moves, without a rate_limit_event too («HA drill», 2026-11-01).
   for (const t of ["You've hit your weekly limit · resets Nov 3, 2am (UTC)", "You're out of extra usage", "Your org is out of usage"]) assert.equal(autoMovesOn(t), true, t);
 });
@@ -635,4 +638,57 @@ test("scopeSwitch: same kind only keeps the home's kind; no home leaves the list
   const kind = (id) => id.split("-")[0];
   assert.deepEqual(scopeSwitch(list, { home: list[0], auto: () => true, kind, sameKind: true }).map((c) => c.provider), ["claude", "claude-3"]);
   assert.equal(scopeSwitch(list, { home: null, auto: () => false, kind, sameKind: true }).length, 4);
+});
+
+test("resetFromText parses Antigravity relative reset durations", () => {
+  const now = Date.UTC(2026, 10, 28, 19, 0, 0);
+  assert.equal(
+    resetFromText("Individual quota reached. Your quota will reset after 2h12m15s.", now),
+    now + (2 * 3_600 + 12 * 60 + 15) * 1_000,
+  );
+  assert.equal(
+    resetFromText("Resets in 108h21m19s.", now),
+    now + (108 * 3_600 + 21 * 60 + 19) * 1_000,
+  );
+});
+
+test("pickRoute and pickAccountHop switch across same-pool Gemini accounts in ask mode and fall through disabled pins", () => {
+  const kindOf = (id) => (id.startsWith("claude") ? "claude" : "openai");
+  const sameGroup = (a, b) => a.startsWith("openai-antigravity") && b.startsWith("openai-antigravity");
+  const list = [
+    { provider: "openai-antigravity3", model: "gemini-4-hydrogen" },
+    { provider: "openai-antigravity4", model: "gemini-4-hydrogen" },
+    { provider: "openai-antigravity6", model: "gemini-3-flash" },
+  ];
+  const route = pickRoute(list, {
+    usable: (id) => id === "openai-antigravity4",
+    enabled: () => true,
+    ask: true,
+    kindOf,
+    sameGroup,
+  });
+  assert.equal(route.provider, "openai-antigravity4");
+  const hop = pickAccountHop(list, route, {
+    usable: (id) => id === "openai-antigravity4",
+    enabled: () => true,
+    nameOf: (id) => id,
+    kindOf,
+    sameGroup,
+  });
+  assert.equal(hop?.provider, "openai-antigravity4");
+
+  // A pinned model on a disabled engine falls through to the next usable engine instead of returning null.
+  const disabledPinList = [
+    { provider: "claude-5", model: "opus" },
+    { provider: "openai-antigravity3", model: "gemini-4-hydrogen" },
+  ];
+  assert.equal(
+    pickRoute(disabledPinList, {
+      usable: (id) => id === "openai-antigravity3",
+      enabled: (id) => id !== "claude-5",
+      kindOf,
+      pinnedModel: "opus",
+    })?.provider,
+    "openai-antigravity3",
+  );
 });

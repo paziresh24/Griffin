@@ -6,7 +6,11 @@
 // An account with no money left: Anthropic's «Credit balance is too low», OpenAI-style
 // insufficient_quota, Payment Required (a 402 status is checked apart), a Claude subscription whose
 // payment is past due («Claude Code can't use your Claude subscription», 2026-11-07: it did not move on). Not a plan window: there is no reset to wait for.
-const CREDIT = /credit balance is too low|insufficient[ _-]?(credits?|balance|funds|quota)|out of (usage )?credits|payment required|can(?:'|’)t use your claude subscription|payment is past due|subscription[^.]{0,40}past due/i;
+// A plan that expired is like credit: no window resets it, only a renewal (Z.ai 1309 «Your GLM Coding
+// Plan package has expired…», 1314 enterprise package), so it rests out of routing and is tried again later.
+const CREDIT = /credit balance is too low|insufficient[ _-]?(credits?|balance|funds|quota)|out of (usage )?credits|payment required|can(?:'|’)t use your claude subscription|payment is past due|subscription[^.]{0,40}past due|(?:coding plan|enterprise) package has expired/i;
+export const AGY_LICENSE_TEXT = /#3501\b|do not have a valid license of this product/i;
+
 export const isCreditError = (text) => CREDIT.test(String(text || ""));
 
 // A credit mark is tried again after this long (someone may have topped up); a run that hits it
@@ -48,7 +52,10 @@ export function rankByState(list, stateOf, idOf = (item) => item.provider ?? ite
 /** A probe's verdict (doctor.mjs probeEngine) -> the state to store: "credit" | "limited" | "auth" | "ok" | null. */
 export function probeVerdict(result) {
   if (!result) return null;
-  if (result.cause === "bad_key") return "auth";
+  // A passive reading (the live probe was off, only the stored login state was read) proves nothing
+  // about spending or access: it never sets — or clears — a mark.
+  if (result.passive) return null;
+  if (["bad_key", "license"].includes(result.cause)) return "auth";
   if (result.state === "credit" || result.state === "limited") return result.state;
   if (result.ok && !result.busy) return "ok";
   return null;

@@ -181,6 +181,13 @@ test("router console: reads (incl. GET-only fetch, ping) are free, writes still 
     '/tool fetch url="http://x" http-method=post keep-result=no',
     "/system reboot",
   ]) assert.ok(classify("mikrotik_exec", { command, router: "office" })?.approve, command);
+
+  for (const command of ["/routing/rule/print", "/ip/route/getall", "/ping"]) {
+    assert.equal(classify("mikrotik_api", { router: "edge1", command }), null, command);
+  }
+  assert.ok(classify("mikrotik_api", { router: "edge1", command: "/routing/rule/add", args: ["=table=vpn-table"] })?.approve);
+  assert.ok(classify("mikrotik_api", { router: "edge2", command: "/interface/gre/remove", args: ["=.id=*1"] })?.approve);
+  assert.ok(classify("mikrotik_api", { router: "edge1", command: "/ip/route/print", args: ["=file=x"] })?.approve);
 });
 
 test("the approval question is built from the call, never the model's pitch; one yes covers the scope", async () => {
@@ -461,4 +468,58 @@ test("security audit 2026-10-29: a Secret's value and a shell on Griffin's own s
   }
   // A colleague's capsule as the read-only user stays free.
   assert.equal(classify("ssh_exec", { host: "10.9.9.9", command: "docker ps" }), null);
+});
+
+// 2026-12-01, chat 5d3afd99: 61 separate cards for read-only ssh_exec on .46 — nearly every command
+// had `2>/dev/null` or `2>&1`, and that `>` counted as a change, so the per-host yes was never learned.
+test("a read with a /dev/null or fd redirect still learns the per-host yes; a real write does not", async () => {
+  const { guardTools, forgetDecisions, quietRedirects } = await import("../src/guard.mjs");
+  assert.equal(quietRedirects("ls /x 2>/dev/null | head; id 2>&1").includes(">"), false);
+  assert.ok(quietRedirects("echo x > /etc/passwd").includes(">"));
+  forgetDecisions();
+  const kv = new Map();
+  const chats = { a: { id: "a", caller: "owner" } };
+  const store = { getChat: (id) => chats[id], rootChatId: (id) => id, getKv: (k) => kv.get(k), setKv: (k, v) => kv.set(k, v), recordApproval() {}, appendEvent() {} };
+  let asked = 0;
+  const asks = { confirm: async () => { asked++; return { answered: true, answer: "بله" }; } };
+  const tool = { ssh_exec: { execute: async () => "ran" } };
+  const g = () => guardTools(tool, { chatId: "a", asks, store });
+  assert.equal(await g().ssh_exec.execute({ host: "10.0.0.46", user: "root", command: "ls /srv 2>/dev/null | head" }), "ran");
+  assert.equal(await g().ssh_exec.execute({ host: "10.0.0.46", user: "root", command: "docker ps 2>&1 | head" }), "ran");
+  assert.equal(asked, 1, "the second read on the same host rode the first yes");
+  await g().ssh_exec.execute({ host: "10.0.0.46", user: "root", command: "echo x > /tmp/f" });
+  assert.equal(asked, 2, "a real redirect into a file still asks");
+  forgetDecisions();
+});
+
+test("isOwnerOrder: an order is one, a question or a no is not", async () => {
+  const { isOwnerOrder } = await import("../src/guard.mjs");
+  assert.equal(isOwnerOrder("مرجش کن و نصب کن"), true);
+  assert.equal(isOwnerOrder("آقا اوکیه دسترسی داری برو هر کاری لازمه بکن :|"), true);
+  assert.equal(isOwnerOrder("چی شد ؟"), false);
+  assert.equal(isOwnerOrder("نه، مرجش نکن"), false);
+});
+
+// 2026-12-01, chat 5d3afd99: a colleague's line routed into his chat held it for a day; the model never
+// called request_shell. The first gated call of the run offers that one card itself.
+test("in his chat held by others' words, the first gated call offers the one reclaim card", async () => {
+  const { guardTools, forgetDecisions } = await import("../src/guard.mjs");
+  forgetDecisions();
+  const kv = new Map();
+  const store = { getChat: () => ({ id: "h", caller: "owner" }), rootChatId: (id) => id, getKv: (k) => kv.get(k), setKv: (k, v) => kv.set(k, v), recordApproval() {}, appendEvent() {} };
+  let asked = 0;
+  const asks = { confirm: async () => { asked++; return { answered: true, answer: "بله" }; } };
+  const offers = [];
+  let grant = true;
+  const reclaim = async (why) => { offers.push(why); return { granted: grant }; };
+  const tool = { ssh_exec: { execute: async () => "ran" } };
+  const out = await guardTools(tool, { chatId: "h", asks, store, reclaim }).ssh_exec.execute({ host: "10.0.0.46", user: "root", command: "uptime" });
+  assert.match(out.content[0].text, /بدون پرسیدن/);
+  assert.equal(asked, 0, "no per-command card");
+  assert.equal(offers.length, 1);
+  grant = false;
+  forgetDecisions();
+  assert.equal(await guardTools(tool, { chatId: "h", asks, store, reclaim }).ssh_exec.execute({ host: "10.0.0.99", user: "root", command: "uptime" }), "ran");
+  assert.equal(asked, 1, "a no to the reclaim falls back to the per-call question");
+  forgetDecisions();
 });

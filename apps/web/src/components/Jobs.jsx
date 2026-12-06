@@ -7,6 +7,8 @@ import { api, navigate } from "../api.js";
 import { BRAND, agentMeta } from "../brand.js";
 import { AgentPicker, MODES } from "./Controls.jsx";
 import { locale, t } from "../i18n.js";
+import { useLook } from "../ui-prefs.js";
+import { NovaMascot } from "./NovaMascot.jsx";
 import { askConfirm } from "../dialog.jsx";
 
 // A job's mode: the chat's mode list (Controls.jsx) plus «محدود» (owner 2026-10-19). What each means in
@@ -57,6 +59,7 @@ const STATUS = {
 const time = (iso) => (iso ? new Date(iso).toLocaleString(locale, { dateStyle: "short", timeStyle: "short" }) : "—");
 
 export function JobsPage({ onBack }) {
+  const nova = useLook() === "nova";
   const [data, setData] = useState(null);
   const [editing, setEditing] = useState(null);
 
@@ -87,7 +90,7 @@ export function JobsPage({ onBack }) {
           <div className="flex justify-center py-16"><Loader2 className="size-5 animate-spin text-muted-foreground" /></div>
         ) : data.jobs.length === 0 ? (
           <button type="button" onClick={() => setEditing({})} className="press flex w-full flex-col items-center gap-2 rounded-2xl border border-dashed py-12 text-muted-foreground hover:border-primary/60 hover:text-foreground">
-            <AlarmClock className="size-6" />
+            {nova ? <div className="mb-2 flex justify-center"><NovaMascot size={46} mood="curious" /></div> : <AlarmClock className="size-6" />}
             {t("هنوز جابی نداری — مثلاً «هر نیم ساعت نمودار مصرف منابع گیت‌لب»")}
           </button>
         ) : (

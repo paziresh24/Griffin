@@ -6,19 +6,32 @@
 // Anthropic. Switched on per account: kv "provider:<id>" { "endpoint": "<preset id>" } on a claude-*
 // account. An account without it is a plain Claude account, exactly as before.
 
+import { parseSyntheticQuota, syntheticQuotaFetch } from "../synthetic-usage.mjs";
+
 export const CLAUDE_ENDPOINTS = [
   {
     id: "zai",
     label: "GLM (Z.ai)",
     baseUrl: "https://api.z.ai/api/anthropic",
+    // The same vendor's OpenAI-compatible coding API (the «Z.ai Coding Plan» preset's base). A chat
+    // title, «بپرس» or a change reviewer is one line: asking it here costs one small request, where
+    // the Anthropic address above would spin the whole Claude Code harness for it (2026-12-03).
+    chatBaseUrl: "https://api.z.ai/api/coding/paas/v4",
     // The key the Z.ai preset of the OpenAI-compatible engine already reads (index.mjs OPENAI_PRESETS).
     keyFile: "zai.api-key",
-    // The vendor's own ids and case.
-    defaultModel: "GLM-5.3-Flash",
-    smallModel: "GLM-5.3-Flash",
+    // Z.ai's own Claude Code guide (docs.z.ai/devpack/latest-model, 2026-11): every GLM-5 model has a
+    // 1M context (128K out), and the [1m] suffix on the model id is how Claude Code knows it —
+    // CLAUDE_CODE_AUTO_COMPACT_WINDOW rides along from contextWindow below. glm-5.4 is the newer
+    // multimodal flagship (Loop Transformer, 1.5x weekly quota), glm-5.3 text-only, glm-5.3-flash
+    // multimodal; effort is low/high/max with max the model's own default (see claude.mjs extras).
+    defaultModel: "glm-5.4[1m]",
+    smallModel: "glm-5.3-flash[1m]",
     models: [
-      { id: "GLM-5.3-Flash", name: "GLM-5.3-Flash", contextWindow: 200_000 },
-      { id: "GLM-5.3", name: "GLM-5.3", contextWindow: 200_000 },
+      // Z.ai recommends max effort for coding and its own default is max (docs.z.ai/devpack/latest-model,
+      // 2026-12); the model list's recommended level follows that. Flash keeps high for quick turns.
+      { id: "glm-5.4[1m]", name: "GLM-5.4", contextWindow: 1_000_000, defaultEffort: "max", efforts: ["low", "high", "max"] },
+      { id: "glm-5.3[1m]", name: "GLM-5.3", contextWindow: 1_000_000, defaultEffort: "max", efforts: ["low", "high", "max"] },
+      { id: "glm-5.3-flash[1m]", name: "GLM-5.3-Flash", contextWindow: 1_000_000, defaultEffort: "high", efforts: ["low", "high", "max"] },
     ],
   },
   // Other Anthropic-compatible vendors.
@@ -28,11 +41,30 @@ export const CLAUDE_ENDPOINTS = [
     baseUrl: "https://openrouter.ai/api",
     // The same key the OpenRouter preset of the OpenAI-compatible engine reads.
     keyFile: "openrouter.api-key",
-    defaultModel: "z-ai/glm-4.6",
+    defaultModel: "anthropic/claude-sonnet-4.5",
     models: [
-      { id: "z-ai/glm-4.6", name: "z-ai/glm-4.6", contextWindow: 200_000 },
       { id: "anthropic/claude-sonnet-4.5", name: "anthropic/claude-sonnet-4.5", contextWindow: 200_000 },
       { id: "deepseek/deepseek-chat", name: "deepseek/deepseek-chat", contextWindow: 128_000 },
+    ],
+  },
+  // Synthetic.new's native Anthropic API (dev.synthetic.new/docs/guides/claude-code, read 2026-12-01):
+  // Claude Code runs on it with ANTHROPIC_BASE_URL + ANTHROPIC_AUTH_TOKEN. The «syn:» aliases track
+  // the recommended model (pinned hf: ids get rotated out and answer 404). Weekly credits only, and
+  // they regenerate 2% every 202 minutes (synthetic-usage.mjs). Windows are the plan's context lengths.
+  {
+    id: "synthetic",
+    label: "Synthetic",
+    baseUrl: "https://api.synthetic.new/anthropic",
+    // The key the Synthetic preset of the OpenAI-compatible engine already reads (index.mjs OPENAI_PRESETS).
+    keyFile: "synthetic.api-key",
+    defaultModel: "syn:large:vision",
+    smallModel: "syn:small:text",
+    models: [
+      { id: "syn:large:vision", name: "Synthetic large (Kimi K3.1 Pro)", contextWindow: 512_000 },
+      { id: "syn:large:text", name: "Synthetic large text (DeepSeek V4.1 Flash)", contextWindow: 512_000 },
+      { id: "syn:small:text", name: "Synthetic small (GLM 4.7 Flash)", contextWindow: 192_000 },
+      { id: "hf:zai-org/GLM-5.3", name: "GLM-5.3", contextWindow: 512_000 },
+      { id: "hf:openai/gpt-oss-120b", name: "GPT-OSS-120B", contextWindow: 128_000 },
     ],
   },
   // Any Anthropic-compatible endpoint: base URL, model, small model and window come from the
@@ -54,6 +86,12 @@ export function endpointOf(config) {
     ...(config.smallModel ? { smallModel: String(config.smallModel) } : {}),
     models: model ? [{ id: model, name: model, contextWindow: window }] : [],
   };
+}
+
+/** The vendor's OpenAI-compatible address for one-line helper calls (title, «بپرس», reviewer), or
+ *  null when this endpoint has none — then helper tasks skip the account instead of running the harness. */
+export function endpointChatBase(id) {
+  return (id && CLAUDE_ENDPOINTS.find((e) => e.id === id)?.chatBaseUrl) || null;
 }
 
 // Claude's own aliases and ids mean "this endpoint's default" (an agent profile's "opus" left over).
@@ -84,8 +122,11 @@ export const ENDPOINT_ENV_VARS = [
 ];
 
 // Claude Code does not know a non-Claude model's window, assumes its default, and may compact only
-// after the real limit ("Prompt is too long"): CLAUDE_CODE_AUTO_COMPACT_WINDOW says it.
-const windowOf = (endpoint, model) => endpoint.models.find((m) => m.id === model)?.contextWindow || null;
+// after the real limit ("Prompt is too long"): CLAUDE_CODE_AUTO_COMPACT_WINDOW says it (Karsara).
+// A pin written before the [1m] ids ("GLM-5.3", any case) still matches its model, window included.
+const bareModel = (id) => String(id || "").toLowerCase().replace(/\[1m\]$/, "");
+const windowOf = (endpoint, model) =>
+  endpoint.models.find((m) => m.id === model)?.contextWindow || endpoint.models.find((m) => bareModel(m.id) === bareModel(model))?.contextWindow || null;
 
 /** The env of one run on the endpoint: the host env without any Anthropic login or override. */
 export function endpointEnv(endpoint, key, model, base = process.env) {
@@ -99,7 +140,24 @@ export function endpointEnv(endpoint, key, model, base = process.env) {
   const window = windowOf(endpoint, model);
   return {
     ...env,
-    ...(window ? { CLAUDE_CODE_AUTO_COMPACT_WINDOW: String(window) } : {}),
+    ...(window ? { CLAUDE_CODE_AUTO_COMPACT_WINDOW: String(window), CLAUDE_CODE_MAX_CONTEXT_TOKENS: String(window) } : {}),
+    // Z.ai's official Claude Code settings (docs.z.ai/devpack/tool/claude, 2026-11) and what Claude Code
+    // does with a model its catalog does not know (measured on CLI 2.1.322 against a capture proxy):
+    // - API_TIMEOUT_MS: 50 min, so a long deep-thinking answer is not cut off.
+    // - CLAUDE_CODE_SIMPLE_SYSTEM_PROMPT=0: the full system prompt (26.8K characters); left unset, this
+    //   CLI sends the lean one (5.5K) — to its own models too. Z.ai's settings.json pins the full one.
+    // - CLAUDE_CODE_MAX_OUTPUT_TOKENS: an unrecognized model is asked for 32000 output tokens, a model
+    //   the CLI knows for 128000. GLM-5.x answers with up to 128K; Z.ai takes max_tokens up to 131072.
+    // - Nonessential traffic and telemetry off.
+    ...(endpoint.id === "zai"
+      ? {
+          API_TIMEOUT_MS: "3000000",
+          CLAUDE_CODE_SIMPLE_SYSTEM_PROMPT: "0",
+          CLAUDE_CODE_MAX_OUTPUT_TOKENS: "128000",
+          CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1",
+          DISABLE_TELEMETRY: "1",
+        }
+      : {}),
     ANTHROPIC_BASE_URL: endpoint.baseUrl,
     ANTHROPIC_AUTH_TOKEN: key,
     ANTHROPIC_MODEL: model,
@@ -112,11 +170,43 @@ export function endpointEnv(endpoint, key, model, base = process.env) {
   };
 }
 
-// Z.ai's spent plan, as Claude Code passes the API error on: «Usage limit reached for 5 hour. Your
-// limit will reset at …» (1308), «Weekly/Monthly Limit Exhausted» (1310), or the body code itself.
-// A plain rate limit (1302, «Rate limit reached for requests») is not a spent plan.
-const ZAI_PLAN_LIMIT = /usage limit reached|limit exhausted|"code"\s*:\s*"?13(08|10)\b/i;
-export const isEndpointPlanLimit = (message) => ZAI_PLAN_LIMIT.test(String(message || ""));
+// Every error Z.ai's coding plan can answer with (docs.z.ai/api-reference/api-code, read 2026-12-03),
+// read from the body's inner `code` when Claude Code passes the body on — the live Anthropic endpoint
+// sends {"type":"error","error":{"type":"rate_limit_error","code":"1310","message":"[1310][Weekly/
+// Monthly Limit Exhausted…]"}} — or from the message itself when only that survives:
+//   1308, 1310, 1316-1321  a plan window is spent (the text carries the reset time);
+//   1113                   no balance / no resource pack (isCreditError reads it);
+//   1309, 1314             the plan or enterprise package itself expired — waiting never helps;
+//   1311                   this plan does not include the pinned model;
+//   1313                   Fair Usage Policy restriction;
+//   1315                   the key belongs to another product's plan;
+//   1000-1005              the key was refused (401);
+//   1301                   input refused as sensitive content (not the engine's fault);
+//   1302, 1305             busy right now (rate limit / overloaded) — not a spent plan;
+//   1200, 1230, 1234       a server-side error, worth one more try elsewhere;
+//   1211                   unknown model; 1261 prompt too long (compaction handles it).
+const zaiCodeOf = (message) => {
+  const m = String(message || "").match(/"code"\s*:\s*"?(\d{3,5})"?/);
+  return m ? Number(m[1]) : null;
+};
+const ZAI_PLAN_WINDOW = new Set([1308, 1310, 1316, 1317, 1318, 1319, 1320, 1321]);
+/** What kind of failure a Z.ai answer is: plan_limit | expired | model | restricted | key | auth |
+ *  blocked | busy, or null (not a Z.ai failure this module knows). */
+export function zaiError(message) {
+  const code = zaiCodeOf(message);
+  const text = String(message || "");
+  if ((code && ZAI_PLAN_WINDOW.has(code)) || /usage limit reached|limit exhausted/i.test(text)) return "plan_limit";
+  if (code === 1309 || code === 1314 || /(?:coding plan|enterprise) package has expired/i.test(text)) return "expired";
+  if (code === 1211 || code === 1311 || /unknown model|does not (?:yet )?include access to|plan\b[^.]{0,40}\bdoes not include/i.test(text)) return "model";
+  if (code === 1313 || /fair usage policy/i.test(text)) return "restricted";
+  if (code === 1315 || /api key is limited to enterprise/i.test(text)) return "key";
+  if (code && code >= 1000 && code <= 1005) return "auth";
+  if (code === 1301 || /potentially unsafe or sensitive content/i.test(text)) return "blocked";
+  if (code === 1200 || code === 1230 || code === 1234 || /\binternal error\b|api call (?:process )?error/i.test(text)) return "busy";
+  if (code === 1302 || code === 1305 || /temporarily overloaded/i.test(text)) return "busy";
+  return null;
+}
+export const isEndpointPlanLimit = (message) => zaiError(message) === "plan_limit";
 
 /**
  * PATCH /api/providers/:id { endpoint }: the account's next settings, or { error }. The base claude
@@ -136,6 +226,33 @@ export function endpointSettings(current, value, { base = false, hasSecret = fal
   if (preset) Object.assign(next, { endpoint: preset.id, keyFile: preset.keyFile });
   else delete next.endpoint;
   return { next };
+}
+
+/**
+ * Synthetic.new's weekly plan as panel windows, for a Claude-kind account on the «synthetic» endpoint.
+ * Read from /v2/quotas (synthetic-usage.mjs, which does not count against the limit); a plan that only
+ * reports a percentage still shows up, as one «هفتگی» row.
+ */
+export async function syntheticQuota(key, { fetchImpl = fetch, now = Date.now() } = {}) {
+  const raw = await syntheticQuotaFetch({ key, fetchImpl });
+  const quota = parseSyntheticQuota(raw, now);
+  if (!quota.available) return { ok: false, status: 200, windows: [] };
+  const row = quota.rows[0];
+  return {
+    ok: true,
+    status: 200,
+    windows: [
+      {
+        label: "هفتگی",
+        used: row.used,
+        limit: row.total,
+        remaining: row.remaining,
+        percentage: row.percent,
+        resetAt: row.regen?.fullAt || null,
+        regen: row.regen || null,
+      },
+    ],
+  };
 }
 
 /** Z.ai plan windows (5-hour + weekly) from the account host, for the usage panel. */

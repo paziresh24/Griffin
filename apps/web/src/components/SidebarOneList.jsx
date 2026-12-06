@@ -119,7 +119,7 @@ function useServerGroupBy(initial) {
   return [value, set];
 }
 
-export function OneList({ chats, archived, groups = [], looseAt = null, loading = false, failed = false, onRetry = null, onNewChat = null, activeId, onClose, nav = null, karsara = true }) {
+export function OneList({ chats, archived, groups = [], looseAt = null, loading = false, failed = false, onRetry = null, onNewChat = null, activeId, onClose, nav = null, karsara = true, nova = false }) {
   const inboxOn = useFlag("inboxRow");
   const [query, setQuery] = useState("");
   const [searchOpen, setSearchOpen] = useState(true);
@@ -243,8 +243,18 @@ export function OneList({ chats, archived, groups = [], looseAt = null, loading 
         {query.trim() ? null : nav?.sections}
         <PeerChats chats={prepared.peers} activeId={activeId} onOpen={open} filtered={filter !== "all"} />
         <SidebarSuggestions refreshKey={chats} onNavigate={onClose} karsara={karsara} />
-        {showArchived ? <p className="mt-3 px-2 text-xs text-muted-foreground">{t("بایگانی")}</p> : null}
-        <div className="mt-2" />
+        {nova ? (
+          <div className="g-nova-list-head mt-2 flex items-center gap-1">
+            <h2 className="min-w-0 flex-1 truncate px-1 text-start text-xs font-medium text-muted-foreground">
+              {showArchived ? t("بایگانی") : t("گفتگوهای اخیر")}
+            </h2>
+            <div className="flex shrink-0 items-center gap-0.5">
+              <SortMenu sort={sort} groupBy={groupBy} reverse={reverse === "yes"} onSort={setSort} onGroupBy={setGroupBy} onReverse={(on) => setReverse(on ? "yes" : "no")} />
+              <FilterMenu filter={filter} onFilter={setFilter} />
+            </div>
+          </div>
+        ) : showArchived ? <p className="mt-3 px-2 text-xs text-muted-foreground">{t("بایگانی")}</p> : null}
+        <div className={nova ? "mt-1.5" : "mt-2"} />
         {inbox && !showArchived ? <InboxRow row={inbox} active={inbox.chatId === activeId} onOpen={open} /> : null}
         {sections.map((section) => (
           <Section

@@ -829,6 +829,7 @@
   "اجرای فوری کار": "Run a job now",
   "فهرست گفتگوهای شما": "Your chats",
   "خواندن یک گفتگو": "Read a chat",
+  "بررسی مسیر و خطای یک گفتگو": "Inspect a chat’s route and error",
   "پیام به گفتگوی دیگر": "Message to another chat",
   "بایگانی گفتگوها": "Archive chats",
   "پیشنهاد گفتگوی تازه": "Suggest a new chat",
@@ -1025,5 +1026,7 @@
   "پروسه اجرا نشد": "The process could not be started",
   "پروسه بلافاصله بسته شد": "The process exited immediately",
   "سرور به initialize جواب درست نداد": "The server did not answer initialize correctly",
-  "{badge} مورد نیاز به توجه": "{badge} need attention"
+  "{badge} مورد نیاز به توجه": "{badge} need attention",
+  "مجوز آنتی‌گرویتی تأیید نشد": "Antigravity license was not verified",
+  "گوگل مجوز استفادهٔ حساب {name} را تأیید نکرده است (#3501).": "Google did not verify the license for account {name} (#3501)."
 }

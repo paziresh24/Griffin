@@ -37,6 +37,25 @@ export function paneReducer(state, action) {
       if (state.pinned === action.id) return { ...state, pinned: null };
       return { ...state, pinned: action.id, tabs: [action.id, ...state.tabs.filter((id) => id !== action.id)] };
     }
+    case "togglePanel": {
+      if (!PANE_VIEWS.includes(action.id)) return state;
+      if (!state.open) {
+        return { ...state, open: true, tabs: [action.id], tab: action.id, pinned: state.pinned === action.id ? state.pinned : null };
+      }
+      if (state.tabs.includes(action.id)) {
+        const tabs = state.tabs.filter((id) => id !== action.id);
+        const pinned = state.pinned === action.id ? null : state.pinned;
+        const tab = state.tab === action.id ? tabs[tabs.length - 1] || "plan" : state.tab;
+        return { ...state, tabs, tab, pinned, open: tabs.length > 0 };
+      }
+      return { ...state, open: true, tabs: [...state.tabs, action.id], tab: action.id };
+    }
+    case "removeTab": {
+      const tabs = state.tabs.filter((id) => id !== action.id);
+      const pinned = state.pinned === action.id ? null : state.pinned;
+      const tab = state.tab === action.id ? tabs[tabs.length - 1] || "plan" : state.tab;
+      return { ...state, tabs, tab, pinned, open: tabs.length > 0 ? state.open : false };
+    }
     default:
       return state;
   }

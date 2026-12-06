@@ -184,6 +184,28 @@ async function branchExists(repoDir, branch, execFn, gitTimeoutMs) {
   }
 }
 
+// Chats whose stored worktree path points at a folder that is gone AND whose branch is gone too
+// (a clean tree handed back by the sweep/archive cleanup, which only removes what loses nothing).
+// Their stored path is stale: left set, the next run refuses to start («branch no longer exists»).
+// rows: [{id, repo, worktree_path}]. Returns the chat ids whose path may be cleared.
+export async function staleTreeChats({ reposRoot, rows, execFn = defaultExecFn, existsSync = fs.existsSync, gitTimeoutMs = GIT_TIMEOUT_MS } = {}) {
+  const out = [];
+  for (const row of rows || []) {
+    try {
+      if (!row.worktree_path || !row.repo || existsSync(path.join(row.worktree_path, ".git"))) continue;
+      if (existsSync(row.worktree_path)) continue; // a half-removed folder is the recovery path's job
+      const repoDir = path.join(reposRoot, row.repo);
+      if (!existsSync(path.join(repoDir, ".git"))) continue;
+      const slot = currentWorktree(reposRoot, row.id, { existsSync, currentDir: row.worktree_path });
+      if (await branchExists(repoDir, slot.branch, execFn, gitTimeoutMs)) continue;
+      out.push(row.id);
+    } catch {
+      /* unknown: leave the chat as it is */
+    }
+  }
+  return out;
+}
+
 // The git repos that exist directly under reposRoot (the owner's own clones) — for a chat's repo
 // picker. "_wt" (Griffin's own worktrees) is never offered as a pickable repo. fs-only, so this
 // stays synchronous — no git spawned.
@@ -334,6 +356,42 @@ function removeStaleLocks(repoDir, dir, branch, chatId, onNote, now = Date.now()
 // A fetch that fails or times out is not fatal: we fall back to whatever origin/<base> the main
 // checkout already has locally, and tell the caller so it can leave a note (e.g. on the chat
 // timeline) instead of silently running on stale refs.
+function vacateNonGitDir(dir, { removeDisposable = false, onNote, log } = {}) {
+  if (!fs.existsSync(dir) || fs.existsSync(path.join(dir, ".git"))) return null;
+  let entries;
+  try {
+    entries = fs.readdirSync(dir);
+  } catch {
+    return null;
+  }
+  if (!entries.length) {
+    try {
+      fs.rmdirSync(dir);
+      return null;
+    } catch {
+      // fall through to rename aside
+    }
+  }
+  if (removeDisposable) {
+    try {
+      fs.rmSync(dir, { recursive: true, force: true });
+      if (!fs.existsSync(dir)) return null;
+    } catch {
+      // e.g. root-owned node_modules from the sandbox container — rename aside instead
+    }
+  }
+  const parent = path.dirname(dir);
+  const base = path.basename(dir);
+  const stamp = Date.now();
+  let aside = path.join(parent, `.stale-${base}-${stamp}`);
+  for (let i = 1; fs.existsSync(aside); i++) aside = path.join(parent, `.stale-${base}-${stamp}-${i}`);
+  fs.renameSync(dir, aside);
+  const msg = `moved non-git leftover ${dir} aside to ${aside}`;
+  onNote?.(msg);
+  log?.warn?.(`[worktree] ${msg}`);
+  return aside;
+}
+
 export async function ensureChatWorktree({
   reposRoot,
   repo,
@@ -412,8 +470,9 @@ export async function ensureChatWorktree({
     if (problem === "missing") {
       // The chat comes back to a repo it was moved away from (folder switch), or a switch was cut
       // half-way: the tree it set aside in this repo returns whole, uncommitted files and all.
-      const back = chatSlots(reposRoot, chatId).find((s) => !existsSync(s.dir) && existsSync(path.join(parkedDir(s.dir, repo), ".git")));
+      const back = chatSlots(reposRoot, chatId).find((s) => !existsSync(path.join(s.dir, ".git")) && existsSync(path.join(parkedDir(s.dir, repo), ".git")));
       if (back) {
+        if (fs.existsSync(back.dir)) vacateNonGitDir(back.dir, { onNote });
         await gitRetryingLock(["worktree", "move", parkedDir(back.dir, repo), back.dir], repoDir, execFn, 0, lockRetryDelayMs);
         onNote?.(`chat ${chatId}: took back its ${repo} tree from ${parkedDir(back.dir, repo)}`);
         return settle(back.dir);
@@ -433,6 +492,9 @@ export async function ensureChatWorktree({
       } else if (hadTree) {
         throw new WorktreeError(`the chat's worktree ${slot.dir} is missing and its branch ${slot.branch} no longer exists - nothing was changed`);
       }
+      // A partial `git worktree remove` (e.g. root-owned node_modules) can leave the directory
+      // behind without `.git`, which makes `git worktree add` fail with "already exists".
+      if (fs.existsSync(slot.dir)) vacateNonGitDir(slot.dir, { onNote });
     }
     if (problem?.unusable && slot.n >= MAX_SLOT) {
       const base = slotAt(reposRoot, chatId, 1);
@@ -758,7 +820,19 @@ export async function removeChatWorktree({ reposRoot, repo, chatId, dir = worktr
     const present = existsSync(path.join(dir, ".git"));
     if (present) {
       // Never --force: if git itself sees anything to lose, the removal fails and the tree is kept.
-      await git(["worktree", "remove", dir], repoDir, execFn, gitTimeoutMs);
+      try {
+        await git(["worktree", "remove", dir], repoDir, execFn, gitTimeoutMs);
+      } catch (error) {
+        // If git already deleted `.git` and only failed to unlink leftover disposable files
+        // (e.g. root-owned node_modules from the sandbox), prune and move the shell aside.
+        if (existsSync(path.join(dir, ".git"))) throw error;
+        try {
+          await git(["worktree", "prune"], repoDir, execFn, gitTimeoutMs);
+        } catch {
+          // ignore
+        }
+        vacateNonGitDir(dir, { removeDisposable: true, log });
+      }
     } else {
       // The directory is already gone (deleted by hand, or never created): drop git's stale record
       // of it so the branch below is no longer "checked out" anywhere.
@@ -767,6 +841,7 @@ export async function removeChatWorktree({ reposRoot, repo, chatId, dir = worktr
       } catch {
         // not a repo / nothing to prune
       }
+      if (fs.existsSync(dir)) vacateNonGitDir(dir, { removeDisposable: true, log });
     }
     // The chat's local branch goes with its worktree only when it has zero commits of its own
     // (every commit is on the default branch at origin). A branch whose commits were pushed

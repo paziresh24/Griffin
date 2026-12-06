@@ -33,9 +33,19 @@ test("telegram_send file: a workspace file goes out with sendFile and the text a
   assert.equal(calls[0].kind, "file");
   assert.equal(calls[0].caption, "گزارش");
   assert.equal(calls[0].file.name, "report.pdf");
+  assert.equal(calls[0].forceDocument, true);
   assert.equal(calls[0].file.path, fs.realpathSync(path.join(root, "report.pdf")));
   // An absolute path inside the workspace works too.
   assert.equal((await send({ file: path.join(root, "report.pdf") })).sent, true);
+});
+
+test("telegram_send file: images go as photos by default unless asDocument is true", async () => {
+  const { root, calls, send } = setup();
+  fs.writeFileSync(path.join(root, "chart.png"), Buffer.from([0x89, 0x50, 0x4e, 0x47]));
+  assert.equal((await send({ file: "chart.png" })).sent, true);
+  assert.equal(calls[0].forceDocument, false);
+  assert.equal((await send({ file: "chart.png", asDocument: true })).sent, true);
+  assert.equal(calls[1].forceDocument, true);
 });
 
 test("telegram_send file: a path outside the workspace or a symlink out of it sends nothing", async () => {

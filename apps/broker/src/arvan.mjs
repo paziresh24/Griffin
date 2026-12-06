@@ -63,6 +63,32 @@ function maskSecrets(value, depth = 0) {
   return value;
 }
 
+const SSL_STRIP_KEY = /^(private[_-]?key|pem[_-]?key|ssl[_-]?key|tls[_-]?key|cert(ificate)?[_-]?key|key|csr|certificate[_-]?request|signing[_-]?key|encrypted[_-]?key)$/i;
+const PEM_PRIVATE_RE = /-----BEGIN [A-Z0-9 ]*(PRIVATE KEY|CERTIFICATE REQUEST)-----[\s\S]*?-----END [A-Z0-9 ]*(PRIVATE KEY|CERTIFICATE REQUEST)-----|-----BEGIN [A-Z0-9 ]*(PRIVATE KEY|CERTIFICATE REQUEST)-----/gi;
+
+function sanitizeSslPayload(value, depth = 0) {
+  if (depth > 16) return null;
+  if (typeof value === "string") return value.replace(PEM_PRIVATE_RE, "[REDACTED]");
+  if (Array.isArray(value)) return value.map((v) => sanitizeSslPayload(v, depth + 1));
+  if (value && typeof value === "object") {
+    const out = {};
+    for (const [k, v] of Object.entries(value)) {
+      if (SSL_STRIP_KEY.test(k)) continue;
+      out[k] = sanitizeSslPayload(v, depth + 1);
+    }
+    return out;
+  }
+  return value;
+}
+
+function isNonEmpty(value) {
+  if (value == null) return false;
+  if (Array.isArray(value)) return value.length > 0;
+  if (typeof value === "object") return Object.keys(value).length > 0;
+  if (typeof value === "string") return value.trim().length > 0;
+  return true;
+}
+
 // ---- security rules (arvan_security_rules) --------------------------------------------------
 // Paths from cdn-go-sdk docs (FirewallAPI, WAFAPI, RateLimitingAPI, DDoSAPI, AccountLevelFirewallAPI,
 // ListAPI); every call is a GET. Firewall filters are Wireshark-like expressions, e.g.
@@ -487,6 +513,57 @@ export function createArvanTools({ vault, fetchImpl = fetch }) {
           ds: data.ds || data.ds_record || data.DS || undefined,
           source: "arvan-api",
         };
+      },
+    },
+
+    arvan_ssl_status: {
+      description:
+        "SSL/HTTPS settings, certificate mode (managed vs custom), TLS/HSTS options, and certificate/order status for an ArvanCloud CDN domain (read-only). Private keys and secrets are never returned.",
+      inputSchema: {
+        type: "object",
+        properties: { domain: { type: "string", pattern: DOMAIN.source } },
+        required: ["domain"],
+        additionalProperties: false,
+      },
+      async execute(args) {
+        const domain = requireDomain(args.domain);
+        const enc = encodeURIComponent(domain);
+        const { body: sslBody } = await request(`/domains/${enc}/ssl`);
+        const out = {
+          domain,
+          ssl: maskSecrets(sanitizeSslPayload(dataOf(sslBody))),
+          source: "arvan-api",
+        };
+        try {
+          const { body: domainBody } = await request(`/domains/${enc}`);
+          const d = dataOf(domainBody);
+          if (d && typeof d === "object" && !Array.isArray(d)) {
+            out.domainInfo = {
+              id: d.id ?? null,
+              domain: d.domain ?? d.name ?? domain,
+              status: d.status ?? d.domain_status ?? null,
+              plan_level: d.plan_level ?? d.plan ?? d.plan_id ?? null,
+              cname_setup: d.cname_setup ?? null,
+            };
+          }
+        } catch {
+          // best-effort: omit domainInfo if unavailable
+        }
+        for (const [field, subPath] of [
+          ["certificates", `/domains/${enc}/ssl/certificates`],
+          ["orders", `/domains/${enc}/ssl/orders`],
+        ]) {
+          try {
+            const { body: subBody } = await request(subPath);
+            const data = dataOf(subBody);
+            if (isNonEmpty(data)) {
+              out[field] = maskSecrets(sanitizeSslPayload(data));
+            }
+          } catch (err) {
+            if (err instanceof Error && /http_(404|405)\b/.test(err.message)) continue;
+          }
+        }
+        return out;
       },
     },
 

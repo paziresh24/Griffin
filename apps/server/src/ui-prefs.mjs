@@ -2,8 +2,9 @@
 // the server so every device shows the same. Stored as given after a shape check (the web knows the
 // flags; an unknown key from an older or newer page is kept harmlessly). `{}` after «برگرداندن به
 // پیش‌فرض نصب»: stored, so no browser migrates again, and the install's preset applies.
+import { LOOK_IDS as LOOKS } from "../../web/src/ui-flags.js";
+
 const KEY = "ui-prefs";
-const LOOKS = ["griffin", "karsara"];
 const FLAG = /^[a-zA-Z][a-zA-Z0-9]{0,40}$/;
 // A sidebar section: a core one (telegram) or a module page (m:<module>:<page>, web ui-prefs.js).
 const NAV = /^(?:[a-z]{1,30}|m:[a-z0-9-]{2,32}:[a-z0-9-]{1,40})$/;

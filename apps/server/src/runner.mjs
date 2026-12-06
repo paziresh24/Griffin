@@ -4,6 +4,7 @@ import { eventsFromUpdate } from "./updates.mjs";
 import { FOLLOW_THROUGH_NUDGE, leavesWorkOpen } from "./follow-through.mjs";
 import { inertText, maskText } from "./redact.mjs";
 import { fileMeta, forEngine, isInline, keepOnDisk, mergeMessages, toSdkMessage } from "./attachments.mjs";
+import { expandSlash } from "./slash-commands.mjs";
 import { ASK_TOOL } from "./asks.mjs";
 import { rootCallerOf } from "./agents/profiles.mjs";
 import { explainEgress } from "./egress-down.mjs";
@@ -140,6 +141,9 @@ export function createRunner({
   providerFor = null,
   sdk = null,
   agentOptions,
+  // dirOfChat(chat) -> the chat's working folder (its worktree or the shared checkout), for the
+  // engine-neutral «/» command files of its repo. index.mjs owns the paths.
+  dirOfChat = null,
   // runLabel(chat) -> { provider, model } actually used, for the run.started event.
   runLabel = (chat) => ({ provider: chat.provider || "cursor", model: chat.model || "auto" }),
   onCancel = () => {},
@@ -148,6 +152,9 @@ export function createRunner({
   // Only for an explicit cancel (user / API), not for every run end.
   onUserCancel = () => {},
   onFinished = () => {},
+  // onTurnServed(provider) — a run finished on this account: a «limited» mark left over from an older
+  // window is stale (index.mjs clears it; a plan account that answered a real turn is not at its cap).
+  onTurnServed = () => {},
   // onPlanLimit(chat, error, provider) -> true when the chat should be retried once on another provider.
   onPlanLimit = () => false,
   // onAuthFailed(chat, error, provider) -> true when the account's login or key was refused and the
@@ -367,6 +374,9 @@ export function createRunner({
       return;
     }
     if (status === "finished") Promise.resolve().then(() => onFinished(chatId)).catch(() => {});
+    // The account that just served a whole turn is alive: its stale «limited» mark goes (2026-12-03 —
+    // Antigravity accounts stayed marked limited until a reset hours away while answering fine).
+    if (status === "finished") try { onTurnServed(entry.provider); } catch {}
     if (!entry.queue.length && kept.next(chatId) < 0 && followUp(chatId, entry, status)) return;
     const refused = wakeRefused(chatId, entry, result, status, emit);
     if (refused && !entry.queue.length && kept.next(chatId) < 0) {
@@ -684,6 +694,8 @@ export function createRunner({
   }
 
   const sdkFor = (chat) => (providerFor ? providerFor(chat) : sdk);
+  // The chat's working folder for the engine-neutral «/» commands. Passed in by index.mjs.
+  const dirOf = (chat) => dirOfChat?.(chat) || null;
   const agentKey = (chat, id) => `${sdkFor(chat)?.id || ""}:${id}`;
 
   for (const run of store.runningRuns()) {
@@ -771,7 +783,9 @@ export function createRunner({
     const cached = chat.agent_id ? agents.get(agentKey(chat, chat.agent_id)) : null;
     // An agent keeps the options it was made with: one made for the other side (host / container,
     // the chat's menu or config CLAUDE_HOST) is replaced, the session resumes on the new side.
-    if (cached && madeBy.get(cached) === sdkFor(chat) && placedAs.get(cached) === placement(chat)) return cached;
+    const currentProvider = sdkFor(chat);
+    // A resumed MCP bridge must get this turn's grants and tool handlers, even when placement is unchanged.
+    if (cached && !currentProvider?.refreshToolsPerTurn && madeBy.get(cached) === currentProvider && placedAs.get(cached) === placement(chat)) return cached;
     if (cached) evict(chat, chat.agent_id);
     const options = await agentOptions(chat);
     const provider = sdkFor(chat);
@@ -794,13 +808,34 @@ export function createRunner({
     }
   }
 
-  async function startSdkRun(chat, message, sendOpts) {
+  // relabel: () => the model options for the engine this run will REALLY use. agentFor can take many seconds
+  // (a fresh process warms its sign-in checks meanwhile), and the route can change under it: a label taken before
+  // sent «sonnet» to Codex (2026-12-02, chat pinned on openai-codex:gpt-6.2-astra after a restart). The model is
+  // therefore read again here, once the agent exists, against the same engine sdkFor picks below.
+  async function startSdkRun(chat, message, sendOpts, { relabel = null } = {}) {
     let agent = await agentFor(chat);
     const provider = sdkFor(chat);
+    if (relabel) sendOpts = { ...sendOpts, ...relabel() };
+    const send = (target) => {
+      if (!madeBy.get(target)?.refreshToolsPerTurn) return target.send(message, sendOpts);
+      const previousId = target.agentId;
+      const key = agentKey(chat, previousId);
+      return target.send(message, {
+        ...sendOpts,
+        // These engines learn their native ID on the first turn. Persist it before a restart
+        // or a refresh of the tool policy makes the runner reconstruct the adapter from the DB.
+        onSessionId(id) {
+          if (id === previousId || agents.get(key) !== target || store.getChat(chat.id)?.agent_id !== previousId) return;
+          store.setAgentId(chat.id, id);
+          agents.delete(key);
+          agents.set(agentKey(chat, id), target);
+        },
+      });
+    };
     try {
       // A PDF reaches only an engine that reads one; the others are told it is there.
       message = forEngine(message, provider?.kind);
-      return await withRetry(() => agent.send(message, sendOpts));
+      return await withRetry(() => send(agent));
     } catch (error) {
       if (!isAgentBusy(error) && !isAgentGone(error)) throw error;
 
@@ -809,7 +844,7 @@ export function createRunner({
         try {
           await provider.clearStuck(chat.agent_id, await agentOptions(chat));
           agent = await agentFor(store.getChat(chat.id) || chat);
-          return await agent.send(message, sendOpts);
+          return await send(agent);
         } catch (retryError) {
           error = retryError;
           if (!isAgentBusy(error) && !isAgentGone(error)) throw error;
@@ -818,7 +853,7 @@ export function createRunner({
 
       log.error?.(`[runner] agent ${chat.agent_id || "new"} busy/gone — minting fresh (${errorText(error)})`);
       agent = await createFresh(store.getChat(chat.id) || chat);
-      return await agent.send(message, sendOpts);
+      return await send(agent);
     }
   }
 
@@ -858,14 +893,29 @@ export function createRunner({
       // API-key account got marked with the subscription's weekly limit and every chat stalled).
       entry.provider = label.provider;
       runAccount.set(chatId, label.provider);
-      const run = await startSdkRun(chat, sdkMessage, {
-        ...(label.model && label.model !== "auto" ? { model: { id: label.model } } : chat.model ? { model: { id: chat.model } } : {}),
-        ...(label.effort ? { effort: label.effort } : {}),
+      // «Connecting» can take long (a new engine, a fresh session) and has no run to cancel yet: Stop or
+      // «فوری» wakes this race so the turn ends now instead of after the engine finally answers.
+      const woken = new Promise((resolve) => (entry.wakeConnecting = () => resolve(null)));
+      const modelOptsOf = (l, c) => ({
+        ...(l.model && l.model !== "auto" ? { model: { id: l.model } } : c.model ? { model: { id: c.model } } : {}),
+        ...(l.effort ? { effort: l.effort } : {}),
+      });
+      const relabel = () => {
+        const c = store.getChat(chatId) || chat;
+        const l = runLabel(c);
+        if (l.provider !== entry.provider) {
+          entry.provider = l.provider;
+          runAccount.set(chatId, l.provider);
+        }
+        return { model: undefined, effort: undefined, ...modelOptsOf(l, c) };
+      };
+      const connecting = startSdkRun(chat, sdkMessage, {
+        ...modelOptsOf(label, chat),
         // A permission mode (auto/ask/edits) is Claude's; other engines read only «plan».
         mode: sdkMode(chat),
-        // Claude only: other engines' SDKs get no options they do not know.
+        // Claude & Qoder Agent SDKs: other engines' SDKs get no options they do not know.
         // userMessageId: the turn's file checkpoint, used where Claude keeps one (run.checkpoint).
-        ...(sdkFor(chat)?.kind === "claude" ? { ...ownerExtras(chat), userMessageId: randomUUID() } : {}),
+        ...(sdkFor(chat)?.kind === "claude" || sdkFor(chat)?.kind === "qoder" ? { ...ownerExtras(chat), userMessageId: randomUUID() } : {}),
         onDelta: ({ update }) => {
           if (update?.type === "fast-mode") {
             const before = fastStates.get(chatId);
@@ -884,7 +934,14 @@ export function createRunner({
             emit(event.type, event.data);
           }
         },
-      });
+      }, { relabel });
+      connecting.catch(() => {});
+      const run = await Promise.race([connecting, woken]);
+      if (!run) {
+        // Stopped while still connecting: whatever connects later is cancelled at once, never run.
+        connecting.then((late) => late && cancelSdkRun(late)).catch(() => {});
+        throw new Error("cancelled while connecting");
+      }
       entry.run = run;
       store.setSdkRunId(runId, run.id);
       // A rewind to this turn's message puts the files it edits back (rewindFiles below).
@@ -954,23 +1011,33 @@ export function createRunner({
       const autoMoves = result.error?.autoFallback ?? (limitCode === "plan_limit" || limitCode === ENGINE_UNAVAILABLE);
       if (status === "error" && (asking ? limitCode === "plan_limit" : autoMoves)) {
         entry.limitMove = true;
-        // Marks this account limited even on the fallback's own retry; moves once at most.
         const limitedChat = store.getChat(chatId);
+        const limitTried = new Set(entry.limitTried || []);
+        const usedProvider = entry.provider || runLabel(limitedChat)?.provider;
+        if (usedProvider) limitTried.add(usedProvider);
         const moves = onPlanLimit(limitedChat, result.error, entry.provider);
+        const nextProvider = runLabel(limitedChat)?.provider;
+        // Walk across all accounts in a multi-account pool (e.g. 6 Gemini accounts) until one runs
+        // or none are left; fall back to the single-retry guard when runLabel has no provider.
+        const canHop = moves && (!entry.retried || (Boolean(nextProvider) && !limitTried.has(nextProvider) && limitTried.size < 8));
         // PLAN_FALLBACK=ask: never moves by itself; the owner is asked once the run has ended.
         if (askFallback(limitedChat)) {
           // Same model on another account: no card, the run moves (labelled); else ask.
-          const hop = moves && !entry.retried ? accountHop(limitedChat) : null;
+          const hop = canHop ? accountHop(limitedChat) : null;
           if (hop) {
             entry.retryOnFallback = true;
+            entry.limitHop = true;
+            entry.limitTried = limitTried;
             entry.hop = hop;
           }
           else {
             entry.limitError = result.error;
             entry.offerFallback = { provider: entry.provider || runLabel(limitedChat).provider };
           }
-        } else if (moves && !entry.retried) {
+        } else if (canHop) {
           entry.retryOnFallback = true;
+          entry.limitHop = true;
+          entry.limitTried = limitTried;
           // Auto mode too: another account of the same model goes on in the same session (it lost
           // the whole context to a text-only reseed before — a colleague, 2026-10-21).
           entry.hop = accountHop(limitedChat) || null;
@@ -978,7 +1045,10 @@ export function createRunner({
         else entry.limitError = result.error;
       }
       // A session the provider only discovers is gone at send time: retry once on a fresh one.
-      if (status === "error" && result.error?.code === "agent_not_found" && !entry.retried) entry.retryOnFallback = true;
+      if (status === "error" && result.error?.code === "agent_not_found" && !entry.retried && !entry.produced && !entry.cancelRequested) {
+        entry.retryOnFallback = true;
+        entry.goneRetry = true;
+      }
       // Another Claude Code process was renewing this account's token: wait for it, still holding the
       // chat (what arrives meanwhile queues behind), then the same turn once more on the same session.
       if (status === "error" && result.error?.code === "oauth_refresh_busy" && !entry.retried && !entry.produced && !entry.cancelRequested) {
@@ -1007,9 +1077,14 @@ export function createRunner({
       }
       // A refused login (an expired OAuth that could not be renewed): the account leaves routing and
       // the turn goes once to the next account, the session kept when it is the same model.
-      if (status === "error" && result.error?.code === "auth_failed" && !entry.retried && !entry.produced && !entry.cancelRequested) {
+      // A rerun that only started because the session was gone (resumed on another account's config
+      // folder) may still hop once more when its own account refuses the login.
+      const canRetryAuth = (!entry.retried || entry.afterGone) && !entry.produced;
+      if (status === "error" && !entry.cancelRequested &&
+          (result.error?.code === "license_required" || (canRetryAuth && ["auth_failed", "auth"].includes(result.error?.code)))) {
         const chat = store.getChat(chatId);
-        if (onAuthFailed(chat, result.error, entry.provider)) {
+        const moved = onAuthFailed(chat, result.error, entry.provider);
+        if (moved && canRetryAuth) {
           entry.retryOnFallback = true;
           const hop = accountHop(chat);
           entry.hop = hop ? { ...hop, why: "auth" } : null;
@@ -1101,11 +1176,16 @@ export function createRunner({
       const next = active.get(chatId);
       if (next?.runId === retryId) {
         next.retried = true;
+        if (entry.limitTried) next.limitTried = entry.limitTried;
         if (entry.emptyRetry) next.afterEmpty = true;
+        if (entry.goneRetry) next.afterGone = true;
       }
       return;
     }
     if (status === "finished") Promise.resolve().then(() => onFinished(chatId)).catch(() => {});
+    // The account that just served a whole turn is alive: its stale «limited» mark goes (2026-12-03 —
+    // Antigravity accounts stayed marked limited until a reset hours away while answering fine).
+    if (status === "finished") try { onTurnServed(entry.provider); } catch {}
     if (!entry.queue.length && kept.next(chatId) < 0 && followUp(chatId, entry, status)) return;
     // Everything that queued up during the run goes in as ONE turn: separate turns answered each
     // stale message on its own (a colleague got three replies in a minute, 2026-09-25).
@@ -1222,7 +1302,12 @@ export function createRunner({
       if (current && effective === "send" && isSoftBusy(chatId)) effective = "queue";
       // A kept file is saved before the engine hears of it: the message names it by path.
       files = files.map((file) => (isInline(file) ? file : { ...file, bytes: Buffer.byteLength(String(file.data), "base64"), path: keepOnDisk(attachmentsRoot, chatId, file) }));
-      const message = toSdkMessage({ text: `${ownerText ? text : inertText(text)}${note ? `\n\n${note}` : ""}`, images, files });
+      // Engine-neutral repo commands: a «/command args» from the owner becomes the command's prompt
+      // on engines that have no command concept of their own (Claude runs its commands natively —
+      // expanding there too would double them). The chat still shows the text as typed.
+      const nonClaude = sdkFor(store.getChat(chatId))?.kind !== "claude";
+      const expanded = ownerText && nonClaude ? expandSlash(text, dirOf(store.getChat(chatId))) : null;
+      const message = toSdkMessage({ text: `${expanded ?? (ownerText ? text : inertText(text))}${note ? `\n\n${note}` : ""}`, images, files });
       if (current && stopping) effective = "queue";
       // The pictures and files stay in the chat's media (the event holds only their ids), so the thread
       // can show them later — not just say that the message «has a picture».
@@ -1253,23 +1338,25 @@ export function createRunner({
         return { runId: startRun(chatId, mergeQueued([...messagesOf(carried), message]), [], { ids: idsOf(carried) }), delivered: "run" };
       }
       if (effective === "send") throw new BusyError();
-      if ((effective === "steer" || effective === "force") && current.run?.steer) {
+      // Only «وسط کار» steers. «فوری» never does: a steered message waits for the next round boundary of the
+      // turn it should cut (a long tool, a slow round), which is what «فوری» exists to avoid.
+      if (effective === "steer" && current.run?.steer) {
         const outcome = await current.run.steer(forEngine(message, sdkFor(store.getChat(chatId))?.kind)).catch(() => "revert_to_followup");
         if (outcome === "complete_delivered") {
-          store.appendEvent(chatId, current.runId, "user", { ...userData, ...(effective === "force" ? { intent: "steer" } : {}) });
+          store.appendEvent(chatId, current.runId, "user", userData);
           return { runId: current.runId, delivered: "steered" };
         }
       }
       current.queue.push({ message, id: queueEvent() });
       persist(chatId, current);
-      // «فوری» (force): the owner wants this message in now. An engine that can take it mid-turn
-      // already did (steer above); otherwise the current turn is interrupted — not the owner's Stop:
+      // «فوری» (force): the owner wants this message in now: the current turn is interrupted — not the owner's Stop:
       // delegated work and what queued stay — and the queue (this message with it) starts at once
       // as the next turn of the same session.
       if (effective === "force" && !current.cancelRequested) {
         current.forced = true;
         current.cancelRequested = true;
         current.cancelRequestedAt = Date.now();
+        current.wakeConnecting?.();
         store.appendEvent(chatId, current.runId, "note", { text: "کار قبلی برای پیام فوری قطع شد؛ ایجنت با همین پیام ادامه می‌دهد." });
         if (current.run) await cancelSdkRun(current.run);
         return { runId: current.runId, delivered: "forced" };
@@ -1302,6 +1389,7 @@ export function createRunner({
       }
       entry.cancelRequested = true;
       entry.cancelRequestedAt = Date.now();
+      if (user) entry.wakeConnecting?.(); // a shutdown still waits for the engine to answer, then cuts it
       onCancel(chatId);
       if (entry.run) await cancelSdkRun(entry.run);
       return { status: "cancelling" };
@@ -1719,7 +1807,7 @@ export function resumePrompt(lastUser) {
     return (
       `[ادامه پس از ری‌استارت سرور]\n` +
       `${who}:\n«${lastUser.slice(0, 4000)}»\n\n` +
-      `از جایی که قطع شدی ادامه بده. مراحل و ابزارهایی که قبلاً درست انجام شده را تکرار نکن؛ بقیه را تمام کن و نتیجه بده. سؤالی که با ری‌استارت بی‌جواب بسته شد «نه» نبود؛ اگر هنوز لازم است یک بار دیگر بپرس، نه بیشتر.`
+      `از جایی که قطع شدی ادامه بده. مراحل و ابزارهایی که قبلاً درست انجام شده را تکرار نکن؛ بقیه را تمام کن و نتیجه بده. سؤالی که با ری‌استارت بی‌جواب بسته شد «نه» نبود؛ اگر هنوز لازم است یک بار دیگر بپرس (با ابزار ask_owner تا کارت دکمه‌دار برسد، نه با متن ساده)، نه بیشتر.`
     );
   }
   return (

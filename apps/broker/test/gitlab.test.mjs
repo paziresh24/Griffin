@@ -292,3 +292,27 @@ test("gitlab_mr close/reopen sends state_event and keeps the branch", async () =
   const blocked = createGitlabTools({ vault: { item: async () => "tok" }, fetchImpl, host: "https://gitlab.example.com", canMutate: () => false });
   await assert.rejects(() => blocked.gitlab_mr.execute({ project: "shop/shop-front", iid: 190, action: "close" }), /not enabled/);
 });
+
+// 2026-11-17: an MR's description said «۴ ساعت»; there was no way to fix it, so the MR was closed and remade.
+test("gitlab_mr edit rewrites title/description only, keeps Draft, and needs mutate rights", async () => {
+  const sent = [];
+  let draft = true;
+  const fetchImpl = async (url, init = {}) => {
+    sent.push({ path: new URL(url).pathname, method: init.method || "GET", body: init.body ? JSON.parse(init.body) : null });
+    const body = sent.at(-1).body;
+    if (init.method === "PUT") return Response.json({ title: body.title ?? "Draft: old title", draft, web_url: "https://x/mr/2" });
+    return Response.json({ title: "Draft: old title", draft, web_url: "https://x/mr/2" });
+  };
+  const tools = createGitlabTools({ vault: { item: async () => "tok" }, fetchImpl, host: "https://gitlab.example.com" });
+  const onlyDesc = await tools.gitlab_mr.execute({ project: "g/p", iid: 2, action: "edit", description: "new text" });
+  assert.deepEqual(sent.at(-1), { path: "/api/v4/projects/g%2Fp/merge_requests/2", method: "PUT", body: { description: "new text" } });
+  assert.equal(onlyDesc.draft, true);
+  await tools.gitlab_mr.execute({ project: "g/p", iid: 2, action: "edit", title: "fixed title here" });
+  assert.deepEqual(sent.at(-1).body, { title: "Draft: fixed title here" });
+  draft = false;
+  await tools.gitlab_mr.execute({ project: "g/p", iid: 2, action: "edit", title: "Draft: fixed title here", description: "d" });
+  assert.deepEqual(sent.at(-1).body, { title: "fixed title here", description: "d" });
+  await assert.rejects(() => tools.gitlab_mr.execute({ project: "g/p", iid: 2, action: "edit" }), /title and\/or a description/);
+  const blocked = createGitlabTools({ vault: { item: async () => "tok" }, fetchImpl, canMutate: () => false });
+  await assert.rejects(() => blocked.gitlab_mr.execute({ project: "g/p", iid: 2, action: "edit", description: "x" }), /not enabled/);
+});

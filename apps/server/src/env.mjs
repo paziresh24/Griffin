@@ -1,4 +1,13 @@
+import { statSync } from "node:fs";
 import path from "node:path";
+
+function fileSize(file) {
+  try {
+    return statSync(file).size;
+  } catch {
+    return 0;
+  }
+}
 
 // Settings the owner changed in the UI (Settings → Configuration, config.mjs) win over the env.
 let overrides = null;

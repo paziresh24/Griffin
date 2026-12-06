@@ -75,9 +75,9 @@ test("rules on auto-approve: write without asking; notes framed as facts, not ow
   assert.doesNotMatch(off, /Knowledge is automatic/);
 });
 
-test("the setting exists, is live and off by default", () => {
+test("the setting exists, is live and on by default", () => {
   const spec = CONFIG_SCHEMA.find((c) => c.key === "KNOWLEDGE_AUTO_APPROVE");
   assert.ok(spec);
   assert.equal(spec.live, true);
-  assert.equal(spec.options[0], "off");
+  assert.equal(spec.options[0], "on");
 });

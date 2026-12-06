@@ -19,7 +19,7 @@ function setup({ autoTrust = true } = {}) {
   const root = path.join(dir, "knowledge");
   const trust = createChatTrust({ store });
   const isCleanChat = (chatId) => trust.isCleanChat(chatId);
-  const knowledge = createKnowledge({ store, root, git: false, autoTrust, trust });
+  const knowledge = createKnowledge({ store, root, git: false, autoTrust, trust, autoApprove: false });
   return { store, root, knowledge, isCleanChat, trust };
 }
 

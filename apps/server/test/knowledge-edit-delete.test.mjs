@@ -32,7 +32,7 @@ function setup({ autoTrust = false } = {}) {
   const store = openStore(path.join(dir, "db.sqlite"));
   const root = path.join(dir, "knowledge");
   const trust = createChatTrust({ store });
-  const knowledge = createKnowledge({ store, root, git: false, autoTrust, trust });
+  const knowledge = createKnowledge({ store, root, git: false, autoTrust, trust, autoApprove: false });
   return { store, root, knowledge, trust };
 }
 

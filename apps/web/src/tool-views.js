@@ -98,7 +98,9 @@ export function shellPlace(toolName, args = {}, result = {}) {
     case "debug_exec": return HOSTS[args.host || result?.host || "sandbox"] || String(args.host || result?.host);
     case "ssh_exec": return [args.user || result?.user, args.host || result?.host].filter(Boolean).join("@") || t("سرور");
     case "kube_exec": return [t("پاد"), args.pod, args.namespace && `(${args.namespace})`, args.cluster && `· ${args.cluster}`].filter(Boolean).join(" ");
-    case "mikrotik_exec": return t("میکروتیک {v}", { v: args.router || result?.router || "" }).trim();
+    case "mikrotik_exec":
+    case "mikrotik_api":
+      return t("میکروتیک {v}", { v: args.router || result?.router || "" }).trim();
     default: return t("ترمینال");
   }
 }

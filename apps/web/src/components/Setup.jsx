@@ -49,17 +49,196 @@ export function setupFlowFromHash(hash = window.location.hash) {
 
 // Each engine in plain words: what it is, what it costs, where its key comes from, what the key looks
 // like (checked before sending), and whether a server in Iran needs the proxy for it.
+// Agents of the official ACP registry (acp-agents.mjs): installed on first use, signed in with the agent's own login,
+// run in the isolated profile. Each one's terms of use are its vendor's.
+const acpEngine = (id, label, link, linkLabel, logo) => ({
+  id: `acp-${id}`, provider: "openai", plan: "acp", acpAgent: id, label, logo,
+  blurb: t("برنامهٔ رسمی از رجیستری ACP؛ در حالت ایزوله"),
+  what: t("برنامهٔ رسمی {label} خودکار نصب می‌شود و با حساب خودت وارد می‌شوی؛ ابزارهای گریفین فقط در پروفایل ایزوله به آن می‌رسد.", { label }),
+  cost: t("طبق پلن خود سرویس؛ شرایط استفادهٔ آن سرویس با خود توست."),
+  link, linkLabel, proxy: true,
+});
+const ACP_ENGINES = [
+  acpEngine("kimi-code", "Kimi Code", "https://www.kimi.com/code", "kimi.com/code", "kimi"),
+  acpEngine("kiro", "Kiro", "https://kiro.dev", "kiro.dev", "kiro"),
+  acpEngine("qwen-code", "Qwen Code", "https://github.com/QwenLM/qwen-code", "github.com/QwenLM/qwen-code", "qwen"),
+  acpEngine("gemini", "Gemini CLI", "https://github.com/google-gemini/gemini-cli", "github.com/google-gemini/gemini-cli", "geminicli"),
+];
+
 const ENGINES = [
   { id: "codex-sub", provider: "openai", plan: "codex", logo: "codex", label: t("اشتراک ChatGPT (Codex)"), blurb: t("اگر اشتراک ChatGPT (Plus/Pro/Business) داری"), what: t("با همان حساب ChatGPT وارد می‌شوی و مدل‌های Codex/GPT را با سقف اشتراکت به کار می‌گیری؛ کلید API لازم نیست."), cost: t("هزینهٔ جدا ندارد، همان اشتراک ChatGPT است؛ ولی سقف استفادهٔ چندساعته و هفتگی دارد."), link: "https://chatgpt.com/#pricing", linkLabel: "chatgpt.com", proxy: true },
+  {
+    id: "mimo-sub",
+    provider: "openai",
+    plan: "mimo",
+    logo: "mimo",
+    label: t("حساب Xiaomi (MiMo رایگان و ایزوله)"),
+    blurb: t("مدل‌های رایگان MiMo Pro و Flash با ورود QR یا حساب شیائومی"),
+    what: t("با حساب رایگان شیائومی وارد می‌شوید و مدل‌های MiMo (کانتکست ۱ میلیون) را در پروفایل ایزوله و بدون دسترسی به اسرار پروژه اجرا می‌کنید."),
+    cost: t("رایگان با حساب Xiaomi (بدون نیاز به کلید API)."),
+    model: "mimo-pro",
+    proxy: true,
+  },
   { id: "antigravity-sub", provider: "openai", plan: "antigravity", logo: "antigravity", label: t("اشتراک Google Antigravity"), blurb: t("اگر Google AI Pro/Ultra داری"), what: t("با حساب Google وارد می‌شوی و مدل‌های Gemini را با سهمیهٔ Antigravity به کار می‌گیری؛ کلید API لازم نیست."), cost: t("هزینهٔ جدا ندارد، همان اشتراک Google است؛ سهمیه دارد."), link: "https://antigravity.google", linkLabel: "antigravity.google", proxy: true },
+  ...ACP_ENGINES,
   { id: "claude-sub", provider: "claude", logo: "claude", label: t("اشتراک Claude (Pro/Max)"), blurb: t("اگر اشتراک ماهانهٔ Claude داری"), what: t("با همان اکانت Claude وارد می‌شوی؛ کلید API لازم نیست. گریفین یک توکن بلندمدت می‌گیرد و رمزنگاری‌شده نگه می‌دارد."), cost: t("هزینهٔ جدا ندارد، همان اشتراک ماهانه است؛ ولی سقف استفادهٔ چندساعته و هفتگی دارد."), link: "https://claude.ai/upgrade", linkLabel: t("خرید اشتراک در claude.ai"), placeholder: "sk-ant-oat01-…", keyRe: /^sk-ant-oat/, keyHint: t("توکن اشتراک با sk-ant-oat شروع می‌شود"), proxy: true },
   { id: "claude-api", provider: "claude", logo: "claude", label: t("کلید API Claude"), blurb: t("پرداخت به ازای مصرف"), what: t("کلید رسمی Anthropic برای کسی که اشتراک ندارد یا مصرف زیاد دارد."), cost: t("به ازای مصرف؛ برای کار شخصی معمولاً چند تا چند ده دلار در ماه. پرداخت با کارت بین‌المللی."), link: "https://platform.claude.com/settings/keys", linkLabel: "platform.claude.com → API Keys", placeholder: "sk-ant-…", keyRe: /^sk-ant-(?!oat)/, keyHint: t("کلید API با sk-ant- شروع می‌شود (sk-ant-oat یعنی اشتراک؛ گزینهٔ اول را بزن)"), proxy: true },
   { id: "zai", provider: "openai", preset: "zai", logo: "zai", label: "Z.ai (GLM)", blurb: t("ارزان، معمولاً بدون پراکسی"), what: t("مدل‌های GLM با پلن کدنویسی Z.ai. از ایران معمولاً بدون پراکسی جواب می‌دهد."), cost: t("پلن ماهانه از چند دلار."), link: "https://z.ai/manage-apikey/apikey-list", linkLabel: "z.ai → API Keys", placeholder: t("کلید Z.ai"), model: "glm-5.3", proxy: false },
+  { id: "opencode-go", provider: "openai", preset: "opencode-go", logo: "opencode", label: "OpenCode Go", blurb: t("اشتراک ماهانهٔ مدل‌های متن‌باز با کلید API"), what: t("اشتراک OpenCode Go (Kimi، GLM، Qwen، DeepSeek و …) از راه API رسمی خودش؛ برنامهٔ OpenCode لازم نیست."), cost: t("ماهانه ۱۰ دلار (Go) یا ۴۰ دلار (Go Plus)؛ با سقف ۵ ساعته، هفتگی و ماهانه."), link: "https://opencode.ai/go", linkLabel: "opencode.ai/go → API key", placeholder: "sk-…", model: "kimi-k3.1-pro", proxy: false },
   { id: "openai", provider: "openai", preset: "openai", logo: "openai", label: "OpenAI (GPT)", blurb: t("کلید API اوپن‌ای‌آی"), what: t("مدل‌های GPT با کلید API رسمی OpenAI."), cost: t("به ازای مصرف، با کارت بین‌المللی."), link: "https://platform.openai.com/api-keys", linkLabel: "platform.openai.com/api-keys", placeholder: "sk-…", keyRe: /^sk-/, keyHint: t("کلید OpenAI با sk- شروع می‌شود"), model: "gpt-4o-mini", proxy: true },
+  { id: "synthetic", provider: "claude", endpoint: "synthetic", label: "Synthetic", blurb: t("مدل‌های متن‌باز با سقف هفتگی (API انتروپیکی)"), what: t("Kimi، GLM، DeepSeek و Qwen با اشتراک Synthetic، از راه API انتروپیکی؛ همهٔ امکانات Claude Code (ابزارها، سشن، ساب‌ایجنت) می‌ماند. سقفش فقط هفتگی است و هر ۲۰۲ دقیقه ۲٪ برمی‌گردد."), cost: t("پلن ماهانه از ۹ دلار."), link: "https://synthetic.new/billing", linkLabel: "synthetic.new → API Key", placeholder: t("کلید Synthetic"), model: "syn:large:vision", proxy: true },
   { id: "openrouter", provider: "openai", preset: "openrouter", logo: "openrouter", label: "OpenRouter", blurb: t("صدها مدل با یک کلید"), what: t("یک کلید برای صدها مدل (Claude، GPT، Gemini، …). مدل را به شکل provider/model می‌نویسی."), cost: t("پیش‌پرداخت اعتبار؛ هر مدل قیمت خودش را دارد. چند مدل رایگان هم دارد."), link: "https://openrouter.ai/keys", linkLabel: "openrouter.ai/keys", placeholder: "sk-or-v1-…", keyRe: /^sk-or-/, keyHint: t("کلید OpenRouter با sk-or- شروع می‌شود"), model: "openai/gpt-4o-mini", proxy: true },
   { id: "ollama", provider: "openai", preset: "ollama", logo: "ollama", label: t("Ollama (مدل محلی)"), blurb: t("روی همین سرور، بدون کلید"), what: t("مدلی که روی همین ماشین با Ollama اجرا می‌شود؛ نه کلید می‌خواهد نه اینترنت. به سخت‌افزار قوی (ترجیحاً GPU) نیاز دارد."), cost: t("رایگان."), link: "https://ollama.com/download", linkLabel: "ollama.com", noKey: true, model: "llama3.1", proxy: false, extra: t("اگر گریفین در Docker است، کانتینر را با ‎--add-host=host.docker.internal:host-gateway‎ اجرا کن تا به Ollama روی خود سرور برسد.") },
   { id: "custom", provider: "openai", label: t("سرویس سازگار با OpenAI"), blurb: t("vLLM، LM Studio، هر /chat/completions"), what: t("هر سرویسی که API آن مثل OpenAI است (آدرسی که به /v1 ختم می‌شود)."), cost: t("بسته به سرویس."), placeholder: t("کلید"), model: "", custom: true },
+  { id: "qoder", provider: "qoder", logo: "qoder", label: t("اشتراک Qoder"), blurb: t("با توکن شخصی حساب Qoder"), what: t("با اشتراک Qoder وارد می‌شوی؛ یک توکن دسترسی شخصی می‌سازی و مدل‌های Qoder (Auto، Ultimate، Performance، Efficient، Lite) در اختیارند."), cost: t("همان اشتراک ماهانهٔ Qoder است؛ برحسب پلن سقف اعتبار دارد."), link: "https://qoder.com/account/integrations", linkLabel: "qoder.com → Integrations → Personal access tokens", placeholder: t("توکن Qoder"), model: "auto", proxy: true },
   { id: "cursor", provider: "cursor", logo: "cursor", label: "Cursor", blurb: t("کلید API کرسر"), what: t("ایجنت‌های Cursor با کلید API حساب Cursor."), cost: t("طبق پلن Cursor (سقف مصرف ماهانه)."), link: "https://cursor.com/settings", linkLabel: "cursor.com → Settings → API keys", placeholder: "key_…", keyRe: /^(key_|crsr_)/, keyHint: t("کلید Cursor معمولاً با key_ شروع می‌شود"), proxy: true },
+    {
+    id: "opencode",
+    provider: "opencode",
+    logo: "opencode",
+    label: t("OpenCode (رایگان و ایزوله)"),
+    blurb: t("مدل‌های رایگان OpenCode در پروفایل ایزوله"),
+    what: t("مدل‌های رایگان مثل big-pickle، glm-5.3-flash-free و deepseek-v4.1-flash-free را بدون دسترسی به اسرار پروژه اجرا می‌کند."),
+    cost: t("رایگان (حالت CLI بدون کلید، یا با کلید اختیاری OpenCode Zen)."),
+    link: "https://opencode.ai/auth",
+    linkLabel: "opencode.ai/auth",
+    noKey: true,
+    optionalKey: true,
+    placeholder: "sk-… (optional)",
+    model: "big-pickle",
+    proxy: false,
+    extra: t("در حالت بدون کلید از OpenCode CLI ایزوله و با کلید Zen از HTTP/SSE مستقیم استفاده می‌کند."),
+  },
+  {
+    id: "gemini-aistudio",
+    provider: "openai",
+    preset: "gemini-aistudio",
+    logo: "antigravity",
+    label: t("Google AI Studio (ایزوله و چندکلیدی)"),
+    blurb: t("gemini-4-hydrogen و gemini-3.8-flash رایگان با چرخش چند کلید"),
+    what: t("کلیدهای رایگان پروژه‌های مختلف Google AI Studio را می‌گیرد و هنگام خطای ۴۲۹ خودکار روی کلید بعدی می‌چرخد."),
+    cost: t("رایگان روی Free Tier گوگل AI Studio (بدون کارت)."),
+    link: "https://aistudio.google.com/apikey",
+    linkLabel: "aistudio.google.com/apikey",
+    placeholder: t("AIzaSy… (یک کلید در هر خط)"),
+    model: "gemini-4-hydrogen",
+    multiKey: true,
+    proxy: false,
+    extra: t("در پروفایل ایزوله اجرا می‌شود (بدون دسترسی به اسرار پروژه و با سانسور خروجی پیش از مدل)."),
+  },
+  {
+    id: "kilo-free",
+    provider: "openai",
+    preset: "kilo-free",
+    logo: "openai",
+    label: t("Kilo Gateway (رایگان، حتی بدون کلید)"),
+    blurb: t("مدل kilo-auto/free با ۲۵۶K کانتکست و فراخوانی ابزار"),
+    what: t("حتی بدون ثبت‌نام و کلید API مستقیم به درگاه رایگان Kilo وصل می‌شود و بهترین مدل رایگان زنده را روت می‌کند."),
+    cost: t("رایگان (حتی بدون کلید یا اکانت)."),
+    link: "https://kilo.ai",
+    linkLabel: "kilo.ai",
+    optionalKey: true,
+    placeholder: t("kilo-… (اختیاری)"),
+    model: "kilo-auto/free",
+    proxy: false,
+  },
+  {
+    id: "nvidia-nim",
+    provider: "openai",
+    preset: "nvidia-nim",
+    logo: "openai",
+    label: t("NVIDIA NIM (رایگان و ایزوله)"),
+    blurb: t("مدل‌های GLM-5.3-Flash، Kimi و Nemotron با ۱M کانتکست"),
+    what: t("کلید رایگان NVIDIA Build را می‌گیرد و مدل‌های کانتکست بلند را در پروفایل ایزوله اجرا می‌کند."),
+    cost: t("رایگان با ثبت‌نام در build.nvidia.com (بدون کارت)."),
+    link: "https://build.nvidia.com",
+    linkLabel: "build.nvidia.com",
+    placeholder: "nvapi-…",
+    model: "z-ai/glm-5.3-flash",
+    multiKey: true,
+    proxy: false,
+  },
+  {
+    id: "groq",
+    provider: "openai",
+    preset: "groq",
+    logo: "openai",
+    label: t("Groq (سریع و رایگان)"),
+    blurb: t("openai/gpt-oss-120b و qwen/qwen3.8-27b با سرعت بالا"),
+    what: t("اجرای پرسرعت مدل‌های رایگان روی زیرساخت Groq در پروفایل ایزوله."),
+    cost: t("رایگان (۳۰ درخواست در دقیقه / ۲۰۰K توکن روزانه؛ معمولاً نیازمند پراکسی)."),
+    link: "https://console.groq.com/keys",
+    linkLabel: "console.groq.com/keys",
+    placeholder: "gsk_…",
+    model: "openai/gpt-oss-120b",
+    multiKey: true,
+    proxy: true,
+  },
+  {
+    id: "openrouter-free",
+    provider: "openai",
+    preset: "openrouter-free",
+    logo: "openrouter",
+    label: t("OpenRouter Free (ایزوله)"),
+    blurb: t("فقط مدل‌های رایگان ‎:free‎ با یک کلید"),
+    what: t("مدل‌های رایگان OpenRouter را در پروفایل ایزوله و فیلترشده روی پلن رایگان اجرا می‌کند."),
+    cost: t("رایگان (۵۰ درخواست در روز، با ۱۰ دلار شارژ ۱۰۰۰ درخواست)."),
+    link: "https://openrouter.ai/keys",
+    linkLabel: "openrouter.ai/keys",
+    placeholder: "sk-or-v1-…",
+    model: "openrouter/free",
+    multiKey: true,
+    proxy: false,
+  },
+  {
+    id: "mistral-free",
+    provider: "openai",
+    preset: "mistral-free",
+    logo: "openai",
+    label: t("Mistral Free (ایزوله)"),
+    blurb: t("مدل‌های کدنویسی Devstral و Codestral رایگان"),
+    what: t("مدل‌های کدنویسی Mistral را در پروفایل ایزوله اجرا می‌کند تا رمزهای پروژه به پلن رایگان نرود."),
+    cost: t("رایگان با ثبت‌نام در console.mistral.ai (بدون کارت)."),
+    link: "https://console.mistral.ai/api-keys",
+    linkLabel: "console.mistral.ai",
+    placeholder: "…",
+    model: "devstral-small-latest",
+    multiKey: true,
+    proxy: false,
+  },
+  {
+    id: "github-models",
+    provider: "openai",
+    preset: "github-models",
+    logo: "openai",
+    label: t("GitHub Models (رایگان و ایزوله)"),
+    blurb: t("مدل‌های GPT / DeepSeek با GitHub PAT رایگان"),
+    what: t("با یک Personal Access Token ساده گیت‌هاب، مدل‌های رایگان GitHub Models را در پروفایل ایزوله اجرا می‌کند."),
+    cost: t("رایگان با GitHub PAT (سقف روزانه محدود ولی پایدار)."),
+    link: "https://github.com/settings/tokens",
+    linkLabel: "github.com/settings/tokens",
+    placeholder: "github_pat_…",
+    model: "openai/gpt-4.1",
+    multiKey: true,
+    proxy: false,
+  },
+  {
+    id: "free-openai-pool",
+    provider: "openai",
+    preset: "free-openai-pool",
+    logo: "openai",
+    label: t("استخر رایگان OpenAI-Compatible (ایزوله)"),
+    blurb: t("چند کلید + چند سرویس Fallback یا OmniRoute با جابه‌جایی خودکار"),
+    what: t("یک آدرس اصلی و فهرستی از اندپوینت‌های Fallback می‌گیرد و هنگام ۴۲۹ یا خطای ۵xx خودکار به بعدی می‌پرد."),
+    cost: t("رایگان (Kilo پیش‌فرض بدون کلید، یا آدرس/کلیدهای دلخواه)."),
+    optionalKey: true,
+    multiKey: true,
+    custom: true,
+    poolMode: true,
+    placeholder: t("کلید(های) اصلی — هر خط یک کلید (اختیاری برای Kilo)"),
+    model: "kilo-auto/free",
+    proxy: false,
+  },
 ];
 
 // What to do next for each reason the doctor gives (doctor.mjs classifyEngineError).
@@ -444,9 +623,9 @@ function AppearanceStep({ onNext }) {
 // The account is made only when the connection starts, and the base account of a kind is used while it
 // has no key; otherwise a new account is made, so a second Claude never overwrites the one that works.
 const ROUTES = [
-  { id: "sub", title: t("اشتراک (Claude، ChatGPT یا Google)"), blurb: t("اگر اشتراک Claude (Pro/Max)، ChatGPT (برای Codex) یا Google Antigravity دارید یا کسی اشتراکش را در اختیارتان می‌گذارد. فقط وارد حساب می‌شوید؛ کلید لازم نیست."), tag: t("ساده‌ترین راه"), services: ["claude-sub", "codex-sub", "antigravity-sub"], logos: ["claude", "codex", "antigravity"] },
-  { id: "key", title: t("کلید API"), blurb: t("از Claude، OpenAI، Z.ai، OpenRouter یا Cursor یک کلید می‌گیرید و این‌جا می‌گذارید."), services: ["claude-api", "zai", "openai", "openrouter", "cursor"], logos: ["claude", "openai", "zai", "openrouter", "cursor"] },
-  { id: "other", title: t("مدل روی سرور خودم یا سرویس دیگر"), blurb: t("Ollama، یا هر سرویسی که مثل OpenAI کار می‌کند."), services: ["ollama", "custom"] },
+  { id: "sub", title: t("اشتراک (Claude، ChatGPT، Google یا Qoder)"), blurb: t("اگر اشتراک Claude (Pro/Max)، ChatGPT (برای Codex)، Google Antigravity یا Qoder دارید یا کسی اشتراکش را در اختیارتان می‌گذارد. برای Claude/ChatGPT/Google فقط وارد حساب می‌شوید؛ برای Qoder یک توکن از حسابش می‌گیرید و این‌جا می‌گذارید."), tag: t("ساده‌ترین راه"), services: ["claude-sub", "codex-sub", "antigravity-sub", "qoder", "mimo-sub", "acp-kimi-code", "acp-kiro", "acp-qwen-code", "acp-gemini"], logos: ["claude", "codex", "antigravity", "qoder", "mimo"] },
+  { id: "key", title: t("کلید API"), blurb: t("از Claude، OpenAI، Z.ai، Synthetic، OpenRouter یا Cursor یک کلید می‌گیرید و این‌جا می‌گذارید."), services: ["claude-api", "zai", "opencode-go", "openai", "synthetic", "openrouter", "cursor"], logos: ["claude", "openai", "zai", "synthetic", "openrouter", "cursor"] },
+  { id: "other", title: t("مدل رایگان / سرور خودم یا سرویس دیگر"), blurb: t("Google AI Studio، Kilo، NVIDIA NIM، OpenCode، MiMo، Groq، OpenRouter Free، Mistral، GitHub Models یا استخر چندکلیدی."), services: ["gemini-aistudio", "kilo-free", "nvidia-nim", "groq", "openrouter-free", "mistral-free", "github-models", "free-openai-pool", "opencode", "mimo-sub", "ollama", "custom"] },
 ];
 
 function EngineStep({ onNext, moveDefault, goto }) {
@@ -456,6 +635,7 @@ function EngineStep({ onNext, moveDefault, goto }) {
   const [name, setName] = useState("");
   const [key, setKey] = useState("");
   const [baseUrl, setBaseUrl] = useState("");
+  const [poolText, setPoolText] = useState("");
   const [model, setModel] = useState("");
   const [models, setModels] = useState([]);
   const [useForMain, setUseForMain] = useState(moveDefault);
@@ -470,6 +650,8 @@ function EngineStep({ onNext, moveDefault, goto }) {
   const pick = (e) => {
     setChoice(e.id);
     setModel(e.model ?? "");
+    setBaseUrl(e.poolMode ? "https://api.kilo.ai/api/gateway" : "");
+    setPoolText("");
     setModels([]);
     setResult(null);
     setKey("");
@@ -504,8 +686,14 @@ function EngineStep({ onNext, moveDefault, goto }) {
     let id;
     if (engine.plan) {
       // A subscription account of that plan not signed in yet is reused; otherwise a new one is made.
-      const idle = providers.find((p) => p.plan === engine.plan && !p.hasKey);
-      ({ id } = idle || (await api("/api/providers", { method: "POST", body: { kind: "openai", plan: engine.plan } })));
+      const idle = providers.find((p) => (engine.acpAgent ? p.acpAgent === engine.acpAgent : p.plan === engine.plan) && !p.hasKey);
+      ({ id } = idle || (await api("/api/providers", { method: "POST", body: engine.acpAgent ? { kind: "openai", acpAgent: engine.acpAgent } : { kind: "openai", plan: engine.plan } })));
+      // Antigravity always uses agy. Codex still lets the owner pick the transport.
+      if (engine.plan === "codex") await api(`/api/providers/${id}`, { method: "PATCH", body: { transport: "cli" } });
+    } else if (engine.endpoint) {
+      // A Claude Code account on another vendor's Anthropic-compatible API: a new claude-* account, then its endpoint.
+      ({ id } = await api("/api/providers", { method: "POST", body: { kind: "claude", label: engine.label, slug: engine.endpoint } }));
+      await api(`/api/providers/${id}`, { method: "PATCH", body: { endpoint: engine.endpoint } });
     } else if (base && !base.hasKey) {
       id = base.id;
       await api(`/api/providers/${id}`, { method: "PATCH", body: { enabled: true } });
@@ -524,11 +712,23 @@ function EngineStep({ onNext, moveDefault, goto }) {
     try {
       const id = await resolveAccount();
       const body = {};
-      const apiKey = key.trim() || (engine.noKey ? "ollama" : "");
+      const apiKey = key.trim() || (engine.noKey && !engine.optionalKey && engine.provider !== "opencode" ? "ollama" : "");
       if (apiKey) body.apiKey = apiKey;
       if (engine.preset) body.preset = engine.preset;
-      if (engine.custom) body.baseUrl = baseUrl.trim();
+      if (engine.custom && baseUrl.trim()) body.baseUrl = baseUrl.trim();
       if (model.trim()) body.model = model.trim();
+      if (engine.poolMode && poolText.trim()) {
+        body.fallbackEndpoints = poolText
+          .split(/\r?\n/)
+          .map((line) => line.trim())
+          .filter(Boolean)
+          .map((line) => {
+            const [u = "", m = "", k = ""] = line.split("|").map((s) => s.trim());
+            return { baseUrl: u, model: m, apiKey: k };
+          })
+          .filter((ep) => ep.baseUrl);
+      }
+      if (engine.provider === "opencode" && !key.trim()) body.opencodeMode = "cli";
       await api(`/api/providers/${id}`, { method: "PATCH", body });
       await verify(id);
     } catch (e) {
@@ -624,18 +824,44 @@ function EngineStep({ onNext, moveDefault, goto }) {
             <div className="space-y-3">
               {engine.link ? (
                 <p className="text-sm leading-7">
-                  {engine.noKey ? t("اول Ollama را نصب کنید: ") : t("کلید را از این صفحه بگیرید: ")}
+                  {engine.noKey && !engine.optionalKey ? t("اول Ollama را نصب کنید: ") : engine.optionalKey ? t("در صورت نیاز به کلید Zen (اختیاری): ") : t("کلید را از این صفحه بگیرید: ")}
                   <a href={engine.link} target="_blank" rel="noreferrer" className="text-primary underline" dir="ltr">{engine.linkLabel}</a>
                 </p>
               ) : null}
               <p className="text-xs leading-6 text-muted-foreground">{engine.cost}</p>
               {engine.custom ? <input className={field} dir="ltr" value={baseUrl} onChange={(e) => setBaseUrl(e.target.value)} placeholder={t("آدرس سرویس، مثلاً https://api.example.com/v1")} aria-label={t("آدرس سرویس")} /> : null}
-              {engine.noKey ? null : (
+              {engine.noKey && !engine.optionalKey ? null : (
                 <label className="block space-y-1">
-                  <span className="text-sm font-medium">{t("کلید را این‌جا بگذارید")}</span>
-                  <input className={field} dir="ltr" type="password" autoComplete="off" value={key} onChange={(e) => setKey(e.target.value)} placeholder={engine.placeholder} />
+                  <span className="text-sm font-medium">
+                    {engine.provider === "opencode" && engine.optionalKey
+                      ? t("کلید OpenCode Zen (اختیاری)")
+                      : engine.multiKey
+                        ? t("کلید(های) API — برای چرخش خودکار هر خط یک کلید بگذارید")
+                        : engine.optionalKey
+                          ? t("کلید API (اختیاری)")
+                          : t("کلید را این‌جا بگذارید")}
+                  </span>
+                  {engine.multiKey ? (
+                    <textarea className={field} rows={3} dir="ltr" autoComplete="off" value={key} onChange={(e) => setKey(e.target.value)} placeholder={engine.placeholder} />
+                  ) : (
+                    <input className={field} dir="ltr" type="password" autoComplete="off" value={key} onChange={(e) => setKey(e.target.value)} placeholder={engine.placeholder} />
+                  )}
                 </label>
               )}
+              {engine.poolMode ? (
+                <label className="block space-y-1">
+                  <span className="text-sm font-medium">{t("مسیرهای Fallback استخر (اختیاری — هر خط: URL | model | apiKey)")}</span>
+                  <textarea
+                    className={field}
+                    rows={3}
+                    dir="ltr"
+                    autoComplete="off"
+                    value={poolText}
+                    onChange={(e) => setPoolText(e.target.value)}
+                    placeholder={"https://integrate.api.nvidia.com/v1 | z-ai/glm-5.3-flash | nvapi-...\nhttps://openrouter.ai/api/v1 | openrouter/free | sk-or-..."}
+                  />
+                </label>
+              ) : null}
               {keyWarning ? <p className="text-xs text-amber-600">{keyWarning}</p> : null}
               {engine.extra ? <p className="text-xs leading-6 text-muted-foreground">{engine.extra}</p> : null}
               {engine.provider === "openai" ? (
@@ -647,7 +873,7 @@ function EngineStep({ onNext, moveDefault, goto }) {
                   </label>
                 </details>
               ) : null}
-              <button type="button" onClick={test} disabled={busy || (!engine.noKey && !key.trim()) || (engine.custom && !baseUrl.trim())} className={primary}>
+              <button type="button" onClick={test} disabled={busy || (!engine.noKey && !engine.optionalKey && !key.trim()) || (engine.custom && !baseUrl.trim())} className={primary}>
                 {busy ? <Loader2 className="size-4 animate-spin" /> : <Stethoscope className="size-4" />} {t("وصل کن و امتحان کن")}
               </button>
             </div>

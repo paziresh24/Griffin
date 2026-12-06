@@ -8,6 +8,7 @@
   "requires": {
     "tools": [
       "gitlab_mrs",
+      "gitlab_protected_branches",
       "gitlab_mr",
       "gitlab_mr_changes",
       "gitlab_file"
@@ -115,6 +116,11 @@
         {
           "key": "author",
           "label": "نویسنده (نام کاربری)",
+          "type": "text"
+        },
+        {
+          "key": "targetBranch",
+          "label": "شاخهٔ مقصد (protected)",
           "type": "text"
         },
         {

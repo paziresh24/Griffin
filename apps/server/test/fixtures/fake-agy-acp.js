@@ -1,0 +1,68 @@
+// A stand-in for `agy acp`: just the ACP methods agy-acp.mjs uses.
+import readline from "node:readline";
+const argv = process.argv.slice(2);
+const licenseError = "You do not have a valid license of this product. Please contact your administrator to request a license. (#3501)";
+const defaultModels = [{ value: "new-flash", name: "New Flash" }, { value: "new-pro", name: "New Pro" }];
+const models = process.env.FAKE_MODEL_OPTIONS ? JSON.parse(process.env.FAKE_MODEL_OPTIONS) : defaultModels;
+
+if (argv.includes("--login") && process.env.FAKE_ALREADY_IN) {
+  console.log("Logged in to managed:kimi-code.");
+  process.exit(0);
+} else if (argv.includes("--login")) {
+  console.log("Open this link in a browser to log in with Google:\n\n  https://accounts.google.com/o/oauth2/auth?x=1\n\nThen paste the authorization code:");
+  readline.createInterface({ input: process.stdin }).once("line", (l) => process.exit(l.trim() === "good-code" ? 0 : (console.error("bad code"), 1)));
+} else {
+  const out = (m) => process.stdout.write(`${JSON.stringify({ jsonrpc: "2.0", ...m })}\n`);
+  let signedIn = process.env.FAKE_SIGNED_IN === "1";
+  const upd = (sessionId, update) => out({ method: "session/update", params: { sessionId, update } });
+// agy hands out a fresh id per session; a fixed one would collide in the per-session MCP binding.
+let sessions = 0;
+  readline.createInterface({ input: process.stdin }).on("line", (line) => {
+    const m = JSON.parse(line);
+    if (m.id === undefined) return;
+    const ok = (result) => out({ id: m.id, result });
+    const no = (message, code = -32000) => out({ id: m.id, error: { code, message } });
+    switch (m.method) {
+      case "initialize": return ok({ protocolVersion: 1, agentInfo: { name: "fake", version: process.env.FAKE_VERSION || "1.5.21" }, authMethods: process.env.FAKE_TERMINAL_AUTH ? [{ id: "login", name: "Log in", type: "terminal", args: ["--login"] }] : [], agentCapabilities: { _meta: { antigravity: { systemPrompt: { append: true } } } } });
+      case "authenticate": return process.env.FAKE_LICENSE_AT === "authenticate" ? no(licenseError) : signedIn ? ok({}) : no("Authentication required");
+      case "session/new": if (process.env.FAKE_NEW_NEEDS_AUTH && !signedIn) return no("Authentication required"); process.stderr.write(`NEW ${JSON.stringify({ mcp: m.params.mcpServers.map((s) => s.name), append: m.params._meta?.antigravity?.systemPrompt?.append })}\n`); return ok({ sessionId: `s1-${process.pid}-${++sessions}`, ...(process.env.FAKE_LIVE_MODELS ? { configOptions: [{ id: "model", category: "model", currentValue: models[0].value, options: models }] } : {}) });
+      case "session/close": return ok({});
+      case "session/resume":
+        return process.env.FAKE_MISSING_SESSION ? no(`Session not found: ${m.params.sessionId}`) : ok({});
+      case "session/load": return no("Method not found", -32601);
+      case "session/set_model": return process.env.FAKE_LIVE_MODELS ? no("Use the model config option") : ok({});
+      case "session/set_config_option":
+        if (m.params.configId !== "model" || !models.some((model) => model.value === m.params.value)) return no("Unknown model choice");
+        return ok({});
+      case "session/prompt": {
+        const sid = m.params.sessionId;
+        const text = m.params.prompt[0].text;
+        if (process.env.FAKE_LICENSE_AT === "prompt") return no(licenseError);
+        if (process.env.FAKE_BLOCKED) return no("This service has been disabled in this account for violation of Terms of Service");
+        if (text === "QUOTA") return no("RESOURCE_EXHAUSTED: quota exceeded");
+        if (text === "LATE") {
+          // agy settles session/prompt early: the reply and a running tool finish afterwards.
+          upd(sid, { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "start " } });
+          upd(sid, { sessionUpdate: "tool_call", toolCallId: "bg1", title: "run build", kind: "execute", status: "in_progress" });
+          setTimeout(() => upd(sid, { sessionUpdate: "tool_call_update", toolCallId: "bg1", status: "completed", content: [] }), 250);
+          setTimeout(() => upd(sid, { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "late" } }), 300);
+          setTimeout(() => upd(sid, { sessionUpdate: "usage_update", used: 10, size: 100 }), 350);
+          return ok({ stopReason: "end_turn", usage: { inputTokens: 100, outputTokens: 20, cachedReadTokens: 60, thoughtTokens: 5, totalTokens: 180 } });
+        }
+        if (text === "MCPNAME") {
+          // Kimi-style names: the ACP agent prefixes a bridged tool with its MCP server.
+          upd(sid, { sessionUpdate: "tool_call", toolCallId: "n1", title: "mcp__griffin__http_check", kind: "other", status: "in_progress", rawInput: { url: "https://x" } });
+          upd(sid, { sessionUpdate: "tool_call_update", toolCallId: "n1", status: "completed", content: [] });
+          return ok({ stopReason: "end_turn" });
+        }
+        upd(sid, { sessionUpdate: "agent_thought_chunk", content: { type: "text", text: "hmm" } });
+        upd(sid, { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "hel" } });
+        upd(sid, { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "lo" } });
+        upd(sid, { sessionUpdate: "tool_call", toolCallId: "t1", title: "griffin echo", kind: "other", status: "in_progress", rawInput: { x: 1 } });
+        upd(sid, { sessionUpdate: "tool_call_update", toolCallId: "t1", status: "completed", content: [{ type: "content", content: { type: "text", text: "hi" } }] });
+        return ok({ stopReason: "end_turn" });
+      }
+      default: return no(`unknown ${m.method}`);
+    }
+  });
+}

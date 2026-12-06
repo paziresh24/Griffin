@@ -21,7 +21,7 @@ test("knowledge_write refuses secrets, writes markdown with provenance, lists no
   const store = openStore(path.join(dir, "db.sqlite"));
   seedExampleAgents(store);
   const root = path.join(dir, "knowledge");
-  const knowledge = createKnowledge({ store, root, git: false });
+  const knowledge = createKnowledge({ store, root, git: false, autoApprove: false });
   const chat = store.createChat({ title: "t", agent: "arvan-ban" });
   const tools = knowledge.tool(chat.id);
 
@@ -107,7 +107,7 @@ test("playbook: one-line index in the rules, full note via knowledge_list {file}
   assert.match(text, /billing-api-route\.md — Billing API 504 fixed at the gateway/);
   assert.ok(!text.includes("full body of the billing") && !text.includes("leaky.md") && !text.includes("MEMORY.md"));
 
-  const knowledge = createKnowledge({ store, root, git: false });
+  const knowledge = createKnowledge({ store, root, git: false, autoApprove: false });
   const tools = knowledge.tool(store.createChat({ title: "t", agent: "griffin" }).id);
   const read = await tools.knowledge_list.execute({ file: "billing-api-route.md" });
   assert.match(read.content[0].text, /full body of the billing route note/);
@@ -123,7 +123,7 @@ test("review gate reads frontmatter only: a body line or a forged title never pa
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "griffin-kn-forge-"));
   const store = openStore(path.join(dir, "db.sqlite"));
   const root = path.join(dir, "kn");
-  const knowledge = createKnowledge({ store, root, git: false });
+  const knowledge = createKnowledge({ store, root, git: false, autoApprove: false });
   const chat = store.createChat({ title: "t", agent: "griffin" });
   const tools = knowledge.tool(chat.id);
 

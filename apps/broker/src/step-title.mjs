@@ -1,4 +1,4 @@
-// The optional `description` of a shell step (debug_exec, ssh_exec, kube_exec, mikrotik_exec): the
+// The optional `description` of a shell step (debug_exec, ssh_exec, kube_exec, mikrotik_exec, mikrotik_api): the
 // step's name in the chat row. The model writes it once per call; the broker never reads it, and the
 // guard drops it before it can change what an approval is keyed on. Without it the row could only say
 // «دستور روی …» for every step (owner, 2026-10-20: Claude Code names each run, Griffin did not).

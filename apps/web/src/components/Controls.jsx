@@ -1,12 +1,16 @@
-import { modelMatches, modelName } from "../model-names.js";
+import { humanModelName, modelMatches, modelName } from "../model-names.js";
 import { useEffect, useRef, useState } from "react";
+import { EngineLogo, engineLogoId, engineIconSrc } from "./EngineLogo.jsx";
+import { ENGINE_LOGOS } from "../engine-logos.js";
 import { flushSync } from "react-dom";
 import { Popover } from "radix-ui";
 import { Command } from "cmdk";
 import { AnimatePresence, animate, motion, useMotionValue, useReducedMotion } from "motion/react";
-import { Check, ChevronDown, ChevronLeft, ChevronRight, ChevronsUpDown, CircleHelp, FilePen, Hand, Infinity as InfinityIcon, ListTree, Moon, Plus, Sparkles, Sun, Bot } from "lucide-react";
-import { api, usePolling } from "../api.js";
+import { Check, ChevronDown, Search, ChevronLeft, ChevronRight, ChevronsUpDown, CircleHelp, FilePen, Hand, Infinity as InfinityIcon, ListTree, Moon, Plus, Sparkles, Sun, Bot } from "lucide-react";
+import { toast } from "sonner";
+import { api, peekPolled, refreshPolled, usePolling } from "../api.js";
 import { useFlag, useLook } from "../ui-prefs.js";
+import { NovaSheet, useIsMobile } from "./NovaSheet.jsx";
 import { agentMeta, PROVIDER_META } from "../brand.js";
 import { DEFAULT_EFFORT, modelHeld } from "../model-policy.js";
 import { isMember } from "../auth-me.js";
@@ -73,6 +77,8 @@ export function AgentGlyph({ id, className = "size-8" }) {
 // menu lists both modes with what each does.
 export function ModeToggle({ mode, onChange, named = false }) {
   const [open, setOpen] = useState(false);
+  const nova = useLook() === "nova";
+  const mobile = useIsMobile();
   // «حالت اجرا: فقط Bypass و Plan» (ui-prefs.js): Karsara's two modes, in its words.
   const member = isMember();
   const simple = useFlag("modeSimple");
@@ -81,6 +87,41 @@ export function ModeToggle({ mode, onChange, named = false }) {
   const current = list.find((m) => m.value === mode) || list.find((m) => m.value === "auto");
   const tone = (value) => (value === "plan" ? "text-amber-600 dark:text-amber-400" : "text-primary");
   const Icon = current.icon;
+  if (nova && mobile) {
+    return (
+      <>
+        <button
+          type="button"
+          onClick={() => setOpen(true)}
+          aria-label={t("حالت: {label}", { label: current.label })}
+          title={`${current.label} — ${current.hint}`}
+          className="group press flex h-8 shrink-0 items-center gap-1 rounded-full px-2 text-xs text-muted-foreground transition-colors active:bg-muted"
+        >
+          <Icon className={`size-4 shrink-0 ${tone(current.value)}`} />
+          <ChevronDown className="size-3 shrink-0 opacity-70" />
+        </button>
+        <NovaSheet open={open} onOpenChange={setOpen} title={t("حالت اجرا")}>
+          <div className="space-y-1">
+            {list.map((m) => (
+              <button
+                key={m.value}
+                type="button"
+                onClick={() => { onChange(m.value); setOpen(false); }}
+                className="flex min-h-[54px] w-full items-start gap-3 rounded-xl px-3.5 py-3 text-start active:bg-muted"
+              >
+                <m.icon className={`mt-0.5 size-[18px] shrink-0 ${tone(m.value)}`} />
+                <span className="min-w-0 flex-1">
+                  <span className="block text-[15px] font-medium text-foreground">{m.label}</span>
+                  <span className="block text-xs leading-5 text-muted-foreground">{m.hint}</span>
+                </span>
+                {mode === m.value ? <Check className="mt-1 size-4 shrink-0 text-primary" /> : null}
+              </button>
+            ))}
+          </div>
+        </NovaSheet>
+      </>
+    );
+  }
   return (
     <Popover.Root open={open} onOpenChange={setOpen}>
       <Popover.Trigger asChild>
@@ -327,13 +368,17 @@ export function ProviderPicker({ provider = "cursor", onChange, compact = false,
 
 // Engine accounts (label, on/off, key, limit) for the model menu. GET /api/providers probes every
 // account, so it is read only when a menu opens, at most once a minute per page.
+// Shared with the Engines page (api.js): asked for at the app's start, and again at once when an engine changes.
 let accountsCache = { at: 0, promise: null };
 function loadAccounts() {
+  const kept = peekPolled("/api/providers");
+  if (kept?.providers && Date.now() - accountsCache.at <= 60_000) return Promise.resolve(kept.providers);
   if (!accountsCache.promise || Date.now() - accountsCache.at > 60_000) {
-    accountsCache = { at: Date.now(), promise: api("/api/providers").then((d) => d?.providers || []).catch(() => []) };
+    accountsCache = { at: Date.now(), promise: refreshPolled("/api/providers").then((d) => d?.providers || []).catch(() => kept?.providers || []) };
   }
   return accountsCache.promise;
 }
+if (typeof window !== "undefined") window.addEventListener("griffin:settings-changed", () => { accountsCache = { at: 0, promise: null }; });
 const KIND_NAME = { cursor: "Cursor", claude: "Claude", openai: "OpenAI-compatible" };
 const kindOfAccount = (id) => String(id || "").split("-")[0];
 // The server's name for the account (its label or login email, before «@»); before the accounts load,
@@ -363,87 +408,174 @@ const runsOn = (profile) => (profile?.route?.provider ? profile.route : { provid
 // The model menu (from Karsara): this account's models first — «خودکار» (the agent's priority list),
 // the account's default tagged, keys 1–9 pick — and every other account behind «مدل‌های بیشتر».
 // A pick is "<account>:<model>" and moves only this chat; "" = the agent's default.
-// A menu's views slide sideways: forward (deeper) comes in from the reading end, back from the start.
-const sideways = () => (typeof document !== "undefined" && document.documentElement.dir === "rtl" ? -1 : 1);
-const SLIDE = {
-  enter: (forward) => ({ opacity: 0, x: (forward ? 14 : -14) * sideways() }),
-  center: { opacity: 1, x: 0 },
-  exit: (forward) => ({ opacity: 0, x: (forward ? -14 : 14) * sideways() }),
-};
-
 // Model and effort menus share one width and frame, like Claude's.
 export const MENU = "g-menu pop z-50 w-64 max-w-[calc(100vw-2rem)] rounded-xl border bg-card shadow-xl";
 
-export function ModelPicker({ model, onChange, agent = "griffin", compact = false, icons = false, footer = null }) {
+// What a chat is pinned on: «provider:model» (or nothing, for «خودکار»).
+const pinnedOf = (model) => {
+  const text = String(model || "");
+  const at = text.indexOf(":");
+  return at > 0 ? { provider: text.slice(0, at), model: text.slice(at + 1) } : null;
+};
+
+// One rail entry per service, not per account (owner 2026-12-03: «همه پروایدرا رو یکی کن، اکانتا توی همون
+// لیست دوم باشه»): six Antigravity logins are one «Antigravity», Claude on Anthropic and Synthetic's Claude
+// endpoint are two. The key: the plan (antigravity/codex), the ACP agent, the vendor endpoint or preset, else the base URL's host.
+const FAMILY_LABEL = { claude: "Claude", antigravity: "Antigravity", codex: "ChatGPT", cursor: "Cursor", qoder: "Qoder", opencode: "OpenCode", "opencode-go": "OpenCode Go", zai: "Z.ai", synthetic: "Synthetic", openrouter: "OpenRouter", openai: "OpenAI", ollama: "Ollama", mimo: "MiMo", "acp:kimi-code": "Kimi Code" };
+const hostOf = (url) => {
+  try {
+    return new URL(url).hostname.replace(/^(api|www)\./, "");
+  } catch {
+    return "";
+  }
+};
+export function familyOf(info, id) {
+  const kind = info?.kind || kindOfAccount(id);
+  if (!info) return kind === "cursor" || kind === "qoder" ? kind : String(id);
+  if (info.acpAgent) return `acp:${info.acpAgent}`;
+  if (info.plan) return info.plan;
+  if (kind === "cursor" || kind === "qoder" || kind === "opencode") return kind;
+  if (kind === "claude") return info.endpoint && info.endpoint !== "custom" ? info.endpoint : info.baseUrl ? hostOf(info.baseUrl) || "claude" : "claude";
+  if (info.preset && info.preset !== "openai") return info.preset;
+  const host = hostOf(info.baseUrl);
+  return !host || host === "openai.com" ? "openai" : host;
+}
+const limitedNow = (info) => Boolean(info?.limitedUntil && info.limitedUntil > Date.now());
+function untilText(ms) {
+  const d = new Date(ms);
+  const sameDay = d.toDateString() === new Date().toDateString();
+  return d.toLocaleString(locale, sameDay ? { hour: "2-digit", minute: "2-digit" } : { weekday: "short", hour: "2-digit", minute: "2-digit" });
+}
+function FamilyMark({ logo, account, label }) {
+  const initial = <span aria-hidden className="flex size-5 shrink-0 items-center justify-center rounded-md bg-foreground/10 text-[11px] font-semibold text-foreground">{String(label || "?").slice(0, 1).toUpperCase()}</span>;
+  return <EngineLogo id={logo} iconSrc={engineIconSrc(account)} fallback={initial} className="size-5" bare />;
+}
+
+export function ModelPicker({ model, onChange, agent = "griffin", compact = false, icons = false, footer = null, mobileFooter = null, route = null }) {
   const agentData = usePolling("/api/agents", 60_000);
   const profile = agentData?.agents?.find((a) => a.id === agent);
   const data = usePolling("/api/models?provider=all", 10 * 60_000);
   const models = (data?.models || []).filter((m) => m.id !== "default");
   const [open, setOpen] = useState(false);
   const [view, setView] = useState({ kind: "models", account: null });
-  const [accounts, setAccounts] = useState([]);
-  const [typed, setTyped] = useState("");
+  const [accounts, setAccounts] = useState(() => peekPolled("/api/providers")?.providers || []);
+  const [showOlder, setShowOlder] = useState(false);
+  const menuRef = useRef(null);
+  const [picked, setPicked] = useState({}); // the account chosen per service, while the page lives
+  const [acctOpen, setAcctOpen] = useState(false); // the account list of the shown service, in place of its models
   const [filter, setFilter] = useState("");
-  const karsara = useLook() === "karsara";
+  const look = useLook();
+  const karsara = look === "karsara";
+  const nova = look === "nova";
+  const mobile = useIsMobile();
   const labels = useFlag("modelLabels"); // «نام نسخهٔ مدل‌ها» (ui-prefs.js)
   const bad = badKeys(useDoctor());
 
   const runs = runsOn(profile);
   const [pinnedAccount, pinnedId] = String(model || "").includes(":") ? model.split(/:(.*)/s) : [runs.provider || "cursor", model || ""];
   const current = pinnedAccount;
+  // What the next run really uses when it is not the pinned model — the pinned account at its plan
+  // limit, its login refused, out of credit. Shown on the chip and at the top of the menu, so nobody
+  // is left believing the chat runs the model they picked (owner 2026-11-28: «با اینکه مدل دیگه‌ای
+  // انتخاب شده ولی با یک مدل خیلی ضعیف‌تر کار پیش می‌ره»). `route` = GET /api/chats/:id/route.
+  const pin = pinnedOf(model);
+  const moved = Boolean(route && pin && route.run?.model && !(route.run.provider === pin.provider && route.run.model === pin.model));
+  // The same model on another account of its kind IS the chosen model (keepPinnedModel): fine, no warning.
+  const keptModel = moved && pin.model === route.run?.model;
+  const otherModel = moved && !keptModel;
   const account = accounts.find((a) => a.id === current);
   // Karsara skin: «Opus 5.5», as Karsara's menu writes it (the server's version label).
+  // The chip writes the model as a person says it, as the menu does.
   const nameOf = (accountId, id) => {
     const row = models.find((m) => m.provider === accountId && m.id === id);
-    return (labels && row?.label) || row?.name || id;
+    return humanModelName(row || { id }, familyOf(accounts.find((a) => a.id === accountId), accountId));
   };
   // Karsara has no «خودکار» on the chip: it names the model that will run (the agent's own).
   const name = model ? nameOf(pinnedAccount, pinnedId) : labels && runs.model ? nameOf(runs.provider, runs.model) : t("خودکار");
-  const browsing = view.account || current;
-  const browsingInfo = accounts.find((a) => a.id === browsing);
-  // The main view has this account's main and newest models; the older ones the engine marks `more`
-  // (Claude Code's dated models) are behind «مدل‌های بیشتر», first there (owner 2026-10-19).
-  const listed = models.filter((m) => m.provider === browsing && (view.account || !m.more));
-  const needle = filter.trim().toLowerCase();
-  const rows = needle ? listed.filter((m) => modelMatches(m, needle, labels)) : listed;
-  const defaultId = browsingInfo?.defaultModel || (browsing === runs.provider ? runs.model : "") || "";
-  const otherAccounts = [...new Set([...accounts.map((a) => a.id), ...models.map((m) => m.provider)])].filter((id) => id !== current);
-  // «مدل‌های بیشتر»: the ready engines' models under a small heading each; the ones that are off or
-  // have no key are one line pointing at Settings → engines.
+  const infoOf = (id) => accounts.find((a) => a.id === id);
   const ready = (id) => {
-    const info = accounts.find((a) => a.id === id);
+    const info = infoOf(id);
     return info ? Boolean(info.enabled && info.hasKey) : true;
   };
-  const matches = (m) => modelMatches(m, needle, labels);
-  const older = models.filter((m) => m.provider === current && m.more && matches(m));
-  const groups = [
-    ...(older.length ? [{ id: current, label: t("قدیمی‌تر"), own: older }] : []),
-    ...otherAccounts
-      .filter(ready)
-      .map((id) => ({ id, label: accountTag(accounts.find((a) => a.id === id)), own: models.filter((m) => m.provider === id && matches(m)) }))
-      .filter((g) => !needle || g.own.length),
-  ];
-  const readyCount = models.filter((m) => (m.provider !== current || m.more) && ready(m.provider)).length;
-  const resting = otherAccounts.filter((id) => !ready(id));
+  // Runs now: on, with a key, not at its plan limit.
+  const usable = (id) => ready(id) && !limitedNow(infoOf(id));
+  const families = [];
+  for (const id of [...new Set([...accounts.map((a) => a.id), ...models.map((m) => m.provider)])]) {
+    const key = familyOf(infoOf(id), id);
+    let f = families.find((x) => x.key === key);
+    if (!f) families.push((f = { key, ids: [] }));
+    f.ids.push(id);
+  }
+  // A service with no account switched on is not offered; only this chat's own pin keeps it in view.
+  const shown = families.filter((f) => f.ids.some(ready) || (Boolean(model) && f.ids.includes(current)));
+  // A service with one account switched on is named after it («Xingchi Codex»), not its host.
+  const familyLabel = (f) => {
+    const on = f.ids.filter(ready);
+    return FAMILY_LABEL[f.key] || (on.length === 1 ? accountName(on[0], accounts, models) : f.ids.length === 1 ? accountName(f.ids[0], accounts, models) : f.key);
+  };
+  const familyLogo = (f) => engineLogoId(infoOf(f.ids[0])) || (ENGINE_LOGOS[f.key] ? f.key : null);
+  // The service's account (owner 2026-12-03: «منطقا باید حساب در دسترس و آماده کار انتخاب شده باشه»): the one
+  // chosen here while it can run, else this chat's, else the first that can run now, else the first switched on.
+  const accountIn = (f) => {
+    const chosen = picked[f.key];
+    if (chosen && f.ids.includes(chosen) && usable(chosen)) return chosen;
+    if (f.ids.includes(current) && usable(current)) return current;
+    return f.ids.find(usable) || f.ids.find(ready) || f.ids[0];
+  };
+  // Every model of the service, once, whichever of its accounts has it. A pick goes to the chosen account when it
+  // has the model, else by itself to one that has it and can run now («gemini 4 neon» is not on every Antigravity
+  // login); with none able to run it now the row is shown but off — at the limit until when, or with no account.
+  // A model switched off on the Engines page on every account is not offered, except this chat's own pin.
+  const entriesOf = (f) => {
+    const sel = accountIn(f);
+    const byId = new Map();
+    for (const id of [sel, ...f.ids.filter((x) => x !== sel)]) {
+      for (const m of models) {
+        if (m.provider !== id) continue;
+        const pinnedHere = Boolean(model) && pinnedAccount === id && pinnedId === m.id;
+        if (m.off && !pinnedHere) continue;
+        let e = byId.get(m.id);
+        if (!e) byId.set(m.id, (e = { id: m.id, m, more: Boolean(m.more), has: [] }));
+        e.has.push(id);
+      }
+    }
+    return [...byId.values()].map((e) => {
+      const target = e.has.includes(sel) && usable(sel) ? sel : e.has.find(usable) || null;
+      const waiting = target ? [] : e.has.filter((id) => ready(id) && limitedNow(infoOf(id)));
+      const until = waiting.length ? Math.min(...waiting.map((id) => infoOf(id).limitedUntil)) : null;
+      const selected = Boolean(model) && pinnedId === e.id && e.has.includes(pinnedAccount);
+      return { ...e, target, until, selected, name: humanModelName(e.m, f.key) };
+    });
+  };
+  const browseFamily = shown.find((f) => f.key === (view.family || familyOf(infoOf(current), current))) || shown[0] || { key: "", ids: [] };
+  const browse = accountIn(browseFamily) || current;
+  const browsingInfo = infoOf(browse);
+  const browseInfo = browsingInfo;
+  const entries = browseFamily.ids.length ? entriesOf(browseFamily) : [];
+  // The main list shows only frontier/non-more models; dated/legacy/flash ones stay under «قدیمی‌تر» (or search).
+  const listed = entries.filter((e) => !e.more);
+  const visibleRows = listed.length ? listed : entries;
+  const olderBrowsing = listed.length ? entries.filter((e) => e.more) : [];
+  const needle = filter.trim().toLowerCase();
+  const rows = needle ? [] : visibleRows.filter((e) => e.target);
+  const defaultId = browsingInfo?.defaultModel || (browse === runs.provider ? runs.model : "") || "";
+  const matches = (e) => modelMatches(e.m, needle, labels) || e.name.toLowerCase().includes(needle);
   const openEngines = () => {
     setOpen(false);
     window.location.hash = "#/settings/providers";
   };
 
-  // Going into «مدل‌های بیشتر» or an account slides forward, coming back slides back.
-  const depth = view.kind === "accounts" ? 1 : view.account ? 2 : 0;
-  const lastDepth = useRef(depth);
-  const forward = depth >= lastDepth.current;
   useEffect(() => {
-    lastDepth.current = depth;
-  }, [depth]);
+    loadAccounts().then((list) => list.length && setAccounts(list));
+  }, []);
 
   const onOpenChange = (next) => {
     setOpen(next);
     if (next) {
       setView({ kind: "models", account: null });
+      setShowOlder(false);
+      setAcctOpen(false);
       setFilter("");
-      setTyped("");
       loadAccounts().then(setAccounts);
     }
   };
@@ -452,133 +584,247 @@ export function ModelPicker({ model, onChange, agent = "griffin", compact = fals
     setOpen(false);
   };
   const onKeyDown = (e) => {
-    if (view.kind !== "models" || e.target.tagName === "INPUT") return;
+    const typing = e.target.tagName === "INPUT";
+    // Up/Down walk the model rows from the search box and from each other.
+    if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+      const items = [...(menuRef.current?.querySelectorAll("[data-model-row]") || [])];
+      if (!items.length) return;
+      e.preventDefault();
+      const at = items.indexOf(document.activeElement);
+      const next = e.key === "ArrowDown" ? (at < 0 ? 0 : Math.min(items.length - 1, at + 1)) : at <= 0 ? -1 : at - 1;
+      if (next < 0) menuRef.current?.querySelector("input")?.focus();
+      else items[next].focus();
+      return;
+    }
+    if (typing || needle) return;
     const n = Number(e.key);
     if (n >= 1 && n <= Math.min(9, rows.length)) {
       e.preventDefault();
-      pick(`${browsing}:${rows[n - 1].id}`);
+      pick(`${rows[n - 1].target}:${rows[n - 1].id}`);
     }
   };
 
-  const row = "g-menu-row flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-start text-sm hover:bg-muted focus-visible:bg-muted focus-visible:outline-none";
+  // The menu (owner 2026-12-03, after T3 Chat's): a search box; a rail of services, each with its name
+  // (a row on a phone); and one list of the service's models, under a single «account» button that opens
+  // its accounts in place. What a person cares about: the model, by its name, and whether it runs now.
+  const rowStyle = "g-menu-row flex min-h-11 w-full items-center gap-2 rounded-lg px-2.5 py-2 text-start text-sm hover:bg-muted focus-visible:bg-muted focus-visible:outline-none aria-disabled:cursor-default aria-disabled:hover:bg-transparent sm:min-h-9";
   const muted = "text-xs text-muted-foreground";
   const tag = "shrink-0 rounded-md bg-muted px-1.5 py-0.5 text-[10px] text-muted-foreground";
-  const divider = <div className="my-1 h-px bg-border" />;
-
+  const railItem = "relative flex shrink-0 items-center gap-2 rounded-lg px-2.5 py-1.5 text-xs transition-colors hover:bg-muted focus-visible:bg-muted focus-visible:outline-none sm:w-full sm:flex-col sm:gap-0.5 sm:px-0.5 sm:py-1.5";
+  const railText = "whitespace-nowrap sm:w-full sm:whitespace-normal sm:break-words sm:text-center sm:text-[10px] sm:leading-tight";
+  const searchGroups = needle ? shown.map((f) => ({ f, own: entriesOf(f).filter(matches) })).filter((g) => g.own.length) : [];
+  const typedId = filter.trim();
+  // A model id the list lacks, on an OpenAI-compatible endpoint (not a plan or a CLI agent): offered when the search finds nothing.
+  const offerTyped = Boolean(needle) && !searchGroups.length && kindOfAccount(browse) === "openai" && !browsingInfo?.plan && !browsingInfo?.acpAgent;
+  const dot = (id) => (bad.has(id) ? "bg-red-500" : !ready(id) ? "bg-muted-foreground/40" : limitedNow(infoOf(id)) ? "bg-amber-500" : "bg-emerald-500");
+  const modelRow = (e, i, numbered, f = browseFamily) => {
+    const off = !e.target;
+    const elsewhere = e.target && e.target !== accountIn(f) && f.ids.filter(ready).length > 1;
+    return (
+      <button
+        key={`${f.key}:${e.id}`}
+        type="button"
+        data-model-row
+        className={rowStyle}
+        aria-disabled={off || undefined}
+        title={off ? (e.until ? t("سقف حساب‌های این مدل تا {time} پر است.", { time: untilText(e.until) }) : t("هیچ حساب روشنی این مدل را ندارد.")) : e.id}
+        onClick={() => { if (!off) pick(`${e.target}:${e.id}`); }}
+      >
+        <span className={`min-w-0 truncate text-start ${off ? "text-muted-foreground/60" : ""}`}><span className="ltr">{e.name}</span></span>
+        {off ? <span className={tag}>{e.until ? t("تا {time}", { time: untilText(e.until) }) : t("در دسترس نیست")}</span> : null}
+        {!off && !needle && e.id === defaultId && f.key === browseFamily.key ? <span className={tag}>{t("پیش‌فرض")}</span> : null}
+        <span className="flex-1" />
+        {!off && elsewhere ? <span className={`${muted} ltr max-w-[7rem] truncate`}>{accountName(e.target, accounts, models)}</span> : null}
+        {e.selected ? <Check className="size-4 shrink-0 text-primary" /> : null}
+        {numbered && !off && i < 9 ? <kbd className="hidden w-4 shrink-0 text-center font-sans text-[11px] text-muted-foreground sm:block">{(i + 1).toLocaleString(locale)}</kbd> : null}
+      </button>
+    );
+  };
+  const railButton = (f) => {
+    const on = !needle && browseFamily.key === f.key;
+    const label = familyLabel(f);
+    return (
+      <button
+        key={f.key}
+        type="button"
+        onClick={() => { setFilter(""); setShowOlder(false); setAcctOpen(false); setView({ kind: "models", family: f.key }); }}
+        title={f.ids.some(usable) ? label : `${label} · ${t("سقف پر")}`}
+        aria-pressed={on}
+        className={`${railItem} ${on ? "bg-muted text-foreground" : "text-muted-foreground"}`}
+      >
+        <FamilyMark logo={familyLogo(f)} account={infoOf(accountIn(f))} label={label} />
+        <span dir="ltr" className={railText}>{label}</span>
+        {f.ids.some((id) => bad.has(id)) ? <span className="absolute end-1 top-1"><BadKeyDot /></span> : null}
+        {/* Where this chat's model lives, seen from any other service. */}
+        {model && f.ids.includes(current) && !on ? <span aria-hidden className="absolute start-1 top-1 size-1.5 rounded-full bg-primary" /> : null}
+      </button>
+    );
+  };
+  const readyAccounts = browseFamily.ids.filter(ready);
+  const browseName = accountName(browse, accounts, models);
+  const browseLabel = familyLabel(browseFamily);
+  // One button: the account in use; a tap lists the service's accounts (with their state) in place of the models.
+  const accountButton = readyAccounts.length > 1 ? (
+    <button type="button" onClick={() => setAcctOpen((v) => !v)} aria-expanded={acctOpen} aria-label={t("حساب: {name}", { name: browseName })} className="flex min-h-8 min-w-0 items-center gap-1.5 rounded-lg border px-2 text-xs text-muted-foreground transition-colors hover:bg-muted hover:text-foreground aria-expanded:bg-muted aria-expanded:text-foreground">
+      <span aria-hidden className={`size-1.5 shrink-0 rounded-full ${dot(browse)}`} />
+      <span className="ltr min-w-0 max-w-[10rem] truncate">{browseName}</span>
+      <ChevronDown className={`size-3.5 shrink-0 transition-transform ${acctOpen ? "rotate-180" : ""}`} />
+    </button>
+  ) : browseName !== browseLabel ? <span className="ltr min-w-0 truncate text-xs font-normal text-muted-foreground">{browseName}</span> : null;
+  const accountList = (
+    <div role="radiogroup" aria-label={t("حساب")}>
+      {readyAccounts.map((id) => {
+        const info = infoOf(id);
+        const can = usable(id);
+        return (
+          <button
+            key={id}
+            type="button"
+            role="radio"
+            aria-checked={id === browse}
+            aria-disabled={!can || undefined}
+            className={rowStyle}
+            onClick={() => {
+              if (!can) return;
+              setPicked((p) => ({ ...p, [browseFamily.key]: id }));
+              setAcctOpen(false);
+            }}
+          >
+            <span aria-hidden className={`size-2 shrink-0 rounded-full ${dot(id)}`} />
+            <span className={`min-w-0 flex-1 truncate text-start ${can ? "" : "text-muted-foreground/60"}`}><span className="ltr">{accountName(id, accounts, models)}</span></span>
+            {!can ? <span className={tag}>{t("سقف پر تا {time}", { time: untilText(info.limitedUntil) })}</span> : null}
+            {id === browse ? <Check className="size-4 shrink-0 text-primary" /> : null}
+          </button>
+        );
+      })}
+    </div>
+  );
+  const menuBody = (
+    <div ref={menuRef} className="flex min-h-0 flex-1 flex-col">
+      {moved ? (
+        <p className={`m-1 rounded-lg px-2.5 py-2 text-xs ${otherModel ? "bg-amber-500/10 text-amber-700 dark:text-amber-400" : "bg-muted text-muted-foreground"}`} role="status">
+          <span className="block">
+            {t("اجرا: {model}", { model: route.run.model })}
+            <span className={muted}> {t("روی {account}", { account: accountName(route.run.provider, accounts, models) })}</span>
+          </span>
+          {route.why ? <span className="block opacity-80">{route.why}</span> : null}
+        </p>
+      ) : null}
+      <div className="shrink-0 px-2 pb-1 pt-2">
+        <div className="flex items-center gap-2 rounded-lg border bg-background px-2.5">
+          <Search className="size-4 shrink-0 text-muted-foreground" aria-hidden />
+          <input dir="ltr" value={filter} onChange={(e) => setFilter(e.target.value)} placeholder={t("جستجوی مدل…")} aria-label={t("جستجوی مدل")} className="min-w-0 flex-1 bg-transparent py-2 text-sm outline-none" />
+        </div>
+      </div>
+      <div className="flex min-h-0 flex-1 flex-col sm:h-[22rem] sm:flex-initial sm:flex-row">
+        <div className="scrollbar-thin flex shrink-0 gap-1 overflow-x-auto px-2 py-1 sm:w-[4.75rem] sm:flex-col sm:overflow-y-auto sm:overflow-x-hidden sm:border-e sm:px-1.5" aria-label={t("موتورها")}>
+          <button
+            type="button"
+            onClick={() => pick("")}
+            title={t("خودکار — به ترتیب اولویت ایجنت{v}", { v: runs.provider ? ` (${accountName(runs.provider, accounts, models)}${runs.model ? ` · ${runs.model}` : ""})` : "" })}
+            aria-pressed={!model}
+            className={`${railItem} ${!model ? "text-primary" : "text-muted-foreground"}`}
+          >
+            <Sparkles className="size-5 shrink-0" />
+            <span className={railText}>{t("خودکار")}</span>
+          </button>
+          {shown.map(railButton)}
+          <button type="button" onClick={openEngines} title={t("افزودن یا تنظیم موتور")} className={`${railItem} text-muted-foreground`}>
+            <Plus className="size-5 shrink-0" />
+            <span className={railText}>{t("افزودن")}</span>
+          </button>
+        </div>
+        <div className="scrollbar-thin max-h-[50vh] min-w-0 flex-1 overflow-y-auto px-1.5 py-1 sm:h-full sm:max-h-none">
+          {needle ? (
+            <>
+              {searchGroups.map(({ f, own }) => (
+                <div key={f.key} className="pb-1">
+                  <p className="px-2.5 pb-0.5 pt-1.5 text-[11px] font-medium text-muted-foreground">{familyLabel(f)}</p>
+                  {own.map((e, i) => modelRow(e, i, false, f))}
+                </div>
+              ))}
+              {offerTyped ? (
+                <button type="button" data-model-row className={`${rowStyle} ${muted}`} onClick={() => pick(`${browse}:${typedId}`)}>
+                  <Plus className="size-3.5 shrink-0" />
+                  <span className="min-w-0 flex-1 truncate">{t("استفاده از «{id}» روی {account}", { id: typedId, account: browseName })}</span>
+                </button>
+              ) : null}
+              {!searchGroups.length && !offerTyped ? <p className="px-2.5 py-3 text-xs text-muted-foreground">{t("مدلی با این نام نیست.")}</p> : null}
+            </>
+          ) : (
+            <>
+              <div className="flex min-h-9 items-center gap-2 px-2.5 pb-1 pt-1">
+                <span className="min-w-0 flex-1 truncate text-xs font-medium">{browseLabel}</span>
+                {accountButton}
+              </div>
+              {acctOpen ? accountList : (
+                <>
+                  {visibleRows.map((e, i) => modelRow(e, rows.indexOf(e), true))}
+                  {!entries.length ? (
+                    <div className="px-2.5 py-3 text-xs text-muted-foreground">
+                      <p>{t("فهرست مدل این موتور در دسترس نیست.")}</p>
+                      <button type="button" className="mt-1 text-primary" onClick={openEngines}>{t("تنظیم")}</button>
+                    </div>
+                  ) : null}
+                  {olderBrowsing.length ? (
+                    <>
+                      <button type="button" className={`${rowStyle} ${muted}`} onClick={() => setShowOlder((v) => !v)} aria-expanded={showOlder}>
+                        <span className="flex-1">{t("قدیمی‌تر ({n})", { n: olderBrowsing.length.toLocaleString(locale) })}</span>
+                        <ChevronDown className={`size-3.5 transition-transform ${showOlder ? "rotate-180" : ""}`} />
+                      </button>
+                      {showOlder ? olderBrowsing.map((e) => modelRow(e, 99, false)) : null}
+                    </>
+                  ) : null}
+                </>
+              )}
+            </>
+          )}
+        </div>
+      </div>
+      {footer ? <div className="shrink-0 border-t px-1 pt-1 empty:hidden">{footer}</div> : null}
+    </div>
+  );
+  if (nova && mobile) {
+    return (
+      <>
+        <span onClick={() => onOpenChange(true)} className="inline-flex min-w-0 shrink-0">{<button
+          type="button"
+          aria-label={t("مدل: {name}", { name })}
+          title={`${name} · ${accountName(current, accounts, models)}${bad.has(current) ? t(" — کلید این موتور رد شده") : ""}${moved ? t(" — اجرا: {model} روی {account}{why}", { model: route.run.model, account: accountName(route.run.provider, accounts, models), why: route.why ? ` (${route.why})` : "" }) : ""}`}
+          className={karsara ? "g-pill press inline-flex min-w-0 shrink-0 items-center gap-1" : "g-text-btn press inline-flex min-w-0 shrink-0 items-center gap-1 text-muted-foreground transition-colors hover:text-foreground data-[state=open]:text-foreground h-8 max-w-48 px-1.5 text-xs"}
+        >
+          {bad.has(current) ? <BadKeyDot /> : null}
+          {otherModel ? <span aria-hidden className="inline-block size-1.5 shrink-0 rounded-full bg-amber-500" /> : null}
+          {/* Karsara's chip has no sliding text: a swap caught mid-way left both names drawn over each other. */}
+          {!data || !agentData ? <span className="inline-block h-3 w-16 animate-pulse rounded bg-muted" aria-hidden /> : karsara ? <span className="ltr min-w-0 truncate">{name}</span> : <SwapText text={name} className={model ? "ltr" : ""} />}
+        </button>}</span>
+        <NovaSheet open={open} onOpenChange={onOpenChange} title={t("انتخاب مدل")}>
+          <div className="g-nova-model-sheet">
+            {menuBody}
+            {mobileFooter ? <div className="mt-2 border-t border-border/60 pt-2">{mobileFooter}</div> : null}
+          </div>
+        </NovaSheet>
+      </>
+    );
+  }
   return (
     <Popover.Root open={open} onOpenChange={onOpenChange}>
       <Popover.Trigger asChild>
         <button
           type="button"
           aria-label={t("مدل: {name}", { name })}
-          title={`${name} · ${accountName(current, accounts, models)}${bad.has(current) ? t(" — کلید این موتور رد شده") : ""}`}
+          title={`${name} · ${accountName(current, accounts, models)}${bad.has(current) ? t(" — کلید این موتور رد شده") : ""}${moved ? t(" — اجرا: {model} روی {account}{why}", { model: route.run.model, account: accountName(route.run.provider, accounts, models), why: route.why ? ` (${route.why})` : "" }) : ""}`}
           className={karsara ? "g-pill press inline-flex min-w-0 shrink-0 items-center gap-1" : "g-text-btn press inline-flex min-w-0 shrink-0 items-center gap-1 text-muted-foreground transition-colors hover:text-foreground data-[state=open]:text-foreground h-8 max-w-48 px-1.5 text-xs"}
         >
           {bad.has(current) ? <BadKeyDot /> : null}
+          {otherModel ? <span aria-hidden className="inline-block size-1.5 shrink-0 rounded-full bg-amber-500" /> : null}
           {/* Karsara's chip has no sliding text: a swap caught mid-way left both names drawn over each other. */}
           {!data || !agentData ? <span className="inline-block h-3 w-16 animate-pulse rounded bg-muted" aria-hidden /> : karsara ? <span className="ltr min-w-0 truncate">{name}</span> : <SwapText text={name} className={model ? "ltr" : ""} />}
         </button>
       </Popover.Trigger>
       <Popover.Portal>
-        <Popover.Content align="end" side="top" sideOffset={8} onKeyDown={onKeyDown} collisionPadding={16} className={`${MENU} max-h-[70vh] overflow-y-auto p-1`}>
-          <AnimatePresence mode="wait" initial={false} custom={forward}>
-          <motion.div key={`${view.kind}:${view.account || ""}`} custom={forward} variants={SLIDE} initial="enter" animate="center" exit="exit" transition={{ duration: 0.16, ease: [0.2, 0, 0, 1] }}>
-          {view.kind === "accounts" ? (
-            <>
-              <button type="button" className={`${row} font-medium`} onClick={() => setView({ kind: "models", account: null })}>
-                <ChevronRight className="size-4 text-muted-foreground rtl:rotate-0 ltr:rotate-180" />
-                <span className="flex-1">{t("مدل‌های بیشتر")}</span>
-              </button>
-              {readyCount > 10 ? (
-                <input dir="ltr" value={filter} onChange={(e) => setFilter(e.target.value)} placeholder={t("جستجوی مدل…")} aria-label={t("جستجوی مدل")} className="g-input mx-1 my-1 w-[calc(100%-0.5rem)] rounded-lg border bg-background px-2.5 py-1.5 text-sm outline-none" />
-              ) : null}
-              {groups.map(({ id, label, own }) => (
-                <div key={id} className="pt-1">
-                  <p className="flex items-center gap-1.5 px-2.5 pb-0.5 pt-1 text-[11px] font-medium text-muted-foreground">
-                    <span className="min-w-0 truncate">{accountName(id, accounts, models)}</span>
-                    {bad.has(id) ? <BadKeyDot /> : null}
-                    {label ? <span className={tag}>{label}</span> : null}
-                  </p>
-                  {(needle ? own : own.slice(0, SHOWN_PER_ACCOUNT)).map((m) => (
-                    <button key={m.id} type="button" className={row} onClick={() => pick(`${id}:${m.id}`)}>
-                      <span className="ltr min-w-0 flex-1 truncate text-start rtl:text-right">{modelName(m, labels)}</span>
-                      {Boolean(model) && pinnedAccount === id && pinnedId === m.id ? <Check className="size-3.5 shrink-0 text-primary" /> : null}
-                    </button>
-                  ))}
-                  {!own.length || (!needle && own.length > SHOWN_PER_ACCOUNT) ? (
-                    <button type="button" className={`${row} ${muted}`} onClick={() => { setFilter(""); setView({ kind: "models", account: id }); }}>
-                      <span className="flex-1">{own.length ? t("همهٔ {toLocaleString} مدل", { toLocaleString: own.length.toLocaleString(locale) }) : t("انتخاب مدل…")}</span>
-                      <ChevronLeft className="size-3.5 rtl:rotate-0 ltr:rotate-180" />
-                    </button>
-                  ) : null}
-                </div>
-              ))}
-              {needle && !groups.length ? <p className="px-2.5 py-2 text-xs text-muted-foreground">{t("مدلی با این نام نیست.")}</p> : null}
-              {!needle && !groups.length && !resting.length ? <p className="px-2.5 py-2 text-xs text-muted-foreground">{t("موتور دیگری نیست؛ از تنظیمات ← موتورها اضافه کنید.")}</p> : null}
-              {resting.length ? (
-                <>
-                  {divider}
-                  <button type="button" className={`${row} ${muted}`} onClick={openEngines} title={t("تنظیمات ← موتورها")}>
-                    <span className="min-w-0 flex-1 truncate">{t("{join} خاموش یا بی‌کلید", { join: resting.map((id) => accountName(id, accounts, models)).join(t("، ")) })}</span>
-                    <span className="shrink-0 text-primary">{t("تنظیم")}</span>
-                  </button>
-                </>
-              ) : null}
-            </>
-          ) : (
-            <>
-              {view.account ? (
-                <>
-                  <button type="button" className={`${row} ${muted}`} onClick={() => setView({ kind: "accounts", account: null })}>
-                    <ChevronRight className="size-3.5 rtl:rotate-0 ltr:rotate-180" />
-                    <span className="flex-1 truncate">{accountName(browsing, accounts, models)}</span>
-                    {accountTag(browsingInfo) ? <span className={tag}>{accountTag(browsingInfo)}</span> : null}
-                  </button>
-                  {divider}
-                </>
-              ) : (
-                <button type="button" className={row} onClick={() => pick("")} title={t("به ترتیب اولویت ایجنت{v}", { v: runs.provider ? ` (${accountName(runs.provider, accounts, models)}${runs.model ? ` · ${runs.model}` : ""})` : "" })}>
-                  <span className="min-w-0 flex-1">{t("خودکار")}</span>
-                  {!model ? <Check className="size-3.5 shrink-0 text-primary" /> : null}
-                </button>
-              )}
-              {listed.length > 12 ? (
-                <input dir="ltr" value={filter} onChange={(e) => setFilter(e.target.value)} placeholder={t("جستجوی مدل…")} aria-label={t("جستجوی مدل")} className="g-input mx-1 my-1 w-[calc(100%-0.5rem)] rounded-lg border bg-background px-2.5 py-1.5 text-sm outline-none" />
-              ) : null}
-              {rows.map((m, i) => {
-                const selected = Boolean(model) && pinnedAccount === browsing && pinnedId === m.id;
-                return (
-                  <button key={m.id} type="button" className={row} onClick={() => pick(`${browsing}:${m.id}`)}>
-                    <span className="ltr min-w-0 flex-1 truncate text-start rtl:text-right">{modelName(m, labels)}</span>
-                    {m.id === defaultId ? <span className={tag}>{t("پیش‌فرض")}</span> : null}
-                    {selected ? <Check className="size-3.5 shrink-0 text-primary" /> : null}
-                    {i < 9 && !needle ? <kbd className="w-4 shrink-0 text-center font-sans text-[11px] text-muted-foreground">{(i + 1).toLocaleString(locale)}</kbd> : null}
-                  </button>
-                );
-              })}
-              {listed.length && !rows.length ? <p className="px-2.5 py-2 text-xs text-muted-foreground">{t("مدلی با این نام نیست.")}</p> : null}
-              {!listed.length ? <p className="px-2.5 py-2 text-xs text-muted-foreground">{accountTag(browsingInfo) ? t("این موتور {accountTag} است.", { accountTag: accountTag(browsingInfo) }) : t("فهرست مدل این موتور در دسترس نیست.")}</p> : null}
-              {kindOfAccount(browsing) === "openai" ? (
-                <form
-                  className="px-1 py-1"
-                  onSubmit={(e) => {
-                    e.preventDefault();
-                    if (typed.trim()) pick(`${browsing}:${typed.trim()}`);
-                  }}
-                >
-                  <input dir="ltr" value={typed} onChange={(e) => setTyped(e.target.value)} placeholder={t("شناسهٔ مدل، مثلاً z-ai/glm-4.6")} aria-label={t("شناسهٔ مدل")} className="g-input w-full rounded-lg border bg-background px-2.5 py-1.5 text-sm outline-none" />
-                </form>
-              ) : null}
-              {divider}
-              <button type="button" className={row} onClick={() => { setFilter(""); setView({ kind: "accounts", account: null }); }}>
-                <span className="flex-1">{t("مدل‌های بیشتر")}</span>
-                <ChevronLeft className="size-3.5 text-muted-foreground rtl:rotate-0 ltr:rotate-180" />
-              </button>
-              {footer}
-            </>
-          )}
-          </motion.div>
-          </AnimatePresence>
+        <Popover.Content align="end" side="top" sideOffset={8} onKeyDown={onKeyDown} collisionPadding={16} className="g-menu pop z-50 flex max-h-[min(30rem,var(--radix-popover-content-available-height))] w-[28rem] max-w-[calc(100vw-1rem)] flex-col overflow-hidden rounded-xl border bg-card shadow-xl">
+          {menuBody}
         </Popover.Content>
       </Popover.Portal>
     </Popover.Root>
@@ -621,7 +867,7 @@ export function useRunAccount(model = "", agent = "griffin") {
   return String(model || "").includes(":") ? model.split(":")[0] : runsOn(profile).provider;
 }
 
-export function EffortPicker({ effort = "", model = "", agent = "griffin", onChange }) {
+export function EffortPicker({ effort = "", model = "", agent = "griffin", onChange, inline = false }) {
   const agentData = usePolling("/api/agents", 60_000);
   const profile = agentData?.agents?.find((a) => a.id === agent);
   const runs = runsOn(profile);
@@ -648,8 +894,16 @@ export function EffortPicker({ effort = "", model = "", agent = "griffin", onCha
   const plainClaude = kind === "claude" && !accounts.find((a) => a.id === account)?.endpoint;
   const applied = plainClaude && modelHeld() ? DEFAULT_EFFORT : levels.includes(profile?.effort) ? profile.effort : recommended;
   const current = levels.includes(effort) ? effort : applied;
+  // Inline mode: renders EffortPanel directly inside mobile bottom sheets (no nested popover)
+  if (inline) {
+    return levels.length ? (
+      <div className="w-full px-1 py-1">
+        <EffortPanel levels={levels} value={current} recommended={recommended} onPick={(level) => onChange(level === applied ? "" : level)} />
+      </div>
+    ) : null;
+  }
   // Karsara offers effort only on its plain Claude login; a Claude-compatible endpoint (Z.ai, custom) has none.
-  if (simple) return kind === "claude" ? <KarsaraEffort levels={levels} effort={levels.includes(effort) ? effort : ""} onChange={onChange} /> : null;
+  if (simple) return levels.length ? <KarsaraEffort levels={levels} effort={levels.includes(effort) ? effort : ""} onChange={onChange} /> : null;
   return (
     <Popover.Root>
       <Popover.Trigger asChild>

@@ -105,3 +105,36 @@ test("ownerClaudeInstructions loads owner CLAUDE.md, skips generated Griffin rul
   assert.equal(ownerClaudeInstructions({ configDir: conf, workspaceDir: ws }), "");
   fs.rmSync(root, { recursive: true, force: true });
 });
+
+test("ownerClaudeInstructions expands @AGENTS.md imports, falls back to AGENTS.md, and blocks escapes", () => {
+  const conf = fs.mkdtempSync(path.join(os.tmpdir(), "claude-conf-"));
+  const ws = fs.mkdtempSync(path.join(os.tmpdir(), "claude-ws-"));
+  const outside = fs.mkdtempSync(path.join(os.tmpdir(), "claude-out-"));
+  fs.writeFileSync(path.join(outside, "secret.md"), "TOP_SECRET_OUTSIDE");
+  fs.writeFileSync(path.join(ws, "AGENTS.md"), "# Booking Agents\nFollow p24core rules.\n");
+  fs.writeFileSync(path.join(ws, "CLAUDE.md"), `@AGENTS.md\n@${path.relative(ws, path.join(outside, "secret.md"))}\n`);
+  const out = ownerClaudeInstructions({ configDir: conf, workspaceDir: ws });
+  assert.match(out, /Booking Agents/);
+  assert.match(out, /Follow p24core rules/);
+  assert.ok(!out.includes("TOP_SECRET_OUTSIDE"));
+
+  const wsFallback = fs.mkdtempSync(path.join(os.tmpdir(), "claude-fb-"));
+  fs.writeFileSync(path.join(wsFallback, "AGENTS.md"), "# Portable Repo\nRead AGENTS.md.\n");
+  const outFb = ownerClaudeInstructions({ configDir: conf, workspaceDir: wsFallback });
+  assert.match(outFb, /Portable Repo/);
+
+  // Long AGENTS.md (e.g. 16k chars) plus CLAUDE.md without @AGENTS.md must both load untruncated
+  const wsLong = fs.mkdtempSync(path.join(os.tmpdir(), "claude-long-"));
+  const tailMarker = "END_OF_LONG_AGENTS_MAP";
+  fs.writeFileSync(path.join(wsLong, "CLAUDE.md"), "# Short CLAUDE\nCore rules.\n");
+  fs.writeFileSync(path.join(wsLong, "AGENTS.md"), `${"x".repeat(16_000)}\n${tailMarker}\n`);
+  const outLong = ownerClaudeInstructions({ configDir: conf, workspaceDir: wsLong });
+  assert.match(outLong, /Short CLAUDE/);
+  assert.match(outLong, new RegExp(tailMarker));
+
+  fs.rmSync(conf, { recursive: true, force: true });
+  fs.rmSync(ws, { recursive: true, force: true });
+  fs.rmSync(outside, { recursive: true, force: true });
+  fs.rmSync(wsFallback, { recursive: true, force: true });
+  fs.rmSync(wsLong, { recursive: true, force: true });
+});

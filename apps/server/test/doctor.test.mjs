@@ -75,6 +75,69 @@ test("a subscription engine is probed through its own sign-in, never sent to api
   assert.deepEqual(urls, []);
 });
 
+test("the «تست» button on a subscription account spends one real turn: a dead account is not reported «سالم» (2026-12-03)", async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "doctor-"));
+  const store = openStore(path.join(dir, "t.sqlite"));
+  let probeResult = { ok: false, status: 404, detail: "Requested entity was not found", model: "gemini-4-hydrogen" };
+  let probed = 0;
+  const doctor = createDoctor({
+    store,
+    runner: { cancel: async () => {} },
+    providers: {
+      "openai-ag": {
+        kind: "openai",
+        plan: "antigravity",
+        defaultModel: "gemini-4-hydrogen",
+        // The model list answers 200 even for a dead account — the exact trap.
+        health: async () => ({ ok: true, status: 200 }),
+        probe: async () => {
+          probed += 1;
+          return probeResult;
+        },
+      },
+    },
+    providerKey: () => '{"plan":"antigravity","refresh":"x"}',
+    providerConfig: () => ({ plan: "antigravity" }),
+    engineIds: ["openai-ag"],
+    dataDir: dir,
+  });
+  // A passive probe (no person pressed «تست») keeps using the cheap health().
+  assert.equal((await doctor.probeEngine("openai-ag")).ok, true);
+  assert.equal(probed, 0);
+  // The button spends a real turn and reports the real answer.
+  const dead = await doctor.probeEngine("openai-ag", { optIn: true });
+  assert.equal(probed, 1);
+  assert.equal(dead.ok, false);
+  assert.equal(dead.cause, "model");
+  assert.match(dead.detail, /Requested entity was not found/);
+  probeResult = { ok: true, status: 200, model: "gemini-4-hydrogen" };
+  const alive = await doctor.probeEngine("openai-ag", { optIn: true });
+  assert.equal(alive.ok, true);
+  assert.equal(alive.status, 200);
+});
+
+test("an ACP agent is probed through its own sign-in, not reported as a missing key (2026-12-03)", async () => {
+  // The Kimi account keeps its login in the agent's HOME: with no key of ours it was «no_key» while it was
+  // signed in, so the Engines page said the account was not connected.
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "doctor-"));
+  const store = openStore(path.join(dir, "t.sqlite"));
+  let health = { ok: true, status: 200 };
+  const doctor = createDoctor({
+    store,
+    runner: { cancel: async () => {} },
+    providers: { "openai-kimi": { kind: "openai", plan: { id: "acp" }, health: async () => health } },
+    providerKey: () => "",
+    providerConfig: () => ({ acpAgent: "kimi-code" }),
+    engineIds: ["openai-kimi"],
+    dataDir: dir,
+  });
+  const ok = await doctor.probeEngine("openai-kimi");
+  assert.equal(ok.ok, true);
+  assert.notEqual(ok.cause, "no_key");
+  health = { ok: false, status: 401, error: "not_signed_in" };
+  assert.equal((await doctor.probeEngine("openai-kimi")).cause, "bad_key");
+});
+
 test("cancel_stuck leaves a run alone by age: only the sweep decides, and heal never does it", async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "doctor-"));
   const store = openStore(path.join(dir, "t.sqlite"));
@@ -199,3 +262,88 @@ test("no engine at all is told at once", async () => {
   assert.equal(sent.length, 1);
   assert.match(sent[0], /هیچ موتوری کار نمی‌کند/);
 });
+
+test("endpoint health probe strips [1m] context suffix before calling v1/messages", async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "doctor-"));
+  const store = openStore(path.join(dir, "t.sqlite"));
+  const bodies = [];
+  const doctor = createDoctor({
+    store,
+    runner: { cancel: async () => {} },
+    providers: { "claude-2": { kind: "claude", defaultModel: "glm-5.3[1m]", endpoint: { baseUrl: "https://api.z.ai/api/anthropic", defaultModel: "glm-5.3[1m]" } } },
+    providerKey: () => "sk-zai-test",
+    providerConfig: () => ({}),
+    engineIds: ["claude-2"],
+    dataDir: dir,
+    fetchImpl: async (_url, init) => {
+      bodies.push(JSON.parse(init.body));
+      return new Response("{}", { status: 200 });
+    },
+  });
+  const res = await doctor.probeEngine("claude-2");
+  assert.equal(res.ok, true);
+  assert.equal(bodies[0]?.model, "glm-5.3");
+});
+
+test("a Claude account whose live probe is off is read passively, never «no answer»", async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "doctor-"));
+  const store = openStore(path.join(dir, "t.sqlite"));
+  const doctor = createDoctor({
+    store,
+    runner: {},
+    providers: {
+      "claude-9": { kind: "claude", probe: async () => null, health: async () => ({ ok: true, status: 200, login: "claude-login" }) },
+      "claude-8": { kind: "claude", probe: async () => null, health: async () => ({ ok: false, status: 401, error: "ورود این حساب معتبر نیست" }) },
+    },
+    providerKey: () => "claude-login-dir:/tmp/x",
+    providerConfig: () => ({}),
+    engineIds: ["claude-9", "claude-8"],
+    dataDir: dir,
+  });
+  const passive = await doctor.probeEngine("claude-9");
+  assert.equal(passive.ok, true);
+  assert.equal(passive.passive, true);
+  const report = await doctor.report();
+  const line = report.checks.find((c) => c.id === "engine:claude-9");
+  assert.equal(line?.level, "ok");
+  assert.match(line?.title || "", /بررسی زنده خاموش/);
+  // A login that is really gone is still a bad key, not an unknown error.
+  assert.equal((await doctor.probeEngine("claude-8")).cause, "bad_key");
+});
+
+test("doctor report includes capabilities and offers one-click remove_mcp for duplicate/broken MCPs", async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "doctor-"));
+  const store = openStore(path.join(dir, "t.sqlite"));
+  const removed = [];
+  const mcpServers = {
+    remove: (name) => { removed.push(name); return name === "browser"; },
+  };
+  const doctor = createDoctor({
+    store,
+    runner: { cancel: async () => {} },
+    providers: { openai: { kind: "openai" } },
+    providerKey: () => "sk-test",
+    providerConfig: () => ({}),
+    engineIds: ["openai"],
+    dataDir: dir,
+    mcpServers,
+    getCapabilities: async () => ({
+      ok: true,
+      items: [{ id: "sandbox", label: "سندباکس", status: "ready", optional: false, summary: "آماده" }],
+      mcpIssues: [{ name: "browser", issue: "duplicate_browser", message: "تکراری با مرورگر داخلی" }],
+    }),
+    fetchImpl: async () => new Response("{}", { status: 200 }),
+  });
+
+  const rep = await doctor.report();
+  assert.equal(rep.capabilities.items.length, 1);
+  const mcpCheck = rep.checks.find((c) => c.id === "mcp:browser");
+  assert.ok(mcpCheck);
+  assert.equal(mcpCheck.level, "warn");
+  assert.equal(mcpCheck.fix.id, "remove_mcp:browser");
+
+  const fixed = await doctor.fix("remove_mcp:browser");
+  assert.equal(fixed.ok, true);
+  assert.deepEqual(removed, ["browser"]);
+});
+

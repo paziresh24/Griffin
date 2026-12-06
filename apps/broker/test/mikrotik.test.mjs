@@ -280,3 +280,50 @@ test("a router with a fixed host reads only user/password from Infisical and con
   assert.equal(seen.port, 8728);
   assert.equal(seen.user, "u");
 });
+
+test("mikrotik_api: runs API commands, masks sensitive fields, blocks dangerous ops and winbox routers", async () => {
+  const sent = [];
+  const tools = createMikrotikTools({
+    vault: { item: async () => JSON.stringify({ host: "192.0.2.1", user: "u", password: "p" }) },
+    routers: {
+      edge1: { vaultSlug: "y", writableLists: [] },
+      office: { vaultSlug: "o", transport: "winbox", port: 8291, writableLists: [] },
+    },
+    connect: async () => ({
+      command: async (words) => {
+        sent.push(words);
+        return {
+          records: [
+            { ".id": "*1", name: "p1", password: "top-secret-password", "private-key": "KEY123" },
+          ],
+          truncated: false,
+        };
+      },
+      close: () => {},
+    }),
+  });
+
+  const res = await tools.mikrotik_api.execute({
+    router: "edge1",
+    command: "/routing/rule/print",
+    args: ["?table=vpn-table"],
+  });
+  assert.equal(res.router, "edge1");
+  assert.equal(res.command, "/routing/rule/print");
+  assert.equal(res.count, 1);
+  assert.equal(res.items[0].password, "***");
+  assert.equal(res.items[0]["private-key"], "***");
+  assert.deepEqual(sent[0], ["/routing/rule/print", "?table=vpn-table"]);
+
+  for (const bad of ["/system/reboot", "/system/reset-configuration", "/user/remove", "/file/remove", "/export"]) {
+    await assert.rejects(tools.mikrotik_api.execute({ router: "edge1", command: bad }), /مجاز نیست/);
+  }
+  await assert.rejects(
+    tools.mikrotik_api.execute({ router: "edge1", command: "/ppp/secret/print", args: ["=show-sensitive"] }),
+    /not allowed/,
+  );
+  await assert.rejects(
+    tools.mikrotik_api.execute({ router: "office", command: "/system/identity/print" }),
+    /Winbox/,
+  );
+});

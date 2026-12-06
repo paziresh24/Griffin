@@ -102,7 +102,7 @@ test("a message on its way shows its files' names, and the thread shows them und
   assert.match(runtime, /adapters: \{ attachments: attachmentAdapter \}/);
   assert.match(runtime, /files: message\.files \|\| null/);
   const thread = fs.readFileSync(new URL("../src/components/Thread.jsx", import.meta.url), "utf8");
-  assert.equal((thread.match(/<ComposerPrimitive\.Attachments components=\{\{ Attachment: ComposerAttachment \}\} \/>/g) || []).length, 2, "both composers (both skins)");
+  assert.equal((thread.match(/<ComposerPrimitive\.Attachments components=\{\{ Attachment: ComposerAttachment \}\} \/>/g) || []).length, 3, "every composer (Griffin, Karsara and «نوا»)");
   assert.match(thread, /custom\?\.files\?\.length \? <SentFiles files=\{custom\.files\} \/>/);
   assert.match(thread, /useAuiEvent\("composer\.attachmentAddError"/);
 });

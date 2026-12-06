@@ -63,13 +63,12 @@ const deleteSchema = {
   additionalProperties: false,
 };
 
-// Owner 2026-11-01: «بخش دانش رو کلا خودکار کن. فقط بتونیم حذف کنیم». With the setting on
-// (Settings → Configuration, KNOWLEDGE_AUTO_APPROVE=on; off by default so other installs keep the
-// review gate), every knowledge_write is saved as reviewed from any chat, an agent's edit keeps the
-// note approved, notes still pending are approved in one sweep (approvePendingNotes), and the
-// owner's page only deletes.
+// Owner 2026-11-01 & 2026-11-28: «بخش دانش رو کلا خودکار کن. فقط بتونیم حذف کنیم». On by default
+// across installs (Settings → Configuration, KNOWLEDGE_AUTO_APPROVE=on|off): every knowledge_write
+// is saved as reviewed from any chat, an agent's edit keeps the note approved, notes still pending
+// are approved in one sweep (approvePendingNotes), and the owner's page only deletes.
 export function knowledgeAutoApprove() {
-  return genv("KNOWLEDGE_AUTO_APPROVE", "off") === "on";
+  return genv("KNOWLEDGE_AUTO_APPROVE", "on") !== "off";
 }
 
 // autoTrust (GRIFFIN_KNOWLEDGE_AUTO_TRUST=1) / trust (knowledge-trust.mjs createChatTrust:

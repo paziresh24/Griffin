@@ -10,7 +10,7 @@ const src = (path) => readFileSync(fileURLToPath(new URL(`../src/${path}`, impor
 
 test("--signal is defined in light and dark and never by the palette picker", () => {
   const css = src("styles.css");
-  assert.equal((css.match(/^\s*--signal:/gm) || []).length, 4, "light + dark, and the Karsara look keeps its own blue in both");
+  assert.equal((css.match(/^\s*--signal:/gm) || []).length, 6, "light + dark, and the Karsara and «نوا» looks keep their own in both");
   assert.doesNotMatch(src("components/BrandPicker.jsx"), /--signal/);
   assert.doesNotMatch(src("brand-presets.js"), /signal/);
 });

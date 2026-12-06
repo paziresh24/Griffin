@@ -1,6 +1,7 @@
 import { execFile } from "node:child_process";
 import { statSync } from "node:fs";
 import { promisify } from "node:util";
+import { createInfisicalVault } from "./infisical-vault.mjs";
 
 const run = promisify(execFile);
 
@@ -35,6 +36,7 @@ export function createVault({
     }
   };
   const bao = Boolean(url && tokenAge && identity && isFile(tokenAge) && isFile(identity));
+  const infisical = !bao ? createInfisicalVault({ local, ttlMs, fetchImpl }) : null;
 
   async function machineToken() {
     try {
@@ -51,7 +53,11 @@ export function createVault({
     async item(slug) {
       const own = local?.get(slug);
       if (own) return own;
-      if (!bao) throw new Error(`secret ${slug} is not set (Settings → Secrets)`);
+      if (!bao) {
+        const fromInfisical = await infisical?.get(slug);
+        if (fromInfisical) return fromInfisical;
+        throw new Error(`secret ${slug} is not set (Settings → Secrets)`);
+      }
       const hit = cache.get(slug);
       if (hit && Date.now() - hit.at < ttlMs) return hit.value;
       const response = await fetchImpl(`${url}/v1/emergency/data/items/${encodeURIComponent(slug)}`, {
@@ -72,6 +78,7 @@ export function createVault({
       if (!bao) {
         if (!local) throw new Error("no secret store configured");
         local.set(slug, value);
+        infisical?.clear();
         return;
       }
       const response = await fetchImpl(`${url}/v1/emergency/data/items/${encodeURIComponent(slug)}`, {
@@ -87,7 +94,25 @@ export function createVault({
     // Names only — never values. OpenBao listing needs a token with list on the metadata path.
     async list() {
       const items = (local?.list() || []).map((x) => ({ name: x.name, source: "broker", updatedAt: x.updatedAt, last4: x.last4 }));
-      if (!bao) return { backend: "broker", items };
+      if (!bao) {
+        const localNames = new Set(items.map((i) => i.name));
+        const inf = infisical ? await infisical.listResolved(localNames) : null;
+        return {
+          backend: "broker",
+          items: [...items, ...(inf?.items || [])],
+          ...(inf?.configured
+            ? {
+                infisical: {
+                  connected: inf.connected,
+                  projectId: inf.projectId,
+                  projectName: inf.projectName,
+                  resolvedCount: inf.items.length,
+                  error: inf.error,
+                },
+              }
+            : {}),
+        };
+      }
       try {
         const response = await fetchImpl(`${url}/v1/emergency/metadata/items?list=true`, {
           headers: { "X-Vault-Token": await machineToken(), Accept: "application/json" },
@@ -126,6 +151,7 @@ export function createVault({
 
     async remove(slug) {
       cache.delete(slug);
+      infisical?.clear();
       if (local?.delete(slug)) return true;
       if (!bao) return false;
       const response = await fetchImpl(`${url}/v1/emergency/metadata/items/${encodeURIComponent(slug)}`, {

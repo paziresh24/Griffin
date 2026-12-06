@@ -78,6 +78,10 @@ test("the switch: on by default for every install, and only ever in the owner's 
     }
     const side = store.createChat({ title: "side", sideOf: a.id });
     assert.equal(offersOwnerChatTools(store, side, { enabled: true }), true, "the owner's side chat");
+    // A run of a job the owner wrote (ownerJob from jobs/owner-jobs.mjs) gets them, so it can report to his chats.
+    assert.equal(offersOwnerChatTools(store, job, { enabled: true, ownerJob: true }), true, "the owner's job run");
+    assert.equal(offersOwnerChatTools(store, job, { enabled: false, ownerJob: true }), false, "off stays off");
+    assert.equal(offersOwnerChatTools(store, job, { enabled: true, ownerJob: false }), false, "a job he did not write");
   } finally {
     cleanup();
   }
@@ -621,5 +625,32 @@ test("notify_owner sends a workspace file to the bot, and refuses anything outsi
   } finally {
     store.close();
     fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("chat_inspect: model, route, last messages and last run error of an owner chat; secrets cut; foreign chats refused", async () => {
+  const { store, kit, a, b, cleanup } = setup();
+  try {
+    const route = (chat) => ({ pinned: { provider: "claude-x", model: chat.model }, run: { provider: "claude-y", model: null }, why: "سقف پر است" });
+    const inspector = createOwnerChatToolkit({ store, runner: { isActive: () => false }, route });
+    store.updateChat(b.id, { model: "claude-x:opus" });
+    for (let i = 0; i < 25; i += 1) store.appendEvent(b.id, null, "user", { text: `پیام ${i} ${"x".repeat(700)}`, ownerText: true });
+    store.appendEvent(b.id, null, "user", { text: "کلید sk-ant-api03-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA", ownerText: true });
+    const runId = store.createRun ? store.createRun(b.id) : null;
+    store.db.prepare("INSERT INTO runs (id, chat_id, status, error, started_at) VALUES ('r-err', ?, 'error', 'boom: 401', '2026-12-02T10:00:00Z')").run(b.id);
+    const out = parse(await inspector.tools(a.id).chat_inspect.execute({ chatId: b.id }));
+    assert.equal(out.model, "claude-x:opus");
+    assert.equal(out.route.why, "سقف پر است");
+    assert.equal(out.lastRun.error, "boom: 401");
+    assert.equal(out.messages.length, 20);
+    assert.ok(out.messages.every((m) => m.text.length <= 700));
+    assert.ok(!JSON.stringify(out).includes("AAAAAAAAAAAAAAAA"));
+    assert.ok(parse(await inspector.tools(a.id).chat_inspect.execute({ chatId: "nope" })).error);
+    // A job chat is not the owner's own: refused.
+    const job = store.createChat({ title: "کار", caller: "scheduler" });
+    assert.ok((await inspector.tools(a.id).chat_inspect.execute({ chatId: job.id })).isError);
+    void runId;
+  } finally {
+    cleanup();
   }
 });

@@ -240,6 +240,7 @@ test("mr-explainer (the first real module): rows, the button, the overview tool,
   const callTool = async (name, args) => {
     calls.push([name, args]);
     if (name === "gitlab_mrs") return { mergeRequests: [mr] };
+    if (name === "gitlab_protected_branches") return { branches: [{ name: "main" }, { name: "release" }] };
     if (name === "gitlab_mr") return { title: "feat: x", state: "opened", draft: true, description: "d", pipeline: { status: "success" } };
     if (name === "gitlab_mr_changes") return { fileCount: 3, files: [{ path: "apps/server/a.mjs", added: 5, removed: 1 }, { path: "apps/server/b.mjs", added: 1, removed: 0 }, { path: "docs/x.md", added: 20, removed: 0 }] };
     throw new Error(`unexpected ${name}`);
@@ -256,6 +257,10 @@ test("mr-explainer (the first real module): rows, the button, the overview tool,
   assert.equal(rows[0].category, "draft");
   assert.ok(calls.some(([n, a]) => n === "gitlab_mr" && a.iid === 7)); // the open MR was read once for its pipeline
   assert.deepEqual(calls[0], ["gitlab_mrs", { project: "a/b", state: "opened", limit: 50 }]);
+  // the protected branches come back as meta, and a chosen branch is passed on as the MR target
+  const withBranch = await (await app.request("/api/modules/mr-explainer/pages/mrs/data?project=a/b&targetBranch=release")).json();
+  assert.deepEqual(withBranch.meta.protectedBranches, ["main", "release"]);
+  assert.equal(calls.filter(([n]) => n === "gitlab_mrs").at(-1)[1].targetBranch, "release");
   // «*» = every project; an author filter is passed on, a bad one refused
   await app.request("/api/modules/mr-explainer/pages/mrs/data?project=*&author=@rezaei");
   assert.deepEqual(calls.filter(([n]) => n === "gitlab_mrs").at(-1), ["gitlab_mrs", { state: "opened", limit: 50, author: "rezaei" }]);

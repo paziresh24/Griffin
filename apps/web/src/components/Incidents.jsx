@@ -4,7 +4,9 @@ import { toast } from "sonner";
 import { api, navigate } from "../api.js";
 import { BRAND } from "../brand.js";
 import { clockLabel, exactTime } from "../elapsed.js";
-import { t } from "../i18n.js";
+import { locale, t } from "../i18n.js";
+import { useLook } from "../ui-prefs.js";
+import { NovaMascot } from "./NovaMascot.jsx";
 import { askConfirm, askPrompt } from "../dialog.jsx";
 
 // Griffin's incident layer: alerts from this install's data sources (Grafana-style: the broker's clusters,
@@ -79,6 +81,7 @@ export function IncidentsPage({ onBack }) {
 }
 
 function IncidentsTab({ onSources }) {
+  const nova = useLook() === "nova";
   const [status, setStatus] = useState("open");
   const [data, setData] = useState(null);
   const [expanded, setExpanded] = useState(null);
@@ -163,7 +166,7 @@ function IncidentsTab({ onSources }) {
           <Loader2 className="size-5 animate-spin text-muted-foreground" />
         </div>
       ) : filtered.length === 0 ? (
-        <p className="py-12 text-center text-sm text-muted-foreground">{t("حادثه‌ای نیست.")}</p>
+        <div className="g-nova-empty flex flex-col items-center gap-2.5 rounded-xl border bg-card px-4 py-12 text-center text-sm text-muted-foreground">{nova ? <NovaMascot size={46} mood="curious" /> : null}<p>{t("حادثه‌ای نیست.")}</p></div>
       ) : (
         BUCKET_ORDER.map((b) => (byBucket[b].length ? <Bucket key={`${b}:${status}`} bucket={b} items={byBucket[b]} expanded={expanded} setExpanded={setExpanded} onChanged={load} /> : null))
       )}

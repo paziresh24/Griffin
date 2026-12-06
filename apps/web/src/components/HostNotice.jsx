@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { Popover } from "radix-ui";
-import { AlertTriangle, Loader2, MessageCircleQuestion } from "lucide-react";
+import { AlertTriangle, Loader2, MessageCircleQuestion, X } from "lucide-react";
 import { toast } from "sonner";
 import { BRAND } from "../brand.js";
 import { isRtl, t } from "../i18n.js";
@@ -102,14 +102,18 @@ export function HostNotice() {
     <Popover.Root open={open} onOpenChange={setOpen}>
       <div className={`g-host-notice mx-2 mt-2 flex items-start gap-1 rounded-xl border text-sm ${danger ? "border-bad/40 bg-bad/5 text-bad" : "border-warn/40 bg-warn/5 text-warn"}`}>
         <Popover.Trigger asChild>
-          <button type="button" className="press flex min-w-0 flex-1 items-start gap-2 py-2 ps-3 text-start">
+          <button type="button" className="g-host-notice-main press flex min-w-0 flex-1 items-start gap-2 py-2 ps-3 text-start">
             <AlertTriangle className="mt-0.5 size-4 shrink-0" />
             <span className="flex min-w-0 flex-1 flex-col gap-0.5">
-              {[...new Set(alerts.map((a) => a.text))].map((text) => <span key={text} className="font-medium">{text}</span>)}
+              {[...new Set(alerts.map((a) => a.text))].map((text) => <span key={text} className="g-host-notice-line font-medium">{text}</span>)}
             </span>
           </button>
         </Popover.Trigger>
-        <button type="button" onClick={gotIt} className="press m-1.5 shrink-0 self-end rounded-lg border border-current/30 px-2 py-1 text-xs hover:bg-current/10" title={t("این هشدار تا وقتی عوض نشود دوباره نشان داده نمی‌شود")}>
+        {/* «نوا»: an × in the one-line banner; elsewhere the worded button. */}
+        <button type="button" onClick={gotIt} aria-label={t("بستن")} className="g-host-notice-x hidden press m-1.5 shrink-0 self-center rounded-lg p-1" title={t("این هشدار تا وقتی عوض نشود دوباره نشان داده نمی‌شود")}>
+          <X className="size-3.5" />
+        </button>
+        <button type="button" onClick={gotIt} className="g-host-notice-ok press m-1.5 shrink-0 self-end rounded-lg border border-current/30 px-2 py-1 text-xs hover:bg-current/10" title={t("این هشدار تا وقتی عوض نشود دوباره نشان داده نمی‌شود")}>
           {t("متوجه شدم")}
         </button>
       </div>

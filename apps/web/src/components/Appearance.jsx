@@ -5,7 +5,7 @@ import { readSetting, writeSetting } from "../brand.js";
 import { Choice, Group, Help, Item, SettingRow, Toggle } from "./SettingsParts.jsx";
 import { Compare, MiniApp, SceneChoice } from "./SettingsPreview.jsx";
 import { BrandPicker } from "./BrandPicker.jsx";
-import { FLAGS, LOOKS, NAV_STYLES, installPreset, navStyleChoice, navStyleFlags, presetOf, resetUiPrefs, setUiPrefs, useUiPrefs } from "../ui-prefs.js";
+import { FLAGS, LAYOUT_LOOKS, LOOKS, NAV_STYLES, installPreset, navStyleChoice, navStyleFlags, presetOf, resetUiPrefs, setUiPrefs, useUiPrefs } from "../ui-prefs.js";
 import { ownedFlags } from "../modules.js";
 import { ZONES, homeChoice, homeFlags, updateChoice, updateFlags, workChoice, workFlags, zoneOfFlag } from "../settings-map.js";
 import { t, num } from "../i18n.js";
@@ -31,6 +31,14 @@ const SKINS = [
     radius: 12,
     light: { bg: "#f2f3f5", card: "#fff", bubble: "#e2e8f0", line: "#cbd5e1", primary: "#2b4dcc", text: "#2b2f33" },
     dark: { bg: "#121218", card: "#1a1a2a", bubble: "#2a2a3c", line: "#3a3a50", primary: "#7b92f0", text: "#f1f5f9" },
+  },  {
+    id: "nova",
+    label: t("نُوا"),
+    note: t("چیدمان خلوت، فضای کار چندپنلی و تجربهٔ روان موبایل"),
+    font: '"Dastkhat", -apple-system, sans-serif',
+    radius: 14,
+    light: { bg: "#ffffff", card: "#ffffff", bubble: "#f2f2f2", line: "#e5e5e5", primary: "#c6613f", text: "#1a1a1a" },
+    dark: { bg: "#191919", card: "#262626", bubble: "#282828", line: "#303030", primary: "#d97757", text: "#ececec" },
   },
 ];
 
@@ -78,7 +86,7 @@ export function AppearanceSection({ onSection, theme, onTheme, focus }) {
   }, [focus]);
 
   const set = (next) => setUiPrefs({ flags: next });
-  const layout = LOOKS.find((l) => FLAGS.every((f) => Boolean(presetOf(l.id).flags[f.key]) === Boolean(flags[f.key])))?.id || "custom";
+  const layout = LAYOUT_LOOKS.find((l) => FLAGS.every((f) => Boolean(presetOf(l.id).flags[f.key]) === Boolean(flags[f.key])))?.id || "custom";
   const home = presetOf(installPreset()).flags;
   const changed = FLAGS.filter((f) => Boolean(home[f.key]) !== Boolean(flags[f.key])).length;
   const zoneOf = ZONES.find((z) => z.id === zone) || ZONES[0];
@@ -102,7 +110,7 @@ export function AppearanceSection({ onSection, theme, onTheme, focus }) {
       </div>
 
       {zone === "look" ? <><Group>
-        <div role="radiogroup" aria-label={t("ظاهر")} className="grid grid-cols-2 gap-3 p-3">
+        <div role="radiogroup" aria-label={t("ظاهر")} className="grid grid-cols-1 gap-3 p-3 sm:grid-cols-3">
           {SKINS.map((s) => {
             const active = look === s.id;
             return (
@@ -148,7 +156,7 @@ export function AppearanceSection({ onSection, theme, onTheme, focus }) {
           title={t("نقطهٔ شروع")}
           help={<Help title={t("نقطهٔ شروع")}><p>{t("همهٔ گزینه‌های چیدمان را یک‌جا مثل گریفین یا کارسرا می‌کند؛ رنگ و فونت از کارت‌های بالا جدا انتخاب می‌شوند. هر چیزی را بعدش جدا عوض کنید، «سفارشی» می‌شود.")}</p></Help>}
           note={layout === "custom" ? t("{n} گزینه با پیش‌فرض این نصب فرق دارد", { n: num(changed) }) : null}
-          control={<Choice label={t("نقطهٔ شروع")} value={layout} onChange={(id) => id !== "custom" && set(presetOf(id).flags)} options={[...LOOKS.map((l) => ({ id: l.id, label: l.label })), ...(layout === "custom" ? [{ id: "custom", label: t("سفارشی") }] : [])]} />}
+          control={<Choice label={t("نقطهٔ شروع")} value={layout} onChange={(id) => id !== "custom" && set(presetOf(id).flags)} options={[...LAYOUT_LOOKS.map((l) => ({ id: l.id, label: l.label })), ...(layout === "custom" ? [{ id: "custom", label: t("سفارشی") }] : [])]} />}
         />
       </Group></> : null}
 

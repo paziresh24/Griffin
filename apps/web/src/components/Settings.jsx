@@ -7,6 +7,8 @@ import { api } from "../api.js";
 import { StatusSection, Pill } from "./Health.jsx";
 import { Choice, Group, Item, SectionHeader, SettingRow, Tabs, Toggle } from "./SettingsParts.jsx";
 import { BRAND, agentMeta, readSetting, writeSetting } from "../brand.js";
+import { AnthroIcon, NOVA_SETTINGS_GLYPHS, NovaCloseIcon } from "./NovaIcons.jsx";
+import { NovaMascot } from "./NovaMascot.jsx";
 import { ProvidersSection } from "./Providers.jsx";
 import { FeedbackInbox } from "./Feedback.jsx";
 import { ClickMapSection } from "./ClickMap.jsx";
@@ -69,7 +71,7 @@ const restingSection = (fromStatus) => (fromStatus ? FIRST_SECTION : sectionId(r
 // phone all agree. A phone at #/settings shows the list of pages instead of a section; a computer has
 // that list beside it (owner 2026-11-01: «توی گوشی هم مضخرفه، نوار بغل اسکرول هم نمیشه»: the column had
 // no scroll of its own, so on a short screen the rows past its end could not be reached).
-export function SettingsPage({ onBack, onSection, theme, onTheme }) {
+export function SettingsPage({ onBack, onSection, theme, onTheme, modal = false }) {
   const me = useAuthMe();
   const member = me?.role === "member";
   const fromStatus = useFlag("settingsList"); // «تنظیمات همیشه از «وضعیت» باز شود» (ui-prefs.js)
@@ -147,83 +149,167 @@ export function SettingsPage({ onBack, onSection, theme, onTheme }) {
   const title = <h1 className="font-semibold">{t("تنظیمات")}</h1>;
 
   return (
-    <div className="flex h-full min-h-0 min-w-0 flex-1">
-      <aside className="g-settings-rail hidden min-h-0 w-64 shrink-0 flex-col border-e bg-muted/20 sm:flex">
-        <div className="flex shrink-0 items-center justify-between gap-2 border-b border-border/50 px-4 pb-3 pt-[max(env(safe-area-inset-top),1rem)]">
-          <div className="flex items-center gap-2">
-            {backArrow(t("بازگشت"), onBack)}
-            {title}
+    <div className={`flex h-full min-h-0 min-w-0 flex-1 ${modal ? "flex-col" : ""}`}>
+      {modal ? (
+        <header className="g-nova-settings-head flex min-h-[52px] shrink-0 items-center justify-between gap-2 border-b px-4 pt-[env(safe-area-inset-top)] sm:px-5">
+          <div className="flex min-w-0 items-center gap-2">
+            {linked ? (
+              <button
+                type="button"
+                onClick={() => { window.location.hash = "/settings"; }}
+                className="g-nova-icon inline-flex size-9 shrink-0 items-center justify-center rounded-xl text-muted-foreground hover:bg-muted hover:text-foreground sm:hidden"
+                aria-label={t("همهٔ تنظیمات")}
+              >
+                <ArrowRight className="rtl-mirror size-4" />
+              </button>
+            ) : null}
+            <h1 className="truncate text-[15px] font-semibold text-foreground">
+              <span className="hidden sm:inline">{t("تنظیمات")}</span>
+              <span className="sm:hidden">{linked ? page.label : t("تنظیمات")}</span>
+            </h1>
           </div>
-          <span className="rounded-md bg-muted px-2 py-0.5 text-[10px] font-medium text-muted-foreground">{t("پیکربندی")}</span>
-        </div>
-        <div className="scrollbar-thin min-h-0 flex-1 overflow-y-auto px-3 pb-6 pt-3">
-          <SettingsSearch pages={pages} onOpen={open}>
-            <nav className="space-y-4">
-              {groupedPages.map((group) => (
-                <div key={group.id}>
-                  <p className="mb-1.5 px-2.5 text-[11px] font-semibold tracking-wide text-muted-foreground/75">{group.label}</p>
-                  <div className="space-y-0.5">
-                    {group.pages.map((p) => {
-                      const Icon = PAGE_ICONS[p.icon] || Activity;
-                      const active = page.id === p.id;
-                      const warnDot = p.id === "engines" && engineWarn;
-                      return (
-                        <button
-                          key={p.id}
-                          type="button"
-                          onClick={() => setSection(p.sections[0].id)}
-                          aria-current={active ? "page" : undefined}
-                          className={`group relative flex w-full items-center gap-2.5 rounded-xl px-2.5 py-2 text-sm transition-colors ${
-                            active
-                              ? "bg-background font-medium text-foreground shadow-xs ring-1 ring-border/70"
-                              : "text-muted-foreground hover:bg-muted/70 hover:text-foreground"
-                          }`}
-                        >
-                          {active ? <motion.span layoutId="settings-nav" className="g-nav-bar absolute inset-y-2 start-0 w-0.5 rounded-full bg-primary" /> : null}
-                          <span className={`flex size-7 shrink-0 items-center justify-center rounded-lg transition-colors ${
-                            active ? (GROUP_TINT[p.group] || "bg-primary/12 text-primary") : "bg-muted/70 text-muted-foreground group-hover:text-foreground"
-                          }`}>
-                            <Icon className="size-3.5" />
-                          </span>
-                          <span className="min-w-0 flex-1 truncate text-start">{p.label}</span>
-                          {warnDot ? (
-                            <span className="size-2 shrink-0 rounded-full bg-warn" title={t("نیاز به بررسی موتور")} />
-                          ) : p.sections.length > 1 ? (
-                            <span className={`text-[10px] tabular-nums ${active ? "text-muted-foreground" : "text-muted-foreground/60"}`}>
-                              {p.sections.length.toLocaleString(locale)}
-                            </span>
-                          ) : null}
-                        </button>
-                      );
-                    })}
+          <button
+            type="button"
+            onClick={onBack}
+            className="g-nova-icon flex size-9 shrink-0 items-center justify-center rounded-xl text-muted-foreground hover:bg-muted hover:text-foreground sm:size-8 sm:rounded-lg"
+            aria-label={t("بستن")}
+            title={t("بستن")}
+          >
+            <NovaCloseIcon />
+          </button>
+        </header>
+      ) : null}
+      <div className="flex min-h-0 min-w-0 flex-1">
+      <aside className={modal
+        ? "g-nova-settings-nav hidden min-h-0 w-[220px] shrink-0 flex-col border-e sm:flex"
+        : "g-settings-rail hidden min-h-0 w-64 shrink-0 flex-col border-e bg-muted/20 sm:flex"
+      }>
+        {modal ? null : (
+          <div className="flex shrink-0 items-center justify-between gap-2 border-b border-border/50 px-4 pb-3 pt-[max(env(safe-area-inset-top),1rem)]">
+            <div className="flex items-center gap-2">
+              {backArrow(t("بازگشت"), onBack)}
+              {title}
+            </div>
+            <span className="rounded-md bg-muted px-2 py-0.5 text-[10px] font-medium text-muted-foreground">{t("پیکربندی")}</span>
+          </div>
+        )}
+        <div className={modal ? "scrollbar-thin min-h-0 flex-1 overflow-y-auto px-2.5 pb-4 pt-3" : "scrollbar-thin min-h-0 flex-1 overflow-y-auto px-3 pb-6 pt-3"}>
+          <SettingsSearch pages={pages} onOpen={open} compact={modal}>
+            {modal ? (
+              <nav className="space-y-1">
+                {groupedPages.map((group, gi) => (
+                  <div key={group.id} className={gi > 0 ? "mt-2.5 border-t border-border/60 pt-2.5" : ""}>
+                    <div className="space-y-0.5">
+                      {group.pages.map((p) => {
+                        const Icon = PAGE_ICONS[p.icon] || Activity;
+                        const active = page.id === p.id;
+                        const warnDot = p.id === "engines" && engineWarn;
+                        return (
+                          <button
+                            key={p.id}
+                            type="button"
+                            onClick={() => setSection(p.sections[0].id)}
+                            aria-current={active ? "page" : undefined}
+                            className={`g-nova-settings-item flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-[13.5px] transition-colors ${
+                              active
+                                ? "is-active font-medium text-foreground"
+                                : "text-muted-foreground hover:text-foreground"
+                            }`}
+                          >
+                            {NOVA_SETTINGS_GLYPHS[p.icon] ? (
+                              <AnthroIcon code={NOVA_SETTINGS_GLYPHS[p.icon]} size={17} className="opacity-85" />
+                            ) : (
+                              <Icon className="size-[16px] shrink-0 opacity-85" />
+                            )}
+                            <span className="min-w-0 flex-1 truncate text-start">{p.label}</span>
+                            {warnDot ? <span className="size-2 shrink-0 rounded-full bg-warn" title={t("نیاز به بررسی موتور")} /> : null}
+                          </button>
+                        );
+                      })}
+                    </div>
                   </div>
-                </div>
-              ))}
-            </nav>
+                ))}
+              </nav>
+            ) : (
+              <nav className="space-y-4">
+                {groupedPages.map((group) => (
+                  <div key={group.id}>
+                    <p className="mb-1.5 px-2.5 text-[11px] font-semibold tracking-wide text-muted-foreground/75">{group.label}</p>
+                    <div className="space-y-0.5">
+                      {group.pages.map((p) => {
+                        const Icon = PAGE_ICONS[p.icon] || Activity;
+                        const active = page.id === p.id;
+                        const warnDot = p.id === "engines" && engineWarn;
+                        return (
+                          <button
+                            key={p.id}
+                            type="button"
+                            onClick={() => setSection(p.sections[0].id)}
+                            aria-current={active ? "page" : undefined}
+                            className={`group relative flex w-full items-center gap-2.5 rounded-xl px-2.5 py-2 text-sm transition-colors ${
+                              active
+                                ? "bg-background font-medium text-foreground shadow-xs ring-1 ring-border/70"
+                                : "text-muted-foreground hover:bg-muted/70 hover:text-foreground"
+                            }`}
+                          >
+                            {active ? <motion.span layoutId="settings-nav" className="g-nav-bar absolute inset-y-2 start-0 w-0.5 rounded-full bg-primary" /> : null}
+                            <span className={`flex size-7 shrink-0 items-center justify-center rounded-lg transition-colors ${
+                              active ? (GROUP_TINT[p.group] || "bg-primary/12 text-primary") : "bg-muted/70 text-muted-foreground group-hover:text-foreground"
+                            }`}>
+                              <Icon className="size-3.5" />
+                            </span>
+                            <span className="min-w-0 flex-1 truncate text-start">{p.label}</span>
+                            {warnDot ? (
+                              <span className="size-2 shrink-0 rounded-full bg-warn" title={t("نیاز به بررسی موتور")} />
+                            ) : p.sections.length > 1 ? (
+                              <span className={`text-[10px] tabular-nums ${active ? "text-muted-foreground" : "text-muted-foreground/60"}`}>
+                                {p.sections.length.toLocaleString(locale)}
+                              </span>
+                            ) : null}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                ))}
+              </nav>
+            )}
           </SettingsSearch>
         </div>
+        {modal ? (
+          <div className="g-nova-settings-foot flex shrink-0 items-center justify-between border-t px-3.5 py-2 text-xs text-muted-foreground">
+            <span className="truncate">{BRAND.name}</span>
+            <NovaMascot size={40} mood="idle" interactive title={BRAND.name} />
+          </div>
+        ) : null}
       </aside>
 
       <div className="scrollbar-thin min-w-0 flex-1 overflow-y-auto">
         {linked ? null : (
-          <div className="px-4 pb-16 pt-[max(env(safe-area-inset-top),1rem)] sm:hidden">
-            <div className="mb-4 flex items-center gap-2">
-              {backArrow(t("بازگشت"), onBack)}
-              {title}
-            </div>
+          <div className={`px-4 pb-16 ${modal ? "pt-3" : "pt-[max(env(safe-area-inset-top),1rem)]"} sm:hidden`}>
+            {modal ? null : (
+              <div className="mb-4 flex items-center gap-2">
+                {backArrow(t("بازگشت"), onBack)}
+                {title}
+              </div>
+            )}
             <SettingsSearch pages={pages} onOpen={open}>
-              <div className="space-y-5">
+              <div className="space-y-4">
                 {groupedPages.map((group) => (
                   <div key={group.id}>
-                    <p className="mb-2 px-1 text-xs font-semibold text-muted-foreground">{group.label}</p>
-                    <nav className="divide-y overflow-hidden rounded-2xl border bg-card">
+                    <p className="mb-1.5 px-1 text-xs font-medium text-muted-foreground">{group.label}</p>
+                    <nav className={modal ? "g-nova-mob-settings-list divide-y overflow-hidden rounded-2xl border" : "divide-y overflow-hidden rounded-2xl border bg-card"}>
                       {group.pages.map((p) => {
                         const Icon = PAGE_ICONS[p.icon] || Activity;
                         return (
-                          <button key={p.id} type="button" onClick={() => setSection(p.sections[0].id)} className="press flex w-full items-center gap-3 px-4 py-3 text-start">
-                            <span className={`flex size-9 shrink-0 items-center justify-center rounded-xl ${GROUP_TINT[p.group] || "bg-primary/12 text-primary"}`}>
-                              <Icon className="size-[18px]" />
-                            </span>
+                          <button key={p.id} type="button" onClick={() => setSection(p.sections[0].id)} className="press flex min-h-[52px] w-full items-center gap-3 px-4 py-3 text-start">
+                            {modal ? (
+                              <Icon className="size-[18px] shrink-0 text-muted-foreground" />
+                            ) : (
+                              <span className={`flex size-9 shrink-0 items-center justify-center rounded-xl ${GROUP_TINT[p.group] || "bg-primary/12 text-primary"}`}>
+                                <Icon className="size-[18px]" />
+                              </span>
+                            )}
                             <span className="min-w-0 flex-1">
                               <span className="flex items-center gap-2 text-sm font-medium">
                                 <span className="truncate">{p.label}</span>
@@ -231,22 +317,30 @@ export function SettingsPage({ onBack, onSection, theme, onTheme }) {
                               </span>
                               <span className="block truncate text-xs text-muted-foreground">{p.blurb}</span>
                             </span>
-                            <ChevronLeft className="rtl-mirror size-4 shrink-0 text-muted-foreground" />
+                            <ChevronLeft className="rtl-mirror size-4 shrink-0 text-muted-foreground/70" />
                           </button>
                         );
                       })}
                     </nav>
                   </div>
                 ))}
+                {modal ? (
+                  <div className="flex items-center justify-center gap-2 pt-2 text-xs text-muted-foreground">
+                    <NovaMascot size={32} mood="idle" interactive title={BRAND.name} />
+                    <span>{BRAND.name}</span>
+                  </div>
+                ) : null}
               </div>
             </SettingsSearch>
           </div>
         )}
-        <div className={`g-settings-content mx-auto w-full max-w-3xl px-4 pb-16 pt-[max(env(safe-area-inset-top),1rem)] sm:px-8 sm:pt-8 ${linked ? "" : "hidden sm:block"}`}>
-          <div className="mb-4 flex items-center gap-2 sm:hidden">
-            {backArrow(t("همهٔ تنظیمات"), () => { window.location.hash = "/settings"; })}
-            <h1 className="font-semibold">{t("تنظیمات")}</h1>
-          </div>
+        <div className={`g-settings-content mx-auto w-full max-w-3xl px-4 pb-16 ${modal ? "pt-4" : "pt-[max(env(safe-area-inset-top),1rem)]"} sm:px-8 sm:pt-8 ${linked ? "" : "hidden sm:block"}`}>
+          {modal ? null : (
+            <div className="mb-4 flex items-center gap-2 sm:hidden">
+              {backArrow(t("همهٔ تنظیمات"), () => { window.location.hash = "/settings"; })}
+              <h1 className="font-semibold">{t("تنظیمات")}</h1>
+            </div>
+          )}
           {current.id === "connections" ? null : <SectionHeader title={page.label} description={current.description} />}
           {page.sections.length > 1 && current.id !== "connections" ? <Tabs label={page.label} tabs={page.sections} value={current.id} onChange={setSection} /> : null}
           <motion.div key={current.id} initial={flat ? false : { opacity: 0, y: 6 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.15 }}>
@@ -284,8 +378,8 @@ export function SettingsPage({ onBack, onSection, theme, onTheme }) {
             ) : current.id === "config" ? (
               <ConfigSection onSection={setSection} />
             ) : current.id === "tokens" ? (
-              <div className="space-y-6">
-                <div className="rounded-xl border p-1"><UsageBadge open /></div>
+              <div className="space-y-8">
+                <UsageBadge open />
                 <TokensSection />
               </div>
             ) : current.id === "agents" ? (
@@ -316,12 +410,13 @@ export function SettingsPage({ onBack, onSection, theme, onTheme }) {
           </motion.div>
         </div>
       </div>
+      </div>
     </div>
   );
 }
 
 // The box above the pages. While something is typed its results stand in for the list below it.
-function SettingsSearch({ pages, onOpen, children }) {
+function SettingsSearch({ pages, onOpen, children, compact = false }) {
   const member = useAuthMe()?.role === "member";
   const [query, setQuery] = useState("");
   const [rows, setRows] = useState(null);
@@ -357,7 +452,7 @@ function SettingsSearch({ pages, onOpen, children }) {
           onKeyDown={(e) => {
             if (e.key === "Enter" && offerAsk && !answered) asking.ask(typed);
           }}
-          placeholder={t("جستجو، یا بگویید چه می‌خواهید")}
+          placeholder={compact ? t("جستجو") : t("جستجو، یا بگویید چه می‌خواهید")}
           aria-label={t("جستجو در تنظیمات")}
           className="w-full rounded-lg border bg-background py-1.5 pe-2 ps-8 text-sm outline-none focus:border-primary"
         />

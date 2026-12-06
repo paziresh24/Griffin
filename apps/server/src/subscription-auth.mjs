@@ -41,9 +41,30 @@ export const ANTIGRAVITY_USER_AGENT = `antigravity/hub/${ANTIGRAVITY_VERSION} (a
 // The project Antigravity itself falls back to when an account has none (workspace accounts).
 const AG_DEFAULT_PROJECT = "rising-fact-p41fc";
 
+export const MIMO_HOSTS = {
+  SGP: "https://mimo-server-sgp.xiaomimimo.com/api",
+  RU: "https://mimo-server-ru.xiaomimimo.com/api",
+  IN: "https://mimo-server-in.xiaomimimo.com/api",
+};
+export const MIMO_BASE_URL = MIMO_HOSTS.SGP;
+export const MIMO_ACCOUNT_URL = "https://account.xiaomi.com";
+export const MIMO_APP_VERSION = "26.929.292248";
+export const MIMO_SOURCE = "mimocode-cli-free";
+export const MIMO_USER_AGENT = "miNative PC/Normal Windows_NT/10.0.26100 SDKV/1.0.0 DEVT/PC DEVS/Windows APP/miaccount_desktop APPV/0.1.0";
+const MIMO_RENEW_AFTER = 24 * 60 * 60_000;
+
+export function mimoCookieHeader(cookies) {
+  if (!cookies || typeof cookies !== "object") return "";
+  const first = ["serviceToken", "userId", "cUserId"];
+  const parts = first.filter((k) => k in cookies).map((k) => `${k}=${cookies[k]}`);
+  for (const [k, v] of Object.entries(cookies)) if (!first.includes(k)) parts.push(`${k}=${v}`);
+  return parts.join("; ");
+}
+
 export const PLANS = {
   codex: { id: "codex", label: "ChatGPT (Codex)", baseUrl: CODEX_BASE_URL, model: "gpt-5.5" },
-  antigravity: { id: "antigravity", label: "Google Antigravity", baseUrl: ANTIGRAVITY_BASE_URL, model: "gemini-3-flash" },
+  antigravity: { id: "antigravity", label: "Google Antigravity", baseUrl: ANTIGRAVITY_BASE_URL, model: "gemini-4-hydrogen" },
+  mimo: { id: "mimo", label: "Xiaomi MiMo", baseUrl: MIMO_BASE_URL, model: "mimo-pro" },
 };
 export const planOf = (value) => (typeof value === "string" && PLANS[value] ? PLANS[value] : null);
 
@@ -295,8 +316,203 @@ export function createSubscriptionAuth({ secrets, onConnected = () => {}, fetchI
     return now() + Math.max(60, Number(body.expires_in) || 3_600) * 1_000;
   }
 
+  // ---- Xiaomi MiMo (account.xiaomi.com) ----
+  function mimoParseAccountJson(text) {
+    try {
+      return JSON.parse(String(text || "").trim().replace(/^&&&START&&&/, ""));
+    } catch {
+      return null;
+    }
+  }
+
+  class MimoJar {
+    constructor() { this.cookies = []; }
+    put(c) {
+      this.cookies = this.cookies.filter((o) => !(o.name === c.name && o.domain === c.domain && o.path === c.path));
+      if (!c.gone) this.cookies.push(c);
+    }
+    seed(url, name, value) {
+      this.put({ name, value, domain: new URL(url).hostname.toLowerCase(), hostOnly: false, path: "/", secure: false });
+    }
+    take(res, url) {
+      const u = new URL(url);
+      const lines = typeof res.headers?.getSetCookie === "function" ? res.headers.getSetCookie() : [];
+      for (const line of lines) {
+        const [pair, ...attrs] = line.split(";");
+        const eq = pair.indexOf("=");
+        if (eq <= 0) continue;
+        const c = { name: pair.slice(0, eq).trim(), value: pair.slice(eq + 1).trim(), domain: u.hostname.toLowerCase(), hostOnly: true, secure: false };
+        const dir = u.pathname.lastIndexOf("/");
+        c.path = dir > 0 ? u.pathname.slice(0, dir) : "/";
+        for (const a of attrs) {
+          const i = a.indexOf("=");
+          const k = (i < 0 ? a : a.slice(0, i)).trim().toLowerCase();
+          const v = i < 0 ? "" : a.slice(i + 1).trim();
+          if (k === "domain" && v) {
+            const d = v.replace(/^\./, "").toLowerCase();
+            if (c.domain === d || c.domain.endsWith("." + d)) Object.assign(c, { domain: d, hostOnly: false });
+          } else if (k === "path" && v.startsWith("/")) c.path = v;
+          else if (k === "secure") c.secure = true;
+          else if (k === "max-age" && Number(v) <= 0) c.gone = true;
+          else if (k === "expires" && Date.parse(v) <= Date.now()) c.gone = true;
+        }
+        this.put(c);
+      }
+    }
+    for(url) {
+      const u = new URL(url);
+      const host = u.hostname.toLowerCase();
+      return this.cookies.filter((c) => {
+        if (c.secure && u.protocol !== "https:") return false;
+        if (c.hostOnly ? host !== c.domain : host !== c.domain && !host.endsWith("." + c.domain)) return false;
+        return u.pathname === c.path || u.pathname.startsWith(c.path.endsWith("/") ? c.path : c.path + "/") || c.path === "/";
+      });
+    }
+    header(url) {
+      return this.for(url).map((c) => `${c.name}=${c.value}`).join("; ");
+    }
+  }
+
+  async function mimoSession(creds, base) {
+    const jar = new MimoJar();
+    for (const [k, v] of [["userId", creds.userId], ["passToken", creds.passToken], ["cUserId", creds.cUserId], ["deviceId", creds.deviceId], ["pass_ua", "pc"], ["uLocale", "zh_CN"]]) {
+      if (v) jar.seed(MIMO_ACCOUNT_URL, k, v);
+    }
+    const bu = new URL(base);
+    let url = base.replace(/\/+$/, "") + "/user/xiaomi/me";
+    let res;
+    for (let hop = 0; ; hop++) {
+      if (hop > 10) throw new Error("Xiaomi MiMo sign-in: too many redirects");
+      const headers = { "User-Agent": MIMO_USER_AGENT, "X-Client-Version": MIMO_APP_VERSION };
+      const cookie = jar.header(url);
+      if (cookie) headers.Cookie = cookie;
+      res = await fetchImpl(url, { headers, redirect: "manual", signal: AbortSignal.timeout(30_000) });
+      jar.take(res, url);
+      const loc = res.headers.get("location");
+      if (res.status < 300 || res.status >= 400 || !loc) break;
+      await res.arrayBuffer().catch(() => {});
+      const next = new URL(loc, url);
+      if (next.protocol === "http:" && bu.protocol === "https:" && next.host.toLowerCase() === bu.host.toLowerCase()) next.protocol = "https:";
+      url = next.href;
+    }
+    const text = await res.text();
+    let me;
+    try { me = JSON.parse(text); } catch {
+      throw Object.assign(new Error("Xiaomi MiMo sign-in lapsed; sign in again"), { status: 401, code: "auth" });
+    }
+    if (res.status === 403 || me?.code === 403 || me?.code === 46109) {
+      throw new Error("Xiaomi MiMo is not available for this account region");
+    }
+    if (me?.code !== 0 || !String(me?.data?.userId ?? "")) {
+      throw Object.assign(new Error("Xiaomi MiMo sign-in lapsed; sign in again"), { status: 401, code: "auth" });
+    }
+    const cookies = {};
+    for (const c of jar.for(bu.href)) cookies[c.name] = c.value;
+    if (!Object.keys(cookies).length) throw new Error("Xiaomi MiMo sign-in: server returned no session");
+    return { cookies, me: me.data };
+  }
+
+  async function mimoServiceOf(base) {
+    let sid = "mimosgp";
+    let callback = base.replace(/\/+$/, "") + "/sts";
+    try {
+      const res = await fetchImpl(base.replace(/\/+$/, "") + "/user/xiaomi/me", {
+        headers: { "User-Agent": MIMO_USER_AGENT, "X-Client-Version": MIMO_APP_VERSION },
+        redirect: "manual",
+        signal: AbortSignal.timeout(15_000),
+      });
+      await res.arrayBuffer().catch(() => {});
+      const loc = res.headers.get("location");
+      if (loc) {
+        const q = new URL(loc, base).searchParams;
+        sid = q.get("sid") || sid;
+        callback = q.get("callback") || callback;
+      }
+    } catch {}
+    return { sid, callback };
+  }
+
+  async function mimoStart(id) {
+    const base = MIMO_BASE_URL;
+    const device = `pc_${crypto.randomBytes(16).toString("hex")}`;
+    const { sid, callback } = await mimoServiceOf(base);
+    const q = new URLSearchParams({
+      _group: "DEFAULT",
+      _qrsize: "240",
+      qs: "%3Fsid%3D" + encodeURIComponent(sid) + "%26_json%3Dtrue",
+      callback,
+      _hasLogo: "false",
+      sid,
+      serviceParam: "",
+      _locale: "en_US",
+    });
+    const res = await fetchImpl(`${MIMO_ACCOUNT_URL}/longPolling/loginUrl?${q}`, {
+      headers: { "User-Agent": MIMO_USER_AGENT, Cookie: `deviceId=${device}; pass_ua=pc; uLocale=zh_CN` },
+      signal: AbortSignal.timeout(20_000),
+    });
+    const text = await res.text();
+    const lp = mimoParseAccountJson(text);
+    if (!lp || lp.code !== 0 || !lp.loginUrl || !lp.lp) {
+      throw new Error(`Xiaomi MiMo sign-in failed (${res.status}): ${lp?.desc || text.trim().slice(0, 200)}`);
+    }
+    const life = lp.timeout > 0 ? Math.min(lp.timeout * 1000, 15 * 60_000) : 15 * 60_000;
+    const flow = { plan: "mimo", status: "pending", url: lp.loginUrl, lp: lp.lp, device, base, expiresAt: now() + life };
+    flows.set(id, flow);
+    mimoPoll(id, flow);
+    return publicFlow(flow);
+  }
+
+  async function mimoPoll(id, flow) {
+    while (flows.get(id) === flow && flow.status === "pending") {
+      if (now() >= flow.expiresAt) return fail(flow, "مهلت ورود شیائومی تمام شد؛ دوباره شروع کنید.");
+      try {
+        const left = flow.expiresAt - now();
+        const res = await fetchImpl(flow.lp, {
+          headers: { "User-Agent": MIMO_USER_AGENT, Cookie: `deviceId=${flow.device}; pass_ua=pc; uLocale=zh_CN` },
+          signal: AbortSignal.timeout(Math.min(60_000, Math.max(left, 1000))),
+        });
+        const p = res.status === 200 ? mimoParseAccountJson(await res.text()) : null;
+        if (flows.get(id) !== flow || flow.status !== "pending") return;
+        if (p?.passToken && String(p.userId ?? "")) {
+          let creds = { userId: String(p.userId), cUserId: p.cUserId ?? "", passToken: p.passToken, deviceId: flow.device, region: "SGP", base: flow.base };
+          let s = await mimoSession(creds, creds.base);
+          const reg = String(s.me?.region ?? "").trim().toUpperCase();
+          const nb = MIMO_HOSTS[reg];
+          if (reg && nb && nb !== creds.base) {
+            try {
+              s = await mimoSession(creds, nb);
+              creds = { ...creds, region: reg, base: nb };
+            } catch {}
+          }
+          const userId = String(s.me?.userId ?? "") || creds.userId;
+          creds = { ...creds, userId };
+          return finish(id, flow, {
+            plan: "mimo",
+            access: JSON.stringify(s.cookies),
+            refresh: JSON.stringify(creds),
+            expires: now() + MIMO_RENEW_AFTER,
+            email: userId,
+            accountId: userId,
+            base: creds.base,
+            planType: "free",
+          });
+        }
+      } catch (e) {
+        if (flows.get(id) !== flow || flow.status !== "pending") return;
+        if (e?.code === "auth") return fail(flow, e.message);
+      }
+      await new Promise((r) => { flow.timer = setTimeout(r, 1500); flow.timer.unref?.(); });
+    }
+  }
+
   // ---- fresh credentials for the engine ----
   async function refresh(id, grant) {
+    if (grant.plan === "mimo") {
+      const creds = JSON.parse(grant.refresh);
+      const base = creds.base || grant.base || MIMO_BASE_URL;
+      const s = await mimoSession(creds, base);
+      return { ...grant, access: JSON.stringify(s.cookies), expires: now() + MIMO_RENEW_AFTER, base };
+    }
     if (grant.plan === "codex") {
       const r = await post(`${CODEX_ISSUER}/oauth/token`, { json: { client_id: CODEX_CLIENT_ID, grant_type: "refresh_token", refresh_token: grant.refresh, scope: "openid profile email" } });
       if (!r.ok || !r.body?.access_token) throw Object.assign(httpError("ورود ChatGPT تمدید نشد", r), { code: r.status === 400 || r.status === 401 ? "auth" : undefined });
@@ -345,6 +561,7 @@ export function createSubscriptionAuth({ secrets, onConnected = () => {}, fetchI
       this.cancel(id);
       if (plan === "codex") return codexStart(id);
       if (plan === "antigravity") return agStart(id);
+      if (plan === "mimo") return mimoStart(id);
       throw new Error(`unknown plan: ${plan}`);
     },
     status(id) {

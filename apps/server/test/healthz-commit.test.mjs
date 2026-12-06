@@ -108,3 +108,35 @@ test("/healthz tells how long the install has been quiet", async () => {
     assert.ok(q >= 125 && q < 140, `quietSec=${q}`);
   } finally { store.close(); fs.rmSync(dir, { recursive: true, force: true }); }
 });
+
+// A run parked on a question is not work (workingRuns is what a deploy waits for). While parked runs
+// still held quietSec at 0, an install with one chat waiting for an answer never took a release by
+// itself (2026-11-28: six parked runs, all morning).
+test("/healthz quiet time passes while every open run is parked on a question", async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "griffin-quiet-parked-"));
+  const store = openStore(path.join(dir, "db.sqlite"));
+  const sdk = {
+    async create() {
+      return { agentId: "a1", async send() { return { id: "r1", supports: () => true, async cancel() {}, async wait() { return new Promise(() => {}); } }; }, close() {} };
+    },
+    async resume() { throw new Error("not used"); },
+  };
+  let waiting = true;
+  const runner = createRunner({ store, sdk, agentOptions: async () => ({}), isBlocked: () => waiting, log: {} });
+  const app = createApp({ store, runner, buildCommit: null });
+  try {
+    const chat = store.createChat({ title: "t" });
+    await runner.send(chat.id, { text: "سؤال" });
+    const until = Date.now() + 5_000;
+    while (runner.activeCount() === 0 && Date.now() < until) await new Promise((r) => setTimeout(r, 20));
+    assert.ok(runner.activeCount() >= 1, "the run is open");
+    store.db.prepare("INSERT INTO events (chat_id, run_id, type, data, at) VALUES (?, NULL, 'ask.pending', '{}', ?)").run(chat.id, new Date(Date.now() - 125_000).toISOString());
+    const body = await (await app.request("/healthz")).json();
+    assert.equal(body.workingRuns, 0, "a parked run is not work");
+    assert.ok(body.quietSec >= 125 && body.quietSec < 140, `quietSec=${body.quietSec}`);
+    waiting = false;
+    const working = await (await app.request("/healthz")).json();
+    assert.equal(working.workingRuns, 1);
+    assert.equal(working.quietSec, 0, "a working run is never quiet");
+  } finally { await runner.shutdown().catch(() => {}); store.close(); fs.rmSync(dir, { recursive: true, force: true }); }
+});

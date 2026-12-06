@@ -330,3 +330,4 @@ test("updating a profile keeps an account id the registry does not know yet", ()
   assert.equal(store.getAgentProfile("griffin").provider, "cursor");
   fs.rmSync(dir, { recursive: true, force: true });
 });
+

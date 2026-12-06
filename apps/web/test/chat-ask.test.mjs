@@ -22,9 +22,10 @@ test("approvals count; telegram drafts and chores do not; no chat finds nothing"
   assert.equal(chatAsk(undefined, "root"), null);
 });
 
-test("both server-side asking tools are drawn with the card", () => {
-  assert.ok(ASKS_INSIDE.has("request_full_access"));
-  assert.ok(ASKS_INSIDE.has("request_owner_chat"));
+test("every server-side asking tool is drawn with the card", () => {
+  for (const name of ["request_full_access", "request_owner_chat", "agent_create", "agent_delete", "agent_settings_set", "agent_tools_enable", "agent_tools_disable"]) {
+    assert.ok(ASKS_INSIDE.has(name), name);
+  }
 });
 
 test("answerKey: Enter sends and Shift+Enter breaks the line on a keyboard; touch is the reverse", async () => {

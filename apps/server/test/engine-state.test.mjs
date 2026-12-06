@@ -53,9 +53,24 @@ test("a probe turn: credit, a closed limit with its reset, a full window, or usa
   assert.deepEqual(probeOutcome({ windows: { five_hour: { utilization: 0.5 } }, now: NOW }), { ok: true });
   assert.equal(probeOutcome({ failure: "timeout", now: NOW }).ok, false);
   assert.equal(probeVerdict({ ok: true, busy: true }), null);
+  assert.equal(probeVerdict({ ok: true, passive: true }), null);
   assert.equal(probeVerdict({ ok: false, state: "credit" }), "credit");
   assert.equal(probeVerdict({ ok: true }), "ok");
   assert.equal(classifyEngineError({ status: 402, text: "" }), "quota");
+  // Z.ai's spent weekly plan is a 429 too (code 1310); read as «busy» it kept the engines page green.
+  assert.equal(classifyEngineError({ status: 429, text: '{"type":"error","error":{"type":"rate_limit_error","code":"1310","message":"[1310][Weekly/Monthly Limit Exhausted. Your limit will reset at 2026-12-04 17:13:04]"}}' }), "quota");
+  assert.equal(classifyEngineError({ status: 429, text: '{"code":"1308","message":"Usage limit reached for 5 hour. Your limit will reset at 2026-12-02 21:00:00"}' }), "quota");
+  // A plain rate limit stays «busy»: the key works, the engine is just busy right now.
+  assert.equal(classifyEngineError({ status: 429, text: '{"code":"1302","message":"Rate limit reached for requests"}' }), "busy");
+  // The rest of Z.ai's table (docs.z.ai/api-reference/api-code, 2026-12-03): an expired plan is credit
+  // (waiting never renews it), a Fair Usage window and the extra-usage windows are quota, a model the
+  // plan lacks is «model» (never a green «busy»), and another product's key is «bad_key».
+  assert.ok(isCreditError("Your GLM Coding Plan package has expired and is temporarily unavailable. You can resume using it after renewing the subscription on the official website."));
+  assert.equal(classifyEngineError({ status: 429, text: '{"error":{"code":"1309","message":"Your GLM Coding Plan package has expired and is temporarily unavailable."}}' }), "quota");
+  assert.equal(classifyEngineError({ status: 429, text: '{"error":{"code":"1313","message":"Your account\'s current usage pattern does not comply with the Fair Usage Policy, and your request frequency has been limited."}}' }), "quota");
+  assert.equal(classifyEngineError({ status: 429, text: '{"error":{"code":"1316","message":"Usage limit reached for the past 5 hours. Insufficient balance for extra usage. Resets at 2026-12-05 03:00:00."}}' }), "quota");
+  assert.equal(classifyEngineError({ status: 429, text: '{"error":{"code":"1311","message":"Your current subscription plan does not yet include access to glm-5.4"}}' }), "model");
+  assert.equal(classifyEngineError({ status: 429, text: '{"error":{"code":"1315","message":"This API Key is limited to enterprise coding package scenarios."}}' }), "bad_key");
 });
 
 test("the default engine keeps the agent's model only where the name means the same", () => {

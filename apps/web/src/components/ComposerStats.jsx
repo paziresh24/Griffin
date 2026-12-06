@@ -2,7 +2,8 @@ import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "
 import { Popover } from "radix-ui";
 import { api } from "../api.js";
 import { loadLevel } from "../host-health.js";
-import { isRtl, num, t } from "../i18n.js";
+import { EngineLogo, engineLogoId, engineIconSrc } from "./EngineLogo.jsx";
+import { isRtl, locale, num, t } from "../i18n.js";
 
 // The server's live resources (GET /api/host) behind the sidebar's alert line (HostNotice), and the
 // composer's ring for the chat's context window with the plan limits behind it
@@ -143,7 +144,18 @@ function subscribePlan(onChange) {
 }
 const usePlan = () => useSyncExternalStore(subscribePlan, () => plan.data, () => null);
 
-const planWindows = (usage) => (usage?.providers || []).flatMap((p) => (p.windows || []).map((w) => ({ ...w, pct: windowPercent(w), provider: p.id, engine: p.label || p.id })));
+const planWindows = (usage) =>
+  (usage?.providers || []).flatMap((p) =>
+    (p.windows || []).map((w) => ({
+      ...w,
+      pct: windowPercent(w),
+      provider: p.id,
+      engine: p.label || p.id,
+      providerName: p.providerName || "",
+      logo: engineLogoId(p) || p.logo || p.plan || p.kind,
+      iconSrc: engineIconSrc(p),
+    })),
+  );
 // The fullest plan window, for the ring's tooltip and its second colour.
 const worstWindow = (windows) => windows.reduce((worst, w) => (w.pct != null && (!worst || w.pct > worst.pct) ? w : worst), null);
 
@@ -183,7 +195,13 @@ export function UsageRing({ chatId, running }) {
   const circumference = 2 * Math.PI * 6;
   const windows = planWindows(usage);
   const worst = worstWindow(windows);
-  const engines = [...new Set(windows.map((w) => w.engine))];
+  const engineGroups = [];
+  const seenProviders = new Set();
+  for (const w of windows) {
+    if (seenProviders.has(w.provider)) continue;
+    seenProviders.add(w.provider);
+    engineGroups.push({ id: w.provider, label: w.engine, providerName: w.providerName, logo: w.logo });
+  }
   const title = [hasContext ? t("پنجرهٔ زمینه {fa}٪", { fa: fa(percent) }) : t("پنجرهٔ زمینه"), worst ? t("{label} {fa}٪", { label: worst.label, fa: fa(worst.pct) }) : null].filter(Boolean).join(" · ");
   return (
     <Popover.Root open={open} onOpenChange={onOpenChange}>
@@ -234,11 +252,19 @@ export function UsageRing({ chatId, running }) {
             {!usage ? (
               <div className="kc-note">{t("در حال خواندن…")}</div>
             ) : windows.length ? (
-              engines.map((engine) => (
-                <div key={engine} className="kc-usage-engine">
-                  {engines.length > 1 ? <div className="kc-note font-medium" dir="auto">{engine}</div> : null}
+              engineGroups.map((eng) => (
+                <div key={eng.id} className="kc-usage-engine">
+                  <div className="mb-1 flex items-center justify-between gap-2">
+                    <span className="flex min-w-0 items-center gap-1.5">
+                      <EngineLogo id={eng.logo} iconSrc={eng.iconSrc} className="size-3.5 shrink-0" bare />
+                      <span className="kc-note truncate font-medium text-foreground" dir="auto">{eng.label}</span>
+                    </span>
+                    {eng.providerName ? (
+                      <span className="shrink-0 rounded bg-muted px-1.5 py-0.5 text-[10px] text-muted-foreground">{eng.providerName}</span>
+                    ) : null}
+                  </div>
                   {windows
-                    .filter((w) => w.engine === engine)
+                    .filter((w) => w.provider === eng.id)
                     .map((w, i) => (
                       <div key={i} className="kc-usage-limit">
                         <div className="kc-usage-head">

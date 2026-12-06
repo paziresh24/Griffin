@@ -47,8 +47,8 @@ test("a preset change reaches copies saved before it once; a choice made after i
   assert.equal(ui.resolvePrefs(after, "griffin").flags.laterButton, false, "turned off after rev 1: his choice");
 });
 
-test("rev 2: Karsara's usage ring, run footer, model names, non-Claude hint and edit links reach Griffin's saved copies once", () => {
-  const keys = ["composerStats", "runFooterDetailed", "modelLabels", "nonClaudeHint", "editLinks"];
+test("rev 2: Karsara's usage ring, run footer, model names and edit links reach Griffin's saved copies once", () => {
+  const keys = ["composerStats", "runFooterDetailed", "modelLabels", "editLinks"];
   const g = ui.presetOf("griffin").flags;
   for (const key of keys) assert.equal(g[key], true, key);
   const off = Object.fromEntries(keys.map((k) => [k, false]));
@@ -56,6 +56,13 @@ test("rev 2: Karsara's usage ring, run footer, model names, non-Claude hint and 
   for (const key of keys) assert.equal(ui.resolvePrefs(before, "griffin").flags[key], true, `${key}: saved at rev 1, the new preset applies`);
   const after = { ...before, rev: ui.PREFS_REV };
   for (const key of keys) assert.equal(ui.resolvePrefs(after, "griffin").flags[key], false, `${key}: turned off after rev 2 stays off`);
+});
+
+test("rev 5: nonClaudeHint is off in both presets and clears older saved copies", () => {
+  assert.equal(ui.presetOf("griffin").flags.nonClaudeHint, false);
+  assert.equal(ui.presetOf("karsara").flags.nonClaudeHint, false);
+  const before = { look: "griffin", rev: 4, flags: { ...ui.presetOf("griffin").flags, nonClaudeHint: true } };
+  assert.equal(ui.resolvePrefs(before, "griffin").flags.nonClaudeHint, false);
 });
 
 test("migration: what this browser showed — its saved skin, else the install's — and its own sidebar sections", () => {

@@ -25,18 +25,44 @@ import {
   User,
 } from "lucide-react";
 import { toast } from "sonner";
-import { api } from "../api.js";
+import { api, peekPolled, refreshPolled } from "../api.js";
 import { ProbeResult } from "./Setup.jsx";
 import { CustomEndpointCard, ZaiQuota } from "./PlanLimits.jsx";
-import { EngineLogo } from "./EngineLogo.jsx";
+import { EngineLogo, engineLogoId, engineIconSrc } from "./EngineLogo.jsx";
 import { DEFAULT_ENGINE_EVENT } from "../engine-events.js";
+
+const DEFAULT_ENGINE_LABELS = new Set([
+  "google antigravity",
+  "antigravity",
+  "chatgpt (codex)",
+  "chatgpt",
+  "codex",
+  "claude",
+  "openai",
+  "openai-compatible",
+  "cursor",
+  "qoder",
+  "z.ai",
+  "zai",
+  "zcode",
+  "openrouter",
+  "ollama",
+  t("حساب رسمی Claude").toLowerCase(),
+  t("اشتراک Google Antigravity").toLowerCase(),
+  t("اشتراک ChatGPT (Codex)").toLowerCase(),
+  t("اشتراک Claude (Pro/Max)").toLowerCase(),
+]);
+const isDefaultEngineLabel = (raw) => {
+  const s = String(raw || "").trim().toLowerCase().replace(/\s*·\s*\d+$/, "");
+  return Boolean(s && DEFAULT_ENGINE_LABELS.has(s));
+};
 import { locale, t } from "../i18n.js";
 
-export const KIND_LABEL = { claude: "Claude", openai: "OpenAI-compatible", cursor: "Cursor" };
-const KIND_NAME = { claude: "Claude", openai: "OpenAI", cursor: "Cursor" };
-export const PLAN_LABEL = { codex: "Codex", antigravity: "Antigravity" };
+export const KIND_LABEL = { claude: "Claude", openai: "OpenAI-compatible", cursor: "Cursor", qoder: "Qoder", opencode: "OpenCode" };
+const KIND_NAME = { claude: "Claude", openai: "OpenAI", cursor: "Cursor", qoder: "Qoder", opencode: "OpenCode" };
+export const PLAN_LABEL = { codex: "Codex", antigravity: "Antigravity", mimo: "Xiaomi MiMo", acp: "ACP" };
 const PROVIDER_LIMIT_MIN = 30;
-const BASE_MODEL_HINT = { claude: "claude-opus-4-6", openai: "gpt-4o", cursor: "auto" };
+const BASE_MODEL_HINT = { claude: "claude-opus-4-6", openai: "gpt-4o", cursor: "auto", qoder: "auto", opencode: "big-pickle" };
 export { DEFAULT_ENGINE_EVENT };
 
 export const resetLabel = (at) => new Date(at).toLocaleString(locale, { timeZone: "Asia/Tehran", hour: "2-digit", minute: "2-digit", ...(at - Date.now() > 20 * 60 * 60_000 ? { weekday: "long" } : {}) });
@@ -69,6 +95,7 @@ function formatAuthMethod(method) {
   const key = String(method).trim().toLowerCase();
   if (key === "claude.ai" || key === "claudeai" || key === "oauth") return t("ورود با اکانت");
   if (key === "oauth_token") return t("توکن اشتراک");
+  if (key === "qoder") return t("توکن دسترسی شخصی");
   if (key === "apikey" || key === "api_key") return t("کلید API");
   return method;
 }
@@ -115,6 +142,8 @@ function kindBadgeLabel(p) {
 
 function computeStatus(p, { checking, probe }) {
   if (!p.enabled) return { tone: "muted", text: t("خاموش"), spin: false };
+  if (p.licenseRequired) return { tone: "bad", text: t("مجوز آنتی‌گرویتی تأیید نشد"), spin: false };
+  if (p.blocked) return { tone: "bad", text: t("دسترسی حساب مسدود است"), spin: false };
   if (!p.hasKey) return { tone: "warn", text: t("بدون ورود / کلید"), spin: false };
   if (checking) return { tone: "checking", text: t("در حال بررسی…"), spin: true };
   if (p.state === "limited") {
@@ -125,6 +154,7 @@ function computeStatus(p, { checking, probe }) {
   if (p.state === "auth") return { tone: "bad", text: t("نیاز به ورود دوباره"), spin: false };
   if (probe && !probe.ok) return { tone: "bad", text: t("خطا در اتصال"), spin: false };
   if (!p.health?.ok) return { tone: "bad", text: t("پاسخ نداد"), spin: false };
+  if (p.plan === "antigravity" && !p.checked) return { tone: "muted", text: t("وارد شده، در انتظار تست"), spin: false };
   return { tone: "ok", text: t("فعال و آماده"), spin: false };
 }
 
@@ -174,14 +204,15 @@ function ProvidersSkeleton() {
 }
 
 export function ProvidersSection() {
-  const [data, setData] = useState(null);
+  // The list is asked for at the app's start: the page draws the last answer at once and refreshes behind it.
+  const [data, setData] = useState(() => peekPolled("/api/providers"));
   const [failed, setFailed] = useState(null);
   const [editing, setEditing] = useState(null);
   const [showOff, setShowOff] = useState(false);
 
   const load = useCallback((silent = false) => {
     if (!silent) setFailed(null);
-    return api("/api/providers").then((res) => {
+    return refreshPolled("/api/providers").then((res) => {
       setData(res);
       setFailed(null);
     }).catch((e) => {
@@ -296,6 +327,7 @@ export function ProvidersSection() {
             <EngineCard
               key={p.id}
               p={p}
+              groupSiblings={providers.filter((other) => sameEngineGroup(p, other)).length}
               presets={data.presets || []}
               claudeEndpoints={data.claudeEndpoints || []}
               editing={editing === p.id}
@@ -332,6 +364,7 @@ export function ProvidersSection() {
                     <EngineCard
                       key={p.id}
                       p={p}
+                      groupSiblings={providers.filter((other) => sameEngineGroup(p, other)).length}
                       presets={data.presets || []}
                       claudeEndpoints={data.claudeEndpoints || []}
                       editing={editing === p.id}
@@ -374,7 +407,7 @@ async function makeDefault(id, reload) {
 }
 
 function UsageBar({ row }) {
-  const pct = Math.max(0, Math.min(100, Math.round(Number(row.percent) || 0)));
+  const pct = Math.max(0, Math.min(100, Math.round(Number(row.percent))));
   const barTone = pct >= 90 ? "bg-bad" : pct >= 70 ? "bg-warn" : "bg-ok";
   const textTone = pct >= 90 ? "text-bad" : pct >= 70 ? "text-warn" : "text-foreground";
   const reset = formatTehranTime(row.resetsAt);
@@ -394,7 +427,13 @@ function UsageBar({ row }) {
   );
 }
 
-function EngineCard({ p, presets, claudeEndpoints, editing, onEdit, onClose, reload }) {
+function sameEngineGroup(a, b) {
+  if (!a || !b || a.id === b.id || a.removed || b.removed) return false;
+  if (a.plan || b.plan) return Boolean(a.plan && a.plan === b.plan);
+  return a.kind === b.kind && (a.baseUrl || "") === (b.baseUrl || "") && (a.endpoint || "") === (b.endpoint || "");
+}
+
+function EngineCard({ p, groupSiblings = 0, presets, claudeEndpoints, editing, onEdit, onClose, reload }) {
   const shouldProbeOnMount = Boolean(p.enabled && p.hasKey);
   const [busy, setBusy] = useState(false);
   const [checking, setChecking] = useState(shouldProbeOnMount);
@@ -485,6 +524,11 @@ function EngineCard({ p, presets, claudeEndpoints, editing, onEdit, onClose, rel
     setRenaming(false);
     const next = draftLabel.trim();
     if (next === (p.label || "")) return;
+    if (next && isDefaultEngineLabel(next)) {
+      toast.error(t("نام پیش‌فرض نوع سرویس قابل ثبت نیست؛ نام صاحب اکانت یا برچسب اختصاصی وارد کنید."));
+      setDraftLabel(p.label || "");
+      return;
+    }
     setBusy(true);
     try {
       await api(`/api/providers/${p.id}`, { method: "PATCH", body: { label: next } });
@@ -521,7 +565,7 @@ function EngineCard({ p, presets, claudeEndpoints, editing, onEdit, onClose, rel
       <div className="flex flex-wrap items-start justify-between gap-3 p-4 pb-3">
         <div className="flex min-w-0 flex-1 items-start gap-3">
           <div className="mt-0.5 flex size-9 shrink-0 items-center justify-center rounded-xl border bg-muted/40">
-            <EngineLogo id={p.plan || p.kind} className="size-5" bare />
+            <EngineLogo id={engineLogoId(p)} iconSrc={engineIconSrc(p)} fallbackId={p.plan || p.kind} className="size-5" bare />
           </div>
           <div className="min-w-0 flex-1">
             <div className="flex flex-wrap items-center gap-2">
@@ -535,7 +579,7 @@ function EngineCard({ p, presets, claudeEndpoints, editing, onEdit, onClose, rel
                     if (e.key === "Enter") saveLabel();
                     if (e.key === "Escape") { setDraftLabel(p.label || ""); setRenaming(false); }
                   }}
-                  placeholder={p.name || p.id}
+                  placeholder={t("نام صاحب اکانت یا برچسب (مثلاً ali)")}
                   className="w-48 rounded-lg border bg-background px-2.5 py-0.5 text-sm font-semibold"
                   aria-label={t("نام نمایشی موتور")}
                 />
@@ -555,6 +599,12 @@ function EngineCard({ p, presets, claudeEndpoints, editing, onEdit, onClose, rel
                 {kindBadgeLabel(p)}
               </span>
 
+              {p.securityProfile === "isolated" ? (
+                <span className="rounded-full bg-amber-500/12 px-2 py-0.5 text-[11px] font-medium text-amber-600 dark:text-amber-400" title={t("بدون دسترسی به اسرار پروژه و با سانسور خروجی پیش از مدل")}>
+                  Isolated
+                </span>
+              ) : null}
+
               {p.isDefault ? (
                 <span className="inline-flex items-center gap-1 rounded-full bg-primary/12 px-2 py-0.5 text-[11px] font-medium text-primary">
                   <Star className="size-3 fill-current" /> {t("پیش‌فرض")}
@@ -566,12 +616,28 @@ function EngineCard({ p, presets, claudeEndpoints, editing, onEdit, onClose, rel
                   {t("فقط انتخاب دستی")}
                 </span>
               ) : null}
+              {p.keyCount > 1 ? (
+                <span className="rounded-full bg-primary/10 px-2 py-0.5 text-[10px] text-primary">
+                  {t("{n} کلید در چرخش", { n: p.keyCount })}
+                </span>
+              ) : null}
+              {p.poolCount > 0 ? (
+                <span className="rounded-full border px-2 py-0.5 text-[10px] text-muted-foreground">
+                  {t("{n} مسیر Fallback", { n: p.poolCount })}
+                </span>
+              ) : null}
             </div>
 
             <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-[11px] text-muted-foreground">
               <span>{t("شناسه:")} <bdi dir="ltr" className="font-mono text-foreground/80">{p.id}</bdi></span>
               <span aria-hidden="true">·</span>
               <span>{t("مدل:")} <bdi dir="ltr" className="font-mono text-foreground/90">{p.defaultModel || BASE_MODEL_HINT[p.kind] || t("خودکار")}</bdi></span>
+              {p.offModels?.length ? (
+                <>
+                  <span aria-hidden="true">·</span>
+                  <span title={p.offModels.join(", ")}>{t("{n} مدل خاموش", { n: p.offModels.length.toLocaleString(locale) })}</span>
+                </>
+              ) : null}
               {p.baseUrl ? (
                 <>
                   <span aria-hidden="true">·</span>
@@ -686,7 +752,7 @@ function EngineCard({ p, presets, claudeEndpoints, editing, onEdit, onClose, rel
                     </button>
                   </div>
                   <div className="grid gap-2.5 sm:grid-cols-2">
-                    {usage.rows.slice(0, 4).map((row) => <UsageBar key={row.id || row.label} row={row} />)}
+                    {usage.rows.filter((row) => row.percent != null && Number.isFinite(Number(row.percent))).slice(0, 4).map((row) => <UsageBar key={row.id || row.label} row={row} />)}
                   </div>
                 </div>
               ) : (
@@ -832,6 +898,7 @@ function EngineCard({ p, presets, claudeEndpoints, editing, onEdit, onClose, rel
             <div className="p-4">
               <ProviderEditor
                 provider={p}
+                groupSiblings={groupSiblings}
                 presets={presets}
                 claudeEndpoints={claudeEndpoints}
                 onDone={async () => {
@@ -848,27 +915,58 @@ function EngineCard({ p, presets, claudeEndpoints, editing, onEdit, onClose, rel
   );
 }
 
-function ProviderEditor({ provider, presets, claudeEndpoints, onDone, onCancel }) {
+function ProviderEditor({ provider, groupSiblings = 0, presets, claudeEndpoints, onDone, onCancel }) {
   const isPlan = Boolean(provider.plan);
   const [label, setLabel] = useState(provider.label || "");
   const [auto, setAuto] = useState(provider.auto !== false);
   const [endpoint, setEndpoint] = useState(provider.endpoint || "");
   const [baseUrl, setBaseUrl] = useState(provider.baseUrl || "");
   const [model, setModel] = useState(provider.defaultModel || "");
+  // Models switched off on this account (owner 2026-11-28: «نمی‌شه برای یک موتور یک سری از مدل‌ها
+  // رو خاموش یا روشن کرد»): never routed to here and out of the picker, except a chat's own pin.
+  const [off, setOff] = useState(() => new Set((provider.offModels || []).map((m) => String(m).toLowerCase())));
+  // The context window of each model, as the owner typed it (kv provider:<id> contextWindows). Empty
+  // means the model family's own window; only a number he wrote is saved.
+  const [windows, setWindows] = useState(() => Object.fromEntries(Object.entries(provider.contextWindows || {}).map(([k, v]) => [k, String(v)])));
+  const [applyToGroup, setApplyToGroup] = useState(false);
   // This account's own exit and clock (claude-safety plan, 2026-11-25): one fixed IP per account is
   // what keeps a subscription looking like one person. Empty = share the install's path, as before.
   const [proxyUrl, setProxyUrl] = useState(provider.proxyUrl || "");
   const [timezone, setTimezone] = useState(provider.timezone || "");
   const [effort, setEffort] = useState(provider.reasoningEffort || "");
+  const [selectedPreset, setSelectedPreset] = useState(provider.preset || presets.find((p) => p.baseUrl === (provider.baseUrl || ""))?.id || "");
   const [apiKey, setApiKey] = useState("");
+  const [multiKeyMode, setMultiKeyMode] = useState(
+    Boolean(
+      (provider.keyCount || 0) > 1 ||
+        ["gemini-aistudio", "free-openai-pool"].includes(provider.preset || "") ||
+        presets.find((p) => p.id === provider.preset)?.multiKey,
+    ),
+  );
+  const [poolItems, setPoolItems] = useState(
+    Array.isArray(provider.fallbackEndpoints)
+      ? provider.fallbackEndpoints.map((e, i) => ({
+          baseUrl: e.baseUrl || "",
+          model: e.model || "",
+          apiKey: "",
+          keepKey: Boolean(e.hasKey),
+          prevIndex: i,
+        }))
+      : [],
+  );
+  const [clearKey, setClearKey] = useState(false);
   const [saving, setSaving] = useState(false);
   const [probe, setProbe] = useState(null);
 
-  const presetOfUrl = presets.find((p) => p.baseUrl === baseUrl)?.id || "";
+  const presetOfUrl = selectedPreset || presets.find((p) => p.baseUrl === baseUrl)?.id || "";
   const isCustomClaude = provider.kind === "claude" && Boolean(endpoint);
   const needsTest = Boolean(apiKey.trim()) || baseUrl.trim() !== (provider.baseUrl || "") || endpoint !== (provider.endpoint || "");
 
   const save = async () => {
+    if (label.trim() && isDefaultEngineLabel(label)) {
+      toast.error(t("نام پیش‌فرض نوع سرویس قابل ثبت نیست؛ نام صاحب اکانت یا برچسب اختصاصی وارد کنید."));
+      return;
+    }
     setSaving(true);
     setProbe(null);
     try {
@@ -876,12 +974,27 @@ function ProviderEditor({ provider, presets, claudeEndpoints, onDone, onCancel }
         label: label.trim(),
         auto,
         model: model.trim(),
+        ...(provider.models?.length || provider.offModels?.length ? { offModels: [...off], ...(applyToGroup ? { applyOffToGroup: true } : {}) } : {}),
+        ...(provider.models?.length ? { contextWindows: Object.fromEntries(Object.entries(windows).filter(([k, v]) => String(v).trim() && provider.models.some((m) => String(m.id) === k))) } : {}),
         ...(provider.kind === "claude" ? { endpoint, proxyUrl: proxyUrl.trim(), timezone: timezone.trim() } : {}),
-        ...(provider.kind === "openai" && !isPlan ? { baseUrl: baseUrl.trim() } : {}),
+        ...(provider.kind === "openai" && !isPlan
+          ? {
+              baseUrl: baseUrl.trim(),
+              ...(selectedPreset ? { preset: selectedPreset } : {}),
+              fallbackEndpoints: poolItems
+                .filter((x) => x.baseUrl.trim())
+                .map((x) => ({
+                  baseUrl: x.baseUrl.trim(),
+                  model: x.model.trim(),
+                  ...(x.apiKey.trim() ? { apiKey: x.apiKey.trim() } : x.keepKey ? { keepKey: true, prevIndex: x.prevIndex } : {}),
+                })),
+            }
+          : {}),
         ...(provider.kind === "openai" ? { reasoningEffort: effort } : {}),
+        ...(provider.kind === "opencode" ? { baseUrl: baseUrl.trim(), ...(clearKey ? { clearKey: true, opencodeMode: "cli" } : {}) } : {}),
         ...(apiKey.trim() && !isPlan ? { apiKey: apiKey.trim() } : {}),
       };
-      await api(`/api/providers/${provider.id}`, { method: "PATCH", body });
+      const saved = await api(`/api/providers/${provider.id}`, { method: "PATCH", body });
       if (needsTest) {
         const r = await api(`/api/doctor/engine/${provider.id}`).catch((e) => ({ ok: false, detail: e.message }));
         setProbe(r);
@@ -891,7 +1004,7 @@ function ProviderEditor({ provider, presets, claudeEndpoints, onDone, onCancel }
           return;
         }
       }
-      toast.success(t("تنظیمات موتور ذخیره شد"));
+      toast.success(saved?.appliedTo?.length ? t("تنظیمات ذخیره شد و روی {n} حساب هم‌گروه هم اعمال شد", { n: saved.appliedTo.length.toLocaleString(locale) }) : t("تنظیمات موتور ذخیره شد"));
       await onDone();
     } catch (e) {
       toast.error(e.message);
@@ -907,13 +1020,13 @@ function ProviderEditor({ provider, presets, claudeEndpoints, onDone, onCancel }
       <div className="grid gap-3 sm:grid-cols-2">
         <label className="block">
           <span className={labelText}>{t("نام نمایشی")}</span>
-          <input className={field} value={label} onChange={(e) => setLabel(e.target.value)} placeholder={provider.name || provider.id} />
+          <input className={field} value={label} onChange={(e) => setLabel(e.target.value)} placeholder={t("نام صاحب اکانت یا برچسب (مثلاً ali)")} />
         </label>
 
         <label className="block">
           <span className={labelText}>{t("مدل پیش‌فرض")}</span>
           {provider.models?.length ? (
-            <select className={field} dir="ltr" value={model} onChange={(e) => setModel(e.target.value)}>
+            <select className={field} dir="ltr" value={model} onChange={(e) => { setModel(e.target.value); setOff((prev) => { const next = new Set(prev); next.delete(e.target.value.toLowerCase()); return next; }); }}>
               <option value="">{t("خودکار (پیشنهادی)")}</option>
               {provider.models.map((m) => <option key={m.id} value={m.id}>{m.name || m.id}</option>)}
             </select>
@@ -921,6 +1034,85 @@ function ProviderEditor({ provider, presets, claudeEndpoints, onDone, onCancel }
             <input className={field} dir="ltr" value={model} onChange={(e) => setModel(e.target.value)} placeholder={BASE_MODEL_HINT[provider.kind] || ""} />
           )}
         </label>
+
+        {provider.models?.length > 1 || provider.offModels?.length ? (
+          <div className="block sm:col-span-2">
+            <span className={labelText}>{t("مدل‌های این موتور")}</span>
+            <p className="mb-2 text-xs text-muted-foreground">
+              {t("مدل خاموش نه در انتخابگر می‌آید و نه وقتی سقف پر است کار به آن می‌رود؛ مدل پیش‌فرض خاموش نمی‌شود. چتی که خودتان روی آن پین کرده‌اید همان مدل را می‌ماند.")}
+            </p>
+            <ul dir="ltr" className="grid gap-1.5 rounded-xl border bg-background p-2 sm:grid-cols-2">
+              {provider.models.map((m) => {
+                const id = String(m.id);
+                const isDefault = Boolean(model) && id.toLowerCase() === model.trim().toLowerCase();
+                const isOff = isDefault ? false : off.has(id.toLowerCase());
+                return (
+                  <li key={id} className="flex min-w-0 items-center justify-between gap-2 rounded-lg px-2 py-1 hover:bg-muted/50">
+                    <span className={`min-w-0 truncate font-mono text-xs ${isOff ? "text-muted-foreground line-through" : "text-foreground/90"}`} title={m.name || id}>
+                      {m.name && m.name !== id ? `${m.name} · ${id}` : id}
+                    </span>
+                    {isDefault ? (
+                      <span className="shrink-0 rounded-full bg-muted px-2 py-0.5 text-[10px] text-muted-foreground">{t("پیش‌فرض")}</span>
+                    ) : (
+                      <Switch.Root
+                        checked={!isOff}
+                        onCheckedChange={() => setOff((prev) => { const next = new Set(prev); if (next.has(id.toLowerCase())) next.delete(id.toLowerCase()); else next.add(id.toLowerCase()); return next; })}
+                        disabled={saving}
+                        aria-label={t("مدل {name}", { name: m.name || id })}
+                        className="h-5 w-9 shrink-0 rounded-full bg-muted p-0.5 transition-colors data-[state=checked]:bg-primary"
+                      >
+                        <Switch.Thumb className="block size-4 rounded-full bg-background shadow transition-transform data-[state=checked]:-translate-x-4" />
+                      </Switch.Root>
+                    )}
+                  </li>
+                );
+              })}
+            </ul>
+            {[...off].length ? <p className="mt-1.5 text-xs text-muted-foreground">{t("{n} مدل خاموش است", { n: [...off].length.toLocaleString(locale) })}</p> : null}
+            {/* The context window of each model (owner 2026-11-30: «کانتکست ویندو درستی ست نمی‌شه»): the
+                engine API rarely says it, so the owner can write the real number here per model. */}
+            <details className="mt-2 rounded-xl border bg-background p-2">
+              <summary className="cursor-pointer text-xs text-muted-foreground hover:text-foreground">
+                {t("پنجرهٔ کانتکست هر مدل (اختیاری)")}
+              </summary>
+              <p className="mt-1.5 mb-2 text-xs text-muted-foreground">
+                {t("عددی که خود سرویس‌دهنده می‌گوید، به توکن. خالی یعنی پنجرهٔ پیش‌فرض آن خانوادهٔ مدل. عدد را روی مدل‌هایی که واقعاً بلد هستید بگذارید، نه همه.")}
+              </p>
+              <ul dir="ltr" className="grid gap-1.5 sm:grid-cols-2">
+                {provider.models.map((m) => {
+                  const id = String(m.id);
+                  const family = Number(provider.contextWindowsEffective?.[id] || 0);
+                  return (
+                    <li key={`ctx-${id}`} className="flex min-w-0 items-center gap-2">
+                      <span className="min-w-0 flex-1 truncate font-mono text-[11px] text-foreground/80" title={id}>{id}</span>
+                      <input
+                        inputMode="numeric"
+                        value={windows[id] ?? ""}
+                        onChange={(e) => setWindows((prev) => ({ ...prev, [id]: e.target.value.replace(/[^\d]/g, "") }))}
+                        placeholder={family ? family.toLocaleString("en-US") : "200000"}
+                        disabled={saving}
+                        aria-label={t("پنجرهٔ کانتکست {name}", { name: m.name || id })}
+                        className="w-28 shrink-0 rounded-lg border bg-background px-2 py-1 font-mono text-xs"
+                      />
+                    </li>
+                  );
+                })}
+              </ul>
+            </details>
+            {groupSiblings > 0 ? (
+              <label className="mt-2 flex cursor-pointer items-center gap-2 text-xs text-muted-foreground hover:text-foreground">
+                <input
+                  type="checkbox"
+                  checked={applyToGroup}
+                  onChange={(e) => setApplyToGroup(e.target.checked)}
+                  disabled={saving}
+                  className="size-3.5 rounded border-border accent-primary"
+                />
+                <span>{t("اعمال این مدل‌های خاموش/روشن روی همهٔ {n} حساب دیگر این پروایدر", { n: groupSiblings.toLocaleString(locale) })}</span>
+              </label>
+            ) : null}
+          </div>
+        ) : null}
 
         {provider.kind === "claude" && claudeEndpoints.length && provider.id !== "claude" ? (
           <label className="block sm:col-span-2">
@@ -972,7 +1164,10 @@ function ProviderEditor({ provider, presets, claudeEndpoints, onDone, onCancel }
                 value={presetOfUrl}
                 onChange={(e) => {
                   const found = presets.find((pr) => pr.id === e.target.value);
+                  setSelectedPreset(found ? found.id : "");
                   setBaseUrl(found ? found.baseUrl : "");
+                  if (found?.defaultModel && !model) setModel(found.defaultModel);
+                  if (found?.multiKey) setMultiKeyMode(true);
                 }}
               >
                 <option value="">{t("آدرس دلخواه")}</option>
@@ -994,15 +1189,127 @@ function ProviderEditor({ provider, presets, claudeEndpoints, onDone, onCancel }
               <option value="low">{t("سبک (low)")}</option>
               <option value="medium">{t("متوسط (medium)")}</option>
               <option value="high">{t("عمیق (high)")}</option>
+              <option value="xhigh">{t("خیلی بالا (xhigh)")}</option>
             </select>
           </label>
         ) : null}
 
-        {!isPlan ? (
-          <label className="block sm:col-span-2">
-            <span className={labelText}>{provider.kind === "claude" && !isCustomClaude ? t("کلید API یا توکن اشتراک (اختیاری اگر با دکمهٔ پایین وارد می‌شوید)") : t("کلید API")}</span>
-            <input className={field} dir="ltr" type="password" value={apiKey} onChange={(e) => setApiKey(e.target.value)} placeholder={provider.hasKey ? t("خالی بگذارید تا کلید فعلی بماند") : t("کلید را اینجا بچسبانید")} autoComplete="off" />
-          </label>
+        {!isPlan && provider.kind === "opencode" ? (
+          <div className="sm:col-span-2 space-y-2">
+            <p className="rounded-lg bg-muted/40 px-3 py-2 text-xs text-muted-foreground">
+              {provider.opencodeMode === "zen" ? t("حالت فعلی: OpenCode Zen (HTTP مستقیم با کلید)") : t("حالت فعلی: CLI رایگان (بدون نیاز به کلید API یا ورود؛ نشست در ولوم دائمی ذخیره می‌شود)")}
+            </p>
+            <details className="rounded-lg border px-3 py-2 text-xs">
+              <summary className="cursor-pointer font-medium text-muted-foreground">{t("کلید اختیاری OpenCode Zen (فقط در صورت نیاز)")}</summary>
+              <div className="mt-2 space-y-2">
+                <input className={field} dir="ltr" type="password" value={apiKey} onChange={(e) => { setApiKey(e.target.value); if (e.target.value) setClearKey(false); }} placeholder={provider.opencodeMode === "zen" ? t("کلید Zen ذخیره شده است (خالی = بدون تغییر)") : t("خالی بگذارید تا با OpenCode CLI رایگان اجرا شود")} autoComplete="off" />
+                {provider.opencodeMode === "zen" ? (
+                  <label className="inline-flex items-center gap-2 text-xs text-muted-foreground">
+                    <input type="checkbox" checked={clearKey} onChange={(e) => setClearKey(e.target.checked)} />
+                    {t("حذف کلید Zen و برگشت به حالت رایگان CLI")}
+                  </label>
+                ) : null}
+              </div>
+            </details>
+          </div>
+        ) : !isPlan ? (
+          <div className="sm:col-span-2 space-y-2">
+            <div className="flex items-center justify-between gap-2">
+              <span className={labelText}>
+                {provider.kind === "claude" && !isCustomClaude
+                  ? t("کلید API یا توکن اشتراک (اختیاری اگر با دکمهٔ پایین وارد می‌شوید)")
+                  : provider.kind === "qoder"
+                    ? t("توکن دسترسی شخصی Qoder (PAT)")
+                    : multiKeyMode
+                      ? t("کلیدهای API برای چرخش خودکار (هر خط یک کلید)")
+                      : t("کلید API")}
+              </span>
+              {provider.kind === "openai" ? (
+                <button type="button" onClick={() => setMultiKeyMode((v) => !v)} className="text-[11px] text-primary hover:underline">
+                  {multiKeyMode ? t("حالت تک‌کلید") : t("چند کلید (چرخش ۴۲۹)")}
+                </button>
+              ) : null}
+            </div>
+            {multiKeyMode && provider.kind === "openai" ? (
+              <textarea
+                className={field}
+                rows={3}
+                dir="ltr"
+                value={apiKey}
+                onChange={(e) => setApiKey(e.target.value)}
+                placeholder={provider.hasStoredKey ? t("خالی بگذارید تا {n} کلید فعلی بماند؛ یا فهرست تازه بگذارید", { n: provider.keyCount || 1 }) : t("هر خط یک کلید بچسبانید")}
+                autoComplete="off"
+              />
+            ) : (
+              <input
+                className={field}
+                dir="ltr"
+                type="password"
+                value={apiKey}
+                onChange={(e) => setApiKey(e.target.value)}
+                placeholder={provider.hasStoredKey ? t("خالی بگذارید تا کلید فعلی بماند") : provider.allowAnonymous ? t("اختیاری (بدون کلید هم کار می‌کند)") : t("کلید را اینجا بچسبانید")}
+                autoComplete="off"
+              />
+            )}
+            {provider.kind === "qoder" ? (
+              <span className="block text-[11px] text-muted-foreground">
+                {t("ساخت توکن در")}{" "}
+                <a href="https://qoder.com/account/integrations" target="_blank" rel="noreferrer" className="underline hover:text-foreground" dir="ltr">
+                  qoder.com/account/integrations
+                </a>
+              </span>
+            ) : null}
+            {provider.kind === "openai" ? (
+              <details open={selectedPreset === "free-openai-pool" || poolItems.length > 0} className="rounded-xl border bg-background px-3 py-2 text-xs">
+                <summary className="cursor-pointer font-medium text-muted-foreground">
+                  {t("استخر Fallback استندبای ({n} مسیر)", { n: poolItems.length })}
+                </summary>
+                <div className="mt-2 space-y-2">
+                  {poolItems.map((ep, idx) => (
+                    <div key={idx} className="grid gap-2 sm:grid-cols-[1fr_160px_1fr_auto]">
+                      <input
+                        className={field}
+                        dir="ltr"
+                        value={ep.baseUrl}
+                        onChange={(e) => setPoolItems((arr) => arr.map((item, j) => (j === idx ? { ...item, baseUrl: e.target.value } : item)))}
+                        placeholder="https://.../v1"
+                      />
+                      <input
+                        className={field}
+                        dir="ltr"
+                        value={ep.model}
+                        onChange={(e) => setPoolItems((arr) => arr.map((item, j) => (j === idx ? { ...item, model: e.target.value } : item)))}
+                        placeholder={t("مدل (اختیاری)")}
+                      />
+                      <input
+                        className={field}
+                        dir="ltr"
+                        type="password"
+                        autoComplete="off"
+                        value={ep.apiKey}
+                        onChange={(e) => setPoolItems((arr) => arr.map((item, j) => (j === idx ? { ...item, apiKey: e.target.value } : item)))}
+                        placeholder={ep.keepKey ? t("کلید ذخیره شده است") : t("کلید (اختیاری)")}
+                      />
+                      <button
+                        type="button"
+                        onClick={() => setPoolItems((arr) => arr.filter((_, j) => j !== idx))}
+                        className="rounded-lg border px-2 py-1 text-bad hover:bg-bad/10"
+                      >
+                        {t("حذف")}
+                      </button>
+                    </div>
+                  ))}
+                  <button
+                    type="button"
+                    onClick={() => setPoolItems((arr) => [...arr, { baseUrl: "", model: "", apiKey: "", keepKey: false, prevIndex: -1 }])}
+                    className="rounded-lg border px-2.5 py-1 text-xs text-primary hover:bg-primary/5"
+                  >
+                    {t("+ افزودن مسیر Fallback")}
+                  </button>
+                </div>
+              </details>
+            ) : null}
+          </div>
         ) : null}
       </div>
 
@@ -1018,6 +1325,8 @@ function ProviderEditor({ provider, presets, claudeEndpoints, onDone, onCancel }
       </label>
 
       {provider.kind === "claude" && !isCustomClaude ? <ClaudeSignin id={provider.id} onDone={onDone} /> : null}
+      {isPlan && provider.plan === "codex" ? <TransportToggle provider={provider} onDone={onDone} /> : null}
+      {provider.mode === "agy-acp" ? <p className="text-xs text-muted-foreground" dir="ltr">ACP · agy</p> : null}
       {isPlan ? <PlanSignin id={provider.id} plan={provider.plan} signedIn={provider.hasKey} onDone={onDone} /> : null}
       {provider.hasKey && provider.keyIn === "legacy" ? (
         <p className="text-xs text-muted-foreground">{t("کلید فعلی از فایل قدیمی سرور خوانده می‌شود؛ با ثبت کلید تازه به خزانهٔ امن منتقل می‌شود.")}</p>
@@ -1131,13 +1440,58 @@ const PLAN_COPY = {
     enter: t("وارد حساب ChatGPT شوید و این کد را بزنید"),
     hint: t("اگر OpenAI گفت ورود با کد دستگاه بسته است: در ChatGPT به Settings ← Security بروید و «Device code authorization for Codex» را روشن کنید، بعد دوباره امتحان کنید."),
   },
+  mimo: {
+    button: t("ورود با حساب Xiaomi (MiMo)"),
+    open: t("صفحهٔ ورود یا QR شیائومی را باز کنید"),
+    enter: t("با حساب Xiaomi وارد شوید یا کد QR را با اپ Xiaomi اسکن کنید"),
+    hint: t("حساب رایگان Xiaomi MiMo (مدل‌های MiMo Pro و Flash با کانتکست ۱ میلیون) در پروفایل ایزوله و بدون دسترسی به اسرار پروژه اجرا می‌شود."),
+  },
+  acp: {
+    button: t("ورود با حساب ایجنت"),
+    open: t("صفحهٔ ورود ایجنت را باز کنید"),
+    enter: t("در صفحهٔ باز شده وارد حساب خودتان شوید و تأیید کنید؛ خودش وصل می‌شود"),
+    hint: t("این ایجنت از رجیستری رسمی ACP می‌آید و با برنامهٔ خودش وارد می‌شود. شرایط استفادهٔ فروشنده دربارهٔ استفادهٔ خودکار را پیش از اتصال حساب بخوانید؛ ایجنت در پروفایل ایزوله و بدون دسترسی به اسرار پروژه اجرا می‌شود."),
+  },
   antigravity: {
     button: t("ورود با حساب Google"),
     open: t("صفحهٔ ورود Google را باز کنید"),
     enter: t("وارد حسابی شوید که اشتراک Antigravity (Google AI Pro/Ultra) دارد و «Allow» را بزنید"),
-    hint: t("گوگل استفاده از اشتراک Antigravity بیرون از خود برنامه را مجاز نمی‌داند و چند حساب را به همین دلیل محدود کرده است. اگر می‌شود، با حسابی وارد شوید که از دست دادنش سخت نیست."),
+    hint: t("ورود با برنامهٔ رسمی Antigravity انجام می‌شود."),
   },
 };
+
+// Codex / Antigravity subscriptions: run them on the vendor's own program (the sign-in and the calls are
+// the vendor's, the way the providers' terms expect) instead of Griffin's direct calls. Switching signs in again.
+function TransportToggle({ provider, onDone }) {
+  const cli = provider.transport === "cli";
+  const [busy, setBusy] = useState(false);
+  const program = "codex";
+  const flip = async (next) => {
+    setBusy(true);
+    try {
+      await api(`/api/providers/${provider.id}`, { method: "PATCH", body: { transport: next ? "cli" : "direct" } });
+      toast.success(next ? t("حالا با برنامهٔ رسمی اجرا می‌شود؛ دوباره وارد شوید") : t("به اتصال مستقیم برگشت؛ دوباره وارد شوید"));
+      onDone?.(provider.id);
+    } catch (e) {
+      toast.error(String(e?.message || e));
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <label className="flex items-center justify-between gap-3 rounded-xl border bg-background px-3 py-2.5 text-xs">
+      <span className="text-muted-foreground">{t("اجرا با برنامهٔ رسمی")} ({program}) {t("— ورود و درخواست‌ها را خود برنامه انجام می‌دهد")}</span>
+      <Switch.Root
+        checked={cli}
+        disabled={busy}
+        onCheckedChange={flip}
+        className="h-5 w-9 shrink-0 rounded-full bg-muted p-0.5 transition-colors data-[state=checked]:bg-primary"
+      >
+        <Switch.Thumb className="block size-4 rounded-full bg-background shadow transition-transform data-[state=checked]:-translate-x-4" />
+      </Switch.Root>
+    </label>
+  );
+}
 
 export function PlanSignin({ id, plan, signedIn = false, onDone }) {
   const copy = PLAN_COPY[plan] || PLAN_COPY.codex;
@@ -1149,7 +1503,7 @@ export function PlanSignin({ id, plan, signedIn = false, onDone }) {
   const name = PLAN_LABEL[plan] || plan;
 
   useEffect(() => {
-    if (plan !== "codex" || !target || flow?.status !== "pending") return undefined;
+    if (!target || flow?.status !== "pending") return undefined;
     let live = true;
     const timer = setInterval(async () => {
       const r = await api(`/api/providers/${target}/plan-signin`).catch(() => null);
@@ -1178,6 +1532,15 @@ export function PlanSignin({ id, plan, signedIn = false, onDone }) {
       setTarget(account);
       setFlow(r);
       setCode("");
+      // A program that is already signed in (Kimi: «Logged in to …», exit 0, no link) answers «ready» at once:
+      // nothing is left to poll, so finish here instead of waiting for a pending state that never comes.
+      if (r?.status === "ready") {
+        toast.success(t("حساب {name} وصل شد", { name }));
+        onDone(account);
+      } else if (r?.status === "failed") {
+        setFlow(null);
+        setProblem(r.error || t("ورود انجام نشد؛ دوباره شروع کنید."));
+      }
     } catch (e) {
       setProblem(e.message);
     }
@@ -1189,8 +1552,10 @@ export function PlanSignin({ id, plan, signedIn = false, onDone }) {
     try {
       const r = await api(`/api/providers/${target}/plan-signin/code`, { method: "POST", body: { code: code.trim() } });
       setFlow(r);
-      toast.success(t("حساب {name} وصل شد", { name }));
-      onDone(target);
+      if (r?.status === "ready") {
+        toast.success(t("حساب {name} وصل شد", { name }));
+        onDone(target);
+      }
     } catch (e) {
       setProblem(e.message);
     }
@@ -1230,18 +1595,31 @@ export function PlanSignin({ id, plan, signedIn = false, onDone }) {
               <span className="ltr rounded-lg border bg-muted/40 px-3 py-1.5 font-mono text-base font-semibold tracking-widest">{flow.userCode}</span>
               <button type="button" onClick={() => copyText(flow.userCode, t("کد کپی شد"))} className={small}><Copy className="size-3.5" /> {t("کپی کد")}</button>
             </div>
-          ) : plan === "antigravity" ? (
-            <p className="text-xs leading-6 text-muted-foreground">{t("در پایان، مرورگر صفحه‌ای با خطای «باز نمی‌شود» (localhost) نشان می‌دهد. این عادی است.")}</p>
+          ) : plan === "mimo" && started ? (
+            <p className="text-xs leading-6 text-muted-foreground">{t("در صفحهٔ شیائومی کد QR یا نام کاربری را تایید کنید؛ اتصال خودکار کامل می‌شود.")}</p>
           ) : null}
         </SigninStep>
-        {plan === "codex" ? (
-          <SigninStep n={3} title={t("منتظر تأیید OpenAI")} active={started}>
+        {plan === "codex" || plan === "mimo" ? (
+          <SigninStep n={3} title={plan === "mimo" ? t("منتظر تأیید حساب Xiaomi") : t("منتظر تأیید OpenAI")} active={started}>
             {flow?.status === "pending" ? <p className="flex items-center gap-2 text-xs text-muted-foreground"><Loader2 className="size-3.5 animate-spin" /> {t("بعد از زدن کد، خودش وصل می‌شود؛ این کد ۱۵ دقیقه اعتبار دارد.")}</p> : null}
           </SigninStep>
+        ) : plan === "acp" ? (
+          <SigninStep n={3} title={flow?.status === "ready" ? t("وصل شد") : t("منتظر تأیید در صفحهٔ ورود")} active={started} done={flow?.status === "ready"}>
+            {flow?.status === "pending" ? <p className="flex items-center gap-2 text-xs text-muted-foreground"><Loader2 className="size-3.5 animate-spin" /> {t("بعد از وارد شدن در صفحهٔ ورود، خودش وصل می‌شود؛ نیازی به کپی کردن لینک نیست.")}</p> : null}
+            {flow?.status === "pending" ? (
+              <details className="mt-2 text-xs text-muted-foreground">
+                <summary className="cursor-pointer">{t("اگر ایجنت کد یا آدرس صفحه خواست")}</summary>
+                <div className="mt-2 flex gap-2">
+                  <input className={field} dir="ltr" value={code} onChange={(e) => setCode(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter" && code.trim() && !busy) submit(); }} placeholder="…" autoComplete="off" />
+                  <button type="button" onClick={submit} disabled={busy || !code.trim()} className="press shrink-0 rounded-xl bg-primary px-4 py-2 text-xs font-medium text-primary-foreground disabled:opacity-60">{t("وصل کن")}</button>
+                </div>
+              </details>
+            ) : null}
+          </SigninStep>
         ) : (
-          <SigninStep n={3} title={t("آدرس همان صفحهٔ خطا را از نوار آدرس کپی کنید و این‌جا بگذارید")} active={started}>
+          <SigninStep n={3} title={t("کد تأیید را از صفحهٔ Google کپی کنید و این‌جا بگذارید")} active={started}>
             <div className="flex gap-2">
-              <input className={field} dir="ltr" value={code} onChange={(e) => setCode(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter" && code.trim() && !busy) submit(); }} disabled={!started} placeholder="http://localhost:51121/oauth-callback?…" autoComplete="off" aria-label={t("آدرس صفحهٔ آخر")} />
+              <input className={field} dir="ltr" value={code} onChange={(e) => setCode(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter" && code.trim() && !busy) submit(); }} disabled={!started} autoComplete="off" aria-label={t("کد تأیید Google")} />
               <button type="button" onClick={submit} disabled={!started || busy || !code.trim()} className="press shrink-0 rounded-xl bg-primary px-4 py-2 text-xs font-medium text-primary-foreground disabled:opacity-60">{busy && started ? <Loader2 className="size-4 animate-spin" /> : t("وصل کن")}</button>
             </div>
           </SigninStep>

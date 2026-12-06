@@ -217,8 +217,8 @@ export function GriffinRuntime({ chatId, timeline, settings, kept = [], onError,
       isSendDisabled: uploading,
       convertMessage: convert,
       onNew: (message) => send(message, "send"),
-      // force: «فوری» — reach the agent now (steered into the turn, or the turn is interrupted and
-      // continues with it; runner.mjs), not after it.
+      // force: «فوری» — the running turn is interrupted (never steered) and the agent
+      // continues with this message (runner.mjs), not after it.
       sendQuotes: (force = false) => (freeQuotes(boxId).length ? send({ content: [], attachments: [] }, isRunning ? (force ? "force" : "steer") : "send") : undefined),
       onCancel: async () => {
         if (chatId) await api(`/api/chats/${chatId}/cancel`, { method: "POST" }).catch(onError);

@@ -61,9 +61,10 @@ export function SelectionActions({ canSide = false }) {
   const moduleItems = moduleSelectionActions(useModuleList()).filter(({ module, action }) => moduleView(module.id, action.view));
   const anchor = useRef(null);
   const sync = useCallback(() => setTarget(selectionTarget(anchor.current)), []);
-  // Whole inside the window, however long the selection or wide the toolbar.
+  const docked = typeof window !== "undefined" && (window.innerWidth < 768 || Boolean(window.matchMedia?.("(pointer: coarse)")?.matches));
+  // Whole inside the window, however long the selection or wide the toolbar (desktop floating mode only).
   useLayoutEffect(() => {
-    if (!bar.current) return;
+    if (!bar.current || docked || !target) return;
     const half = bar.current.offsetWidth / 2 + 8;
     bar.current.style.left = `${Math.max(half, Math.min(window.innerWidth - half, target.rect.left + target.rect.width / 2))}px`;
   });
@@ -162,7 +163,9 @@ export function SelectionActions({ canSide = false }) {
   const threadTop = anchor.current?.closest("[data-griffin-chat]")?.querySelector("[data-griffin-thread]")?.getBoundingClientRect().top || 0;
   const below = target.rect.top - 44 < threadTop + 4; // not over the chat's header
   const y = below ? target.rect.bottom + 8 : target.rect.top - 44;
-  const button = "inline-flex items-center gap-1.5 whitespace-nowrap rounded-md px-2.5 py-1.5 hover:bg-muted";
+  const button = docked
+    ? "inline-flex min-h-[38px] flex-1 items-center justify-center gap-1.5 whitespace-nowrap rounded-xl px-2.5 py-2 active:bg-muted"
+    : "inline-flex items-center gap-1.5 whitespace-nowrap rounded-md px-2.5 py-1.5 hover:bg-muted";
   // «چت کناری» stays a button of its own (owner 2026-11-05: «سه تا که بود خوب بود»); modules go behind «…».
   const side = canSide && !inSide(anchor.current);
   const moreItems = [
@@ -173,8 +176,10 @@ export function SelectionActions({ canSide = false }) {
       <span ref={anchor} hidden />
       <div
         ref={bar}
-        className="g-sel-actions fixed z-50 flex items-center rounded-lg border bg-card p-0.5 text-xs shadow-lg"
-        style={{ left: x, top: y, transform: `translateX(-50%)${below ? " translateY(100%)" : ""}` }}
+        className={docked
+          ? "g-sel-actions fixed inset-x-3 bottom-[max(env(safe-area-inset-bottom),16px)] z-[65] mx-auto flex max-w-md items-center gap-1 rounded-2xl border bg-card/95 p-1 text-[13px] font-medium shadow-2xl backdrop-blur-md"
+          : "g-sel-actions fixed z-50 flex items-center rounded-lg border bg-card p-0.5 text-xs shadow-lg"}
+        style={docked ? undefined : { left: x, top: y, transform: `translateX(-50%)${below ? " translateY(100%)" : ""}` }}
         dir={isRtl ? "rtl" : "ltr"}
         onMouseDown={(e) => e.preventDefault()}
       >
@@ -201,7 +206,7 @@ export function SelectionActions({ canSide = false }) {
                 <MoreHorizontal className="size-3.5" />
               </button>
               {more ? (
-                <div className={`absolute end-0 z-10 w-max min-w-36 rounded-lg border bg-card p-0.5 shadow-lg ${below ? "top-full mt-1" : "bottom-full mb-1"}`}>
+                <div className={`absolute end-0 z-10 w-max min-w-36 rounded-xl border bg-card p-1 shadow-xl ${!docked && below ? "top-full mt-1" : "bottom-full mb-2"}`}>
                   {moreItems.map(({ key, icon: Icon, label, title, run }) => (
                     <button key={key} type="button" className={`${button} w-full`} onClick={run} title={title}>
                       <Icon className="size-3.5" /> {label}

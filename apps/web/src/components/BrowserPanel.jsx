@@ -2,6 +2,8 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { ArrowLeft, ArrowRight, ExternalLink, Globe, Loader2, MonitorPlay, Plus, RotateCw, X } from "lucide-react";
 import { api } from "../api.js";
 import { isRtl, t } from "../i18n.js";
+import { useLook } from "../ui-prefs.js";
+import { NovaMascot } from "./NovaMascot.jsx";
 
 // This chat's own browser beside the chat (owner 2026-10-31: «هر چتی اگر نیاز شد مرورگر‌های کوچولو بسازه
 // برای خودش و کلا اونتو کنترل بشه»). The chat's headless Chromium in the sandbox streams its current tab
@@ -48,7 +50,8 @@ export function BrowserButton({ open, exists, onClick }) {
 const MOD = (e) => (e.altKey ? 1 : 0) | (e.ctrlKey ? 2 : 0) | (e.metaKey ? 4 : 0) | (e.shiftKey ? 8 : 0);
 
 // embedded: a tab of the chat's pane (ChatPane.jsx), which holds its width and its close.
-export function BrowserPanel({ chatId, exists, onClose, standalone = false, embedded = false }) {
+export function BrowserPanel({ chatId, exists, onClose, standalone = false, embedded = false, tile = false, extraAction = null }) {
+  const nova = useLook() === "nova";
   const [width, setWidth] = useState(() => read(WIDTH_KEY, 620));
   const [dragging, setDragging] = useState(false);
   const [state, setState] = useState(null);
@@ -160,7 +163,7 @@ export function BrowserPanel({ chatId, exists, onClose, standalone = false, embe
         className="absolute inset-y-0 start-0 z-10 hidden w-1.5 cursor-col-resize hover:bg-primary/30 md:block"
         onPointerDown={(e) => { drag.current = { x: e.clientX, w: width }; setDragging(true); e.preventDefault(); }}
       />}
-      <header className="flex min-w-0 items-center gap-1 border-b px-2 pb-2 pt-[max(env(safe-area-inset-top),0.5rem)]">
+      <header className={`g-nova-browser-bar flex min-w-0 items-center gap-1 border-b px-2.5 ${tile ? "h-[36px] py-1" : embedded ? (nova ? "h-[44px] py-1" : "h-10 py-1") : "pb-2 pt-[max(env(safe-area-inset-top),0.5rem)]"}`}>
         <button type="button" className="g-icon-btn rounded-lg p-1.5 text-muted-foreground hover:bg-muted disabled:opacity-40" disabled={status !== "on"} onClick={() => sendMsg({ type: "nav", go: "back" })} title={t("عقب")}>
           {isRtl ? <ArrowRight className="size-4" /> : <ArrowLeft className="size-4" />}
         </button>
@@ -178,7 +181,7 @@ export function BrowserPanel({ chatId, exists, onClose, standalone = false, embe
             onBlur={() => setEditing(false)}
             placeholder={t("آدرس یا جستجو")}
             dir="ltr"
-            className="w-full min-w-0 rounded-lg border bg-muted/40 px-2 py-1 font-mono text-xs outline-none focus:border-primary/60"
+            className={`w-full min-w-0 border bg-muted/40 font-mono text-xs outline-none focus:border-primary/60 ${nova ? "g-nova-url-input h-7 rounded-full px-3" : "rounded-lg px-2 py-1"}`}
           />
         </form>
         {standalone ? null : (
@@ -186,7 +189,8 @@ export function BrowserPanel({ chatId, exists, onClose, standalone = false, embe
             <ExternalLink className="size-4" />
           </a>
         )}
-        {embedded ? null : <button type="button" className="g-icon-btn rounded-lg p-1.5 text-muted-foreground hover:bg-muted" onClick={onClose} title={standalone ? t("برگشت به چت") : t("بستن (مرورگر چت می‌ماند)")}>
+        {extraAction}
+        {tile || (embedded && !nova) ? null : <button type="button" className="g-icon-btn rounded-lg p-1.5 text-muted-foreground hover:bg-muted" onClick={onClose} title={standalone ? t("برگشت به چت") : t("بستن پنل")} aria-label={t("بستن پنل")}>
           <X className="size-4" />
         </button>}
       </header>
@@ -210,9 +214,9 @@ export function BrowserPanel({ chatId, exists, onClose, standalone = false, embe
       <div className="relative min-h-0 flex-1 overflow-auto bg-muted/30">
         {status === "idle" ? (
           <div className="flex h-full flex-col items-center justify-center gap-3 p-6 text-center text-sm text-muted-foreground">
-            <Globe className="size-8 opacity-50" />
-            <p>{t("این چت هنوز مرورگر ندارد. آدرسی بالا بزنید، یا وقتی ایجنت مرورگر باز کرد همین‌جا دیده می‌شود.")}</p>
-            <button type="button" className="rounded-lg border px-3 py-1.5 hover:bg-muted" onClick={() => connect()}>{t("باز کردن مرورگر خالی")}</button>
+            {nova ? <NovaMascot size={48} mood="curious" /> : <Globe className="size-8 opacity-50" />}
+            <p className="max-w-xs leading-6">{t("این چت هنوز مرورگر ندارد. آدرسی بالا بزنید، یا وقتی ایجنت مرورگر باز کرد همین‌جا دیده می‌شود.")}</p>
+            <button type="button" className={nova ? "press rounded-xl bg-primary px-4 py-2 text-xs font-medium text-primary-foreground" : "rounded-lg border px-3 py-1.5 hover:bg-muted"} onClick={() => connect()}>{t("باز کردن مرورگر خالی")}</button>
           </div>
         ) : null}
         {status === "error" ? (

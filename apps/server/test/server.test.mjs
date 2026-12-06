@@ -295,7 +295,7 @@ test("cancelling a run releases a waiting question", async () => {
   const pending = asks.tool("c1").execute({ question: "ادامه بدهم؟" });
   assert.equal(asks.isWaiting("c1"), true);
   asks.cancel("c1");
-  assert.deepEqual(JSON.parse((await pending).content[0].text), { answered: false, reason: "the owner stopped the run before answering" });
+  assert.deepEqual(JSON.parse((await pending).content[0].text), { answered: false, reason: "the question closed without an answer (the run was stopped or the server restarted) — this is NOT a refusal; if the step is still needed, ask again once with ask_owner" });
   assert.equal(asks.isWaiting("c1"), false);
   assert.equal(asks.answer("c1", { answer: "x" }), false);
   assert.equal(ASK_TOOL, "ask_owner");

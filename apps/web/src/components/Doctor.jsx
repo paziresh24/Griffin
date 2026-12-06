@@ -76,6 +76,7 @@ export function DoctorSection({ bare = false } = {}) {
       </Group>
       {/* `bare` (the Karsara skin's status page): only the live check; the rest is the Health section. */}
       {bare ? null : <>
+      <CapabilitiesGroup initial={report?.capabilities || null} />
       <p className="px-1 text-xs leading-6 text-muted-foreground">
         {t("هر ۱۵ دقیقه همین چک خودکار اجرا می‌شود: ایجنتی که موتورش از کار افتاده (کلید رد شده، محدودیت کشور، مدل ناموجود) به موتور سالم می‌رود و وقتی موتور اصلی درست شد برمی‌گردد؛ ران‌های گیرکرده متوقف می‌شوند. دستیار هم با ابزار self_check / self_fix خودش را چک و تعمیر می‌کند.")}
       </p>
@@ -90,6 +91,56 @@ export function DoctorSection({ bare = false } = {}) {
       ) : null}
       </>}
     </div>
+  );
+}
+
+// Capability checklist: shows at a glance what is connected and why anything is missing.
+function CapabilitiesGroup({ initial }) {
+  const [data, setData] = useState(initial);
+  const [showOptional, setShowOptional] = useState(false);
+  useEffect(() => {
+    if (initial) { setData(initial); return; }
+    api("/api/capabilities").then(setData).catch(() => {});
+  }, [initial]);
+  if (!data?.items?.length) return null;
+  const visible = data.items.filter((i) => !i.optional || i.status === "ready" || i.status === "warn" || i.status === "error" || showOptional);
+  const hiddenCount = data.items.length - visible.length;
+  const iconOf = (status) => {
+    if (status === "ready") return Check;
+    if (status === "error") return XCircle;
+    return AlertTriangle;
+  };
+  return (
+    <Group
+      title={t("وضعیت قابلیت‌ها و اتصالات")}
+      action={
+        hiddenCount > 0 || showOptional ? (
+          <button type="button" onClick={() => setShowOptional((v) => !v)} className="press rounded-lg px-2 py-1 text-xs text-muted-foreground hover:bg-muted">
+            {showOptional ? t("پنهان‌کردن موارد اختیاری") : t("نمایش {n} مورد اختیاری دیگر", { n: hiddenCount })}
+          </button>
+        ) : null
+      }
+    >
+      {visible.map((item) => (
+        <Item
+          key={item.id}
+          icon={iconOf(item.status)}
+          title={item.label}
+          subtitle={item.summary}
+          trailing={
+            item.action ? (
+              <button
+                type="button"
+                onClick={() => { window.location.hash = item.action.href.replace(/^#/, ""); }}
+                className="g-pill press rounded-lg border px-2.5 py-1 text-xs"
+              >
+                {item.action.label}
+              </button>
+            ) : null
+          }
+        />
+      ))}
+    </Group>
   );
 }
 

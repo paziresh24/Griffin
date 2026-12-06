@@ -34,7 +34,7 @@ test("only «فضای کار» and the search stay fixed; the pages scroll with 
     const body = src(file).slice(src(file).indexOf(from));
     const head = body.slice(0, body.indexOf("<nav "));
     const list = body.slice(body.indexOf("<nav "), body.indexOf("</nav>"));
-    assert.match(head, /placeholder=(\{t\()?"جستجوی گفتگوها"/, file);
+    assert.match(head, /placeholder=\{?[^>]*"جستجوی گفتگوها"/, file); // «نوا» reads «جستجو» there
     assert.match(head, /\{nav\??\.top\}/, file);
     assert.match(list, /\{query\.trim\(\) \? null : nav\??\.sections\}/, file);
   }
@@ -106,3 +106,13 @@ test("the filter outlives the phone drawer and Settings: App holds it for both s
     assert.match(block, /onFilter=\{setSidebarFilter\}/);
   }
 });
+
+test("Section declares nova before rendering group options button", () => {
+  const side = src("components/Sidebar.jsx");
+  const start = side.indexOf("function Section(");
+  const end = side.indexOf("const ChatItem =", start);
+  const section = side.slice(start, end);
+  assert.match(section, /const nova = useUiPrefs\(\)\.look === "nova"/);
+  assert.match(section, /\{nova \? <NovaMoreIcon/);
+});
+

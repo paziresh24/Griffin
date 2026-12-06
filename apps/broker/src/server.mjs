@@ -7,6 +7,7 @@ import { createSsh } from "./ssh.mjs";
 import { createTools } from "./tools.mjs";
 import { createVault } from "./vault.mjs";
 import { loadSite } from "./site.mjs";
+import { brokerCapabilities } from "./capabilities.mjs";
 
 // Tiny JSON API on a unix socket. Only the app container shares the socket directory;
 // secrets (vault token, age identity, SSH key) never leave this container.
@@ -23,7 +24,7 @@ export function onlyTools(tools, list) {
   return Object.fromEntries(Object.entries(tools).filter(([name]) => names.includes(name)));
 }
 
-export function createBrokerServer({ tools, probe, vault = null, log = console }) {
+export function createBrokerServer({ tools, probe, vault = null, brokerTools = "", allToolNames = null, log = console }) {
   return http.createServer(async (req, res) => {
     const send = (status, body) => {
       res.writeHead(status, { "content-type": "application/json" });
@@ -31,6 +32,7 @@ export function createBrokerServer({ tools, probe, vault = null, log = console }
     };
     try {
       if (req.method === "GET" && req.url === "/healthz") return send(200, { ok: true, vault: vault?.state?.() ?? null });
+      if (req.method === "GET" && req.url === "/capabilities") return send(200, { ok: true, ...(await brokerCapabilities({ tools, vault, brokerTools })) });
       if (req.method === "GET" && req.url === "/probe" && probe) return send(200, await probe());
       // Tool credentials, managed from the app's Settings → Secrets. Names out, values only in.
       if (req.url === "/secrets" && vault?.list) {
@@ -62,7 +64,13 @@ export function createBrokerServer({ tools, probe, vault = null, log = console }
       const match = req.method === "POST" && req.url.match(/^\/tools\/([a-z0-9_]+)$/);
       if (!match) return send(404, { ok: false, error: "not found" });
       const tool = tools[match[1]];
-      if (!tool) return send(404, { ok: false, error: `unknown tool ${match[1]}` });
+      if (!tool) {
+        if (allToolNames?.has(match[1])) {
+          const enabled = Object.keys(tools).filter((k) => tools[k] && typeof tools[k].execute === "function").join(", ") || "none";
+          return send(404, { ok: false, error: `tool ${match[1]} is disabled by BROKER_TOOLS on this install (enabled: ${enabled})` });
+        }
+        return send(404, { ok: false, error: `unknown tool ${match[1]}` });
+      }
       const args = await readJson(req);
       const started = Date.now();
       try {
@@ -133,7 +141,17 @@ if (import.meta.url === `file://${process.argv[1]}`) {
   const sshRun = createSsh({ vault, knownHosts: genv("SSH_KNOWN_HOSTS", site.sshKnownHosts || "/config/ssh_known_hosts") });
   const clusters = genv("CLUSTERS") ? JSON.parse(genv("CLUSTERS")) : site.clusters;
   const kube = createKube({ vault, sshRun, clusters });
-  const server = createBrokerServer({ tools: onlyTools(createTools({ kube, vault, sshRun, site: { ...site, clusters } }), genv("BROKER_TOOLS")), probe: createProbe({ clusters, kube }), vault });
+  // An install whose credential cannot read the platform's Grafana token hides those tools.
+  const grafanaOff = genv("GRAFANA") === "off" ? { grafana: {} } : {};
+  const brokerTools = genv("BROKER_TOOLS");
+  const allTools = createTools({ kube, vault, sshRun, ...grafanaOff });
+  const server = createBrokerServer({
+    tools: onlyTools(allTools, brokerTools),
+    probe: createProbe({ clusters, kube }),
+    vault,
+    brokerTools,
+    allToolNames: new Set(Object.keys(allTools)),
+  });
   fs.mkdirSync(path.dirname(socketPath), { recursive: true });
   fs.rmSync(socketPath, { force: true });
   server.listen(socketPath, () => {

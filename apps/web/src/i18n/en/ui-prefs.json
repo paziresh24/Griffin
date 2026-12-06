@@ -64,5 +64,9 @@
   "فهرست تنظیمات کارسرا": "Karsara's settings list",
   "بدون گروه، «وضعیت» اول، هر بار از «وضعیت» باز می‌شود.": "No groups, “Status” first, always opens on “Status”.",
   "ویزارد راه‌اندازی ساده": "Simple setup wizard",
-  "کارت‌های تخت، بدون آیکون‌های تزئینی.": "Flat cards, no decorative icons."
+  "کارت‌های تخت، بدون آیکون‌های تزئینی.": "Flat cards, no decorative icons.",
+  "نوا": "Nova",
+  "مثل کلاد دسکتاپ: خاکستری خنثی، تخت و جمع‌وجور": "Like Claude desktop: neutral grey, flat and compact",
+  "صدای تمام شدن کار": "Sound when work finishes",
+  "در ظاهر نُوا وقتی کار یک گفتگو تمام می‌شود یک صدای کوتاه پخش می‌شود (کارِ جاب‌ها و همکاران بی‌صدا). مرورگر بعد از اولین کلیک روی صفحه اجازهٔ صدا می‌دهد.": "In the Nova look a short chime plays when a chat's work finishes (jobs and colleagues stay quiet). The browser allows sound after the first click on the page."
 }

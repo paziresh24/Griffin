@@ -107,6 +107,7 @@ const TOOLS = {
   debug_exec: { icon: Terminal, label: t("دستور روی سرور debug"), subtitle: (a) => a.command },
   ssh_exec: { icon: Terminal, label: t("دستور روی سرور"), subtitle: (a) => a.command },
   mikrotik_exec: { icon: Router, label: t("کنسول میکروتیک"), subtitle: (a) => a.command },
+  mikrotik_api: { icon: Router, label: t("API میکروتیک"), subtitle: (a) => [a.router, a.command].filter(Boolean).join(" · ") },
   kube_secret: { icon: KeyRound, label: t("خواندن Secret کلاستر"), subtitle: (a) => [a.cluster, a.namespace, a.name].filter(Boolean).join(" / "), open: true },
   infisical_get: { icon: KeyRound, label: t("خواندن از Infisical"), subtitle: (a) => a.name, open: true },
   gitlab_projects: { icon: GitBranch, label: t("پروژه‌های GitLab"), subtitle: (a) => a.search },
@@ -120,6 +121,7 @@ const TOOLS = {
   arvan_dns_records: { icon: Globe, label: t("رکوردهای DNS آروان"), subtitle: (a) => [a.domain, a.type, a.name].filter(Boolean).join(" / "), open: true },
   arvan_dns_export: { icon: FileText, label: t("خروجی BIND آروان"), subtitle: (a) => a.domain },
   arvan_dnssec: { icon: Lock, label: t("وضعیت DNSSEC"), subtitle: (a) => a.domain },
+  arvan_ssl_status: { icon: Lock, label: t("وضعیت SSL آروان"), subtitle: (a) => a.domain, open: true },
   arvan_cache_settings: { icon: Cloud, label: t("تنظیمات کش آروان"), subtitle: (a) => a.domain, open: true },
   arvan_security_rules: { icon: Cloud, label: t("قواعد فایروال آروان"), subtitle: (a) => [a.host || a.domain, a.ip].filter(Boolean).join(" · "), open: true },
   arvan_load_balancer_get: { icon: Cloud, label: t("لود‌بالانسر آروان"), subtitle: (a) => [a.domain, a.name].filter(Boolean).join(" / "), open: true },
@@ -252,6 +254,7 @@ const TOOLS = {
   jobs_run: { icon: CalendarClock, label: t("اجرای فوری کار"), subtitle: (a) => a.id },
   chat_list: { icon: Inbox, label: t("فهرست گفتگوهای شما"), subtitle: (a) => a.query },
   chat_read: { icon: Inbox, label: t("خواندن یک گفتگو"), subtitle: (a) => a.chatId },
+  chat_inspect: { icon: Inbox, label: t("بررسی مسیر و خطای یک گفتگو"), subtitle: (a) => a.chatId },
   chat_send: { icon: Send, label: t("پیام به گفتگوی دیگر"), subtitle: (a) => a.chatId },
   chat_archive: { icon: Inbox, label: t("بایگانی گفتگوها"), open: true },
   chat_suggest: { icon: Inbox, label: t("پیشنهاد گفتگوی تازه"), subtitle: (a) => a.title },
@@ -380,7 +383,7 @@ function PeerCard({ args = {}, result, isError, status }) {
       ? t("{label} · خطا", { label: meta.label })
       : t("{label} · انجام شد", { label: meta.label });
   // Karsara: the same content in a flat frame (a tool row, the body in its own box).
-  const karsara = useLook() === "karsara";
+  const karsara = ["karsara", "nova"].includes(useLook()); // flat rows, not cards: Karsara and «نوا» (Claude desktop)
 
   return (
     <div
@@ -607,7 +610,7 @@ function TaskCard({ args = {}, result, isError, status, callId }) {
   const summary = taskFinalText(steps);
   const hasBody = Boolean(summary || steps.length || isError);
   const toolCount = steps.filter((s) => s?.toolCall).length;
-  const karsara = useLook() === "karsara";
+  const karsara = ["karsara", "nova"].includes(useLook()); // flat rows, not cards: Karsara and «نوا» (Claude desktop)
 
   const openSubchat = async (e) => {
     e.stopPropagation();
@@ -708,6 +711,7 @@ const SHELL_PLACES = {
   ssh_exec: (a) => (a.host ? t("دستور روی {host}", { host: a.host }) : t("دستور روی سرور")),
   kube_exec: (a) => (a.pod ? t("دستور داخل پاد {pod}", { pod: a.pod }) : t("دستور داخل پاد")),
   mikrotik_exec: (a) => t("کنسول میکروتیک {v}", { v: a.router || "" }).trim(),
+  mikrotik_api: (a) => t("API میکروتیک {v}", { v: a.router || "" }).trim(),
   Bash: () => t("دستور"),
 };
 
@@ -741,7 +745,9 @@ function GenericToolCard({ toolName, args = {}, result, isError, status, callId 
   const Icon = meta.icon;
   const plain = stepTitle(toolName, args);
   const subtitle = plain ? (running || isError ? args.command : "") : safe(() => meta.subtitle?.(args));
-  const karsara = useLook() === "karsara";
+  // A row drawn while its tool runs arrived in this turn: «نوا» slides it in. Rows of a chat being opened stay still.
+  const [live] = useState(() => Boolean(running));
+  const karsara = ["karsara", "nova"].includes(useLook()); // flat rows, not cards: Karsara and «نوا» (Claude desktop)
 
   if (karsara) {
     // Karsara: no card — a flat row (icon · name · «·» · short target), no ✓ on success, a ring while
@@ -749,7 +755,7 @@ function GenericToolCard({ toolName, args = {}, result, isError, status, callId 
     const name = /^[A-Z]/.test(toolName || "") && toolName !== "AskUserQuestion" ? toolName : meta.label;
     const target = plain ? "" : subtitle;
     return (
-      <div className="my-0.5">
+      <div className={`g-tool-row my-0.5 ${live ? "g-tool-live" : ""}`}>
         <button type="button" onClick={() => setOpen(!expanded)} aria-expanded={expanded} className="g-tool-head flex w-full items-center gap-1.5 rounded-md px-1.5 py-1 text-start text-sm text-muted-foreground hover:bg-muted">
           <Icon className="size-3.5 shrink-0" />
           {plain ? (
@@ -770,7 +776,7 @@ function GenericToolCard({ toolName, args = {}, result, isError, status, callId 
           <span className="ms-auto flex shrink-0 items-center gap-2">
             {result?.source ? <SourceBadge source={result.source} attempts={result.attempts} /> : null}
             {running ? <Ring /> : result?.cancelled ? <span className="text-xs">{t("متوقف شد")}</span> : isError ? <X className="size-3.5 text-bad" /> : null}
-            <ChevronDown className={`size-3.5 ${expanded ? "rotate-180" : ""}`} />
+            <ChevronDown className={`size-3.5 transition-transform duration-200 ${expanded ? "rotate-180" : ""}`} />
           </span>
         </button>
         {expanded && !running ? (
@@ -1299,7 +1305,7 @@ function Stat({ label, value, tone }) {
 
 function Todos({ todos }) {
   return (
-    <ul className="space-y-1.5">
+    <ul className="g-todos space-y-1.5">
       {todos.map((todo, i) => {
         const cancelled = /cancel/i.test(todo.status);
         const done = cancelled || /complete|done/i.test(todo.status);

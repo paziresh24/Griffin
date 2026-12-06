@@ -25,6 +25,11 @@ export default function register(api) {
       if (!/^[\w.-]{1,100}$/.test(author)) throw new Error("نام کاربری GitLab درست نیست");
       args.author = author;
     }
+    const branch = String(query.targetBranch || "").trim();
+    if (branch) {
+      if (branch.length > 255 || /[\s;]/.test(branch)) throw new Error("نام شاخه درست نیست");
+      args.targetBranch = branch;
+    }
     const result = await api.call("gitlab_mrs", args);
     // The list does not carry the pipeline or a settled merge status; one read per open MR does
     // (a few at a time). A read that fails leaves that row with what the list gave.
@@ -43,7 +48,17 @@ export default function register(api) {
         );
       }
     }
-    return mrs.map((m) => {
+    // The protected branches of the chosen project, for the picker beside it (none for «همه»; a
+    // project that refuses the read just has no picker).
+    let protectedBranches = [];
+    if (!all) {
+      try {
+        protectedBranches = (await api.call("gitlab_protected_branches", { project: args.project })).branches.map((b) => b.name);
+      } catch {
+        // no picker
+      }
+    }
+    const rows = mrs.map((m) => {
       const { category, reason } = categorize(m);
       const files = Number(m.changesCount);
       return {
@@ -60,6 +75,7 @@ export default function register(api) {
         reviewers: (m.reviewers || []).join("، "),
       };
     });
+    return { rows, meta: { protectedBranches } };
   });
 
   // The button: the page opens a chat with this agent and this first message. Nothing runs here.

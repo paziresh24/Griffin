@@ -1,3 +1,4 @@
+import { openImageLightbox } from "./ImageLightbox.jsx";
 import { Fragment, useCallback, useEffect, useRef, useState } from "react";
 import { Popover } from "radix-ui";
 import { Bell, Check, CheckCheck, ChevronDown, ChevronLeft, Copy, Download, FileText, Link2, Menu, MessageCircle, Mic, Moon, MoreHorizontal, PanelLeft, Pencil, Reply, Send, Trash2, User, Users, Video, X, Zap } from "lucide-react";
@@ -449,9 +450,14 @@ function Media({ m, personId, live }) {
   if (!live || !id) return <span className="block text-xs text-muted-foreground">[{MEDIA_LABEL[media.kind] || t("پیوست")}]</span>;
   if (media.kind === "photo" || media.kind === "sticker" || (media.kind === "gif" && media.size < 3e6)) {
     return (
-      <a href={src(false)} target="_blank" rel="noreferrer" className="my-1 block">
+      <button
+        type="button"
+        onClick={() => openImageLightbox({ src: src(false), alt: MEDIA_LABEL[media.kind], name: media.name || `photo-${id}.jpg` })}
+        className="my-1 block cursor-zoom-in"
+        aria-label={MEDIA_LABEL[media.kind]}
+      >
         <img src={media.kind === "photo" ? src(false) : src(true)} alt={MEDIA_LABEL[media.kind]} loading="lazy" className={`max-h-80 max-w-full rounded-xl object-contain ${media.kind === "sticker" ? "size-32" : ""}`} />
-      </a>
+      </button>
     );
   }
   const Icon = media.kind === "voice" || media.kind === "audio" ? Mic : media.kind === "video" || media.kind === "gif" ? Video : FileText;

@@ -7,12 +7,16 @@
 //
 // applyEvent never mutates a timeline (it returns a new one that shares the untouched parts), so
 // an entry handed out stays a fixed snapshot whatever arrives afterwards.
-import { randomBytes } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
+import { readdirSync, readFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import zlib from "node:zlib";
 import { emptyTimeline, foldEvents } from "@griffin/timeline";
 
 const gzip = promisify(zlib.gzip);
+const gunzip = promisify(zlib.gunzip);
 const yieldToLoop = () => new Promise((resolve) => setImmediate(resolve));
 
 // A page of messages is never cut inside a run that is still going (its later events would find
@@ -87,7 +91,24 @@ export function olderPage(timeline, before, limit, chatId = null) {
   return { messages: chatId ? liteMessages(messages, chatId) : messages, earlier: from };
 }
 
-export function createTimelineCache({ store, maxBytes = 256 * 1024 * 1024, pageSize = 2000 }) {
+// Which folding code made a snapshot: the hash of the timeline package's sources. A release that changes how
+// events fold changes this, and the old snapshots are simply not used. Unknown (no sources) = no snapshots.
+function foldVersion() {
+  try {
+    const dir = dirname(fileURLToPath(import.meta.resolve("@griffin/timeline")));
+    const hash = createHash("sha1");
+    for (const name of readdirSync(dir).filter((f) => f.endsWith(".mjs")).sort()) hash.update(name).update(readFileSync(join(dir, name)));
+    return hash.digest("hex").slice(0, 16);
+  } catch {
+    return null;
+  }
+}
+// A fold of at least this many events is worth keeping a snapshot of (one page of the store is 2000).
+const SNAP_MIN_EVENTS = 3000;
+
+export function createTimelineCache({ store, maxBytes = 256 * 1024 * 1024, pageSize = 2000, snapMinEvents = SNAP_MIN_EVENTS }) {
+  const fold = typeof store.getTimelineSnap === "function" ? foldVersion() : null;
+  const snapping = new Set(); // chats whose snapshot is being written
   // A copy the browser kept is only as good as the code that folded it: a restart changes rev.
   const rev = randomBytes(6).toString("hex");
   const entries = new Map(); // chatId -> entry; insertion order is least recently used first
@@ -120,18 +141,57 @@ export function createTimelineCache({ store, maxBytes = 256 * 1024 * 1024, pageS
     if (bytes > maxBytes) forget(chatId);
   }
 
+  // A chat's last snapshot, when it is still true: the same folding code, and the event it stops at still in
+  // this chat's log (a rewind that sent no signal leaves a snapshot pointing at nothing).
+  async function loadSnap(chatId) {
+    if (!fold) return null;
+    try {
+      const snap = store.getTimelineSnap(chatId);
+      if (!snap || snap.fold !== fold || !store.hasEvent(chatId, snap.last_event_id)) return null;
+      const timeline = JSON.parse((await gunzip(snap.body)).toString("utf8"));
+      return timeline?.lastEventId === snap.last_event_id ? { timeline, approx: snap.json_bytes } : null;
+    } catch (error) {
+      console.error(`[timelines] snapshot ${chatId}: ${error.message}`);
+      return null;
+    }
+  }
+  function saveSnap(chatId, timeline, startedIn) {
+    if (!fold || snapping.has(chatId)) return;
+    snapping.add(chatId);
+    setImmediate(async () => {
+      try {
+        const json = Buffer.from(JSON.stringify(timeline));
+        const body = await gzip(json, { level: 3 });
+        // Dropped (deleted, rewound) while this was being made: it would describe a log that is gone.
+        if ((dropped.get(chatId) || 0) === startedIn) store.putTimelineSnap(chatId, { fold, lastEventId: timeline.lastEventId, jsonBytes: json.length, body });
+      } catch (error) {
+        console.error(`[timelines] snapshot ${chatId}: ${error.message}`);
+      } finally {
+        snapping.delete(chatId);
+      }
+    });
+  }
+
   async function refresh(chatId) {
     const startedIn = dropped.get(chatId) || 0;
     const cached = entries.get(chatId);
     let timeline = cached?.timeline || emptyTimeline();
     let approx = cached?.approx || 0;
+    // Cold (after a restart, or pushed out of memory): start from the saved fold, not from the first event.
+    if (!cached) {
+      const snap = await loadSnap(chatId);
+      if (snap) ({ timeline, approx } = snap);
+    }
+    let folded = 0;
     for (;;) {
       const events = store.eventsAfter(chatId, timeline.lastEventId, pageSize);
       for (const event of events) approx += (JSON.stringify(event.data)?.length || 0) + 64;
       if (events.length) timeline = foldEvents(events, timeline);
+      folded += events.length;
       if (events.length < pageSize) break;
       await yieldToLoop();
     }
+    if (folded >= snapMinEvents && (dropped.get(chatId) || 0) === startedIn) saveSnap(chatId, timeline, startedIn);
     if (cached && cached.timeline === timeline) {
       keep(chatId, cached);
       return cached;
@@ -201,6 +261,11 @@ export function createTimelineCache({ store, maxBytes = 256 * 1024 * 1024, pageS
     if (pending.has(chatId)) dropped.set(chatId, (dropped.get(chatId) || 0) + 1);
     forget(chatId);
     pending.delete(chatId);
+    try {
+      store.deleteTimelineSnap?.(chatId);
+    } catch {
+      /* a store without snapshots */
+    }
   }
 
   store.bus.on("chats", (change) => {
@@ -209,6 +274,7 @@ export function createTimelineCache({ store, maxBytes = 256 * 1024 * 1024, pageS
   // A rewind names its chat; a bulk rewrite does not and drops everything.
   store.bus.on("events.rewritten", (only) => {
     for (const chatId of only ? [only] : [...entries.keys(), ...pending.keys()]) drop(chatId);
+    if (!only) store.deleteTimelineSnap?.();
   });
 
   // After a restart (every release) the memory is empty and the first open of a big chat folded its

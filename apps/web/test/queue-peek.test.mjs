@@ -50,8 +50,8 @@ test("each composer carries the queue peek right under the scheduled one", () =>
   const thread = fs.readFileSync(new URL("../src/components/Thread.jsx", import.meta.url), "utf8");
   const composer = thread.slice(thread.indexOf("function Composer("), thread.indexOf("function ComposerImage("));
   const peeks = composer.match(/<ScheduledPeek[^>]*\/> : null\}\s*(\{\/\*[^]*?\*\/\}\s*)?<QueuePeek /g) || [];
-  assert.equal(peeks.length, 2, "both looks, behind the flag «یادداشت‌های زمان‌دار بالای کادر»");
-  assert.equal((composer.match(/<QueuePeek /g) || []).length, 2, "both composers keep the queue peek");
+  assert.equal(peeks.length, 3, "every look, behind the flag «یادداشت‌های زمان‌دار بالای کادر»");
+  assert.equal((composer.match(/<QueuePeek /g) || []).length, 3, "every composer keeps the queue peek");
   const message = thread.slice(thread.indexOf("function UserMessage("), thread.indexOf("function SendState("));
   assert.match(message, /if \(\(waiting && !readOnly\) \|\| queueRemoved\(custom\)\) return null;/);
   const peek = fs.readFileSync(new URL("../src/components/QueuePeek.jsx", import.meta.url), "utf8");

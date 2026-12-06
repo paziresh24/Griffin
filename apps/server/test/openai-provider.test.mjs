@@ -201,6 +201,46 @@ describe("openai-compatible provider", () => {
     assert.deepEqual(sent.body.messages.slice(1), [{ role: "user", content: "درود" }]);
   });
 
+  it("OpenCode Go: every request carries our own User-Agent and a stable x-opencode-session per chat", async () => {
+    const cwd = tempWorkspace();
+    const sent = [];
+    const sseBody = textChunks("ok").map((e) => `data: ${JSON.stringify(e)}\n\n`).join("") + "data: [DONE]\n\n";
+    const fetchImpl = async (url, init) => {
+      sent.push({ url, headers: init.headers });
+      return new Response(sseBody, { status: 200, headers: { "content-type": "text/event-stream" } });
+    };
+    const provider = createOpenAIProvider({ apiKey: "k", baseUrl: "https://opencode.ai/inference/go/v1", defaultModel: "kimi-k3", headers: { "user-agent": "griffin/1.0" }, sessionHeader: "x-opencode-session", fetchImpl, log: { error() {}, warn() {} } });
+    const a = provider.create({ cwd, model: { id: "kimi-k3" } });
+    const b = provider.create({ cwd, model: { id: "kimi-k3" } });
+    await runSend(a, "one");
+    await runSend(a, "two");
+    await runSend(b, "three");
+    assert.equal(sent.length, 3);
+    assert.ok(sent.every((r) => r.url === "https://opencode.ai/inference/go/v1/chat/completions" && r.headers["user-agent"] === "griffin/1.0"));
+    assert.ok(sent[0].headers["x-opencode-session"]);
+    assert.equal(sent[0].headers["x-opencode-session"], sent[1].headers["x-opencode-session"]);
+    assert.notEqual(sent[0].headers["x-opencode-session"], sent[2].headers["x-opencode-session"]);
+    // the health check is outside a chat but the vendor still wants a session id
+    sent.length = 0;
+    await provider.health().catch(() => {});
+    assert.ok(sent.length >= 1);
+    assert.ok(sent.every((r) => r.headers["x-opencode-session"]), "every request, health check included, has a session id");
+  });
+
+  it("Synthetic: a bare model id goes out with the hf: prefix; hf:/syn: ids and other hosts are untouched", async () => {
+    const cwd = tempWorkspace();
+    const sentModels = [];
+    const sseBody = textChunks("ok").map((e) => `data: ${JSON.stringify(e)}\n\n`).join("") + "data: [DONE]\n\n";
+    const fetchImpl = async (url, init) => {
+      sentModels.push({ url, model: JSON.parse(init.body).model });
+      return new Response(sseBody, { status: 200, headers: { "content-type": "text/event-stream" } });
+    };
+    const make = (base) => createOpenAIProvider({ apiKey: "k", baseUrl: base, defaultModel: "gpt-5.4", fetchImpl, log: { error() {}, warn() {} } });
+    for (const model of ["gpt-5.4", "hf:zai-org/GLM-4.7-Flash", "syn:large:text"]) await runSend(make("https://api.synthetic.new/v1").create({ cwd, model: { id: model } }), "hi");
+    await runSend(make("https://api.openai.com/v1").create({ cwd, model: { id: "gpt-5.4" } }), "hi");
+    assert.deepEqual(sentModels.map((m) => m.model), ["hf:gpt-5.4", "hf:zai-org/GLM-4.7-Flash", "syn:large:text", "gpt-5.4"]);
+  });
+
   it("sends reasoning_effort only when configured", async () => {
     const cwd = tempWorkspace();
     mock.on((req, res) => {
@@ -797,5 +837,112 @@ describe("context-leak guard retry", () => {
       .map((u) => u.text)
       .join("");
     assert.equal(emittedText, "<note>متن عادی و سالم برای کاربر</note>");
+  });
+
+  it("forwards user images, PDFs and tool-returned images, and degrades gracefully on text-only 400", async () => {
+    const seenBodies = [];
+    let attempt = 0;
+    mock.on((record, res) => {
+      attempt += 1;
+      seenBodies.push(record.body);
+      if (attempt === 1) {
+        sse(res, toolCallChunks("call-img", "take_shot", "{}"), { delayMs: 0 });
+        return { raw: true };
+      }
+      if (attempt === 2) {
+        return { status: 400, body: { error: { message: "This model does not support image_url input" } } };
+      }
+      sse(res, textChunks("تصویر دیده و پاسخ داده شد"), { delayMs: 0 });
+      return { raw: true };
+    });
+
+    const provider = providerFor(baseUrl, { model: "gpt-4o" });
+    const customTools = {
+      take_shot: {
+        description: "shot",
+        inputSchema: { type: "object", properties: {} },
+        async execute() {
+          return { content: [{ type: "text", text: "captured" }, { type: "image", data: "QUJD", mimeType: "image/png" }] };
+        },
+      },
+    };
+    const { result } = await runSend(
+      provider.create({ cwd: tempWorkspace(), rules: "R", customTools }),
+      {
+        text: "اسکرین‌شات را ببین",
+        images: [{ data: "QUJD", mimeType: "image/png" }],
+        files: [{ name: "doc.pdf", mimeType: "application/pdf", data: "JVBERi0xLjQK" }],
+      },
+    );
+    assert.equal(result.status, "finished");
+    assert.equal(attempt, 3);
+    const firstUser = seenBodies[0].messages.find((m) => m.role === "user");
+    assert.ok(Array.isArray(firstUser.content));
+    assert.ok(firstUser.content.some((p) => p.type === "image_url"));
+    assert.ok(firstUser.content.some((p) => p.type === "file"));
+    const toolImgMsg = seenBodies[1].messages.at(-1);
+    assert.equal(toolImgMsg.role, "user");
+    assert.ok(toolImgMsg.content.some((p) => p.type === "image_url"));
+    const fallbackUser = seenBodies[2].messages.find((m) => m.role === "user");
+    assert.ok(!Array.isArray(fallbackUser.content) || !fallbackUser.content.some((p) => p.type === "image_url"));
+  });
+
+  it("retries transient 403 once, parses HTML/array errors, and marks persistent 403 for autoFallback", async () => {
+    let calls = 0;
+    mock.on(() => {
+      calls += 1;
+      if (calls === 1) return { status: 403, body: "<html><head><title>Error 403 (Forbidden)!!1</title></head></html>" };
+      return { status: 403, body: [{ error: { code: 403, message: "Permission denied for region" } }] };
+    });
+    const provider = providerFor(baseUrl, { model: "gemini-4-hydrogen" });
+    const { result } = await runSend(provider.create({ cwd: tempWorkspace(), rules: "R" }), "تست ۴۰۳");
+    assert.equal(result.status, "error");
+    assert.equal(calls, 2);
+    assert.equal(result.error?.code, "engine_unavailable");
+    assert.equal(result.error?.autoFallback, true);
+    assert.match(result.error?.message || "", /Permission denied for region/);
+  });
+
+  it("treats Antigravity capacity/exhausted 429 as immediate plan_limit with parsed resetsAt", async () => {
+    let calls = 0;
+    mock.on(() => {
+      calls += 1;
+      return { status: 429, body: { error: { message: "Resource has been exhausted (e.g. check quota). Resets in 2h12m15s." } } };
+    });
+    const beforeCall = Date.now();
+    const provider = providerFor(baseUrl, { model: "gemini-4-hydrogen" });
+    const { result } = await runSend(provider.create({ cwd: tempWorkspace(), rules: "R" }), "تست سهمیه");
+    assert.equal(result.status, "error");
+    assert.equal(calls, 1, "capacity exhaustion switches immediately without retrying");
+    assert.equal(result.error?.code, "plan_limit");
+    assert.equal(result.error?.autoFallback, true);
+    const expectedMs = (2 * 3_600 + 12 * 60 + 15) * 1_000;
+    assert.ok(result.error?.resetsAt >= beforeCall + expectedMs - 2_000);
+  });
+
+  it("listModels hides legacy GLM (<5) models, sorts GLM-5 newest-first, and tucks flash variants under more", async () => {
+    mock.on(() => ({
+      status: 200,
+      body: {
+        data: [
+          { id: "glm-4.5" },
+          { id: "glm-4.6" },
+          { id: "z-ai/glm-4.7" },
+          { id: "glm-5" },
+          { id: "glm-5.3-flash" },
+          { id: "glm-5.3" },
+          { id: "glm-5.4" },
+          { id: "gpt-5.4" },
+        ],
+      },
+    }));
+    const list = await providerFor(baseUrl).listModels();
+    assert.deepEqual(list.map((m) => ({ id: m.id, more: Boolean(m.more) })), [
+      { id: "glm-5.4", more: false },
+      { id: "glm-5.3", more: false },
+      { id: "glm-5", more: false },
+      { id: "glm-5.3-flash", more: true },
+      { id: "gpt-5.4", more: false },
+    ]);
   });
 });

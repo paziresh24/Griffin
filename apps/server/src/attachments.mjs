@@ -295,11 +295,11 @@ export function mergeMessages(messages) {
 }
 
 /**
- * The message as one engine kind takes it: Claude reads PDFs (claude.mjs toPrompt); any other
- * engine gets a line naming each PDF instead, so it can say it cannot see it rather than guess.
+ * The message as one engine kind takes it: Claude, Qoder and OpenAI-compatible engines (Gemini, Codex,
+ * OpenRouter, etc.) receive inline PDFs directly; other CLI engines (Cursor) get a text notice.
  */
 export function forEngine(message, kind) {
-  if (typeof message === "string" || !message?.files?.length || kind === "claude") return message;
+  if (typeof message === "string" || !message?.files?.length || kind === "claude" || kind === "qoder" || kind === "openai") return message;
   const notes = message.files.map((file) => `[PDF attached: «${inertText(file.name)}» — this engine cannot read PDF files. Say so; ask the owner to paste its text or to switch the chat to a Claude model.]`);
   const { files, ...rest } = message;
   const text = [message.text, ...notes].filter(Boolean).join("\n\n");

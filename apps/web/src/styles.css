@@ -1471,3 +1471,3026 @@ html:not([data-look="karsara"]) .g-repo-top:has([data-state="open"]) {
 /* Words the sidebar's search found inside the opened chat (focus.js focusText), and in a row's snippet. */
 ::highlight(search-hit) { background-color: color-mix(in srgb, #facc15 55%, transparent); color: inherit; }
 .search-snippet mark { background: color-mix(in srgb, #facc15 45%, transparent); color: inherit; border-radius: 2px; padding: 0 1px; }
+
+/* ---------------------------------------------------------------------------------------------
+   Skin «نوا» (html[data-look="nova"], ui-flags.js LOOKS): exact 1:1 replica of Claude Desktop
+   (Fizzy Lake / Color v2 design system — extracted from live --cds-* and --df-* computed tokens
+   in both light and dark modes). Scoped strictly to [data-look="nova"]; griffin and karsara
+   remain untouched.
+   --------------------------------------------------------------------------------------------- */
+@font-face {
+  font-family: "Anthropicons-Variable";
+  src: url("./assets/fonts/Anthropicons-Variable.woff2") format("woff2-variations"),
+       url("./assets/fonts/Anthropicons-Variable.woff2") format("woff2");
+  font-weight: 400 700;
+  font-style: normal;
+  font-display: block;
+}
+.g-anthro-icon {
+  font-family: "Anthropicons-Variable";
+  font-style: normal;
+  font-weight: 430;
+  line-height: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  user-select: none;
+  -webkit-font-smoothing: antialiased;
+}
+@font-face {
+  font-family: "Dastkhat";
+  src: url("./assets/fonts/DastkhatBarDots-Variable.woff2") format("woff2-variations"),
+       url("./assets/fonts/DastkhatBarDots-Variable.woff2") format("woff2");
+  font-weight: 100 900;
+  font-style: normal;
+  font-display: swap;
+}
+:root[data-look="nova"] {
+  --font-sans: "Dastkhat", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+  --font-mono: ui-monospace, "SF Mono", "Cascadia Code", "JetBrains Mono", Menlo, Consolas, monospace;
+
+  /* Exact Claude Desktop Light tokens (--cds-*) */
+  --background: #ffffff;
+  --foreground: rgba(0, 0, 0, 0.90);
+  --card: #f9f9f9;
+  --card-foreground: rgba(0, 0, 0, 0.90);
+  --popover: #ffffff;
+  --popover-foreground: rgba(0, 0, 0, 0.90);
+  --primary: #c6613f;
+  --primary-foreground: #ffffff;
+  --secondary: rgba(0, 0, 0, 0.05);
+  --secondary-foreground: rgba(0, 0, 0, 0.90);
+  --muted: rgba(0, 0, 0, 0.05);
+  --muted-foreground: rgba(0, 0, 0, 0.47);
+  --accent: rgba(0, 0, 0, 0.05);
+  --accent-foreground: rgba(0, 0, 0, 0.90);
+  --destructive: #d43c32;
+  --destructive-foreground: #ffffff;
+  --border: rgba(0, 0, 0, 0.10);
+  --input: rgba(0, 0, 0, 0.12);
+  --ring: #c6613f;
+  --signal: #c6613f;
+  --signal-foreground: #ffffff;
+  --ok: #267b4d;
+  --warn: #b4690e;
+  --bad: #c93b31;
+
+  --nova-sidebar: #fafafa;
+  --nova-composer: #ffffff;
+  --nova-composer-ring: rgba(0, 0, 0, 0.12);
+  --nova-composer-ring-focus: rgba(0, 0, 0, 0.24);
+  --nova-composer-shadow: 0 4px 20px 0 rgba(0, 0, 0, 0.045), inset 0 0 0 1px var(--nova-composer-ring);
+  --nova-composer-shadow-focus: 0 4px 24px 0 rgba(0, 0, 0, 0.08), inset 0 0 0 1px var(--nova-composer-ring-focus);
+  --nova-hover: rgba(0, 0, 0, 0.05);
+  --nova-selected: rgba(0, 0, 0, 0.08);
+  --nova-fg-2: rgba(0, 0, 0, 0.62);
+  --nova-line-muted: rgba(0, 0, 0, 0.08);
+  --nova-bubble: rgba(0, 0, 0, 0.05);
+  --nova-code-bg: #f6f6f6;
+  --nova-inline-code-bg: rgba(0, 0, 0, 0.05);
+  --nova-brand: #c6613f;
+  --nova-brand-hover: #b65332;
+  --nova-banner: rgba(217, 138, 12, 0.08);
+  --nova-banner-line: rgba(217, 138, 12, 0.24);
+  --nova-popover-shadow: 0 10px 30px -6px rgba(0, 0, 0, 0.14), 0 0 0 1px rgba(0, 0, 0, 0.08);
+  --nova-scroll-thumb: rgba(0, 0, 0, 0.16);
+  --radius: 0.5rem;
+}
+
+:root.dark[data-look="nova"] {
+  /* Exact Claude Desktop Dark tokens (--cds-*) */
+  --background: #191919;
+  --foreground: rgba(255, 255, 255, 0.93);
+  --card: #222222;
+  --card-foreground: rgba(255, 255, 255, 0.93);
+  --popover: #2a2a2a;
+  --popover-foreground: rgba(255, 255, 255, 0.93);
+  --primary: #c6613f;
+  --primary-foreground: #ffffff;
+  --secondary: rgba(255, 255, 255, 0.06);
+  --secondary-foreground: rgba(255, 255, 255, 0.93);
+  --muted: rgba(255, 255, 255, 0.075);
+  --muted-foreground: rgba(255, 255, 255, 0.65);
+  --accent: rgba(255, 255, 255, 0.075);
+  --accent-foreground: rgba(255, 255, 255, 0.93);
+  --destructive: #d95a50;
+  --destructive-foreground: #ffffff;
+  --border: rgba(255, 255, 255, 0.10);
+  --input: rgba(255, 255, 255, 0.12);
+  --ring: #c6613f;
+  --signal: #c6613f;
+  --signal-foreground: #ffffff;
+  --ok: #4ade80;
+  --warn: #e5a93c;
+  --bad: #e36c63;
+
+  --nova-sidebar: #1f1f1f;
+  --nova-composer: #303030;
+  --nova-composer-ring: rgba(255, 255, 255, 0.09);
+  --nova-composer-ring-focus: rgba(255, 255, 255, 0.20);
+  --nova-composer-shadow: 0 4px 20px 0 rgba(0, 0, 0, 0.16), inset 0 0 0 1px var(--nova-composer-ring);
+  --nova-composer-shadow-focus: 0 6px 26px 0 rgba(0, 0, 0, 0.24), inset 0 0 0 1px var(--nova-composer-ring-focus);
+  --nova-hover: rgba(255, 255, 255, 0.075);
+  --nova-selected: rgba(255, 255, 255, 0.12);
+  --nova-fg-2: rgba(255, 255, 255, 0.72);
+  --nova-line-muted: rgba(255, 255, 255, 0.08);
+  --nova-bubble: rgba(255, 255, 255, 0.055);
+  --nova-code-bg: #202020;
+  --nova-inline-code-bg: rgba(255, 255, 255, 0.07);
+  --nova-brand: #c6613f;
+  --nova-brand-hover: #d4714f;
+  --nova-banner: rgba(232, 169, 60, 0.08);
+  --nova-banner-line: rgba(232, 169, 60, 0.22);
+  --nova-popover-shadow: 0 12px 32px -6px rgba(0, 0, 0, 0.50), 0 0 0 1px rgba(255, 255, 255, 0.09);
+  --nova-scroll-thumb: rgba(255, 255, 255, 0.16);
+}
+
+[data-look="nova"] body {
+  font-family: var(--font-sans);
+  font-size: 14px;
+  line-height: 1.5;
+  background: var(--background);
+  color: var(--foreground);
+  -webkit-font-smoothing: antialiased;
+}
+[data-look="nova"] :is(.press, button):active:not(:disabled) { transform: none; }
+[data-look="nova"] :focus-visible { outline: 2px solid color-mix(in srgb, var(--nova-brand) 65%, transparent); outline-offset: 1px; }
+[data-look="nova"] :is(textarea, input):focus-visible { outline: none; }
+[data-look="nova"] :is(.shadow-sm, .shadow, .shadow-md) { box-shadow: none !important; }
+[data-look="nova"] :is(.shadow-lg, .shadow-xl, .g-menu, [role="menu"], [data-radix-popper-content-wrapper] > *) {
+  box-shadow: var(--nova-popover-shadow);
+}
+
+/* Crisp thin Claude-style scrollbars */
+[data-look="nova"] *::-webkit-scrollbar { width: 6px; height: 6px; }
+[data-look="nova"] *::-webkit-scrollbar-track { background: transparent; }
+[data-look="nova"] *::-webkit-scrollbar-thumb { background: var(--nova-scroll-thumb); border-radius: 999px; }
+[data-look="nova"] *::-webkit-scrollbar-thumb:hover { background: var(--muted-foreground); }
+
+/* ==================== SIDEBAR (264px, #1f1f1f dark / #fafafa light) ==================== */
+[data-look="nova"] .g-sidebar {
+  background: var(--nova-sidebar) !important;
+  border-color: var(--nova-line-muted) !important;
+  color: var(--foreground);
+}
+[data-look="nova"] .g-nova-bar {
+  height: 44px;
+  padding: 6px 8px 4px;
+  gap: 2px;
+}
+[data-look="nova"] .g-nova-agent,
+[data-look="nova"] .g-nova-agent > button,
+[data-look="nova"] .g-nova-bar .g-nova-agent {
+  border: 0 !important;
+  background: transparent !important;
+  box-shadow: none !important;
+  min-height: 28px;
+  height: 28px;
+  padding: 0 6px !important;
+  gap: 6px;
+  border-radius: 8px;
+  font-size: 14px;
+  font-weight: 550;
+  color: var(--foreground);
+  width: auto !important;
+  max-width: none !important;
+  flex-shrink: 0;
+}
+[data-look="nova"] .g-nova-agent:hover,
+[data-look="nova"] .g-nova-agent > button:hover {
+  background: var(--nova-hover) !important;
+}
+[data-look="nova"] .g-nova-agent img,
+[data-look="nova"] .g-nova-agent svg.size-8 {
+  width: 20px !important;
+  height: 20px !important;
+  border-radius: 5px;
+}
+
+/* Primary nav rows (+ جدید, جستجو, فانوس, …) — exact 32px Claude row */
+[data-look="nova"] .g-nova-top {
+  margin-top: 2px;
+  padding: 0 8px 1px;
+}
+[data-look="nova"] :is(.g-nav-row, .g-list-row) {
+  min-height: 32px;
+  height: 32px;
+  padding: 0 8px;
+  gap: 9px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  box-shadow: none;
+  color: var(--foreground);
+  font-size: 13.5px;
+  font-weight: 435;
+  line-height: 20px;
+}
+[data-look="nova"] :is(.g-nav-row, .g-list-row) svg {
+  width: 16px;
+  height: 16px;
+  color: var(--muted-foreground);
+  flex-shrink: 0;
+}
+[data-look="nova"] :is(.g-nav-row, .g-list-row):hover {
+  background: var(--nova-hover) !important;
+  color: var(--foreground);
+}
+[data-look="nova"] :is(.g-nav-row, .g-list-row):hover svg { color: var(--foreground); }
+[data-look="nova"] :is(.g-nav-row, .g-list-row)[data-active="true"] {
+  background: var(--nova-selected) !important;
+  color: var(--foreground) !important;
+  font-weight: 500;
+}
+[data-look="nova"] :is(.g-nav-row, .g-list-row)[data-active="true"] svg { color: var(--foreground); }
+
+/* Seamless Claude «Search» row: flat 32px nav row at rest, soft surface ring when focused */
+[data-look="nova"] .g-sidebar-search {
+  height: 32px;
+  padding: 0 8px;
+  gap: 9px;
+  margin-bottom: 2px;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  background: transparent !important;
+  font-size: 13.5px;
+  transition: background-color 0.12s ease, border-color 0.12s ease;
+}
+[data-look="nova"] .g-sidebar-search:hover {
+  background: var(--nova-hover) !important;
+}
+[data-look="nova"] .g-sidebar-search:focus-within {
+  background: var(--nova-composer) !important;
+  border-color: var(--nova-composer-ring);
+}
+[data-look="nova"] .g-sidebar-search input {
+  font-size: 13.5px;
+  color: var(--foreground);
+}
+[data-look="nova"] .g-sidebar-search input::placeholder {
+  color: var(--foreground);
+  opacity: 0.9;
+}
+[data-look="nova"] .g-sidebar-search:focus-within input::placeholder {
+  color: var(--muted-foreground);
+  opacity: 1;
+}
+[data-look="nova"] .g-sidebar-search > button,
+[data-look="nova"] .g-sidebar-search > span {
+  opacity: 0;
+  transition: opacity 0.12s ease;
+}
+[data-look="nova"] .g-sidebar-search:hover > button,
+[data-look="nova"] .g-sidebar-search:hover > span,
+[data-look="nova"] .g-sidebar-search:focus-within > button,
+[data-look="nova"] .g-sidebar-search:focus-within > span {
+  opacity: 1;
+}
+
+/* Sidebar section headings («گفتگوهای اخیر», «سنجاق‌شده») */
+[data-look="nova"] .g-sidebar-section,
+[data-look="nova"] .g-sidebar h2,
+[data-look="nova"] .g-sidebar [data-section-head] {
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--muted-foreground);
+  letter-spacing: 0;
+}
+
+/* Chat rows — exact Claude 32px single-line row with hollow status circle & smooth fade-out title */
+[data-look="nova"] .g-chat-row {
+  min-height: 32px;
+  height: 32px;
+  padding: 0;
+  margin-bottom: 1px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  box-shadow: none;
+  color: var(--foreground);
+  transition: background-color 0.1s ease;
+}
+[data-look="nova"] .g-chat-row:hover { background: var(--nova-hover) !important; }
+[data-look="nova"] .g-chat-row[data-active="true"] {
+  background: var(--nova-selected) !important;
+  color: var(--foreground) !important;
+}
+[data-look="nova"] .g-nova-chat {
+  min-height: 32px;
+  height: 32px;
+  padding: 0 8px;
+  gap: 8px;
+}
+[data-look="nova"] .g-nova-status {
+  width: 6px;
+  height: 6px;
+  border-radius: 999px;
+  border: 1.25px solid var(--muted-foreground);
+  opacity: 0.5;
+  background: transparent;
+}
+[data-look="nova"] .g-nova-status.is-running {
+  border-color: var(--nova-brand);
+  background: var(--nova-brand);
+  opacity: 1;
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--nova-brand) 25%, transparent);
+  animation: nova-pulse 1.6s ease-in-out infinite;
+}
+[data-look="nova"] .g-nova-status.is-wait {
+  border-color: var(--warn);
+  background: var(--warn);
+  opacity: 1;
+}
+[data-look="nova"] .g-nova-status.is-err {
+  border-color: var(--bad);
+  background: var(--bad);
+  opacity: 1;
+}
+[data-look="nova"] .g-nova-status.is-unread {
+  border-color: var(--nova-brand);
+  background: var(--nova-brand);
+  opacity: 0.9;
+}
+@keyframes nova-pulse {
+  0%, 100% { opacity: 1; transform: scale(1); }
+  50% { opacity: 0.45; transform: scale(0.85); }
+}
+
+/* Clean ellipsis on sidebar titles so Persian glyphs never half-clip */
+[data-look="nova"] .g-nova-title {
+  display: block;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  padding-inline-end: 4px;
+  font-size: 13.5px;
+  line-height: 20px;
+  font-weight: 435;
+  color: var(--foreground);
+}
+[data-look="nova"] .g-chat-row[data-active="true"] .g-nova-title { font-weight: 500; }
+[data-look="nova"] .g-nova-meta {
+  font-size: 11px;
+  line-height: 16px;
+  color: var(--muted-foreground);
+  opacity: 0.72;
+}
+[data-look="nova"] .g-chat-row[data-active="true"] .g-nova-meta { visibility: hidden; }
+[data-look="nova"] .g-nova-wait { color: var(--warn); font-weight: 500; }
+[data-look="nova"] .g-nova-err { color: var(--bad); font-weight: 500; }
+
+/* Sidebar footer — clean 48px Claude user bar */
+[data-look="nova"] .g-sidebar > :last-child {
+  border-top-color: var(--nova-line-muted) !important;
+}
+[data-look="nova"] .g-user-bar {
+  min-height: 34px;
+  height: 34px;
+  padding: 0 8px;
+  gap: 8px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  font-size: 13.5px;
+  font-weight: 500;
+  color: var(--foreground);
+}
+[data-look="nova"] .g-user-bar:hover { background: var(--nova-hover); }
+
+/* ==================== THREAD HEADER (48px, borderless ghost controls) ==================== */
+[data-look="nova"] .g-thread-head {
+  min-height: 46px;
+  background: var(--background);
+  border-bottom: 1px solid var(--nova-line-muted);
+  padding-top: max(env(safe-area-inset-top), 0.45rem);
+  padding-bottom: 0.45rem;
+}
+/* New chat page has a spotless borderless header with no redundant «گفتگوی جدید» title */
+[data-look="nova"] .g-thread-head[data-fresh="true"] {
+  border-bottom-color: transparent;
+}
+[data-look="nova"] .g-thread-head[data-fresh="true"] h1 {
+  opacity: 0;
+  pointer-events: none;
+}
+[data-look="nova"] .g-thread-head h1 {
+  font-size: 14px;
+  font-weight: 500;
+  color: var(--foreground);
+}
+/* Flatten chunky bordered pills and wrappers inside header into Claude's quiet ghost controls */
+[data-look="nova"] .g-thread-head :is(div, span, button, a) {
+  border-color: transparent !important;
+}
+[data-look="nova"] .g-thread-head :is(button, a) {
+  background: transparent !important;
+  border-radius: 8px;
+  color: var(--muted-foreground);
+  font-size: 13px;
+}
+[data-look="nova"] .g-thread-head :is(button, a):hover {
+  background: var(--nova-hover) !important;
+  color: var(--foreground);
+}
+
+/* ==================== DETACHED TOP NOTICE DOCK (never part of header) ==================== */
+[data-look="nova"] .g-nova-notice-dock {
+  flex-shrink: 0;
+  display: flex;
+  justify-content: center;
+  width: 100%;
+  padding: 8px 12px 2px;
+  background: var(--background);
+}
+[data-look="nova"] .g-nova-notice-dock:has(.g-nova-banners:empty) {
+  display: none;
+}
+[data-look="nova"] .g-nova-banners {
+  display: flex;
+  justify-content: center;
+  width: 100%;
+  margin: 0 auto;
+  padding: 0;
+}
+[data-look="nova"] .g-nova-banners:empty { display: none; }
+[data-look="nova"] .g-nova-banners > :not(:first-child) { display: none !important; }
+[data-look="nova"] .g-nova-banners > * {
+  margin: 0 !important;
+  padding: 5px 6px 5px 6px !important;
+  padding-inline-start: 12px !important;
+  padding-inline-end: 6px !important;
+  width: auto !important;
+  max-width: 40rem;
+  border: 1px solid var(--nova-line-muted) !important;
+  border-radius: 12px !important;
+  background: var(--card) !important;
+  color: var(--nova-fg-2) !important;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.06) !important;
+  font-size: 12.5px !important;
+  line-height: 1.35 !important;
+  min-height: 34px !important;
+  gap: 8px !important;
+  align-items: center !important;
+}
+[data-look="nova"] .g-nova-banners > * svg { width: 14px !important; height: 14px !important; opacity: 0.8; }
+[data-look="nova"] .g-nova-banners :is(button, a) {
+  border: 1px solid var(--nova-line-muted) !important;
+  background: var(--nova-hover) !important;
+  color: var(--foreground) !important;
+  text-decoration: none !important;
+  border-radius: 8px !important;
+  font-size: 12px !important;
+  font-weight: 500 !important;
+  line-height: 1.2 !important;
+  padding: 4px 10px !important;
+  transition: background-color 120ms ease, border-color 120ms ease;
+}
+[data-look="nova"] .g-nova-banners :is(button, a):hover {
+  background: var(--nova-selected) !important;
+}
+[data-look="nova"] .g-nova-banners button:has(> svg:only-child),
+[data-look="nova"] .g-nova-banners button[aria-label="بعداً"],
+[data-look="nova"] .g-nova-banners button[aria-label="بستن"] {
+  border: 0 !important;
+  background: transparent !important;
+  color: var(--muted-foreground) !important;
+  padding: 4px !important;
+  width: 24px !important;
+  height: 24px !important;
+  display: inline-flex !important;
+  align-items: center !important;
+  justify-content: center !important;
+}
+[data-look="nova"] .g-nova-banners button:has(> svg:only-child):hover,
+[data-look="nova"] .g-nova-banners button[aria-label="بعداً"]:hover,
+[data-look="nova"] .g-nova-banners button[aria-label="بستن"]:hover {
+  background: var(--nova-hover) !important;
+  color: var(--foreground) !important;
+}
+
+/* ==================== NEW CHAT HERO (centered Claude /new screen) ==================== */
+[data-look="nova"] .g-nova-hero {
+  min-height: calc(100vh - 96px);
+}
+[data-look="nova"] .g-nova-spark {
+  color: var(--nova-brand);
+}
+[data-look="nova"] .g-nova-greeting-text {
+  font-size: 28px;
+  font-weight: 500;
+  line-height: 1.25;
+  letter-spacing: -0.02em;
+  color: var(--foreground);
+}
+[data-look="nova"] .g-nova-pill {
+  height: 32px;
+  padding: 0 12px;
+  border-radius: 9px;
+  border: 1px solid var(--nova-line-muted);
+  background: transparent;
+  color: var(--nova-fg-2);
+  font-size: 13px;
+  line-height: 1;
+  transition: background-color 0.12s ease, border-color 0.12s ease, color 0.12s ease;
+  cursor: pointer;
+}
+[data-look="nova"] .g-nova-pill:hover {
+  background: var(--nova-hover);
+  border-color: var(--nova-composer-ring);
+  color: var(--foreground);
+}
+
+/* ==================== COMPOSER (exact Claude Desktop card & 44px bar) ==================== */
+[data-look="nova"] .g-nova-composer {
+  max-width: 58rem;
+  width: 100%;
+  margin: 0 auto;
+}
+[data-look="nova"] .g-nova-composer.is-hero {
+  max-width: 58rem;
+}
+[data-look="nova"] .g-nova-box {
+  background: var(--nova-composer) !important;
+  border: 0 !important;
+  border-radius: 14px !important;
+  padding: 7px 8px;
+  box-shadow: var(--nova-composer-shadow) !important;
+  transition: box-shadow 0.15s ease;
+}
+[data-look="nova"] .g-nova-box:focus-within {
+  box-shadow: var(--nova-composer-shadow-focus) !important;
+}
+[data-look="nova"] .g-nova-box.is-hero {
+  padding: 10px 10px 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+[data-look="nova"] .g-nova-box textarea {
+  min-height: 28px;
+  padding: 3px 6px;
+  font-size: 15px;
+  line-height: 22px;
+  color: var(--foreground);
+  background: transparent;
+}
+[data-look="nova"] .g-nova-box.is-hero textarea {
+  min-height: 52px;
+  padding: 4px 6px;
+}
+[data-look="nova"] .g-nova-box textarea::placeholder {
+  color: var(--muted-foreground);
+}
+[data-look="nova"] .g-nova-line {
+  min-height: 30px;
+}
+[data-look="nova"] .g-nova-hero-bar {
+  padding-top: 2px;
+}
+[data-look="nova"] .g-nova-icon:not(.hidden) {
+  display: inline-flex;
+}
+[data-look="nova"] .g-nova-icon {
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--muted-foreground);
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  transition: background-color 0.12s ease, color 0.12s ease;
+}
+[data-look="nova"] .g-nova-icon:hover {
+  background: var(--nova-hover);
+  color: var(--foreground);
+}
+[data-look="nova"] .g-nova-icon svg { width: 17px; height: 17px; }
+
+/* Send button: terracotta #c6613f when active, subtle muted pill when empty (never missing!) */
+[data-look="nova"] .g-nova-send {
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 0;
+  border-radius: 8px;
+  background: var(--nova-brand);
+  color: #ffffff;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  transition: background-color 0.12s ease, opacity 0.12s ease;
+}
+[data-look="nova"] .g-nova-send:hover:not(:disabled) {
+  background: var(--nova-brand-hover);
+}
+[data-look="nova"] .g-nova-send:disabled {
+  background: var(--nova-hover);
+  color: var(--muted-foreground);
+  opacity: 0.55;
+  cursor: default;
+}
+
+/* Composer footer metadata row & hero toolbar controls */
+[data-look="nova"] .g-nova-under {
+  padding: 6px 4px 0;
+  gap: 4px;
+  font-size: 12.5px;
+  color: var(--muted-foreground);
+}
+[data-look="nova"] :is(.g-nova-under, .g-nova-hero-bar) :is(button, [role="button"], .g-chip, .g-pill):not(.g-nova-icon):not(.g-nova-send) {
+  border: 0 !important;
+  background: transparent;
+  box-shadow: none !important;
+  height: 26px;
+  padding: 0 7px;
+  border-radius: 7px;
+  font-size: 12.5px;
+  color: var(--muted-foreground);
+  transition: background-color 0.12s ease, color 0.12s ease;
+}
+[data-look="nova"] :is(.g-nova-under, .g-nova-hero-bar) :is(button, [role="button"], .g-chip, .g-pill):not(.g-nova-icon):not(.g-nova-send):hover {
+  background: var(--nova-hover) !important;
+  color: var(--foreground);
+}
+[data-look="nova"] .g-nova-where > * {
+  margin: 0 !important;
+  padding: 0 !important;
+  gap: 2px;
+}
+
+/* ==================== THREAD MESSAGES (768px max-w-3xl Claude column) ==================== */
+[data-look="nova"] .g-thread-col {
+  max-width: 58rem;
+}
+
+/* User message bubble — borderless Claude rounded card */
+[data-look="nova"] .g-user-bubble {
+  background: var(--nova-bubble) !important;
+  border: 0 !important;
+  border-radius: 12px !important;
+  padding: 11px 16px !important;
+  font-size: 15px !important;
+  line-height: 1.65 !important;
+  color: var(--foreground) !important;
+  box-shadow: none !important;
+}
+
+/* Assistant prose — crisp Claude typography & rhythm */
+[data-look="nova"] .g-answer {
+  font-size: 15px;
+  line-height: 1.78;
+  color: var(--foreground);
+}
+[data-look="nova"] .g-answer p { margin-block: 0.65em; }
+[data-look="nova"] .g-answer :is(ul, ol) { margin-block: 0.5em; }
+[data-look="nova"] .g-answer li { margin-block: 0.25em; }
+[data-look="nova"] .g-answer strong { font-weight: 600; color: var(--foreground); }
+
+/* FIX: Inline code — refined Claude pill (no bulky box) */
+[data-look="nova"] .sd-block [data-streamdown="inline-code"],
+[data-look="nova"] .sd-block :not(pre) > code {
+  background: var(--nova-inline-code-bg) !important;
+  border: 1px solid var(--nova-line-muted) !important;
+  border-radius: 5px !important;
+  padding: 0.1em 0.38em !important;
+  font-family: var(--font-mono);
+  font-size: 0.85em !important;
+  color: var(--foreground);
+}
+
+/* FIX: Code blocks — one unified Claude card with slim 36px header + inline copy button */
+[data-look="nova"] .sd-block [data-streamdown="code-block"] {
+  background: var(--nova-code-bg) !important;
+  border: 1px solid var(--nova-line-muted) !important;
+  border-radius: 10px !important;
+  padding: 0 !important;
+  gap: 0 !important;
+  overflow: hidden !important;
+  box-shadow: none !important;
+  margin-block: 0.85em !important;
+}
+[data-look="nova"] .sd-block [data-streamdown="code-block-header"] {
+  background: transparent !important;
+  border-bottom: 1px solid var(--nova-line-muted) !important;
+  padding: 0 14px !important;
+  height: 36px !important;
+  min-height: 36px !important;
+  font-size: 12px;
+  color: var(--muted-foreground);
+}
+[data-look="nova"] .sd-block [data-streamdown="code-block"] > :nth-child(2) {
+  margin-top: -36px !important;
+  height: 36px !important;
+  padding-inline-end: 8px !important;
+  display: flex;
+  align-items: center;
+}
+[data-look="nova"] .sd-block [data-streamdown="code-block-actions"] {
+  border: 0 !important;
+  background: transparent !important;
+  box-shadow: none !important;
+  padding: 0 !important;
+}
+[data-look="nova"] .sd-block [data-streamdown="code-block-body"] {
+  border: 0 !important;
+  border-radius: 0 !important;
+  background: transparent !important;
+  box-shadow: none !important;
+  margin: 0 !important;
+}
+[data-look="nova"] .sd-block [data-streamdown="code-block"] pre {
+  border: 0 !important;
+  border-radius: 0 !important;
+  background: transparent !important;
+  box-shadow: none !important;
+  margin: 0 !important;
+  padding: 12px 14px !important;
+  font-family: var(--font-mono);
+  font-size: 13px !important;
+  line-height: 1.6 !important;
+}
+[data-look="nova"] .sd-block [data-streamdown="code-block-copy-button"] {
+  border: 0 !important;
+  background: transparent !important;
+  border-radius: 6px !important;
+  padding: 4px !important;
+  color: var(--muted-foreground);
+}
+[data-look="nova"] .sd-block [data-streamdown="code-block-copy-button"]:hover {
+  background: var(--nova-hover) !important;
+  color: var(--foreground);
+}
+
+/* Assistant action bar — flush inline-start like Claude, subtle ghost icons, metadata fades in on hover */
+[data-look="nova"] .g-run-meta {
+  opacity: 0;
+  transition: opacity 0.15s ease;
+  font-size: 12px;
+  color: var(--muted-foreground);
+}
+[data-look="nova"] :is(li, article, div):hover > .g-run-meta,
+[data-look="nova"] .g-run-meta:hover,
+[data-look="nova"] .g-run-meta:focus-within {
+  opacity: 1;
+}
+[data-look="nova"] .g-answer ~ div .g-icon-btn,
+[data-look="nova"] [data-message] .g-icon-btn {
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  border-radius: 6px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--muted-foreground);
+}
+[data-look="nova"] [data-message] .g-icon-btn:hover {
+  background: var(--nova-hover);
+  color: var(--foreground);
+}
+
+/* ==================== TOOL CALLS («Searching connectors ›» + single crisp card) ==================== */
+[data-look="nova"] :is(.g-worklog, .g-tool) {
+  border: 0 !important;
+  border-radius: 0;
+  background: transparent !important;
+  box-shadow: none !important;
+  margin: 2px 0 8px;
+}
+[data-look="nova"] :is(.g-worklog-head, .g-tool-head) {
+  padding: 3px 0;
+  min-height: 26px;
+  gap: 6px;
+  background: transparent !important;
+  border: 0 !important;
+  font-size: 13.5px;
+  font-weight: 435;
+  color: var(--muted-foreground);
+  transition: color 0.12s ease;
+}
+[data-look="nova"] :is(.g-worklog-head, .g-tool-head):hover {
+  background: transparent !important;
+  color: var(--foreground);
+}
+[data-look="nova"] :is(.g-worklog-head, .g-tool-head) svg {
+  width: 14px;
+  height: 14px;
+  opacity: 0.78;
+}
+/* Clean expanded tool card without dangling side-rail line or double boxes */
+[data-look="nova"] .g-worklog > div:not(:first-child),
+[data-look="nova"] .g-tool-body {
+  margin: 6px 0 10px !important;
+  padding: 0 !important;
+  border: 1px solid var(--nova-line-muted) !important;
+  border-inline-start: 1px solid var(--nova-line-muted) !important;
+  border-radius: 10px !important;
+  background: var(--card) !important;
+  overflow: hidden;
+  font-size: 13px;
+}
+[data-look="nova"] .g-tool-body > * + * {
+  border-top: 1px solid var(--nova-line-muted);
+}
+[data-look="nova"] .g-tool-body > * {
+  padding: 10px 14px;
+  margin: 0 !important;
+}
+[data-look="nova"] .g-tool-body table {
+  border-radius: 8px;
+  border-color: var(--nova-line-muted);
+}
+
+/* Cards, menus, popovers, dialogs in Nova */
+[data-look="nova"] .g-box {
+  border-color: var(--nova-line-muted);
+  border-radius: 12px;
+  background: var(--card);
+}
+[data-look="nova"] .g-menu {
+  background: var(--popover) !important;
+  border: 1px solid var(--nova-line-muted) !important;
+  border-radius: 10px !important;
+}
+
+/* ==================== CLAUDE DESKTOP UX ADDITIONS ==================== */
+[data-look="nova"] .g-nova-kbd {
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  line-height: 1;
+  padding: 3px 5px;
+  border-radius: 5px;
+  border: 1px solid var(--nova-line-muted);
+  color: var(--muted-foreground);
+  opacity: 0;
+  transition: opacity 0.12s ease;
+}
+[data-look="nova"] .g-sidebar-search:hover .g-nova-kbd { opacity: 0.85; }
+[data-look="nova"] .g-sidebar-search > button,
+[data-look="nova"] .g-sidebar-search > span:not(.g-anthro-icon) { display: none !important; }
+
+[data-look="nova"] .g-nova-foot-extra { display: none !important; }
+
+[data-look="nova"] .g-nova-title-btn {
+  height: 30px;
+  padding: 0 8px;
+  border-radius: 8px;
+  color: var(--foreground);
+  transition: background-color 0.12s ease;
+}
+[data-look="nova"] .g-nova-title-btn:hover { background: var(--nova-hover) !important; }
+
+[data-look="nova"] .g-nova-seg {
+  display: inline-flex;
+  align-items: center;
+  height: 28px;
+  padding: 2px;
+  gap: 2px;
+  border-radius: 8px;
+  background: var(--nova-hover);
+}
+[data-look="nova"] .g-nova-seg > button {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 24px !important;
+  padding: 0 9px !important;
+  border: 0 !important;
+  border-radius: 6px !important;
+  background: transparent !important;
+  color: var(--muted-foreground) !important;
+  font-size: 12.5px !important;
+  font-weight: 450;
+  cursor: pointer;
+  transition: background-color 0.12s ease, color 0.12s ease;
+}
+[data-look="nova"] .g-nova-seg > button:hover { color: var(--foreground) !important; }
+[data-look="nova"] .g-nova-seg > button.is-active {
+  background: var(--nova-selected) !important;
+  color: var(--foreground) !important;
+  font-weight: 500;
+}
+:root:not(.dark)[data-look="nova"] .g-nova-seg > button.is-active {
+  background: #ffffff !important;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.08) !important;
+}
+
+[data-look="nova"] .g-nova-where-hero { opacity: 0.78; }
+[data-look="nova"] .g-nova-where-hero:hover { opacity: 1; }
+
+[data-look="nova"] .g-nova-setup-pill {
+  background: var(--card);
+  border-color: var(--nova-line-muted);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.06);
+  color: var(--nova-fg-2);
+}
+[data-look="nova"] .g-nova-notice-cta {
+  background: var(--nova-hover);
+  border: 1px solid var(--nova-line-muted);
+  color: var(--foreground);
+  text-decoration: none !important;
+  transition: background-color 120ms ease;
+}
+[data-look="nova"] .g-nova-notice-cta:hover {
+  background: var(--nova-selected);
+}
+[data-look="nova"] .g-nova-notice-x:hover {
+  background: var(--nova-hover);
+}
+
+[data-look="nova"] .g-thread-footer {
+  background: linear-gradient(to top, var(--background) 74%, transparent) !important;
+  padding-top: 14px;
+}
+
+[data-look="nova"] :is(.g-worklog-head, .g-tool-head) > svg:first-child { display: none; }
+[data-look="nova"] .g-tool-body {
+  max-height: 360px;
+  overflow-y: auto;
+}
+
+[data-look="nova"] .g-nova-palette {
+  border-radius: 14px !important;
+  border-color: var(--nova-composer-ring) !important;
+  background: var(--popover) !important;
+  box-shadow: var(--nova-popover-shadow) !important;
+}
+
+/* ─── Nova Claude Desktop UX polish (borderless header, tight wordmark, unified 2-row composer, inline rename) ─── */
+[data-look="nova"] .g-nova-bar .g-nova-agent {
+  flex: 0 1 auto !important;
+  width: auto !important;
+  min-width: 0 !important;
+}
+[data-look="nova"] .g-nova-bar .g-nova-agent button {
+  width: auto !important;
+}
+[data-look="nova"] header.g-header {
+  border-bottom-color: transparent !important;
+  background: transparent !important;
+}
+[data-look="nova"] .g-nova-title-input {
+  border-color: color-mix(in srgb, var(--primary) 55%, var(--border));
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--primary) 16%, transparent);
+}
+[data-look="nova"] .g-nova-composer:not(.is-hero) {
+  max-width: 58rem;
+  margin-inline: auto;
+  width: 100%;
+}
+[data-look="nova"] .g-nova-box:not(.is-hero) {
+  border-radius: 20px !important;
+  padding: 10px 12px 8px !important;
+  background: var(--nova-composer-bg) !important;
+  border: 0.5px solid var(--nova-composer-ring) !important;
+  box-shadow: var(--nova-composer-shadow) !important;
+}
+[data-look="nova"] .g-nova-box:not(.is-hero):focus-within {
+  box-shadow: var(--nova-composer-shadow-focus) !important;
+}
+[data-look="nova"] .g-nova-hero-input.is-thread textarea {
+  min-height: 36px !important;
+  padding: 4px 6px 6px !important;
+  font-size: 15px !important;
+  line-height: 1.55 !important;
+}
+[data-look="nova"] .g-nova-composer:not(.is-hero) .g-nova-hero-bar {
+  padding-top: 6px;
+}
+[data-look="nova"] .g-composer-dock {
+  background: linear-gradient(to top, var(--background) 78%, transparent) !important;
+  border-top: none !important;
+}
+[data-look="nova"] .g-nova-foot {
+  border-top-color: color-mix(in srgb, var(--border) 60%, transparent) !important;
+  padding: 6px 8px !important;
+}
+
+/* Nova sidebar list header controls (Sort / Group / Filter — exact Claude Desktop Sessions bar) */
+[data-look="nova"] .g-nova-head-btn {
+  color: var(--muted-foreground);
+  background: transparent;
+  transition: background-color 120ms ease, color 120ms ease;
+}
+[data-look="nova"] .g-nova-head-btn:hover {
+  background: var(--nova-hover);
+  color: var(--foreground);
+}
+[data-look="nova"] .g-nova-head-btn.is-active {
+  background: var(--nova-hover);
+  color: var(--foreground);
+}
+
+/* Nova composer bar: hide static non-interactive host span (keep repo picker & interactive chips only) */
+[data-look="nova"] .g-nova-where > div > span:first-child:has(> svg) {
+  display: none !important;
+}
+
+/* ─── Exact Claude Desktop Sidebar 1:1 polish (from owner's reference screenshot) ─── */
+[data-look="nova"] .g-nova-bar {
+  height: 44px;
+  min-height: 44px;
+}
+[data-look="nova"] .g-nova-bar .g-nova-agent button {
+  background: var(--nova-hover) !important;
+  border: 1px solid var(--nova-line-muted) !important;
+  border-radius: 10px !important;
+  height: 30px !important;
+  padding: 0 9px !important;
+  font-size: 13px !important;
+}
+[data-look="nova"] .g-nova-bar .g-nova-agent button:hover {
+  background: var(--nova-selected) !important;
+}
+[data-look="nova"] .g-sidebar-search .g-nova-kbd {
+  opacity: 0;
+  transition: opacity 120ms ease;
+}
+[data-look="nova"] .g-sidebar-search:hover .g-nova-kbd {
+  opacity: 0.7;
+}
+[data-look="nova"] .g-nova-list-head {
+  padding: 14px 4px 2px;
+}
+[data-look="nova"] .g-nova-status {
+  width: 7px !important;
+  height: 7px !important;
+  border-radius: 999px !important;
+  border: 1.25px solid color-mix(in srgb, var(--foreground) 32%, transparent) !important;
+  background: transparent !important;
+  margin-inline-end: 2px;
+}
+[data-look="nova"] .g-nova-status.is-unread {
+  border-color: var(--nova-brand) !important;
+  background: var(--nova-brand) !important;
+}
+[data-look="nova"] .g-nova-status.is-running {
+  border-color: var(--nova-brand) !important;
+  background: var(--nova-brand) !important;
+}
+[data-look="nova"] .g-nova-status.is-wait {
+  border-color: var(--warn) !important;
+  background: var(--warn) !important;
+}
+[data-look="nova"] .g-nova-status.is-err {
+  border-color: var(--bad) !important;
+  background: var(--bad) !important;
+}
+[data-look="nova"] .g-chat-row.is-active button[aria-label="گزینه‌ها"] {
+  opacity: 0.85 !important;
+}
+[data-look="nova"] .g-nova-list-menu {
+  background: var(--popover) !important;
+  border: 0 !important;
+  outline: none !important;
+}
+[data-look="nova"] .g-nova-submenu {
+  background: var(--popover) !important;
+  border: 0 !important;
+  outline: none !important;
+}
+
+/* ─── Nova Claude Icon Pack Alignment (unified 1.5px airy rounded strokes across entire UI) ─── */
+[data-look="nova"] svg.lucide {
+  stroke-width: 1.5 !important;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+[data-look="nova"] .g-nova-agent-hero {
+  border-radius: 12px;
+}
+
+/* ─── Nova Griffin Mascot Animations (blink, wing flutter, tail wag, working bounce, hop) ─── */
+@keyframes nova-mascot-blink {
+  0%, 92%, 100% { transform: scaleY(1); }
+  95%, 97% { transform: scaleY(0.12); }
+}
+@keyframes nova-mascot-work {
+  0%, 100% { transform: translateY(0); }
+  50% { transform: translateY(-2.5px); }
+}
+@keyframes nova-mascot-wing-flap {
+  0%, 100% { transform: rotate(0deg); }
+  50% { transform: rotate(-11deg); }
+}
+@keyframes nova-mascot-tail-wag {
+  0%, 100% { transform: rotate(0deg); }
+  50% { transform: rotate(7deg); }
+}
+@keyframes nova-mascot-spark {
+  0%, 100% { opacity: 0.35; transform: scale(0.8); }
+  50% { opacity: 1; transform: scale(1.15); }
+}
+@keyframes nova-mascot-hop {
+  0% { transform: translateY(0) scale(1); }
+  35% { transform: translateY(-8px) scale(1.06, 0.96); }
+  65% { transform: translateY(0) scale(0.96, 1.04); }
+  100% { transform: translateY(0) scale(1); }
+}
+.g-nova-mascot .g-nova-mascot-eyes {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: nova-mascot-blink 5.2s infinite;
+}
+.g-nova-mascot .g-nova-mascot-tail {
+  transform-box: fill-box;
+  transform-origin: bottom right;
+  animation: nova-mascot-tail-wag 3.2s ease-in-out infinite;
+}
+.g-nova-mascot.is-working {
+  animation: nova-mascot-work 0.9s ease-in-out infinite;
+}
+.g-nova-mascot.is-working .g-nova-mascot-wing,
+.g-nova-mascot.is-hop .g-nova-mascot-wing {
+  transform-box: fill-box;
+  transform-origin: bottom right;
+  animation: nova-mascot-wing-flap 0.45s ease-in-out infinite;
+}
+.g-nova-mascot .g-nova-mascot-spark {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: nova-mascot-spark 0.9s ease-in-out infinite;
+}
+.g-nova-mascot.is-curious {
+  transform: rotate(-5deg);
+}
+.g-nova-mascot.is-hop {
+  animation: nova-mascot-hop 0.52s cubic-bezier(0.34, 1.56, 0.64, 1);
+}
+.g-nova-composer-buddy {
+  transition: transform 180ms ease;
+}
+.g-nova-composer-buddy:hover {
+  transform: translateY(-2px);
+}
+
+/* ─── Nova Claude-Style Centered Settings Popup Modal (1024x776, exact dark #1f1f1f / nav #191919 & light #fff / nav #fafafa) ─── */
+[data-look="nova"] .g-nova-settings-modal {
+  background: #ffffff;
+  color: var(--foreground);
+  box-shadow: 0 24px 64px -12px rgba(0, 0, 0, 0.28), 0 0 0 1px rgba(0, 0, 0, 0.08);
+}
+:root.dark[data-look="nova"] .g-nova-settings-modal {
+  background: #1f1f1f;
+  box-shadow: 0 28px 72px -12px rgba(0, 0, 0, 0.65), 0 0 0 1px rgba(255, 255, 255, 0.08);
+}
+[data-look="nova"] .g-nova-settings-head {
+  background: inherit;
+  border-bottom-color: var(--nova-line-muted) !important;
+}
+[data-look="nova"] .g-nova-settings-nav {
+  background: var(--sidebar);
+  border-inline-end-color: var(--nova-line-muted) !important;
+}
+:root.dark[data-look="nova"] .g-nova-settings-nav {
+  background: #191919;
+}
+[data-look="nova"] .g-nova-settings-foot {
+  border-top-color: var(--nova-line-muted) !important;
+}
+[data-look="nova"] .g-nova-settings-item:hover {
+  background: var(--nova-hover);
+}
+[data-look="nova"] .g-nova-settings-item.is-active {
+  background: var(--nova-selected);
+}
+[data-look="nova"] .g-nova-settings-modal .g-settings-page {
+  max-width: 44rem;
+  padding: 24px 32px 48px !important;
+}
+[data-look="nova"] .g-nova-settings-modal .g-group {
+  background: transparent !important;
+  border: 0 !important;
+  border-radius: 0 !important;
+  box-shadow: none !important;
+}
+[data-look="nova"] .g-nova-settings-modal .g-group > * {
+  border-color: var(--nova-line-muted) !important;
+}
+[data-look="nova"] .g-nova-settings-modal .g-item-row {
+  padding-inline: 2px !important;
+  padding-block: 14px !important;
+}
+[data-look="nova"] .g-nova-settings-modal .g-settings-head h2 {
+  font-size: 16px !important;
+  font-weight: 600 !important;
+}
+
+/* Keep mixed-language titles cleanly aligned to the active UI start edge in both RTL and LTR */
+[data-look="nova"] .g-nova-title {
+  text-align: start;
+  unicode-bidi: plaintext;
+}
+
+[data-look="nova"] .g-sidebar-search .g-anthro-icon { opacity: 1 !important; display: inline-flex !important; }
+
+/* ═══════════════════════════════════════════════════════════════════════════════════════════════
+   Nova Final Claude Desktop Fidelity Pass (EXACT neutral graphite from owner's Claude Desktop):
+   - Dark: Canvas #191919, Sidebar #1f1f1f (slightly lighter!), Active Row #3f3f3f,
+     User Bubble #282828, Composer #262626 (1px #383838), Code Block #141414 + #1f1f1f header,
+     Popovers #242424, Dividers #2c2c2c, Text #ececec / #9a9a9a, zero brown tint!
+   - Light: Pure neutral white #ffffff canvas, #f7f7f7 sidebar, #f2f2f2 user bubble, #ffffff composer
+   - Send button: quiet neutral when empty, crisp high-contrast only when ready/stopping
+   ═══════════════════════════════════════════════════════════════════════════════════════════════ */
+
+:root[data-look="nova"] {
+  --background: #ffffff;
+  --foreground: #1a1a1a;
+  --card: #ffffff;
+  --card-foreground: #1a1a1a;
+  --popover: #ffffff;
+  --popover-foreground: #1a1a1a;
+  --sidebar: #f7f7f7;
+  --sidebar-foreground: #1a1a1a;
+  --muted: #efefef;
+  --muted-foreground: #6e6e6e;
+  --border: #e5e5e5;
+  --nova-bg: #ffffff;
+  --nova-sidebar: #f7f7f7;
+  --nova-composer-bg: #ffffff;
+  --nova-composer-ring: #dcdcdc;
+  --nova-composer-shadow: 0 2px 10px rgba(0, 0, 0, 0.04);
+  --nova-composer-shadow-focus: 0 4px 16px rgba(0, 0, 0, 0.07), 0 0 0 1px #c8c8c8;
+  --nova-user-bg: #f2f2f2;
+  --nova-code-bg: #f6f6f6;
+  --nova-code-head: #ececec;
+  --nova-hover: rgba(0, 0, 0, 0.05);
+  --nova-selected: #e8e8e8;
+  --nova-line-muted: #e6e6e6;
+  --nova-brand: #c6613f;
+  --primary: #c6613f;
+}
+
+:root.dark[data-look="nova"] {
+  --background: #191919;
+  --foreground: #ececec;
+  --card: #242424;
+  --card-foreground: #ececec;
+  --popover: #242424;
+  --popover-foreground: #ececec;
+  --sidebar: #1f1f1f;
+  --sidebar-foreground: #ececec;
+  --muted: #2d2d2d;
+  --muted-foreground: #9a9a9a;
+  --border: #2e2e2e;
+  --nova-bg: #191919;
+  --nova-sidebar: #1f1f1f;
+  --nova-composer-bg: #262626;
+  --nova-composer-ring: #383838;
+  --nova-composer-shadow: 0 2px 12px rgba(0, 0, 0, 0.25);
+  --nova-composer-shadow-focus: 0 4px 18px rgba(0, 0, 0, 0.35), 0 0 0 1px #4a4a4a;
+  --nova-user-bg: #282828;
+  --nova-code-bg: #141414;
+  --nova-code-head: #1f1f1f;
+  --nova-hover: #2c2c2c;
+  --nova-selected: #3f3f3f;
+  --nova-line-muted: #2c2c2c;
+  --nova-brand: #d97757;
+  --primary: #d97757;
+}
+
+/* Exact surface hierarchy: #191919 canvas, #1f1f1f sidebar, #262626 composer, #3f3f3f active row */
+[data-look="nova"] main {
+  background: var(--background) !important;
+}
+[data-look="nova"] aside.g-sidebar {
+  background: var(--sidebar) !important;
+  border-inline-end: 1px solid var(--nova-line-muted) !important;
+}
+[data-look="nova"] .g-chat-row.bg-muted,
+[data-look="nova"] .g-chat-row.is-active {
+  background: var(--nova-selected) !important;
+}
+[data-look="nova"] .g-chat-row:not(.bg-muted):not(.is-active):hover {
+  background: var(--nova-hover) !important;
+}
+
+/* Top header hairline matching Claude Desktop's crisp 44px bar */
+[data-look="nova"] .g-head {
+  border-bottom: 1px solid var(--nova-line-muted) !important;
+  background: var(--background) !important;
+}
+
+/* Composer box — exact #262626 with 1px #383838 subtle border */
+[data-look="nova"] .g-nova-box {
+  background: var(--nova-composer-bg) !important;
+  border: 1px solid var(--nova-composer-ring) !important;
+  box-shadow: var(--nova-composer-shadow) !important;
+  border-radius: 16px !important;
+}
+[data-look="nova"] .g-nova-box:focus-within {
+  border-color: #4a4a4a !important;
+  box-shadow: var(--nova-composer-shadow-focus) !important;
+}
+:root:not(.dark)[data-look="nova"] .g-nova-box:focus-within {
+  border-color: #c2c2c2 !important;
+}
+
+/* Send button — quiet monochrome when empty (exact Claude Desktop!), terracotta only when ready/stopping */
+[data-look="nova"] .g-nova-send {
+  width: 32px !important;
+  height: 32px !important;
+  border-radius: 10px !important;
+  background: var(--nova-hover) !important;
+  color: var(--muted-foreground) !important;
+  opacity: 0.7;
+  transition: opacity 120ms ease, background-color 120ms ease, color 120ms ease;
+}
+[data-look="nova"] .g-nova-send[data-ready],
+[data-look="nova"] .g-nova-send[data-stop] {
+  opacity: 1 !important;
+  background: #d97757 !important;
+  color: #ffffff !important;
+}
+[data-look="nova"] .g-nova-send[data-ready]:hover,
+[data-look="nova"] .g-nova-send[data-stop]:hover {
+  background: #e18466 !important;
+}
+
+/* User message bubble — exact #282828 neutral rounded pill on #191919 */
+[data-look="nova"] .g-user-bubble {
+  background: var(--nova-user-bg) !important;
+  border: 0 !important;
+  border-radius: 14px !important;
+  padding: 11px 16px !important;
+}
+
+/* Inline code — subtle neutral pill, zero harsh border */
+[data-look="nova"] .sd-block :not(pre) > code {
+  background: rgba(0, 0, 0, 0.055) !important;
+  border: 0 !important;
+  border-radius: 5px !important;
+  padding: 1px 5px !important;
+  font-size: 0.87em !important;
+}
+:root.dark[data-look="nova"] .sd-block :not(pre) > code {
+  background: #282828 !important;
+  color: #e6e6e6 !important;
+}
+
+/* Code block — deep #141414 card + single-line 36px #1f1f1f header with Copy inline */
+[data-look="nova"] .sd-block [data-streamdown="code-block"] {
+  background: var(--nova-code-bg) !important;
+  border: 1px solid var(--nova-line-muted) !important;
+  border-radius: 12px !important;
+  overflow: hidden !important;
+  padding: 0 !important;
+  gap: 0 !important;
+}
+[data-look="nova"] .sd-block [data-streamdown="code-block-header"] {
+  background: var(--nova-code-head) !important;
+  border-bottom: 1px solid var(--nova-line-muted) !important;
+  height: 36px !important;
+  padding: 0 14px !important;
+  margin: 0 !important;
+  font-size: 12px !important;
+}
+[data-look="nova"] .sd-block [data-streamdown="code-block"] > .sticky {
+  margin-top: -36px !important;
+  height: 36px !important;
+  top: 0 !important;
+  padding-inline: 8px !important;
+  align-items: center !important;
+}
+[data-look="nova"] .sd-block [data-streamdown="code-block-actions"] {
+  background: transparent !important;
+  border: 0 !important;
+  backdrop-filter: none !important;
+  padding: 0 !important;
+  gap: 2px !important;
+}
+[data-look="nova"] .sd-block [data-streamdown="code-block-copy-button"] {
+  border-radius: 6px !important;
+  padding: 5px !important;
+}
+[data-look="nova"] .sd-block [data-streamdown="code-block-copy-button"]:hover {
+  background: var(--nova-hover) !important;
+}
+[data-look="nova"] .sd-block [data-streamdown="code-block-body"] {
+  background: var(--nova-code-bg) !important;
+  border: 0 !important;
+  border-radius: 0 !important;
+  padding: 14px 16px !important;
+  margin: 0 !important;
+}
+
+/* Assistant action row — clean monochrome icons aligned cleanly */
+[data-look="nova"] .g-nova-msg-foot,
+[data-look="nova"] [data-role="assistant"] .mt-2.flex.min-h-7 {
+  justify-content: flex-start !important;
+}
+[data-look="nova"] [data-role="assistant"] .g-run-meta {
+  margin-inline-start: auto;
+}
+
+/* Active sidebar row — keep ••• clearly visible like Claude Desktop */
+[data-look="nova"] .g-chat-row.bg-muted button[aria-label="گزینه‌ها"],
+[data-look="nova"] .g-chat-row[data-active="true"] button[aria-label="گزینه‌ها"] {
+  opacity: 0.85 !important;
+}
+
+/* Settings modal — exact neutral graphite #1f1f1f / #191919 matching Claude Desktop */
+[data-look="nova"] .g-nova-settings-modal {
+  background: var(--background) !important;
+}
+:root.dark[data-look="nova"] .g-nova-settings-modal {
+  background: #1f1f1f !important;
+  box-shadow: 0 28px 72px -12px rgba(0, 0, 0, 0.7), 0 0 0 1px rgba(255, 255, 255, 0.08) !important;
+}
+[data-look="nova"] .g-nova-settings-nav {
+  background: var(--sidebar) !important;
+}
+:root.dark[data-look="nova"] .g-nova-settings-nav {
+  background: #191919 !important;
+}
+[data-look="nova"] .g-nova-settings-nav input[type="search"],
+[data-look="nova"] .g-nova-settings-nav input[type="text"] {
+  background: var(--nova-hover) !important;
+  border-color: transparent !important;
+  border-radius: 8px !important;
+  height: 32px !important;
+  font-size: 13px !important;
+}
+[data-look="nova"] .g-nova-settings-nav input:focus {
+  border-color: var(--nova-line-muted) !important;
+}
+
+/* ─── Nova Composer Bottom Bar — pixel-aligned 28px toolbar (zero clipping, exact Claude hierarchy) ─── */
+[data-look="nova"] .g-nova-hero-bar {
+  padding-top: 6px !important;
+  min-height: 36px;
+  gap: 4px !important;
+  align-items: center !important;
+}
+[data-look="nova"] .g-nova-bar-sep {
+  width: 1px;
+  height: 15px;
+  background: var(--nova-line-muted);
+  margin-inline: 2px;
+  flex-shrink: 0;
+}
+[data-look="nova"] .g-nova-hero-bar .g-nova-icon {
+  width: 28px !important;
+  height: 28px !important;
+  padding: 0 !important;
+  display: inline-grid !important;
+  place-items: center !important;
+  border-radius: 8px !important;
+  color: var(--muted-foreground) !important;
+}
+[data-look="nova"] .g-nova-hero-bar .g-nova-icon:hover {
+  background: var(--nova-hover) !important;
+  color: var(--foreground) !important;
+}
+[data-look="nova"] .g-nova-hero-bar :is(button, [role="button"]):not(.g-nova-icon):not(.g-nova-send) {
+  height: 28px !important;
+  min-height: 28px !important;
+  padding: 0 8px !important;
+  border-radius: 8px !important;
+  display: inline-flex !important;
+  align-items: center !important;
+  justify-content: center !important;
+  gap: 5px !important;
+  font-size: 12.5px !important;
+  line-height: 1 !important;
+  white-space: nowrap !important;
+}
+[data-look="nova"] .g-nova-bar-mode button {
+  color: var(--foreground) !important;
+  font-weight: 450 !important;
+  opacity: 0.9;
+}
+[data-look="nova"] .g-nova-bar-mode button:hover {
+  opacity: 1;
+}
+[data-look="nova"] .g-nova-where-hero > div {
+  display: inline-flex !important;
+  align-items: center !important;
+  gap: 2px !important;
+  min-width: 0;
+}
+[data-look="nova"] .g-nova-bar-model > button:first-child {
+  color: var(--foreground) !important;
+  font-weight: 500 !important;
+  font-size: 12.5px !important;
+  padding-inline: 7px !important;
+}
+[data-look="nova"] .g-nova-bar-model > button:nth-child(2) {
+  color: var(--muted-foreground) !important;
+  font-weight: 400 !important;
+  font-size: 12.5px !important;
+  padding-inline: 6px !important;
+}
+[data-look="nova"] .g-nova-bar-ctx .kc-usage-trigger {
+  width: auto !important;
+  min-width: auto !important;
+  height: 28px !important;
+  padding: 0 7px !important;
+  gap: 5px !important;
+  border-radius: 8px !important;
+  display: inline-flex !important;
+  align-items: center !important;
+}
+[data-look="nova"] .g-nova-bar-ctx .kc-usage-ring {
+  width: 15px !important;
+  height: 15px !important;
+  flex-shrink: 0 !important;
+}
+[data-look="nova"] .g-nova-bar-ctx .kc-usage-trigger span {
+  width: auto !important;
+  font-size: 12px !important;
+  line-height: 1 !important;
+  font-variant-numeric: tabular-nums;
+  overflow: visible !important;
+}
+[data-look="nova"] .g-nova-hero-bar .g-nova-send {
+  width: 30px !important;
+  height: 30px !important;
+  padding: 0 !important;
+  margin-inline-start: 2px !important;
+  display: inline-grid !important;
+  place-items: center !important;
+  border-radius: 9px !important;
+  background: #333333 !important;
+  color: #8f8f8f !important;
+  opacity: 1 !important;
+}
+:root:not(.dark)[data-look="nova"] .g-nova-hero-bar .g-nova-send {
+  background: #ececec !important;
+  color: #8a8a8a !important;
+}
+[data-look="nova"] .g-nova-hero-bar .g-nova-send:not(:disabled),
+[data-look="nova"] .g-nova-hero-bar .g-nova-send[data-ready],
+[data-look="nova"] .g-nova-hero-bar .g-nova-send[data-stop] {
+  background: #d97757 !important;
+  color: #ffffff !important;
+}
+[data-look="nova"] .g-nova-hero-bar .g-nova-send:not(:disabled):hover,
+[data-look="nova"] .g-nova-hero-bar .g-nova-send[data-ready]:hover,
+[data-look="nova"] .g-nova-hero-bar .g-nova-send[data-stop]:hover {
+  background: #e18466 !important;
+}
+[data-look="nova"] .g-nova-hero-bar .g-anthro-icon {
+  line-height: 1 !important;
+  display: inline-flex !important;
+  align-items: center !important;
+  justify-content: center !important;
+}
+
+/* ═══════════════════════════════════════════════════════════════════════════════════════════════
+   NOVA — UNIFIED SUBPAGES DESIGN SYSTEM (Agents, Jobs, Incidents, Peers, Inbox, Workbench, Modules)
+   ═══════════════════════════════════════════════════════════════════════════════════════════════ */
+[data-look="nova"] main :is(h1, h2) {
+  letter-spacing: -0.015em;
+}
+[data-look="nova"] main .bg-card {
+  background-color: #fafafa;
+  border-color: var(--nova-line-muted) !important;
+  box-shadow: none !important;
+}
+:root.dark[data-look="nova"] main .bg-card {
+  background-color: #212121;
+}
+[data-look="nova"] main .g-nova-empty {
+  background-color: transparent !important;
+  border-style: dashed !important;
+  border-color: var(--nova-line-muted) !important;
+}
+/* Claude-style high-contrast restrained primary CTA buttons on subpages */
+[data-look="nova"] main button.bg-primary:not(.g-nova-send):not([role="switch"]):not(.g-nova-banners *),
+[data-look="nova"] main a.bg-primary {
+  background-color: #191919 !important;
+  color: #ffffff !important;
+  border-radius: 10px !important;
+  font-weight: 500 !important;
+  box-shadow: none !important;
+  transition: opacity 120ms ease, background-color 120ms ease;
+}
+:root.dark[data-look="nova"] main button.bg-primary:not(.g-nova-send):not([role="switch"]):not(.g-nova-banners *),
+:root.dark[data-look="nova"] main a.bg-primary {
+  background-color: #ececec !important;
+  color: #191919 !important;
+}
+[data-look="nova"] main button.bg-primary:not(.g-nova-send):not([role="switch"]):not(.g-nova-banners *):hover,
+[data-look="nova"] main a.bg-primary:hover {
+  opacity: 0.9;
+}
+/* Restrained segmented pills on Incidents / Peers */
+[data-look="nova"] main button.rounded-full.bg-primary:not(.g-nova-send):not([role="switch"]),
+:root.dark[data-look="nova"] main button.rounded-full.bg-primary:not(.g-nova-send):not([role="switch"]) {
+  background-color: var(--nova-selected) !important;
+  color: var(--foreground) !important;
+  border: 1px solid var(--nova-line-muted) !important;
+  border-radius: 999px !important;
+}
+[data-look="nova"] main .g-nova-tabs-bar {
+  background: var(--nova-hover) !important;
+  border-color: var(--nova-line-muted) !important;
+}
+[data-look="nova"] main .g-nova-tabs-bar {
+  scrollbar-width: none;
+}
+[data-look="nova"] main .g-nova-tabs-bar::-webkit-scrollbar { display: none; }
+[data-look="nova"] main .g-nova-tabs-bar > button {
+  white-space: nowrap !important;
+  flex: 0 0 auto !important;
+  padding-inline: 14px !important;
+  min-height: 34px;
+}
+/* Consistent Claude search & form inputs across all subpages */
+[data-look="nova"] main input:not([type="checkbox"]):not([type="radio"]):not(.g-nova-title-input):not(.g-nova-bare-input):not(.g-nova-terminal *),
+[data-look="nova"] main select {
+  border-color: var(--nova-line-muted);
+  border-radius: 10px;
+}
+:root.dark[data-look="nova"] main input:not([type="checkbox"]):not([type="radio"]):not(.g-nova-title-input):not(.g-nova-bare-input):not(.g-nova-terminal *),
+:root.dark[data-look="nova"] main select {
+  background-color: #242424;
+}
+[data-look="nova"] main input:not([type="checkbox"]):not([type="radio"]):focus {
+  border-color: color-mix(in srgb, var(--foreground) 30%, transparent);
+}
+/* Harmonized Workbench header & warm graphite terminal */
+[data-look="nova"] .g-nova-wb-head {
+  min-height: 44px;
+  border-bottom-color: var(--nova-line-muted) !important;
+  background: var(--background);
+}
+:root.dark[data-look="nova"] .g-nova-terminal {
+  background: #141414 !important;
+  color: #e4e4e2 !important;
+}
+[data-look="nova"] .g-nova-terminal {
+  background: #1c1c1c !important;
+  color: #e8e8e6 !important;
+}
+[data-look="nova"] .g-nova-mob-settings-list {
+  background: var(--card);
+  border-color: var(--nova-line-muted) !important;
+}
+[data-look="nova"] .g-nova-mob-settings-list > button {
+  border-color: var(--nova-line-muted) !important;
+}
+/* Notice CTA never wraps onto 2 lines */
+[data-look="nova"] .g-nova-notice-cta,
+[data-look="nova"] .g-nova-banners :is(button, a) {
+  white-space: nowrap !important;
+  flex-shrink: 0 !important;
+}
+
+/* ═══════════════════════════════════════════════════════════════════════════════════════════════
+   NOVA — PRO MOBILE EXPERIENCE (< 640px: iOS & Android thumb-friendly, zero overflow, zero zoom)
+   ═══════════════════════════════════════════════════════════════════════════════════════════════ */
+@media (max-width: 639px) {
+  /* Prevent iOS Safari auto-zoom on inputs & textareas */
+  [data-look="nova"] textarea,
+  [data-look="nova"] input[type="text"],
+  [data-look="nova"] input[type="search"],
+  [data-look="nova"] input[type="password"],
+  [data-look="nova"] input[type="email"],
+  [data-look="nova"] input[type="url"],
+  [data-look="nova"] input:not([type]),
+  [data-look="nova"] select {
+    font-size: 16px !important;
+  }
+
+  /* Clean 52px sticky mobile chat header */
+  [data-look="nova"] .g-thread-head {
+    padding-inline: 8px !important;
+    padding-top: max(env(safe-area-inset-top), 8px) !important;
+    padding-bottom: 8px !important;
+  }
+  [data-look="nova"] .g-thread-head > div:first-child {
+    min-height: 40px;
+    gap: 4px !important;
+  }
+
+  /* Mobile Drawer: fills its exact drawer wrapper (zero phantom gap/shadow line on overlay) */
+  [data-look="nova"] .g-nova-drawer-wrap aside.g-sidebar,
+  [data-look="nova"] aside.g-sidebar {
+    width: 100% !important;
+    max-width: 100% !important;
+  }
+  [data-look="nova"] aside.g-sidebar .g-nova-bar {
+    height: auto !important;
+    min-height: 50px !important;
+    padding-top: max(env(safe-area-inset-top), 10px) !important;
+    padding-inline: 10px !important;
+  }
+  [data-look="nova"] aside.g-sidebar .g-nova-icon {
+    width: 36px !important;
+    height: 36px !important;
+  }
+  [data-look="nova"] aside.g-sidebar .g-chat-row {
+    min-height: 40px !important;
+    padding-block: 6px !important;
+  }
+  [data-look="nova"] aside.g-sidebar .g-nova-title {
+    font-size: 14.5px !important;
+  }
+  [data-look="nova"] aside.g-sidebar .g-nova-foot {
+    padding-bottom: max(env(safe-area-inset-bottom), 10px) !important;
+  }
+
+  /* Mobile Hero spacing & clean typography */
+  [data-look="nova"] .g-nova-greeting {
+    margin-bottom: 20px !important;
+    gap: 10px !important;
+  }
+  [data-look="nova"] .g-nova-greeting-text {
+    font-size: 24px !important;
+    line-height: 1.3 !important;
+  }
+  [data-look="nova"] .g-nova-agent-hero {
+    width: 34px !important;
+    height: 34px !important;
+  }
+  [data-look="nova"] .g-nova-composer-buddy {
+    top: -19px !important;
+    inset-inline-end: 18px !important;
+  }
+
+  /* Mobile Composer: ZERO OVERFLOW, ZERO COLLISION, 36x36 tactile Send button */
+  [data-look="nova"] .g-composer-dock {
+    padding-inline: 10px !important;
+    padding-bottom: max(env(safe-area-inset-bottom), 10px) !important;
+    padding-top: 8px !important;
+  }
+  [data-look="nova"] .g-nova-box {
+    border-radius: 22px !important;
+    padding: 10px 10px 8px !important;
+  }
+  [data-look="nova"] .g-nova-hero-input textarea {
+    font-size: 16px !important;
+    min-height: 44px !important;
+    padding: 4px 6px 6px !important;
+  }
+  [data-look="nova"] .g-nova-hero-bar {
+    gap: 4px !important;
+    padding-top: 6px !important;
+    flex-wrap: nowrap !important;
+    overflow: hidden !important;
+  }
+  [data-look="nova"] .g-nova-hero-bar .g-nova-where,
+  [data-look="nova"] .g-nova-hero-bar button[aria-label*="تلاش"],
+  [data-look="nova"] .g-nova-hero-bar [title*="توکن"],
+  [data-look="nova"] .g-nova-hero-bar [aria-label*="زمینه"] {
+    display: none !important;
+  }
+  [data-look="nova"] .g-nova-hero-bar .g-nova-icon {
+    width: 34px !important;
+    height: 34px !important;
+    flex-shrink: 0 !important;
+  }
+  [data-look="nova"] .g-nova-hero-bar button {
+    max-width: 152px;
+  }
+  [data-look="nova"] .g-nova-send {
+    width: 36px !important;
+    height: 36px !important;
+    min-width: 36px !important;
+    border-radius: 12px !important;
+    flex-shrink: 0 !important;
+  }
+
+  /* Mobile Notice pills: compact, readable, zero 2-line button breaks */
+  [data-look="nova"] .g-nova-setup-pill,
+  [data-look="nova"] .g-nova-banners > * {
+    max-width: calc(100vw - 24px) !important;
+    font-size: 12px !important;
+    gap: 6px !important;
+  }
+  [data-look="nova"] .g-nova-setup-pill > span:first-child {
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  /* Mobile Message prose & code blocks: single clean 14px inset (no double 12+12 padding) */
+  [data-look="nova"] .g-thread-scroll {
+    padding-inline: 0 !important;
+  }
+  [data-look="nova"] .g-thread-col {
+    padding-inline: 14px !important;
+  }
+  [data-look="nova"] .sd-block pre {
+    font-size: 12.5px !important;
+  }
+
+  /* Mobile Settings Modal: native full-bleed sheet */
+  [data-look="nova"] .g-nova-settings-modal {
+    inset: 0 !important;
+    top: 0 !important;
+    left: 0 !important;
+    right: 0 !important;
+    bottom: 0 !important;
+    width: 100vw !important;
+    height: 100dvh !important;
+    max-width: 100vw !important;
+    max-height: 100dvh !important;
+    translate: none !important;
+    transform: none !important;
+    border-radius: 0 !important;
+    border: 0 !important;
+    box-shadow: none !important;
+  }
+  [data-look="nova"] .g-nova-settings-modal .g-settings-content {
+    padding-inline: 16px !important;
+    padding-bottom: max(env(safe-area-inset-bottom), 40px) !important;
+  }
+
+  /* Mobile Ctrl+K Palette: sits near top above software keyboard */
+  [data-look="nova"] .g-palette {
+    top: max(env(safe-area-inset-top), 12px) !important;
+    width: calc(100vw - 20px) !important;
+    max-height: 76dvh !important;
+  }
+}
+
+/* ═══════════════════════════════════════════════════════════════════════════════════════════════
+   NOVA — AUTHENTIC CLAUDE MOBILE APP (< 640px: bottom-docked composer, 3-slot borderless header,
+   circular terracotta send button, icon-only compact mode, clean drawer without desktop arrows)
+   ═══════════════════════════════════════════════════════════════════════════════════════════════ */
+[data-look="nova"] .g-nova-suggestions {
+  scrollbar-width: none;
+}
+[data-look="nova"] .g-nova-suggestions::-webkit-scrollbar { display: none; }
+
+@media (max-width: 639px) {
+  /* Hide desktop back/forward arrows inside mobile drawer */
+  [data-look="nova"] aside.g-sidebar .g-nova-bar button.hidden {
+    display: none !important;
+  }
+  /* Mobile drawer: sleek full-width search pill & 44px touch targets */
+  [data-look="nova"] aside.g-sidebar .g-sidebar-search {
+    min-height: 40px !important;
+    border-radius: 12px !important;
+    background: var(--nova-hover) !important;
+    padding-inline: 12px !important;
+    margin-block: 4px 8px !important;
+  }
+  [data-look="nova"] aside.g-sidebar .g-chat-row {
+    min-height: 44px !important;
+  }
+
+  /* 3-slot borderless Claude Mobile header: [≡]  Centered Title ⌄  [+] */
+  [data-look="nova"] .g-thread-head {
+    border-bottom: 0 !important;
+    background: transparent !important;
+    padding-inline: 10px !important;
+  }
+  [data-look="nova"] .g-thread-head .g-nova-title-btn {
+    margin-inline: auto;
+    justify-content: center;
+  }
+  [data-look="nova"] .g-thread-head button[aria-label*="پلن"],
+  [data-look="nova"] .g-thread-head button[title*="پلن"] {
+    display: none !important;
+  }
+
+  /* Claude Mobile Hero: full-height thumb-first layout */
+  [data-look="nova"] .g-nova-hero {
+    min-height: calc(100dvh - 58px) !important;
+  }
+  [data-look="nova"] .g-nova-greeting-text {
+    font-size: 25px !important;
+    font-weight: 500 !important;
+  }
+  [data-look="nova"] .g-nova-pill {
+    border-radius: 999px !important;
+    padding: 7px 14px !important;
+    font-size: 13px !important;
+    background: var(--nova-hover) !important;
+    border: 1px solid var(--nova-line-muted) !important;
+  }
+
+  /* Claude Mobile Composer: iconic rounded-[26px] floating card + circular terracotta Send (↑) */
+  [data-look="nova"] .g-nova-box {
+    border-radius: 26px !important;
+    padding: 12px 12px 10px !important;
+  }
+  [data-look="nova"] .g-nova-hero-input textarea {
+    min-height: 40px !important;
+    padding: 2px 8px 6px !important;
+  }
+  /* Compact icon-only Mode trigger on phone (no clipped long label) */
+  [data-look="nova"] .g-nova-bar-mode button > span:not(:has(svg)) {
+    display: none !important;
+  }
+  [data-look="nova"] .g-nova-bar-mode button {
+    padding-inline: 8px !important;
+    min-height: 34px !important;
+    border-radius: 999px !important;
+  }
+  /* Circular Claude Mobile Send button */
+  [data-look="nova"] .g-nova-send {
+    width: 34px !important;
+    height: 34px !important;
+    min-width: 34px !important;
+    border-radius: 999px !important;
+  }
+
+  /* Mobile Message Bubbles & Prose */
+  [data-look="nova"] .g-user-bubble {
+    border-radius: 20px !important;
+    padding: 11px 15px !important;
+    font-size: 15.5px !important;
+    line-height: 1.6 !important;
+  }
+  [data-look="nova"] .sd-block {
+    font-size: 15.5px !important;
+    line-height: 1.72 !important;
+  }
+}
+
+/* ─── Native Mobile Bottom Sheet animation & crisp mobile popover sizing ─── */
+@keyframes nova-sheet-up {
+  from { transform: translateY(100%); opacity: 0.7; }
+  to { transform: translateY(0); opacity: 1; }
+}
+[data-look="nova"] .g-nova-sheet {
+  background: var(--popover);
+  border-top: 1px solid var(--nova-line-muted);
+  animation: nova-sheet-up 200ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+:root.dark[data-look="nova"] .g-nova-sheet {
+  background: #222222;
+  border-top: 1px solid rgba(255, 255, 255, 0.09);
+}
+[data-look="nova"] .g-nova-sheet-head {
+  border-bottom-color: var(--nova-line-muted) !important;
+}
+[data-look="nova"] aside.g-sidebar {
+  overflow-x: hidden !important;
+}
+@media (max-width: 639px) {
+  [data-look="nova"] .g-menu {
+    max-width: calc(100vw - 20px) !important;
+    border-radius: 18px !important;
+  }
+  [data-look="nova"] .g-menu-row {
+    min-height: 44px;
+    font-size: 14.5px;
+  }
+}
+
+/* ═══════════════════════════════════════════════════════════════════════════════════════════════
+   NOVA — NATIVE MOBILE APP PHYSICS, FULL-SCREEN SEARCH & MICRO-CRAFT POLISH (< 640px)
+   ═══════════════════════════════════════════════════════════════════════════════════════════════ */
+@media (max-width: 639px) {
+  [data-look="nova"],
+  [data-look="nova"] button,
+  [data-look="nova"] a {
+    -webkit-tap-highlight-color: transparent;
+    touch-action: manipulation;
+  }
+  [data-look="nova"] .g-thread-scroll,
+  [data-look="nova"] aside.g-sidebar,
+  [data-look="nova"] .g-nova-sheet,
+  [data-look="nova"] .g-nova-settings-modal,
+  [data-look="nova"] .g-nova-palette {
+    overscroll-behavior-y: contain;
+  }
+  /* Full-screen native mobile search screen instead of floating desktop command box */
+  [data-look="nova"] .g-nova-palette {
+    inset: 0 !important;
+    top: 0 !important;
+    left: 0 !important;
+    right: 0 !important;
+    bottom: 0 !important;
+    translate: none !important;
+    transform: none !important;
+    width: 100vw !important;
+    max-width: 100vw !important;
+    height: 100dvh !important;
+    max-height: 100dvh !important;
+    border-radius: 0 !important;
+    border: 0 !important;
+    padding-top: env(safe-area-inset-top) !important;
+  }
+  [data-look="nova"] .g-nova-palette [cmdk-item] {
+    min-height: 46px !important;
+    font-size: 14.5px !important;
+  }
+  /* Model sheet rows comfortable 46px tap height */
+  [data-look="nova"] .g-nova-model-sheet .g-menu-row {
+    min-height: 46px !important;
+    border-radius: 12px !important;
+    padding-inline: 12px !important;
+    font-size: 15px !important;
+  }
+  /* Subpages mobile touch targets: comfortable 40px back arrows and clean breathing room */
+  [data-look="nova"] main header button[aria-label="بازگشت"],
+  [data-look="nova"] main button[aria-label="بازگشت"] {
+    min-width: 40px;
+    min-height: 40px;
+  }
+}
+
+@media (max-width: 639px) {
+  [data-look="nova"] .g-sn-palette-foot { display: none !important; }
+}
+
+/* ═══════════════════════════════════════════════════════════════════════════════════════════════
+   NOVA — NATIVE CLAUDE DESKTOP MICRO-CRAFT POLISH (Popovers, Portals, Tool Cards, Scrollbars)
+   ═══════════════════════════════════════════════════════════════════════════════════════════════ */
+@keyframes nova-pop-in {
+  from { opacity: 0; transform: scale(0.975) translateY(-2px); }
+  to { opacity: 1; transform: scale(1) translateY(0); }
+}
+
+[data-look="nova"] ::selection {
+  background: rgba(198, 97, 63, 0.24);
+  color: inherit;
+}
+
+/* Refined thin macOS/Claude Desktop scrollbars */
+[data-look="nova"] ::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+[data-look="nova"] ::-webkit-scrollbar-track {
+  background: transparent;
+}
+[data-look="nova"] ::-webkit-scrollbar-thumb {
+  background: rgba(0, 0, 0, 0.14);
+  border-radius: 999px;
+}
+[data-look="nova"] ::-webkit-scrollbar-thumb:hover {
+  background: rgba(0, 0, 0, 0.28);
+}
+:root.dark[data-look="nova"] ::-webkit-scrollbar-thumb {
+  background: rgba(255, 255, 255, 0.12);
+}
+:root.dark[data-look="nova"] ::-webkit-scrollbar-thumb:hover {
+  background: rgba(255, 255, 255, 0.24);
+}
+
+/* Clean keyboard-only focus rings */
+[data-look="nova"] :is(button, a, input, textarea, select):focus:not(:focus-visible) {
+  outline: none;
+}
+[data-look="nova"] :is(button, a):focus-visible {
+  outline: 2px solid color-mix(in srgb, var(--nova-brand) 45%, transparent);
+  outline-offset: 1px;
+}
+
+/* Unified Claude Desktop surface & elevation for ALL floating popovers */
+[data-look="nova"] .pop:not(.g-nova-palette):not(.g-nova-sheet) {
+  background: #ffffff !important;
+  border: 0 !important;
+  border-radius: 14px !important;
+  box-shadow: 0 12px 32px -8px rgba(0, 0, 0, 0.14), 0 0 0 1px rgba(0, 0, 0, 0.08) !important;
+  animation: nova-pop-in 120ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+:root.dark[data-look="nova"] .pop:not(.g-nova-palette):not(.g-nova-sheet) {
+  background: #262626 !important;
+  box-shadow: 0 16px 40px -8px rgba(0, 0, 0, 0.58), 0 0 0 1px rgba(255, 255, 255, 0.09) !important;
+}
+
+/* Restrained high-contrast Claude primary buttons inside Radix portals (Settings modal, Share popover, Sheets) */
+[data-look="nova"] :is(.g-nova-settings-modal, .pop, .g-nova-sheet) button.bg-primary:not(.g-nova-send):not([role="switch"]),
+[data-look="nova"] :is(.g-nova-settings-modal, .pop, .g-nova-sheet) a.bg-primary {
+  background-color: #191919 !important;
+  color: #ffffff !important;
+  border-radius: 10px !important;
+  font-weight: 500 !important;
+  box-shadow: none !important;
+}
+:root.dark[data-look="nova"] :is(.g-nova-settings-modal, .pop, .g-nova-sheet) button.bg-primary:not(.g-nova-send):not([role="switch"]),
+:root.dark[data-look="nova"] :is(.g-nova-settings-modal, .pop, .g-nova-sheet) a.bg-primary {
+  background-color: #ececec !important;
+  color: #191919 !important;
+}
+
+/* Refined cards & dividers inside Settings modal (both light and dark) */
+[data-look="nova"] .g-nova-settings-modal .bg-card {
+  background-color: #f8f8f7 !important;
+  border-color: var(--nova-line-muted) !important;
+  box-shadow: none !important;
+}
+:root.dark[data-look="nova"] .g-nova-settings-modal .bg-card {
+  background-color: #252525 !important;
+}
+
+/* Refined expanded tool cards inside chat thread */
+[data-look="nova"] .g-work-body,
+[data-look="nova"] .g-tool-card {
+  background: #f8f8f7 !important;
+  border-color: var(--nova-line-muted) !important;
+  border-radius: 12px !important;
+  box-shadow: none !important;
+}
+:root.dark[data-look="nova"] .g-work-body,
+:root.dark[data-look="nova"] .g-tool-card {
+  background: #1e1e1e !important;
+}
+
+/* Aligned 44px desktop thread header matching sidebar top bar height */
+@media (min-width: 768px) {
+  [data-look="nova"] .g-thread-head {
+    min-height: 44px;
+    padding-block: 6px !important;
+    border-bottom-color: var(--nova-line-muted) !important;
+  }
+  [data-look="nova"] .g-thread-head[data-fresh="true"] {
+    border-bottom-color: transparent !important;
+  }
+}
+
+/* ═══════════════════════════════════════════════════════════════════════════════════════════════
+   NOVA — CLAUDE CODE DESKTOP SPLIT WORKSPACE (Plan, Changes/Diff, Terminal, Browser, Side)
+   ═══════════════════════════════════════════════════════════════════════════════════════════════ */
+[data-look="nova"] .g-nova-ws-trigger {
+  color: var(--nova-fg-2);
+}
+[data-look="nova"] .g-nova-ws-trigger:hover {
+  background: var(--nova-hover);
+  color: var(--foreground);
+}
+[data-look="nova"] .g-nova-ws-trigger.is-active {
+  background: var(--nova-selected);
+  color: var(--foreground);
+}
+[data-look="nova"] .g-nova-ws-menu {
+  background: var(--popover) !important;
+  border-color: var(--nova-line-muted) !important;
+  box-shadow: var(--nova-popover-shadow) !important;
+}
+[data-look="nova"] .g-nova-ws-row.is-active {
+  background: var(--nova-hover);
+}
+[data-look="nova"] .g-nova-layout-opt.is-selected {
+  background: var(--nova-selected);
+}
+[data-look="nova"] .g-nova-layout-inline {
+  background: var(--nova-hover);
+}
+[data-look="nova"] .g-nova-layout-inline button.is-selected {
+  background: var(--background);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.14);
+}
+:root.dark[data-look="nova"] .g-nova-layout-inline button.is-selected {
+  background: #363636;
+  box-shadow: none;
+}
+
+/* Multi-pane simultaneous workspace (Grid / Columns / Rows) */
+[data-look="nova"] .g-nova-ws-grid {
+  display: grid;
+  gap: 1px;
+  background: var(--nova-line-muted);
+  container-type: inline-size;
+  overflow: hidden;
+}
+:root.dark[data-look="nova"] .g-nova-ws-grid {
+  background: #2c2c2c;
+}
+[data-look="nova"] .g-nova-ws-tile {
+  background: var(--background);
+}
+:root.dark[data-look="nova"] .g-nova-ws-tile {
+  background: #1c1c1c;
+}
+[data-look="nova"] .g-nova-tile-head {
+  background: var(--nova-sidebar);
+  border-color: var(--nova-line-muted) !important;
+}
+:root.dark[data-look="nova"] .g-nova-tile-head {
+  background: #1f1f1f;
+  border-color: #2c2c2c !important;
+}
+[data-look="nova"] .g-nova-ws-grid.is-grid {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-auto-rows: minmax(0, 1fr);
+}
+[data-look="nova"] .g-nova-ws-grid.is-grid[data-count="3"] > :nth-child(3),
+[data-look="nova"] .g-nova-ws-grid.is-grid[data-count="5"] > :nth-child(5) {
+  grid-column: 1 / -1;
+}
+[data-look="nova"] .g-nova-ws-grid.is-columns {
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr);
+}
+[data-look="nova"] .g-nova-ws-grid.is-rows {
+  grid-auto-flow: row;
+  grid-template-columns: minmax(0, 1fr);
+  grid-auto-rows: minmax(0, 1fr);
+}
+@container (max-width: 540px) {
+  [data-look="nova"] .g-nova-ws-grid.is-grid,
+  [data-look="nova"] .g-nova-ws-grid.is-columns {
+    grid-template-columns: minmax(0, 1fr);
+    grid-auto-flow: row;
+    grid-auto-columns: unset;
+    grid-auto-rows: minmax(0, 1fr);
+  }
+  [data-look="nova"] .g-nova-ws-grid.is-grid > * {
+    grid-column: auto !important;
+  }
+}
+
+/* ==================== STANDARDIZED TYPOGRAPHY, SIZING & ACCESSIBILITY ==================== */
+/* Desktop (Claude Desktop scale) */
+@media (min-width: 640px) {
+  [data-look="nova"] .g-thread-head {
+    min-height: 44px;
+    padding-top: 6px;
+    padding-bottom: 6px;
+  }
+  [data-look="nova"] .g-thread-head h1,
+  [data-look="nova"] .g-thread-head .g-nova-title-btn {
+    font-size: 14px;
+    line-height: 1.35;
+    font-weight: 500;
+  }
+  [data-look="nova"] .g-msg-assistant .g-md,
+  [data-look="nova"] .g-md {
+    font-size: 15px;
+    line-height: 1.75;
+  }
+  [data-look="nova"] .g-msg-user {
+    font-size: 14.5px;
+    line-height: 1.65;
+  }
+  [data-look="nova"] .g-md pre,
+  [data-look="nova"] .g-md code {
+    font-size: 13px;
+    line-height: 1.6;
+  }
+  [data-look="nova"] .g-md h1 { font-size: 1.35rem; line-height: 1.35; font-weight: 600; }
+  [data-look="nova"] .g-md h2 { font-size: 1.15rem; line-height: 1.4; font-weight: 600; }
+  [data-look="nova"] .g-md h3 { font-size: 1.02rem; line-height: 1.45; font-weight: 600; }
+  [data-look="nova"] .g-sidebar .g-chat-row {
+    min-height: 34px;
+    font-size: 13.5px;
+  }
+}
+
+/* Mobile (Claude Mobile iOS/Android scale + WCAG/HIG touch targets) */
+@media (max-width: 639px) {
+  [data-look="nova"] .g-thread-head {
+    min-height: 52px;
+    padding-top: max(env(safe-area-inset-top), 6px);
+    padding-bottom: 6px;
+    padding-inline: 10px;
+  }
+  [data-look="nova"] .g-thread-head .g-nova-title-btn,
+  [data-look="nova"] .g-thread-head h1 {
+    font-size: 15.5px;
+    line-height: 1.3;
+    font-weight: 600;
+  }
+  [data-look="nova"] .g-nova-mob-btn {
+    width: 40px;
+    height: 40px;
+    min-width: 40px;
+    min-height: 40px;
+  }
+  [data-look="nova"] .g-nova-notice-dock {
+    padding: 6px 12px 2px;
+  }
+  [data-look="nova"] .g-nova-banners > * {
+    display: flex !important;
+    align-items: center !important;
+    justify-content: space-between !important;
+    gap: 10px !important;
+    width: 100% !important;
+    max-width: 100% !important;
+    font-size: 13px !important;
+    min-height: 42px !important;
+    padding: 6px 12px !important;
+    border-radius: 14px !important;
+  }
+  [data-look="nova"] .g-nova-banners :is(button, a) {
+    min-height: 32px !important;
+    padding: 4px 12px !important;
+    font-size: 12.5px !important;
+  }
+  [data-look="nova"] .g-msg-assistant .g-md,
+  [data-look="nova"] .g-md {
+    font-size: 15.5px;
+    line-height: 1.72;
+  }
+  [data-look="nova"] .g-msg-user {
+    font-size: 15px;
+    line-height: 1.62;
+  }
+  [data-look="nova"] .g-md pre,
+  [data-look="nova"] .g-md code {
+    font-size: 13px;
+    line-height: 1.55;
+  }
+  [data-look="nova"] .g-md h1 { font-size: 1.28rem; line-height: 1.35; font-weight: 600; }
+  [data-look="nova"] .g-md h2 { font-size: 1.12rem; line-height: 1.4; font-weight: 600; }
+  [data-look="nova"] .g-md h3 { font-size: 1rem; line-height: 1.45; font-weight: 600; }
+  [data-look="nova"] .g-nova-greeting-text {
+    font-size: 24px;
+    line-height: 1.3;
+  }
+  [data-look="nova"] .g-nova-pill {
+    height: 38px;
+    padding: 0 14px;
+    font-size: 13.5px;
+    border-radius: 12px;
+  }
+  [data-look="nova"] .g-nova-sheet-row,
+  [data-look="nova"] .g-nova-sheet button[role="menuitem"],
+  [data-look="nova"] .g-nova-sheet button[role="option"] {
+    min-height: 48px;
+    font-size: 15px;
+  }
+  [data-look="nova"] .g-sidebar .g-chat-row {
+    min-height: 44px;
+    font-size: 15px;
+  }
+  [data-look="nova"] .g-sidebar .g-section-label {
+    font-size: 12.5px;
+  }
+  [data-look="nova"] .g-nova-composer textarea,
+  [data-look="nova"] .g-nova-hero-input textarea,
+  [data-look="nova"] .g-nova-hero-input.is-thread textarea,
+  [data-look="nova"] .g-nova-box textarea,
+  [data-look="nova"] input[type="text"],
+  [data-look="nova"] input[type="search"],
+  [data-look="nova"] input[type="url"],
+  [data-look="nova"] textarea {
+    font-size: 16px !important;
+    line-height: 1.5;
+  }
+}
+
+/* Reduced motion accessibility */
+@media (prefers-reduced-motion: reduce) {
+  [data-look="nova"] *,
+  [data-look="nova"] *::before,
+  [data-look="nova"] *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
+[data-look="nova"] .g-nova-pane {
+  background: #fbfbfa !important;
+  border-inline-start-color: var(--nova-line-muted) !important;
+}
+:root.dark[data-look="nova"] .g-nova-pane {
+  background: #1c1c1c !important;
+}
+[data-look="nova"] .g-nova-splitter {
+  transition: background-color 140ms ease;
+}
+[data-look="nova"] .g-nova-splitter:hover {
+  background: color-mix(in srgb, var(--nova-brand) 45%, transparent);
+}
+[data-look="nova"] .g-nova-pane-head {
+  border-bottom-color: var(--nova-line-muted) !important;
+  scrollbar-width: none;
+}
+[data-look="nova"] .g-nova-pane-head::-webkit-scrollbar { display: none; }
+[data-look="nova"] .g-nova-pane-tab.is-active::after {
+  content: "";
+  position: absolute;
+  inset-inline: 8px;
+  bottom: 0;
+  height: 2px;
+  border-radius: 999px;
+  background: var(--foreground);
+}
+/* Claude Code Diff / Changes styling */
+[data-look="nova"] .g-nova-changes-bar,
+[data-look="nova"] .g-nova-diff-files,
+[data-look="nova"] .g-nova-browser-bar {
+  border-bottom-color: var(--nova-line-muted) !important;
+}
+[data-look="nova"] .g-nova-diff-file.is-active {
+  background: var(--nova-selected) !important;
+}
+[data-look="nova"] .g-nova-diff-body {
+  background: #ffffff;
+}
+:root.dark[data-look="nova"] .g-nova-diff-body {
+  background: #141414;
+}
+[data-look="nova"] .g-nova-diff-add {
+  background: rgba(46, 160, 67, 0.14) !important;
+  border-left: 2px solid rgba(46, 160, 67, 0.7);
+}
+[data-look="nova"] .g-nova-diff-del {
+  background: rgba(248, 81, 73, 0.14) !important;
+  border-left: 2px solid rgba(248, 81, 73, 0.7);
+}
+[data-look="nova"] .g-nova-diff-hunk {
+  background: rgba(0, 0, 0, 0.04);
+  font-size: 11px;
+}
+:root.dark[data-look="nova"] .g-nova-diff-hunk {
+  background: rgba(255, 255, 255, 0.04);
+}
+/* Integrated warm charcoal terminal sub-bar matching terminal canvas seamlessly */
+:root.dark[data-look="nova"] .g-nova-term-tabs {
+  background: #141414;
+  border-bottom-color: rgba(255, 255, 255, 0.07) !important;
+}
+[data-look="nova"] .g-nova-term-tabs {
+  background: #1c1c1c;
+  color: #d8d8d6;
+  border-bottom-color: rgba(255, 255, 255, 0.08) !important;
+}
+/* Sleek embedded browser URL pill */
+[data-look="nova"] .g-nova-url-input {
+  border-color: var(--nova-line-muted) !important;
+  background: var(--nova-hover) !important;
+}
+[data-look="nova"] .g-nova-pane button.bg-primary:not([role="switch"]) {
+  background-color: #191919 !important;
+  color: #ffffff !important;
+}
+:root.dark[data-look="nova"] .g-nova-pane button.bg-primary:not([role="switch"]) {
+  background-color: #ececec !important;
+  color: #191919 !important;
+}
+
+/* ─── Nova Container-Query Responsive Composer (never cramps when split pane is open!) & Bottom Terminal ─── */
+[data-look="nova"] .g-nova-chat-col {
+  container-type: inline-size;
+}
+@container (max-width: 720px) {
+  [data-look="nova"] .g-nova-hero-bar .g-nova-where,
+  [data-look="nova"] .g-nova-hero-bar .g-nova-bar-ctx {
+    display: none !important;
+  }
+  [data-look="nova"] .g-nova-bar-mode button > span:not(:has(svg)) {
+    display: none !important;
+  }
+}
+@container (max-width: 520px) {
+  [data-look="nova"] .g-nova-hero-bar {
+    gap: 4px !important;
+    overflow: hidden;
+  }
+  [data-look="nova"] .g-nova-hero-bar .g-nova-bar-effort,
+  [data-look="nova"] .g-nova-hero-bar .g-nova-bar-sep {
+    display: none !important;
+  }
+  [data-look="nova"] .g-nova-hero-bar .g-nova-bar-model {
+    min-width: 0;
+    max-width: 120px;
+    overflow: hidden;
+  }
+  [data-look="nova"] .g-nova-hero-bar .g-nova-bar-model button {
+    max-width: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  [data-look="nova"] .g-nova-hero-bar .g-nova-send {
+    flex-shrink: 0 !important;
+  }
+}
+
+/* Full-width native CTA button inside mobile bottom sheets (e.g. Share link) */
+[data-look="nova"] .g-nova-sheet button.bg-primary {
+  width: 100%;
+  min-height: 44px;
+  justify-content: center;
+  border-radius: 12px;
+  font-size: 14px;
+}
+[data-look="nova"] .g-nova-bare-input {
+  border: 0 !important;
+  background: transparent !important;
+  padding: 0 !important;
+  box-shadow: none !important;
+}
+[data-look="nova"] .g-nova-bottom-term {
+  background: #141414;
+  border-top-color: rgba(255, 255, 255, 0.09) !important;
+}
+[data-look="nova"] .g-nova-vsplitter {
+  transition: background-color 140ms ease;
+}
+[data-look="nova"] .g-nova-vsplitter:hover {
+  background: color-mix(in srgb, var(--nova-brand) 45%, transparent);
+}
+
+/* ==================== NOVA PIXEL-EXACT ALIGNMENT & SPACING GRID ==================== */
+/* 1) Desktop: all 3 top bars (Sidebar head, Thread head, Workspace pane head) locked to exact 44px height & cy=22px */
+@media (min-width: 768px) {
+  [data-look="nova"] .g-thread-head,
+  [data-look="nova"] .g-nova-pane-head,
+  [data-look="nova"] .g-nova-browser-bar:not(.h-\[36px\]),
+  [data-look="nova"] .g-nova-changes-bar:not(.min-h-\[36px\]) {
+    height: 44px !important;
+    min-height: 44px !important;
+    max-height: 44px !important;
+    padding-top: 0 !important;
+    padding-bottom: 0 !important;
+    display: flex !important;
+    align-items: center !important;
+    box-sizing: border-box !important;
+  }
+  [data-look="nova"] .g-thread-head > div:first-child {
+    width: 100%;
+    height: 44px;
+    display: flex;
+    align-items: center;
+  }
+  [data-look="nova"] .g-thread-head {
+    padding-inline: 16px !important;
+  }
+  [data-look="nova"] .g-thread-head .g-nova-title-btn {
+    height: 28px !important;
+    padding-inline: 8px !important;
+    margin-inline-start: -8px;
+  }
+  /* Unify all thread header icon buttons (Workspace trigger, Share button) to exact 28x28 rounded-lg */
+  [data-look="nova"] .g-thread-head button[aria-label="اشتراک‌گذاری"],
+  [data-look="nova"] .g-thread-head button[aria-label="Share"] {
+    width: 28px !important;
+    height: 28px !important;
+    border-radius: 8px !important;
+  }
+  /* Sidebar top bar locked to exact 44px height with centered items (cy=22px) and unified 8px outer / 16px content grid */
+  [data-look="nova"] .g-sidebar > div:first-child {
+    height: 44px !important;
+    min-height: 44px !important;
+    padding: 0 8px !important;
+    display: flex !important;
+    align-items: center !important;
+    box-sizing: border-box !important;
+  }
+  [data-look="nova"] .g-sidebar .g-chat-row {
+    padding-inline: 8px !important;
+  }
+  [data-look="nova"] .g-sidebar .g-nova-list-head {
+    padding: 14px 8px 4px !important;
+  }
+  [data-look="nova"] .g-sidebar .g-nova-list-head > button:first-child {
+    padding-inline-start: 8px !important;
+  }
+  [data-look="nova"] .g-nova-ws-trigger:focus:not(:focus-visible) {
+    outline: none !important;
+    box-shadow: none !important;
+  }
+}
+
+/* 2) Desktop Composer bottom bar: symmetric vertical padding (cy exact match) and matched 28x28 endpoints */
+@media (min-width: 640px) {
+  [data-look="nova"] .g-nova-hero-bar {
+    padding-top: 4px !important;
+    padding-bottom: 4px !important;
+    min-height: 36px !important;
+    align-items: center !important;
+  }
+  [data-look="nova"] .g-nova-hero-bar .g-nova-icon,
+  [data-look="nova"] .g-nova-hero-bar .g-nova-send {
+    width: 28px !important;
+    height: 28px !important;
+    min-width: 28px !important;
+    min-height: 28px !important;
+  }
+}
+
+/* 3) Mobile: strict 12px outer margin grid, 52px header, symmetric 36x36 circular + and Send buttons */
+@media (max-width: 639px) {
+  [data-look="nova"] .g-thread-head {
+    height: calc(52px + env(safe-area-inset-top, 0px)) !important;
+    min-height: 52px !important;
+    padding-top: env(safe-area-inset-top, 0px) !important;
+    padding-bottom: 0 !important;
+    padding-inline: 8px !important;
+    display: flex !important;
+    align-items: center !important;
+  }
+  [data-look="nova"] .g-thread-head > div:first-child {
+    width: 100%;
+    height: 52px;
+    display: flex;
+    align-items: center;
+  }
+  [data-look="nova"] .g-nova-notice-dock {
+    padding: 8px 12px 0 !important;
+  }
+  [data-look="nova"] .g-nova-composer-wrap {
+    padding-inline: 12px !important;
+    padding-bottom: max(16px, env(safe-area-inset-bottom, 0px)) !important;
+  }
+  [data-look="nova"] .g-nova-composer {
+    padding-inline: 0 !important;
+  }
+  [data-look="nova"] .g-nova-hero {
+    min-height: 100% !important;
+    padding-inline: 0 !important;
+    padding-bottom: max(16px, env(safe-area-inset-bottom, 0px)) !important;
+  }
+  [data-look="nova"] .g-nova-hero .g-nova-composer {
+    padding-inline: 0 !important;
+  }
+  [data-look="nova"] .g-nova-hero-bar {
+    padding-top: 4px !important;
+    padding-bottom: 2px !important;
+    min-height: 42px !important;
+    gap: 6px !important;
+    align-items: center !important;
+  }
+  [data-look="nova"] .g-nova-hero-bar .g-nova-icon,
+  [data-look="nova"] .g-nova-hero-bar .g-nova-send {
+    width: 36px !important;
+    height: 36px !important;
+    min-width: 36px !important;
+    min-height: 36px !important;
+    border-radius: 999px !important;
+  }
+  [data-look="nova"] .g-nova-hero-bar .g-nova-bar-mode button,
+  [data-look="nova"] .g-nova-hero-bar .g-nova-bar-model button {
+    height: 34px !important;
+    min-height: 34px !important;
+  }
+  /* Unified 16px horizontal rhythm inside mobile bottom sheets */
+  [data-look="nova"] .g-nova-sheet-head {
+    padding-inline: 16px !important;
+  }
+  [data-look="nova"] .g-nova-sheet-body {
+    padding-inline: 16px !important;
+  }
+}
+
+@media (max-width: 639px) {
+  [data-look="nova"] .g-nova-suggestions {
+    padding-inline-end: 20px;
+    -webkit-mask-image: linear-gradient(to right, transparent 0, #000 24px, #000 100%);
+    mask-image: linear-gradient(to right, transparent 0, #000 24px, #000 100%);
+  }
+  html[dir="ltr"] [data-look="nova"] .g-nova-suggestions {
+    -webkit-mask-image: linear-gradient(to left, transparent 0, #000 24px, #000 100%);
+    mask-image: linear-gradient(to left, transparent 0, #000 24px, #000 100%);
+  }
+  [data-look="nova"] .g-nova-hero-input textarea {
+    padding-inline: 10px !important;
+  }
+}
+
+/* ==================== NOVA HOME BOARD (Working / Recently Done / NeedsYou) ==================== */
+[data-look="nova"] .g-nova-board-heading {
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--muted-foreground);
+  padding-inline: 4px;
+}
+[data-look="nova"] .g-nova-board-count {
+  border-radius: 999px;
+  padding: 1px 7px;
+  font-size: 11px;
+  background: var(--nova-hover);
+  color: var(--foreground);
+}
+[data-look="nova"] .g-nova-board-card {
+  background: var(--nova-sidebar);
+  border-color: var(--nova-line-muted) !important;
+}
+:root.dark[data-look="nova"] .g-nova-board-card {
+  background: #1f1f1f;
+  border-color: #2c2c2c !important;
+}
+[data-look="nova"] .g-nova-board-card > li {
+  border-color: var(--nova-line-muted) !important;
+}
+:root.dark[data-look="nova"] .g-nova-board-card > li {
+  border-color: #292929 !important;
+}
+[data-look="nova"] .g-nova-board-row:hover {
+  background: var(--nova-hover);
+}
+[data-look="nova"] .g-nova-board-pill {
+  background: var(--nova-hover);
+  color: var(--muted-foreground);
+  border: 1px solid var(--nova-line-muted);
+}
+:root.dark[data-look="nova"] .g-nova-board-pill {
+  background: #2a2a2a;
+  border-color: #363636;
+  color: #b4b4b4;
+}
+[data-look="nova"] .g-nova-board-stop {
+  background: transparent;
+  border-color: var(--nova-line-muted) !important;
+}
+:root.dark[data-look="nova"] .g-nova-board-stop {
+  background: #252525;
+  border-color: #343434 !important;
+}
+[data-look="nova"] .g-board .g-box {
+  border-radius: 16px !important;
+  padding: 14px 16px !important;
+  background: var(--nova-sidebar) !important;
+  border-color: var(--nova-line-muted) !important;
+}
+:root.dark[data-look="nova"] .g-board .g-box {
+  background: #1f1f1f !important;
+  border-color: #2c2c2c !important;
+}
+[data-look="nova"] .g-board .g-btn-primary {
+  background: var(--foreground) !important;
+  color: var(--background) !important;
+  border-radius: 10px !important;
+  padding: 6px 12px !important;
+  font-weight: 500;
+}
+[data-look="nova"] .g-board .g-btn:not(.g-btn-primary) {
+  border-radius: 10px !important;
+  padding: 6px 12px !important;
+  border-color: var(--nova-line-muted) !important;
+}
+
+/* ==================== NOVA SMART WIDE TABLES & CHARTS ==================== */
+[data-look="nova"] .sd-block [data-streamdown="table-wrapper"] {
+  margin-block: 14px;
+  border-radius: 12px;
+  border: 1px solid var(--nova-line-muted);
+  background: var(--background);
+  overflow: hidden;
+}
+:root.dark[data-look="nova"] .sd-block [data-streamdown="table-wrapper"] {
+  background: #1c1c1c;
+  border-color: #2d2d2d;
+}
+[data-look="nova"] .sd-block [data-streamdown="table-wrapper"] > div {
+  overflow-x: auto;
+  scrollbar-width: thin;
+}
+[data-look="nova"] .sd-block [data-streamdown="table-wrapper"] table,
+[data-look="nova"] [data-streamdown="table-fullscreen"] table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 13px !important;
+  line-height: 1.55 !important;
+  font-variant-numeric: tabular-nums;
+}
+[data-look="nova"] .sd-block [data-streamdown="table-wrapper"] thead,
+[data-look="nova"] [data-streamdown="table-fullscreen"] thead {
+  background: var(--nova-sidebar);
+}
+:root.dark[data-look="nova"] .sd-block [data-streamdown="table-wrapper"] thead,
+:root.dark[data-look="nova"] [data-streamdown="table-fullscreen"] thead {
+  background: #232323;
+}
+[data-look="nova"] .sd-block [data-streamdown="table-wrapper"] th,
+[data-look="nova"] [data-streamdown="table-fullscreen"] th {
+  padding: 9px 12px !important;
+  font-size: 12px !important;
+  font-weight: 550 !important;
+  color: var(--muted-foreground) !important;
+  border-bottom: 1px solid var(--nova-line-muted) !important;
+  white-space: nowrap;
+  vertical-align: middle;
+}
+[data-look="nova"] .sd-block [data-streamdown="table-wrapper"] td,
+[data-look="nova"] [data-streamdown="table-fullscreen"] td {
+  padding: 8px 12px !important;
+  border-bottom: 1px solid var(--nova-line-muted) !important;
+  vertical-align: top;
+  min-width: 72px;
+  max-width: 320px;
+  overflow-wrap: anywhere;
+}
+[data-look="nova"] .sd-block [data-streamdown="table-wrapper"] tbody tr:last-child td {
+  border-bottom: 0 !important;
+}
+[data-look="nova"] .sd-block [data-streamdown="table-wrapper"] tbody tr:hover {
+  background: var(--nova-hover);
+}
+/* Auto-breakout wide tables & charts up to 1040px when desktop canvas has room; snaps back cleanly when workspace pane opens */
+@container (min-width: 960px) {
+  [data-look="nova"] .sd-block [data-streamdown="table-wrapper"],
+  [data-look="nova"] .g-thread-col .g-chart {
+    width: min(1040px, calc(100cqi - 48px));
+    max-width: none;
+    margin-inline: calc((100% - min(1040px, calc(100cqi - 48px))) / 2);
+  }
+}
+
+/* Make EffortPanel & Repo/Usage controls stretch cleanly inside mobile Vaul-style sheets */
+[data-look="nova"] .g-nova-sheet .w-60,
+[data-look="nova"] .g-nova-sheet .w-64 {
+  width: 100% !important;
+  max-width: 100% !important;
+}
+
+/* ==================== NOVA COMPOSER PEEKS & QUIET REPO FOOTER ==================== */
+/* Detach ScheduledPeek / QueuePeek / TasksPeek as crisp independent pills above the rounded composer card */
+[data-look="nova"] .g-nova-composer .g-peek {
+  margin-inline: 2px !important;
+  margin-bottom: 8px !important;
+  border-radius: 12px !important;
+  border: 1px solid var(--nova-line-muted) !important;
+  padding: 7px 12px !important;
+  background: var(--nova-sidebar) !important;
+}
+:root.dark[data-look="nova"] .g-nova-composer .g-peek {
+  background: #1f1f1f !important;
+  border-color: #2e2e2e !important;
+}
+/* Inner composer toolbar always stays a crisp single line */
+[data-look="nova"] .g-nova-hero-bar {
+  flex-wrap: nowrap !important;
+}
+/* Quiet Claude-Code-style repo / branch / worktree / task footer below the composer card */
+[data-look="nova"] .g-nova-composer-footer > * {
+  display: flex !important;
+  flex-wrap: wrap !important;
+  align-items: center !important;
+  gap: 4px 10px !important;
+  width: 100%;
+  min-width: 0;
+  margin: 0 !important;
+  padding: 0 !important;
+}
+[data-look="nova"] .g-nova-composer-footer button {
+  height: 24px;
+  font-size: 12px;
+  color: var(--muted-foreground);
+}
+[data-look="nova"] .g-nova-composer-footer button:hover {
+  color: var(--foreground);
+}
+
+/* Floating Claude-style / and @ command/mention popover above Nova composer */
+[data-look="nova"] .g-nova-box {
+  overflow: visible !important;
+}
+[data-look="nova"] .g-nova-assist-pop {
+  background: var(--popover) !important;
+  border-color: var(--nova-line-muted) !important;
+  box-shadow: 0 14px 40px rgba(0, 0, 0, 0.22) !important;
+  animation: nova-pop-in 120ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+:root.dark[data-look="nova"] .g-nova-assist-pop {
+  background: #222222 !important;
+  border-color: #343434 !important;
+  box-shadow: 0 18px 46px rgba(0, 0, 0, 0.55) !important;
+}
+[data-look="nova"] .g-nova-scroll {
+  scrollbar-width: thin;
+  scrollbar-color: rgba(128, 128, 128, 0.35) transparent;
+}
+[data-look="nova"] .g-nova-scroll::-webkit-scrollbar {
+  width: 6px;
+}
+[data-look="nova"] .g-nova-scroll::-webkit-scrollbar-button {
+  display: none;
+}
+[data-look="nova"] .g-nova-scroll::-webkit-scrollbar-track {
+  background: transparent;
+}
+[data-look="nova"] .g-nova-scroll::-webkit-scrollbar-thumb {
+  background: rgba(128, 128, 128, 0.32);
+  border-radius: 999px;
+}
+
+/* ==================== HOME ON A PHONE: the composer never leaves the screen (owner 2026-12-03) ==================== */
+/* The host alert is one line: its text is not a button chip, the worded «متوجه شدم» is an ×. */
+[data-look="nova"] .g-nova-banners .g-host-notice {
+  border-color: var(--nova-line-muted) !important;
+}
+[data-look="nova"] .g-nova-banners .g-host-notice-main {
+  border: 0 !important;
+  background: transparent !important;
+  padding: 2px 0 !important;
+  align-items: center !important;
+  color: var(--nova-fg-2) !important;
+}
+[data-look="nova"] .g-nova-banners .g-host-notice-main svg { color: var(--warn); opacity: 1; }
+[data-look="nova"] .g-nova-banners .g-host-notice-line {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-weight: 500;
+}
+[data-look="nova"] .g-nova-banners .g-host-notice-ok { display: none !important; }
+[data-look="nova"] .g-nova-banners .g-host-notice-x { display: inline-flex !important; }
+@media (max-width: 639px) {
+  [data-look="nova"] .g-nova-banners > * { max-width: 100%; width: 100% !important; }
+  /* The board scrolls under the box; the box stays at the bottom of the screen. */
+  [data-look="nova"] .g-nova-hero-dock {
+    position: sticky;
+    bottom: 0;
+    z-index: 5;
+    padding-top: 10px;
+    background: linear-gradient(to bottom, transparent, var(--background) 10px);
+  }
+  [data-look="nova"] .g-nova-hero-top .g-nova-greeting { margin-bottom: 12px; }
+  [data-look="nova"] .g-nova-hero-top .g-nova-agent-hero { width: 36px; height: 36px; }
+  [data-look="nova"] .g-nova-hero-top .g-nova-greeting-text { font-size: 22px; }
+}
+
+/* ==================== NOVA MOTION (owner 2026-12-05: «انیمیشن بریز تو پوسته نوا و جالبش کن») ====================
+   Quiet entrances that settle in under half a second, hover and press feedback, and a one-time ring
+   on the chat that just finished (done-sound.js flashDone). Transform and opacity only, so
+   nothing reflows. Off entirely for «reduce motion». */
+@keyframes nova-rise { from { opacity: 0; transform: translateY(4px); } }
+@keyframes nova-rise-sm { from { opacity: 0; transform: translateY(2px); } }
+@keyframes nova-banner-in { from { opacity: 0; transform: translateY(-4px); } }
+@keyframes nova-done-ring {
+  0% { background-color: color-mix(in srgb, var(--nova-brand, #d97757) 20%, transparent); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--nova-brand, #d97757) 65%, transparent); }
+  100% { box-shadow: inset 0 0 0 1px transparent; }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  /* New-chat page: the logo fades in, then the greeting, «منتظر شما» and the box rise one after another. */
+  [data-look="nova"] .g-nova-hero .g-nova-agent-hero { animation: fade-in 400ms ease-out both; }
+  [data-look="nova"] .g-nova-hero .g-nova-greeting-text { animation: nova-rise 520ms cubic-bezier(0.16, 1, 0.3, 1) 70ms both; }
+  [data-look="nova"] .g-nova-hero .g-board { animation: nova-rise 520ms cubic-bezier(0.16, 1, 0.3, 1) 150ms both; }
+  [data-look="nova"] .g-nova-hero .g-nova-box.is-hero { animation: nova-rise 560ms cubic-bezier(0.16, 1, 0.3, 1) 110ms both; }
+  [data-look="nova"] .g-nova-board-card > li { animation: nova-rise-sm 420ms cubic-bezier(0.16, 1, 0.3, 1) both; }
+  [data-look="nova"] .g-nova-board-card > li:nth-child(1) { animation-delay: 200ms; }
+  [data-look="nova"] .g-nova-board-card > li:nth-child(2) { animation-delay: 245ms; }
+  [data-look="nova"] .g-nova-board-card > li:nth-child(3) { animation-delay: 290ms; }
+  [data-look="nova"] .g-nova-board-card > li:nth-child(4) { animation-delay: 335ms; }
+  [data-look="nova"] .g-nova-board-card > li:nth-child(n+5) { animation-delay: 380ms; }
+  [data-look="nova"] .g-nova-pill { animation: nova-rise-sm 400ms cubic-bezier(0.16, 1, 0.3, 1) both; transition: transform 160ms cubic-bezier(0.2, 0, 0, 1), background-color 160ms ease, border-color 160ms ease; }
+  [data-look="nova"] .g-nova-pill:nth-child(1) { animation-delay: 220ms; }
+  [data-look="nova"] .g-nova-pill:nth-child(2) { animation-delay: 260ms; }
+  [data-look="nova"] .g-nova-pill:nth-child(3) { animation-delay: 300ms; }
+  [data-look="nova"] .g-nova-pill:nth-child(n+4) { animation-delay: 340ms; }
+  [data-look="nova"] .g-nova-pill:hover { transform: translateY(-1px); }
+  [data-look="nova"] .g-nova-pill:active { transform: scale(0.97); }
+
+  /* A banner drops in from the top. */
+  [data-look="nova"] .g-nova-banners > * { animation: nova-banner-in 380ms cubic-bezier(0.16, 1, 0.3, 1) both; }
+
+  /* Opening another chat: its column fades in; a message arriving rises a little as it fades. */
+  [data-look="nova"] .g-thread-col { animation: fade-in 200ms ease-out; }
+  [data-look="nova"] .msg-in { animation: nova-rise-sm 300ms cubic-bezier(0.16, 1, 0.3, 1) both; }
+
+  /* The box: focus lifts its shadow smoothly; buttons press in a little. */
+  [data-look="nova"] .g-nova-box { transition: box-shadow 240ms cubic-bezier(0.2, 0, 0, 1) !important; }
+  [data-look="nova"] .g-nova-send { transition: background-color 180ms ease, color 180ms ease, transform 140ms cubic-bezier(0.2, 0, 0, 1) !important; }
+  [data-look="nova"] .g-nova-send:not(:disabled):active { transform: scale(0.9); }
+  [data-look="nova"] .g-nova-icon { transition: background-color 140ms ease, color 140ms ease, transform 140ms cubic-bezier(0.2, 0, 0, 1) !important; }
+  [data-look="nova"] .g-nova-icon:active { transform: scale(0.9); }
+
+  /* Sidebar rows answer hover and press. */
+  [data-look="nova"] .g-chat-row { transition: background-color 160ms ease, transform 140ms cubic-bezier(0.2, 0, 0, 1); }
+  [data-look="nova"] .g-chat-row:active { transform: scale(0.985); }
+
+  /* The chat that just finished: a short ring that fades out once. */
+  [data-look="nova"] .g-chat-row.g-just-done { animation: nova-done-ring 1.8s ease-out; }
+}
+
+/* ==================== NOVA MOTION — the turn itself (owner 2026-12-05: «موقع ارسال پیام و جواب و فکر کردن هم») ====================
+   Send: the bubble rises out of the box (Thread.jsx riseFromComposer) and the arrow lifts as it is pressed.
+   Thinking: the thought text opens softly. Working: the phase line arrives softly; each tool row that
+   starts in this turn fades in, its body unfolds. The answer's actions come in once it is done.
+   Nothing blinks, loops, shakes or bounces (owner 2026-12-05: «نمیخوام اینقدر همه چیز چشمک بزنن و تکون بخورن»). */
+@keyframes nova-unfold { from { opacity: 0; transform: translateY(-4px); clip-path: inset(0 0 100% 0); } to { opacity: 1; transform: none; clip-path: inset(0 0 0 0); } }
+@keyframes nova-slide-in { from { opacity: 0; } }
+
+@media (prefers-reduced-motion: no-preference) {
+  [dir="rtl"][data-look="nova"], [data-look="nova"] [dir="rtl"] { --nova-slide: -8px; }
+  [data-look="nova"] .g-nova-send svg { transition: transform 160ms cubic-bezier(0.2, 0, 0, 1); }
+  [data-look="nova"] .g-nova-send:not(:disabled):not([data-stop]):hover svg { transform: translateY(-1.5px); }
+  [data-look="nova"] .g-nova-send:not(:disabled):not([data-stop]):active svg { transform: translateY(-2px); }
+
+  [data-look="nova"] .g-think { animation: nova-rise-sm 320ms cubic-bezier(0.16, 1, 0.3, 1) both; }
+  [data-look="nova"] .g-think-body { animation: nova-unfold 320ms cubic-bezier(0.16, 1, 0.3, 1) both; }
+
+  [data-look="nova"] .g-run-phase { animation: nova-rise-sm 300ms cubic-bezier(0.16, 1, 0.3, 1) both; }
+  [data-look="nova"] .g-tool-row.g-tool-live { animation: nova-slide-in 320ms cubic-bezier(0.16, 1, 0.3, 1) both; }
+  [data-look="nova"] .g-tool-row .g-tool-head { transition: background-color 140ms ease; }
+  [data-look="nova"] .g-tool-body { animation: nova-unfold 280ms cubic-bezier(0.16, 1, 0.3, 1) both; }
+  [data-look="nova"] .msg-in .g-msg-actions { animation: fade-in 260ms ease-out 120ms both; }
+}
+
+/* ==================== NOVA MOTION — the small joys (owner 2026-12-05: «جاهای خوب و زیادی انیمیشن بذار») ==================== */
+@keyframes nova-pane-in { from { opacity: 0; transform: translateX(calc(var(--nova-slide, 8px) * -2)); } }
+
+@media (prefers-reduced-motion: no-preference) {
+  /* «کپی شد» and done plan steps: the check fades in. */
+  [data-look="nova"] .g-icon-btn .text-ok,
+  [data-look="nova"] .g-todos .text-ok { animation: fade-in 200ms ease-out both; }
+  [data-look="nova"] .g-todos > li { transition: color 240ms ease, opacity 240ms ease; }
+
+  /* A question or an approval asking now: it rises in and calls once with a soft ring. */
+  [data-look="nova"] .g-ask-card { animation: nova-rise 420ms cubic-bezier(0.16, 1, 0.3, 1) both; }
+  [data-look="nova"] .g-ask-card button { transition: background-color 140ms ease, border-color 140ms ease, transform 120ms cubic-bezier(0.2, 0, 0, 1); }
+  [data-look="nova"] .g-ask-card button:active:not(:disabled) { transform: scale(0.97); }
+
+  /* The bars above the box (later, queue, tasks) rise in; the side panel slides in from its edge. */
+  [data-look="nova"] .g-peek { animation: nova-rise-sm 320ms cubic-bezier(0.16, 1, 0.3, 1) both; }
+  @media (min-width: 768px) { [data-look="nova"] .g-nova-pane { animation: nova-pane-in 300ms cubic-bezier(0.16, 1, 0.3, 1) both; } }
+  [data-look="nova"] .g-nova-pane-tab { transition: color 140ms ease, background-color 140ms ease; }
+
+  /* «برو پایین» fades and grows in instead of popping. */
+  [data-look="nova"] .g-scroll-bottom { transition: opacity 200ms ease, scale 200ms ease-out, background-color 140ms ease; }
+  [data-look="nova"] .g-scroll-bottom:disabled { visibility: visible; opacity: 0; scale: 0.8; pointer-events: none; }
+
+
+  /* The popover opens with a short ease from where it was called. */
+  [data-look="nova"] .pop:not(.g-nova-palette):not(.g-nova-sheet) { animation: pop-in 180ms cubic-bezier(0.16, 1, 0.3, 1); }
+  [data-look="nova"] .pop[data-state="closed"]:not(.g-nova-palette):not(.g-nova-sheet) { animation: pop-out 120ms cubic-bezier(0.4, 0, 1, 1) forwards; }
+}

@@ -15,6 +15,7 @@
     "@griffin/timeline": "*",
     "@hono/node-server": "^2.1.1",
     "@modelcontextprotocol/sdk": "^1.30.0",
+    "@qoder-ai/qoder-agent-sdk": "^1.0.61",
     "@resvg/resvg-js": "^2.6.2",
     "@simplewebauthn/server": "^14.0.3",
     "hono": "^4.13.7",

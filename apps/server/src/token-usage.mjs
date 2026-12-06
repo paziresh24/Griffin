@@ -1,4 +1,5 @@
 import { genv } from "./env.mjs";
+import { costOf } from "./pricing.mjs";
 
 // Token consumption over time for Settings → «مصرف توکن» (GET /api/usage/tokens): every
 // recorded turn (a `usage` event) bucketed by day, by model and by chat. Pure — the store hands in rows.
@@ -55,10 +56,11 @@ export function tokenUsageSince({ days, now = new Date() }) {
 export function aggregateTokenUsage(rows, { days = 30, now = new Date(), timeZone = "UTC", chatLimit = 50 } = {}) {
   const keys = [];
   for (let i = days - 1; i >= 0; i -= 1) keys.push(dayKey(new Date(now.getTime() - i * 86_400_000), timeZone));
-  const byDay = new Map(keys.map((date) => [date, { date, ...empty(), byModel: {} }]));
+  const freshOf = (p) => p.input + p.output + p.cacheWrite;
+  const byDay = new Map(keys.map((date) => [date, { date, ...empty(), fresh: 0, turns: 0, cost: 0, byModel: {}, freshByModel: {}, turnsByModel: {} }]));
   const models = new Map();
   const chats = new Map();
-  const totals = empty();
+  const totals = { ...empty(), fresh: 0, turns: 0, cost: 0 };
   for (const row of rows) {
     const at = new Date(row.at);
     if (Number.isNaN(at.getTime())) continue;
@@ -67,16 +69,30 @@ export function aggregateTokenUsage(rows, { days = 30, now = new Date(), timeZon
     const p = usageParts(row.usage);
     if (!p.total) continue;
     const model = row.model || "unknown";
+    const fresh = freshOf(p);
+    const cost = costOf(p, model);
     add(day, p);
+    day.fresh += fresh;
+    day.turns += 1;
+    day.cost += cost;
     day.byModel[model] = (day.byModel[model] || 0) + p.total;
+    day.freshByModel[model] = (day.freshByModel[model] || 0) + fresh;
+    day.turnsByModel[model] = (day.turnsByModel[model] || 0) + 1;
     add(totals, p);
-    if (!models.has(model)) models.set(model, { model, ...empty(), turns: 0 });
+    totals.fresh += fresh;
+    totals.turns += 1;
+    totals.cost += cost;
+    if (!models.has(model)) models.set(model, { model, ...empty(), fresh: 0, cost: 0, turns: 0 });
     const m = models.get(model);
     add(m, p);
+    m.fresh += fresh;
+    m.cost += cost;
     m.turns += 1;
-    if (!chats.has(row.chatId)) chats.set(row.chatId, { chatId: row.chatId, title: row.title || "", ...empty(), turns: 0, models: [] });
+    if (!chats.has(row.chatId)) chats.set(row.chatId, { chatId: row.chatId, title: row.title || "", ...empty(), fresh: 0, cost: 0, turns: 0, models: [] });
     const c = chats.get(row.chatId);
     add(c, p);
+    c.fresh += fresh;
+    c.cost += cost;
     c.turns += 1;
     if (!c.models.includes(model)) c.models.push(model);
   }

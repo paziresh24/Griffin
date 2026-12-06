@@ -130,10 +130,20 @@ test("request_shell: the card names the recorded reason; only his yes opens it a
   assert.equal(yes.resumed.length, 1);
   assert.match(yes.question, /دلیل ثبت‌شده/);
   assert.equal(yes.ownCard, true, "its buttons show in the chat, not only on the main page");
+  const confused = await run({ answered: true, answer: "نفهمیدم چی میگی؟" });
+  assert.equal(confused.out.granted, false);
+  assert.equal(confused.out.clarify, true, "«I don't understand» is not a no");
+  assert.equal(confused.allowed.length, 0);
   for (const answer of [{ answered: true, answer: "نه" }, { answered: false, duplicate: true }]) {
     const no = await run(answer);
     assert.equal(no.out.granted, false);
     assert.equal(no.allowed.length, 0);
     assert.equal(no.resumed.length, 0);
   }
+});
+
+test("isClarification: a question or «I don't understand» is not a refusal", async () => {
+  const { isClarification } = await import("../src/guard.mjs");
+  for (const r of ["نفهمیدم چی میگی؟", "نمی فهمم یعنی چی", "چه نیازی بهش هست؟"]) assert.equal(isClarification(r), true, r);
+  for (const r of ["نه", "نکن", "بله", ""]) assert.equal(isClarification(r), false, r);
 });

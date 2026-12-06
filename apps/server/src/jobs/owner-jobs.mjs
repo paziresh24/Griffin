@@ -169,14 +169,14 @@ export function claudeCodeOptions({ fileAccess, claudeCodeOn, stateGuardOn, stat
 // gated step there asks him instead of being refused and handed back («عرفان باید خودش در پنل
 // آروان بسازد» after he had approved, 2026-10-21).
 /**
- * «بدون پرسیدن» on Claude is a full shell in every attended chat (owner 2026-11-07: «کلا شل رو در صورتی
- * که روی کلاد هست و روی حالت بدون پرسیدن به همه چتا بده»): his own, one of his that holds someone else's
+ * «بدون پرسیدن» is a full shell in every attended chat across all engines (owner 2026-11-07;
+ * extended from Claude to all providers 2026-11-28): his own, one of his that holds someone else's
  * words, a colleague's conversation with his grant (colleague-access.mjs: its «بدون پرسیدن»), and their
  * subtasks. Not the unattended ones (nobody there), the Telegram desk or the inbox dispatcher.
  * The Telegram-origin guard on his instruction files still applies (chat-origin.mjs).
  */
-export function freeShell({ provider, unattended, desk = false, inboxChat = false, rootCaller, rootMode, fullGrant = null }) {
-  if (provider !== "claude" || unattended || desk || inboxChat) return false;
+export function freeShell({ unattended, desk = false, inboxChat = false, rootCaller, rootMode, fullGrant = null }) {
+  if (unattended || desk || inboxChat) return false;
   return rootCaller === "owner" ? (rootMode || "agent") === "agent" : Boolean(fullGrant);
 }
 

@@ -2,22 +2,28 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { freeShell } from "../src/jobs/owner-jobs.mjs";
 
-const base = { provider: "claude", unattended: false, rootCaller: "owner", rootMode: "agent" };
+const base = { provider: "claude", unattended: false, desk: false, inboxChat: false, rootCaller: "owner", rootMode: "agent", fullGrant: null };
 
-test("«بدون پرسیدن» on Claude is a shell in his chats, also one holding someone else's words", () => {
+test("freeShell: owner attended chats in «بدون پرسیدن» get full shell on every engine", () => {
   assert.equal(freeShell(base), true);
-  assert.equal(freeShell({ ...base, rootMode: undefined }), true, "agent is the default mode");
+  assert.equal(freeShell({ ...base, rootMode: undefined }), true);
+  assert.equal(freeShell({ ...base, provider: "openai" }), true);
+  assert.equal(freeShell({ ...base, provider: "cursor" }), true);
+  assert.equal(freeShell({ ...base, rootMode: "ask" }), false);
+  assert.equal(freeShell({ ...base, rootMode: "plan" }), false);
+  assert.equal(freeShell({ ...base, rootMode: "auto" }), false);
+  assert.equal(freeShell({ ...base, rootMode: "edits" }), false);
 });
 
-test("a colleague's conversation gets it with his grant only", () => {
-  assert.equal(freeShell({ ...base, rootCaller: "team", rootMode: "agent", fullGrant: { until: "x" } }), true);
-  assert.equal(freeShell({ ...base, rootCaller: "team", rootMode: "ask", fullGrant: null }), false);
-  assert.equal(freeShell({ ...base, rootCaller: "peer:team-b", fullGrant: { until: "x" } }), true);
-  assert.equal(freeShell({ ...base, rootCaller: "peer:team-b", fullGrant: null }), false);
+test("freeShell: colleague thread granted full access also keeps the shell on every engine", () => {
+  assert.equal(freeShell({ ...base, rootCaller: "telegram:123", rootMode: "ask", fullGrant: { at: "x" } }), true);
+  assert.equal(freeShell({ ...base, provider: "openai", rootCaller: "telegram:123", rootMode: "ask", fullGrant: { at: "x" } }), true);
+  assert.equal(freeShell({ ...base, rootCaller: "telegram:123", rootMode: "agent", fullGrant: null }), false);
 });
 
-test("not on another engine, another mode, unattended, the desk or the inbox dispatcher", () => {
-  for (const over of [{ provider: "cursor" }, { provider: "openai" }, { rootMode: "ask" }, { rootMode: "auto" }, { unattended: true }, { desk: true }, { inboxChat: true }]) {
-    assert.equal(freeShell({ ...base, ...over }), false, JSON.stringify(over));
-  }
+test("freeShell: unattended, desk and inbox stay out across all engines", () => {
+  assert.equal(freeShell({ ...base, unattended: true }), false);
+  assert.equal(freeShell({ ...base, provider: "openai", unattended: true }), false);
+  assert.equal(freeShell({ ...base, desk: true }), false);
+  assert.equal(freeShell({ ...base, inboxChat: true }), false);
 });

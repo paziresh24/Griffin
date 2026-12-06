@@ -1,15 +1,21 @@
 import { createHash, randomUUID } from "node:crypto";
+import { goUsageFetch, parseGoUsage } from "../opencode-usage.mjs";
 import fs from "node:fs";
 import path from "node:path";
-import { PROVIDER_OPENAI } from "./ids.mjs";
+import { configuredWindow, modelContextWindow } from "../model-window.mjs";
+import { parseSyntheticQuota, syntheticQuotaFetch } from "../synthetic-usage.mjs";
+import { PROVIDER_OPENAI, SECURITY_ISOLATED, SECURITY_TRUSTED } from "./ids.mjs";
+import { maskText } from "../redact.mjs";
 import { stripProductSignature } from "../identity.mjs";
+import { resetFromText } from "../plan-fallback.mjs";
 import { SIGNATURE_RE } from "../persona.mjs";
+import { planModeRefusal } from "./plan-mode-guard.mjs";
 import { PLAN_TRANSPORTS } from "./plan-transports.mjs";
 import { createAdaptiveLimiter, sleepAbortable } from "./adaptive-limiter.mjs";
 
 export { PROVIDER_OPENAI };
 
-// OpenAI-compatible chat-completions provider (any /v1 endpoint: OpenAI, LiteLLM, freebucks…).
+// OpenAI-compatible chat-completions provider (any /v1 endpoint: OpenAI, LiteLLM, vLLM…).
 // Same agent contract as cursor.mjs/claude.mjs: create/resume return an agent whose send()
 // emits Cursor-shaped InteractionUpdates through onDelta and settles a run promise.
 
@@ -119,7 +125,7 @@ export function promisesWork(text) {
 // independent by batching them). Anything that can change state or ask a human stays sequential,
 // so a cancel mid-batch still stops the rest (2026-10-06).
 const PARALLEL_SAFE =
-  /^(kube_(get|status|logs|df)|gitlab_(file|search|projects|commits)|infisical_(list|get|projects|access)|http_check|dns_lookup|tls_check|web_search|web_fetch|metrics_query|grafana_(search|dashboard|panel_query|query)|alerts_active|s3_list|knowledge_list|incidents_list|incident_history|list_agents|mikrotik_print|mikrotik_ping|nsin_edge_ranges|arvan_(domains|dns_records|dns_export|dnssec|cache_settings|purge_tags))$/;
+  /^(Read|Glob|Grep|kube_(get|status|logs|df)|gitlab_(file|search|projects|commits)|infisical_(list|get|projects|access)|http_check|dns_lookup|tls_check|web_search|web_fetch|metrics_query|grafana_(search|dashboard|panel_query|query)|alerts_active|s3_list|knowledge_list|incidents_list|incident_history|list_agents|mikrotik_print|mikrotik_ping|nsin_edge_ranges|arvan_(domains|dns_records|dns_export|dnssec|cache_settings|purge_tags))$/;
 export function parallelSafe(call) {
   const args = call?.args || {};
   if (call?.name === "debug_exec") return !args.host || args.host === "sandbox";
@@ -153,13 +159,37 @@ const FALLBACK_SYSTEM =
   "You are an operations agent. Facts come from your tools, never from memory. " +
   "Talk Persian, short, result first.";
 
+export function parseApiKeys(raw) {
+  if (Array.isArray(raw)) {
+    const out = [];
+    for (const item of raw) {
+      for (const part of parseApiKeys(item)) if (!out.includes(part)) out.push(part);
+    }
+    return out;
+  }
+  const text = String(raw || "").trim();
+  if (!text) return [];
+  const out = [];
+  for (const part of text.split(/[\r\n,]+/)) {
+    const clean = part.trim();
+    if (clean && !out.includes(clean)) out.push(clean);
+  }
+  return out;
+}
+
 export function createOpenAIProvider({
   apiKey,
+  apiKeys = null,
   baseUrl,
   defaultModel = "gpt-4o-mini",
-  // low|medium|high, sent as reasoning_effort when set (Z.ai GLM honours it: 1/21/148 reasoning
+  // low|medium|high|xhigh, sent as reasoning_effort when set (Z.ai GLM honours it: 1/21/148 reasoning
   // tokens for the same prompt, 2026-09-24). Unset = the endpoint's own default.
   reasoningEffort = "",
+  allowAnonymous = false,
+  allowXhigh = false,
+  curatedModels = [],
+  freeOnlyModels = false,
+  fallbackPool = [],
   fetchImpl = globalThis.fetch.bind(globalThis),
   idleMs = 90_000,
   runawayRounds = RUNAWAY_ROUNDS,
@@ -176,18 +206,102 @@ export function createOpenAIProvider({
   // resolves the signed-in grant with a fresh access token. Same tool loop, the plan's own wire.
   plan = null,
   credentials = null,
+  securityProfile = SECURITY_TRUSTED,
   rateLimiter = null,
+  // Vendor rules for third-party clients (OpenCode Go): our own User-Agent in `headers`, and the chat's id in the
+  // header named by `sessionHeader`, so the vendor can route and cache per conversation.
+  headers: extraHeaders = null,
+  sessionHeader = "",
+  // The owner's own context window for the model this run uses (Engines page), by model id:
+  // { "subq-savant-1.4": 4000000 }. A model missing here keeps its family's real window.
+  contextWindows = null,
   log = console,
 } = {}) {
   const root = String(baseUrl || "").replace(/\/+$/, "");
   const transport = plan ? PLAN_TRANSPORTS[plan] || null : null;
   const limiter = rateLimiter || createAdaptiveLimiter();
   const sessions = new Map(); // agentId -> { messages: [] } (OpenAI messages; system rebuilt per send)
+  const keys = Array.isArray(apiKeys) ? parseApiKeys(apiKeys) : parseApiKeys(apiKey);
+  const poolEntries = Array.isArray(fallbackPool)
+    ? fallbackPool
+        .map((entry) => {
+          const entryRoot = String(entry?.baseUrl || "").replace(/\/+$/, "");
+          const entryKeys = parseApiKeys(entry?.apiKeys ?? entry?.apiKey);
+          const entryAnon = Boolean(entry?.allowAnonymous);
+          if (!entryRoot || (!entryKeys.length && !entryAnon)) return null;
+          return {
+            baseUrl: entryRoot,
+            keys: entryKeys,
+            allowAnonymous: entryAnon,
+            model: String(entry?.model || "").trim() || null,
+          };
+        })
+        .filter(Boolean)
+    : [];
+  const cooldowns = new Map(); // slotId -> until (epoch ms)
+  let poolCursor = 0;
 
-  const authHeaders = () => ({
-    ...(apiKey ? { authorization: `Bearer ${apiKey}` } : {}),
+  // A request outside a chat (the health check, a model list) still carries a session id when the vendor
+  // insists on one (OpenCode Go answers MissingSessionID otherwise): one id for the provider's own probes.
+  const probeSession = sessionHeader ? `griffin-probe-${randomUUID().slice(0, 8)}` : "";
+  const authHeaders = (key = keys[0] || "", sessionId = "") => ({
+    ...(key ? { authorization: `Bearer ${key}` } : {}),
+    ...(extraHeaders || {}),
+    ...(sessionHeader && (sessionId || probeSession) ? { [sessionHeader]: String(sessionId || probeSession) } : {}),
     "content-type": "application/json",
   });
+
+  function allSlots() {
+    const primary = keys.length
+      ? keys.map((key, i) => ({ slotId: `primary:${i}`, baseUrl: root, key, modelOverride: null }))
+      : allowAnonymous && root
+        ? [{ slotId: "primary:anon", baseUrl: root, key: "", modelOverride: null }]
+        : [];
+    const extras = [];
+    poolEntries.forEach((entry, ei) => {
+      if (entry.keys.length) {
+        entry.keys.forEach((key, ki) => {
+          extras.push({ slotId: `pool:${ei}:${ki}`, baseUrl: entry.baseUrl, key, modelOverride: entry.model });
+        });
+      } else if (entry.allowAnonymous) {
+        extras.push({ slotId: `pool:${ei}:anon`, baseUrl: entry.baseUrl, key: "", modelOverride: entry.model });
+      }
+    });
+    return { primary, extras };
+  }
+
+  function slotList() {
+    const { primary, extras } = allSlots();
+    if (primary.length <= 1 && extras.length === 0) return primary;
+    const start = primary.length ? poolCursor % primary.length : 0;
+    const rotated = primary.length ? [...primary.slice(start), ...primary.slice(0, start)] : [];
+    const ordered = [...rotated, ...extras];
+    const now = Date.now();
+    const ready = ordered.filter((s) => (cooldowns.get(s.slotId) || 0) <= now);
+    const cooled = ordered
+      .filter((s) => (cooldowns.get(s.slotId) || 0) > now)
+      .sort((a, b) => (cooldowns.get(a.slotId) || 0) - (cooldowns.get(b.slotId) || 0));
+    return [...ready, ...cooled];
+  }
+
+  function markSlotCooldown(slotId, status, retryAfterMs) {
+    const ms =
+      status === 429
+        ? Math.max(5_000, retryAfterMs || 60_000)
+        : status === 401 || status === 403
+          ? 15 * 60_000
+          : 15_000;
+    cooldowns.set(slotId, Date.now() + ms);
+    const { primary } = allSlots();
+    if (primary.length > 1 && slotId.startsWith("primary:")) {
+      const idx = Number(slotId.split(":")[1]);
+      if (Number.isFinite(idx)) poolCursor = (idx + 1) % primary.length;
+    }
+  }
+
+  function hasAnyKeyOrAnon() {
+    return keys.length > 0 || allowAnonymous || poolEntries.length > 0;
+  }
 
   function sessionFile(cwd, agentId) {
     return cwd ? path.join(cwd, SESSION_DIR, `${agentId}.json`) : null;
@@ -234,11 +348,64 @@ export function createOpenAIProvider({
   // ---- context management -------------------------------------------------------------
   // Exact while available (the endpoint reports it with every completion), estimate otherwise:
   // mixed Persian/ASCII averages ~3 chars per token — close enough for a threshold trigger.
+  function contentText(content) {
+    if (typeof content === "string") return content;
+    if (!Array.isArray(content)) return String(content ?? "");
+    return content
+      .map((p) => {
+        if (p?.type === "text") return p.text || "";
+        if (p?.type === "image_url") return "[image]";
+        if (p?.type === "file") return `[file: ${p.file?.filename || "pdf"}]`;
+        return "";
+      })
+      .filter(Boolean)
+      .join("\n");
+  }
+
+  function stripUnsupportedMedia(messages, { images = false, files = false } = {}) {
+    if (!images && !files) return messages;
+    let changed = false;
+    const out = messages.map((m) => {
+      if (!Array.isArray(m?.content)) return m;
+      let droppedImages = 0;
+      const droppedFiles = [];
+      const kept = [];
+      for (const p of m.content) {
+        if (images && p?.type === "image_url") {
+          droppedImages += 1;
+          changed = true;
+        } else if (files && p?.type === "file") {
+          droppedFiles.push(p.file?.filename || "document.pdf");
+          changed = true;
+        } else {
+          kept.push(p);
+        }
+      }
+      if (!droppedImages && !droppedFiles.length) return m;
+      const notes = [];
+      if (droppedImages) notes.push(`[${droppedImages} image(s) omitted]`);
+      for (const name of droppedFiles) notes.push(`[PDF attached: «${name}» — this model does not accept inline PDF files]`);
+      if (kept.some((p) => p?.type !== "text")) {
+        return { ...m, content: [...kept, { type: "text", text: notes.join("\n") }] };
+      }
+      const text = [...kept.map((p) => p?.text || "").filter(Boolean), ...notes].join("\n\n");
+      return { ...m, content: text };
+    });
+    return changed ? out : messages;
+  }
+
   function estimateTokens(messages) {
     let chars = 0;
     for (const message of messages) {
       chars += 8;
       if (typeof message?.content === "string") chars += message.content.length;
+      else if (Array.isArray(message?.content)) {
+        for (const p of message.content) {
+          if (p?.type === "text") chars += (p.text || "").length;
+          else if (p?.type === "image_url") chars += 1_200;
+          else if (p?.type === "file") chars += 3_600;
+        }
+      }
       for (const call of message?.tool_calls || []) chars += (call?.function?.arguments || "").length + 16;
     }
     return Math.ceil(chars / 3);
@@ -319,13 +486,13 @@ export function createOpenAIProvider({
   function renderForSummary(messages) {
     const lines = [];
     for (const message of pruneMiddle(messages)) {
-      if (message.role === "user") lines.push(`کاربر: ${String(message.content).slice(0, 2_000)}`);
+      if (message.role === "user") lines.push(`کاربر: ${contentText(message.content).slice(0, 2_000)}`);
       else if (message.role === "assistant") {
         const calls = (message.tool_calls || [])
           .map((call) => `${call?.function?.name}(${String(call?.function?.arguments || "").slice(0, 300)})`)
           .join("; ");
-        lines.push(`دستیار${calls ? ` [ابزار: ${calls}]` : ""}: ${String(message.content || "").slice(0, 1_500)}`);
-      } else if (message.role === "tool") lines.push(`نتیجهٔ ابزار: ${String(message.content || "").slice(0, 1_000)}`);
+        lines.push(`دستیار${calls ? ` [ابزار: ${calls}]` : ""}: ${contentText(message.content).slice(0, 1_500)}`);
+      } else if (message.role === "tool") lines.push(`نتیجهٔ ابزار: ${contentText(message.content).slice(0, 1_000)}`);
     }
     // Most recent work matters most; if the middle is huge, keep its head and tail.
     let text = lines.join("\n");
@@ -387,7 +554,7 @@ export function createOpenAIProvider({
   // A stream that goes silent (2026-09-24: 5+ minutes mid-thought, only the 15-minute stale sweep
   // would have ended it) is aborted after idleMs and the round retried once — only when no answer
   // text went out yet, so a retry never duplicates what the user already saw.
-  async function requestCompletion(payload, { signal, emit, sessionId }) {
+  async function requestCompletion(payload, { signal, emit, sessionId, unsupportedMedia = null }) {
     for (let attempt = 0; ; attempt += 1) {
       const slot = await limiter.acquire(signal);
       let released = false;
@@ -397,7 +564,10 @@ export function createOpenAIProvider({
         slot.release();
       };
       try {
-        const result = await requestOnce(payload, { signal, emit, sessionId });
+        const sendPayload = unsupportedMedia && (unsupportedMedia.images || unsupportedMedia.files)
+          ? { ...payload, messages: stripUnsupportedMedia(payload.messages, unsupportedMedia) }
+          : payload;
+        const result = await requestOnce(sendPayload, { signal, emit, sessionId });
         limiter.onSuccess(slot.used);
         done();
         return result;
@@ -406,32 +576,65 @@ export function createOpenAIProvider({
           done();
           throw error;
         }
-        // 429: the endpoint asked us to slow down — wait and send the same round again. Failing the
-        // run dropped a colleague's answer when several chats ran at once (2026-09-25 eval: 2 of 10).
-        // A spent plan (Z.ai "Usage limit reached", code 1308/1310) does not come back in a minute:
-        // fail at once as plan_limit so Griffin moves the work to another provider. A saturated Z.ai
-        // coding window answers "issue with the selected model … may not exist or you may not have
-        // access" instead of a clean quota error (2026-10-10: both plans dry → a 5-min task took 2h
-        // because this was thrown as a plain error and the two-way fallback never fired).
-        // autoFallback: main's exact text test, so auto mode moves (and only then fails at once)
-        // exactly as before. The code is for ask mode: a spent plan (Z.ai's body code 1308/1310 or
-        // the plan texts, the model-access answer included — a saturated window, 2026-10-10) is
-        // plan_limit; a bare 1308/1310 in the text (an index such as messages.1310) is
-        // engine_unavailable. A body code main's text test misses goes through main's retries
-        // unchanged and ends, if it still fails, as plan_limit with autoFallback false: auto treats
-        // it as the ordinary error main gave, ask mode as a spent plan.
+        // If a text-only endpoint/model rejects image_url or file parts with HTTP 400/422,
+        // remember that capability limit for this run, strip only the unsupported part, and retry immediately.
+        if (unsupportedMedia && (error?.status === 400 || error?.status === 422) && !error?.partialText) {
+          const msg = String(error?.message || "");
+          const hasImages = payload.messages?.some((m) => Array.isArray(m?.content) && m.content.some((p) => p?.type === "image_url"));
+          const hasFiles = payload.messages?.some((m) => Array.isArray(m?.content) && m.content.some((p) => p?.type === "file"));
+          if (hasImages && !unsupportedMedia.images && /(image_url|input_image|inlineData|vision|multimodal|image|picture)/i.test(msg)) {
+            unsupportedMedia.images = true;
+            done();
+            continue;
+          }
+          if (hasFiles && !unsupportedMedia.files && /(file_data|input_file|application\/pdf|\bpdf\b|file.*not.*support|unsupported.*type)/i.test(msg)) {
+            unsupportedMedia.files = true;
+            done();
+            continue;
+          }
+        }
         const text = String(error?.message);
-        const autoFallback = /usage limit|quota|credit balance|\b13(08|10)\b|insufficient (balance|quota)|issue with the selected model|may not have access/i.test(text);
-        const spent = ["1308", "1310"].includes(String(error?.apiCode ?? "")) || /usage limit|quota|credit balance|insufficient (balance|quota)|issue with the selected model|may not have access/i.test(text);
+        const hasResetHint = error?.status === 429 && /(?:resets?\s+in|reset\s+after)\s+\d+/i.test(text);
+        const hasQuotaText =
+          hasResetHint ||
+          /usage limit|quota|credit balance|insufficient (balance|quota)|issue with the selected model|may not have access|resource has been exhausted|model_capacity_exhausted|no capacity available|capacity reached|rate_limit_exceeded/i.test(text);
+        const autoFallback =
+          hasQuotaText ||
+          /\b13(08|10)\b|verify your account|permission_denied/i.test(text);
+        const spent = ["1308", "1310"].includes(String(error?.apiCode ?? "")) || hasQuotaText;
         if (spent || autoFallback) {
           error.code = spent ? "plan_limit" : "engine_unavailable";
           error.autoFallback = autoFallback;
+          if (spent && !error.resetsAt) {
+            const parsedReset = resetFromText(text);
+            if (parsedReset) error.resetsAt = parsedReset;
+          }
           if (autoFallback) {
             done();
             throw error;
           }
         }
+        if (error?.poolExhausted && securityProfile === SECURITY_ISOLATED && [403, 429].includes(error?.status)) {
+          error.code = "plan_limit";
+          error.autoFallback = true;
+          done();
+          throw error;
+        }
+        // A 403 on a subscription/proxy endpoint (e.g. Antigravity edge/region block) gets one quick
+        // retry in case the egress rotated, then triggers clean autoFallback instead of stalling the chat.
+        if (error?.status === 403 && !error?.partialText) {
+          if (attempt < 1) {
+            done();
+            await sleepAbortable(1_500, signal);
+            continue;
+          }
+          error.code = "engine_unavailable";
+          error.autoFallback = true;
+          done();
+          throw error;
+        }
         const limited = error?.status === 429 || /rate limit|too many requests/i.test(String(error?.message));
+        const maxRateRetries = plan ? 2 : 6;
         // A dropped connection or a gateway 5xx is the network, not the model: retry the same round.
         // «fetch failed» ended a 12-minute run and threw its work away (2026-09-26).
         const transient =
@@ -439,7 +642,7 @@ export function createOpenAIProvider({
           /fetch failed|terminated|ECONNRESET|ETIMEDOUT|EAI_AGAIN|ENOTFOUND|socket hang up|other side closed|UND_ERR/i.test(
             `${error?.message} ${error?.cause?.code || ""} ${error?.cause?.message || ""}`,
           );
-        if ((limited || transient) && !error?.partialText && attempt < 6) {
+        if ((limited ? attempt < maxRateRetries : transient && attempt < 6) && !error?.partialText) {
           let wait;
           if (limited) {
             // Shrink concurrency and arm the shared cooldown BEFORE releasing this slot so queued
@@ -453,9 +656,14 @@ export function createOpenAIProvider({
             wait = Math.min(error.retryAfterMs || 2_000 * 2 ** attempt, 60_000);
             log.error?.(`[openai] transient error (${error?.message}) — retry in ${Math.round(wait / 1000)}s`);
           }
-          await emit?.({ type: "api-retry", attempt: attempt + 1, maxRetries: 6, delayMs: wait, status: error?.status ?? (limited ? 429 : null) });
+          await emit?.({ type: "api-retry", attempt: attempt + 1, maxRetries: limited ? maxRateRetries : 6, delayMs: wait, status: error?.status ?? (limited ? 429 : null) });
           if (!limited) await sleepAbortable(wait, signal);
           continue;
+        }
+        if (limited && !error?.partialText) {
+          error.code = error.code || "plan_limit";
+          error.autoFallback = true;
+          if (!error.resetsAt) error.resetsAt = resetFromText(text) || (error.retryAfterMs ? Date.now() + error.retryAfterMs : null);
         }
         done();
         if (!error?.stalled || error.partialText || attempt >= 1) throw error;
@@ -515,37 +723,107 @@ export function createOpenAIProvider({
     }
   }
 
+  // Synthetic.new serves open models under «hf:org/name» (or a «syn:» alias) and rejects a bare id
+  // with «Your model name should start with an hf: prefix»: add the prefix so a plain id works.
+  const isSynthetic = (base) => /(^|\.)synthetic\.new(\/|$)/i.test(String(base || "").replace(/^https?:\/\//, ""));
+  const needsHfPrefix = isSynthetic(root);
+  const wireModel = (model, base = root) => (isSynthetic(base) && typeof model === "string" && model && !/^(hf|syn):/i.test(model) ? `hf:${model}` : model);
+
   async function requestStream(payload, { signal, emit, poke, state, sessionId }) {
-    const response = transport
-      ? await planResponse(payload, { signal, sessionId })
-      : await fetchImpl(`${root}/chat/completions`, {
+    if (transport) {
+      const response = await planResponse(payload, { signal, sessionId });
+      if (!response.ok) {
+        const text = await response.text().catch(() => "");
+        let parsed = null;
+        try {
+          parsed = JSON.parse(text);
+        } catch {
+          /* not JSON */
+        }
+        const retryAfter = Number(response.headers.get("retry-after"));
+        throw Object.assign(new Error(errorText(parsed) || `openai http ${response.status}`), {
+          status: response.status,
+          apiCode: parsed?.error?.code ?? null,
+          retryAfterMs: Number.isFinite(retryAfter) && retryAfter > 0 ? retryAfter * 1000 : null,
+        });
+      }
+      if (transport.consume) return withLiveFlags(await transport.consume(response.body, emit, { poke, state }), true);
+      const contentType = response.headers.get("content-type") || "";
+      if (!contentType.includes("event-stream")) {
+        const json = await response.json();
+        return withLiveFlags(fromCompleteResponse(json), false);
+      }
+      return consumeSse(response.body, emit, { poke, state });
+    }
+
+    const slots = slotList();
+    if (!slots.length) throw new Error("OpenAI API key missing");
+    let lastError = null;
+    for (let i = 0; i < slots.length; i += 1) {
+      const slot = slots[i];
+      const hasNext = i < slots.length - 1;
+      const bodyPayload = slot.modelOverride ? { ...payload, model: slot.modelOverride, stream: true } : { ...payload, stream: true };
+      let response;
+      try {
+        response = await fetchImpl(`${slot.baseUrl}/chat/completions`, {
           method: "POST",
-          headers: authHeaders(),
-          body: JSON.stringify({ ...payload, stream: true }),
+          headers: authHeaders(slot.key, sessionId),
+          body: JSON.stringify({ ...bodyPayload, model: wireModel(bodyPayload.model, slot.baseUrl) }),
           signal,
         });
-    if (!response.ok) {
-      const text = await response.text().catch(() => "");
-      let parsed = null;
-      try {
-        parsed = JSON.parse(text);
-      } catch {
-        /* not JSON */
+      } catch (networkErr) {
+        if (signal?.aborted || !hasNext) throw networkErr;
+        markSlotCooldown(slot.slotId, 503, 15_000);
+        log.error?.(`[openai] slot ${slot.slotId} failed (${networkErr?.message || networkErr}) — trying next slot`);
+        lastError = networkErr;
+        continue;
       }
-      const retryAfter = Number(response.headers.get("retry-after"));
-      throw Object.assign(new Error(errorText(parsed) || `openai http ${response.status}`), {
-        status: response.status,
-        apiCode: parsed?.error?.code ?? null,
-        retryAfterMs: Number.isFinite(retryAfter) && retryAfter > 0 ? retryAfter * 1000 : null,
-      });
+
+      if (!response.ok) {
+        const text = await response.text().catch(() => "");
+        let parsed = null;
+        try {
+          parsed = JSON.parse(text);
+        } catch {
+          /* not JSON */
+        }
+        const item = Array.isArray(parsed) ? parsed[0] : parsed;
+        const retryAfter = Number(response.headers.get("retry-after"));
+        const retryAfterMs = Number.isFinite(retryAfter) && retryAfter > 0 ? retryAfter * 1000 : null;
+        const msg = errorText(parsed, text) || `openai http ${response.status}`;
+        const err = Object.assign(new Error(msg), {
+          status: response.status,
+          apiCode: item?.error?.code ?? item?.code ?? null,
+          retryAfterMs,
+          poolExhausted: !hasNext && slots.length > 1,
+        });
+        const rotatable =
+          response.status === 429 ||
+          response.status === 403 ||
+          response.status === 401 ||
+          [500, 502, 503, 504].includes(response.status) ||
+          /RESOURCE_EXHAUSTED|rate limit|quota/i.test(msg);
+        if (rotatable) {
+          // Cooldown every failed slot, including the last one: otherwise the tail of the pool is hit
+          // again on the very next request with no pause.
+          markSlotCooldown(slot.slotId, response.status, retryAfterMs);
+          if (hasNext) {
+            log.error?.(`[openai] slot ${slot.slotId} hit http ${response.status} — rotating to next slot`);
+            lastError = err;
+            continue;
+          }
+        }
+        throw err;
+      }
+
+      const contentType = response.headers.get("content-type") || "";
+      if (!contentType.includes("event-stream")) {
+        const json = await response.json();
+        return withLiveFlags(fromCompleteResponse(json), false);
+      }
+      return consumeSse(response.body, emit, { poke, state });
     }
-    if (transport) return withLiveFlags(await transport.consume(response.body, emit, { poke, state }), true);
-    const contentType = response.headers.get("content-type") || "";
-    if (!contentType.includes("event-stream")) {
-      const json = await response.json();
-      return withLiveFlags(fromCompleteResponse(json), false);
-    }
-    return consumeSse(response.body, emit, { poke, state });
+    throw lastError || new Error("all OpenAI pool slots exhausted");
   }
 
   function withLiveFlags(completion, live) {
@@ -657,7 +935,7 @@ export function createOpenAIProvider({
     return { ...out, liveText: !suppressedStream, liveReasoning: true };
   }
 
-  function makeAgent(sessionId, options) {
+  function makeAgent(sessionId, options = {}) {
     const isResume = Boolean(sessionId);
     const agentId = sessionId || randomUUID();
     const session = loadSession(agentId, options?.stateDir || options?.cwd, isResume);
@@ -743,13 +1021,20 @@ export function createOpenAIProvider({
           let continueNudged = false;
           let emptyRetries = 0;
           let leakRetries = 0;
+          const unsupportedMedia = { images: false, files: false };
           try {
-            if (!apiKey) throw new Error("OpenAI API key missing");
-            if (!root) throw new Error("OpenAI base url missing");
-            const modelId = sendOptions.model?.id || options.model?.id || defaultModel;
-            // xhigh/max are Claude levels; an OpenAI-style endpoint gets its own top level.
+            if (!hasAnyKeyOrAnon()) throw new Error("OpenAI API key missing");
+            if (!root && !poolEntries.length) throw new Error("OpenAI base url missing");
+            const modelId = sendOptions.model?.id || options?.model?.id || defaultModel;
+            const windowTokens = modelContextWindow({ model: modelId, configWindow: configuredWindow(contextWindows, modelId), envWindow: process.env.GRIFFIN_CONTEXT_WINDOW });
+            const effectiveClearAt = Math.min(clearAtTokens, Math.max(20_000, Math.floor(windowTokens * 0.35)));
+            const effectiveCompactAt = Math.min(compactAtTokens, Math.max(40_000, Math.floor(windowTokens * 0.65)));
+            // xhigh/max are Claude levels; an OpenAI-style endpoint gets its own top level unless allowXhigh is enabled (e.g. Gemini 4 Hydrogen).
             // Antigravity has its own xhigh variants (transport.resolve picks them): the level goes as is.
-            const effort = (transport?.resolve ? null : { xhigh: "high", max: "high" }[sendOptions.effort]) || sendOptions.effort || reasoningEffort;
+            // Only an engine the owner marked (allowXhigh, e.g. the Gemini 4 Hydrogen preset) may send xhigh:
+            // guessing it from the baseUrl broke trusted engines whose endpoint accepts only low/medium/high.
+            const xhighOk = Boolean(allowXhigh);
+            const effort = (transport?.resolve || xhighOk ? null : { xhigh: "high", max: "high" }[sendOptions.effort || reasoningEffort]) || sendOptions.effort || reasoningEffort;
             const system = systemPrompt(options, sendOptions.mode);
             session.messages.push({ role: "user", content: toUserContent(message) });
             committed = session.messages.length;
@@ -757,15 +1042,15 @@ export function createOpenAIProvider({
 
             for (let round = 0; ; round += 1) {
               if (round >= runawayRounds) throw new Error(`runaway: ${runawayRounds} tool rounds in one send — looks like a loop`);
-              if (contextTokens(session) > clearAtTokens) {
+              if (contextTokens(session) > effectiveClearAt) {
                 const cleared = clearStaleResults(session);
                 if (cleared) {
-                  log.error?.(`[openai] cleared ${cleared} stale tool results (context over ${clearAtTokens} tokens)`);
+                  log.error?.(`[openai] cleared ${cleared} stale tool results (context over ${effectiveClearAt} tokens)`);
                   persistSession(agentId, session, options?.stateDir || options?.cwd);
                 }
               }
               // Pressure trigger: compact before the endpoint ever has to refuse us.
-              if (!pressureCompacted && contextTokens(session) > compactAtTokens) {
+              if (!pressureCompacted && contextTokens(session) > effectiveCompactAt) {
                 pressureCompacted = true;
                 await emit({ type: "summary-started" });
                 const done0 = await compactSession(session, { modelId, keep: compactKeepRecent, reason: "فشار کانتکست" });
@@ -783,7 +1068,7 @@ export function createOpenAIProvider({
                     ],
                     ...(tools.length ? { tools } : {}),
                   },
-                  { signal: flowSignal(), emit, sessionId: agentId },
+                  { signal: flowSignal(), emit, sessionId: agentId, unsupportedMedia },
                 );
               } catch (error) {
                 // A nudge aborts the in-flight request; the loop continues with the note in-band.
@@ -916,20 +1201,35 @@ export function createOpenAIProvider({
                 })),
               });
               let outcomes;
+              const toolCtx = { ...options, signal: abort.signal };
               if (completion.toolCalls.length > 1 && completion.toolCalls.every(parallelSafe)) {
-                outcomes = await Promise.all(completion.toolCalls.map((call) => runToolCall(call, { options, emit, log })));
+                outcomes = await Promise.all(completion.toolCalls.map((call) => runToolCall(call, { options: toolCtx, emit, log })));
               } else {
                 outcomes = [];
                 for (const call of completion.toolCalls) {
                   // A cancel mid-round must not run the rest of the batch: a stopped run still fired
                   // ask_owner and pinged the owner's Telegram (2026-10-06). The catch rolls back the round.
                   if (abort.signal.aborted) throw new Error("cancelled");
-                  outcomes.push(await runToolCall(call, { options, emit, log }));
+                  outcomes.push(await runToolCall(call, { options: toolCtx, emit, log }));
                 }
               }
+              const toolImages = [];
               for (const outcome of outcomes) {
                 session.messages.push(outcome.message);
+                if (outcome.images?.length) toolImages.push(...outcome.images);
                 errorRun = outcome.ok ? 0 : errorRun + 1;
+              }
+              if (toolImages.length && !unsupportedMedia.images) {
+                session.messages.push({
+                  role: "user",
+                  content: [
+                    { type: "text", text: "[تصویر/های خروجی ابزار بالا]" },
+                    ...toolImages.map((img) => ({
+                      type: "image_url",
+                      image_url: { url: `data:${img.mimeType || "image/png"};base64,${img.data}` },
+                    })),
+                  ],
+                });
               }
               if (abort.signal.aborted) throw new Error("cancelled");
               committed = session.messages.length;
@@ -995,7 +1295,11 @@ export function createOpenAIProvider({
               error: {
                 message: String(error?.message || error),
                 ...(error?.code === "plan_limit" || error?.code === "engine_unavailable" || error?.code === "no_answer" || error?.code === "bogus_answer"
-                  ? { code: error.code, ...(typeof error.autoFallback === "boolean" ? { autoFallback: error.autoFallback } : {}) }
+                  ? {
+                      code: error.code,
+                      ...(typeof error.autoFallback === "boolean" ? { autoFallback: error.autoFallback } : {}),
+                      ...(Number.isFinite(error.resetsAt) ? { resetsAt: error.resetsAt } : {}),
+                    }
                   : {}),
               },
             });
@@ -1019,14 +1323,18 @@ export function createOpenAIProvider({
       result = { error: `unknown tool: ${call.name}` };
     } else {
       try {
-        result = await def.execute(call.args || {});
+        if (options?.mode === "plan") {
+          const refused = planModeRefusal(call.name, call.args || {});
+          if (refused) throw new Error(refused);
+        }
+        result = await def.execute(call.args || {}, { signal: options?.signal, mode: options?.mode });
         if (result && typeof result === "object" && result.isError) ok = false;
       } catch (error) {
         ok = false;
         result = { error: String(error?.message || error) };
       }
     }
-    const value = resultValue(result);
+    const { text: value, images } = resultMedia(result);
     await emit({
       type: "tool-call-completed",
       callId: call.id,
@@ -1042,11 +1350,13 @@ export function createOpenAIProvider({
     // The timeline keeps the full (redacted) result; the model's context keeps a capped copy —
     // one 40 KB dump repeated over rounds is what starves long sessions.
     if (!ok) log.error?.(`[openai] tool ${call.name} failed: ${String(result?.error ?? value).slice(0, 300)}`);
-    return { ok, message: { role: "tool", tool_call_id: call.id, content: clipToolText(value, toolMaxChars) } };
+    const modelValue = securityProfile === SECURITY_ISOLATED ? maskText(value) : value;
+    return { ok, message: { role: "tool", tool_call_id: call.id, content: clipToolText(modelValue, toolMaxChars) }, images };
   }
 
   return {
     id: PROVIDER_OPENAI,
+    securityProfile,
     defaultModel,
     // A subscription engine: its secret is the sign-in grant, not a key (doctor.mjs probes it with health()).
     plan: transport ? plan : null,
@@ -1056,22 +1366,67 @@ export function createOpenAIProvider({
         if (transport.catalog) return (await planCatalog(grant, { fresh: true })).models.map((m) => ({ ...m, provider: PROVIDER_OPENAI }));
         return (await transport.models(grant, { baseUrl: root, fetchImpl })).map((m) => ({ ...m, provider: PROVIDER_OPENAI }));
       }
-      if (!apiKey || !root) return [];
-      const response = await fetchImpl(`${root}/models`, {
-        method: "GET",
-        headers: authHeaders(),
-        signal: AbortSignal.timeout(20_000),
-      });
-      if (!response.ok) throw new Error(`openai models http ${response.status}`);
-      const payload = await response.json();
-      return (Array.isArray(payload?.data) ? payload.data : [])
-        .filter((m) => m?.available !== false)
-        .map((m) => ({ id: String(m.id), name: String(m.name || m.id), provider: PROVIDER_OPENAI }));
+      const curated = (Array.isArray(curatedModels) ? curatedModels : []).map((m) =>
+        typeof m === "string" ? { id: m, name: m, provider: PROVIDER_OPENAI } : { id: String(m.id), name: String(m.name || m.id), provider: PROVIDER_OPENAI },
+      );
+      if ((!keys.length && !allowAnonymous) || !root) return curated;
+      const slots = slotList().filter((s) => s.slotId.startsWith("primary:"));
+      const tryKeys = slots.length ? slots.map((s) => s.key) : [""];
+      // Legacy GLM (< 5, e.g. glm-4.5/4.6/4.7) are retired from pickers; keep series 5+ and tuck flash/air behind «قدیمی‌تر».
+      const glmVer = (id) => {
+        const m = String(id).match(/(?:^|\/)glm-(\d+)(?:\.(\d+))?/i);
+        return m ? Number(m[1]) * 100 + Number(m[2] || 0) : -1;
+      };
+      const sortModels = (rows) =>
+        rows.sort((a, b) => {
+          const va = glmVer(a.id);
+          const vb = glmVer(b.id);
+          if (va < 0 || vb < 0) return 0;
+          const dm = Number(Boolean(a.more)) - Number(Boolean(b.more));
+          if (dm) return dm;
+          if (vb !== va) return vb - va;
+          return a.id.length - b.id.length;
+        });
+      let lastStatus = 0;
+      for (const k of tryKeys) {
+        try {
+          const response = await fetchImpl(`${root}/models`, {
+            method: "GET",
+            headers: authHeaders(k),
+            signal: AbortSignal.timeout(20_000),
+          });
+          lastStatus = response.status;
+          if (!response.ok) continue;
+          const payload = await response.json();
+          const rawList = (Array.isArray(payload?.data) ? payload.data : [])
+            .filter((m) => m?.available !== false)
+            .filter((m) => !/(?:^|\/)(?:chat)?glm-[0-4](?:[.-]|$)/i.test(String(m?.id || "")));
+          const filtered = freeOnlyModels
+            ? rawList.filter((m) => /:free$/i.test(String(m.id || "")) || String(m.id || "").includes("free"))
+            : rawList;
+          const remote = sortModels(
+            // On a free-only engine an empty filter must stay empty — falling back to rawList offered
+            // paid models in the picker.
+            (freeOnlyModels ? filtered : rawList).map((m) => {
+              const id = String(m.id);
+              const more = /(?:^|\/)glm-.*(?:flash|air|lite)/i.test(id);
+              return { id, name: String(m.name || m.id), provider: PROVIDER_OPENAI, ...(more ? { more: true } : {}) };
+            }),
+          );
+          if (!curated.length) return remote;
+          const seen = new Set(curated.map((m) => m.id));
+          return [...curated, ...remote.filter((m) => !seen.has(m.id))];
+        } catch {
+          /* fall through to next key or curated */
+        }
+      }
+      if (curated.length) return curated;
+      throw new Error(`openai models http ${lastStatus || "unreachable"}`);
     },
     async health() {
       const started = Date.now();
-      if (!apiKey) return { ok: false, error: "no openai api key" };
-      if (!root) return { ok: false, error: "no openai base url" };
+      if (!hasAnyKeyOrAnon()) return { ok: false, error: "no openai api key" };
+      if (!root && !poolEntries.length) return { ok: false, error: "no openai base url" };
       // A subscription engine: the sign-in still renews and the plan's backend answers with its models.
       if (transport) {
         try {
@@ -1082,20 +1437,75 @@ export function createOpenAIProvider({
           return { ok: false, status: error?.status ?? null, error: error?.code === "auth" ? "http_401" : error?.status ? `http_${error.status}` : String(error?.cause?.code || error?.message || error), ms: Date.now() - started };
         }
       }
+      const slots = slotList();
+      let lastRes = { ok: false, status: null, error: "unreachable" };
+      for (const slot of slots) {
+        try {
+          const response = await fetchImpl(`${slot.baseUrl}/models`, {
+            method: "GET",
+            headers: authHeaders(slot.key),
+            signal: AbortSignal.timeout(8_000),
+          });
+          if (response.ok) return { ok: true, status: response.status, ms: Date.now() - started };
+          lastRes = { ok: false, status: response.status, error: `http_${response.status}` };
+          if (![401, 403, 429].includes(response.status)) break;
+        } catch (error) {
+          lastRes = {
+            ok: false,
+            error: error?.name === "TimeoutError" ? "timeout" : String(error?.cause?.code || error?.message),
+          };
+        }
+      }
+      return { ...lastRes, ms: Date.now() - started };
+    },
+    // A real, tiny turn on a subscription engine (Codex / Antigravity): the only way to see a dead
+    // account — the model list answers 200 while generation is refused («Requested entity was not
+    // found», a disabled project, a spent plan). 2026-12-03: all eight Antigravity accounts read «سالم»
+    // from health() (models list) while a real message failed on most of them.
+    // -> { ok, status?, state?, until?, detail? } | null for a non-subscription account.
+    async probe({ timeoutMs = 45_000 } = {}) {
+      if (!transport) return null;
+      const abort = new AbortController();
+      const timer = setTimeout(() => abort.abort(), timeoutMs);
+      timer.unref?.();
       try {
-        const response = await fetchImpl(`${root}/models`, {
-          method: "GET",
-          headers: authHeaders(),
-          signal: AbortSignal.timeout(8_000),
-        });
-        // 401/403 = the key is refused: not healthy (the engine card would otherwise say «ready»).
-        return { ok: response.ok, status: response.status, ...(response.ok ? {} : { error: `http_${response.status}` }), ms: Date.now() - started };
+        const grant = await credentials();
+        // Name a model this account really has (a stale default answered «مدل … روی این حساب نیست»).
+        let model = defaultModel;
+        if (transport.catalog) {
+          const catalog = await planCatalog(grant).catch(() => null);
+          const first = catalog?.models?.find((m) => m?.id)?.id;
+          if (first) model = first;
+        }
+        const payload = { model, messages: [{ role: "user", content: "Reply with: ok" }], max_tokens: 16, stream: true };
+        const response = await planResponse(payload, { signal: abort.signal, sessionId: "griffin-probe" });
+        const text = response.ok ? "" : await response.text().catch(() => "");
+        if (!response.ok) {
+          let parsed = null;
+          try {
+            parsed = JSON.parse(text);
+          } catch {
+            /* not JSON */
+          }
+          const detail = errorText(parsed) || text.slice(0, 300) || `http ${response.status}`;
+          return { ok: false, status: response.status, detail, model };
+        }
+        // Consume the stream so a broken generation (error event in an SSE 200) is caught too.
+        const body = response.body;
+        let seen = 0;
+        if (body) {
+          try {
+            for await (const chunk of body) seen += chunk?.length || 0;
+          } catch (error) {
+            if (!abort.signal.aborted) return { ok: false, status: 200, detail: String(error?.message || error), model };
+          }
+        }
+        return { ok: true, status: response.status || 200, model, bytes: seen };
       } catch (error) {
-        return {
-          ok: false,
-          error: error?.name === "TimeoutError" ? "timeout" : String(error?.cause?.code || error?.message),
-          ms: Date.now() - started,
-        };
+        const message = abort.signal.aborted ? "timeout" : String(error?.message || error);
+        return { ok: false, status: error?.status || 0, detail: message, cause: error?.code || null };
+      } finally {
+        clearTimeout(timer);
       }
     },
     // Plan quota (5-hour + weekly windows). Z.ai exposes it on the account host, not the coding
@@ -1108,6 +1518,32 @@ export function createOpenAIProvider({
           return { provider: PROVIDER_OPENAI, windows: await transport.usage(grant, { baseUrl: root, fetchImpl }) };
         } catch (error) {
           return { error: error?.status ? `http ${error.status}` : String(error?.message || error) };
+        }
+      }
+      // Synthetic: one weekly window that regenerates 2% every 202 minutes (no fixed reset time).
+      if (apiKey && needsHfPrefix) {
+        try {
+          const quota = parseSyntheticQuota(await syntheticQuotaFetch({ key: apiKey, fetchImpl }));
+          if (!quota.available) return { error: quota.reason };
+          return {
+            provider: PROVIDER_OPENAI,
+            windows: quota.rows.map((r) => ({ label: "هفتگی (برمی‌گردد: هر ۲۰۲ دقیقه ۲٪)", used: r.used, limit: r.total, remaining: r.remaining, percentage: r.percent, resetAt: r.regen.fullAt })),
+          };
+        } catch (error) {
+          return { error: error?.name === "TimeoutError" ? "timeout" : String(error?.message || error) };
+        }
+      }
+      // OpenCode Go: its own rolling / weekly / monthly windows (percent used), read with the same key + client headers.
+      if (apiKey && sessionHeader === "x-opencode-session") {
+        try {
+          const parsed = parseGoUsage(await goUsageFetch({ baseUrl: root, key: keys[0] || apiKey, headers: authHeaders("", "") }));
+          if (!parsed) return { error: "no usage" };
+          return {
+            provider: PROVIDER_OPENAI,
+            windows: parsed.rows.map((r) => ({ label: r.label, used: r.percent, limit: 100, remaining: 100 - r.percent, percentage: r.percent, resetAt: r.resetsAt || null })),
+          };
+        } catch (error) {
+          return { error: error?.name === "TimeoutError" ? "timeout" : error?.status ? `http ${error.status}` : String(error?.message || error) };
         }
       }
       if (!apiKey || !/\bz\.ai\b/.test(root)) return null;
@@ -1210,11 +1646,26 @@ function systemPrompt(options, mode) {
 function toUserContent(message) {
   if (typeof message === "string") return message;
   const text = message?.text || "";
-  const images = message?.images || [];
-  if (!images.length) return text;
-  // Text-only path, same trade-off as the Claude provider: image parts through proxies are
-  // unreliable; the note at least keeps the model aware an image exists.
-  return `${text}\n\n[${images.length} image(s) attached]`;
+  const images = (message?.images || []).filter((img) => img?.data);
+  const files = (message?.files || []).filter((file) => file?.data);
+  if (!images.length && !files.length) return text;
+  const parts = [];
+  if (text) parts.push({ type: "text", text });
+  for (const img of images) {
+    const mime = img.mimeType || img.mediaType || "image/png";
+    parts.push({ type: "image_url", image_url: { url: `data:${mime};base64,${img.data}` } });
+  }
+  for (const file of files) {
+    const mime = file.mimeType || "application/pdf";
+    parts.push({
+      type: "file",
+      file: {
+        filename: file.name || "document.pdf",
+        file_data: `data:${mime};base64,${file.data}`,
+      },
+    });
+  }
+  return parts;
 }
 
 function mcpToolCall(name, args) {
@@ -1228,25 +1679,31 @@ function mcpToolCall(name, args) {
   };
 }
 
-function resultValue(result) {
-  if (!result || typeof result !== "object") return String(result ?? "");
+function resultMedia(result) {
+  if (!result || typeof result !== "object") return { text: String(result ?? ""), images: [] };
   if (Array.isArray(result.content)) {
     const texts = [];
-    let images = 0;
+    const images = [];
     for (const part of result.content) {
       if (part?.type === "text" && part.text != null) texts.push(String(part.text));
-      else if (part?.type === "image") images += 1;
+      else if (part?.type === "image" && part.data) {
+        images.push({ data: part.data, mimeType: part.mimeType || part.mediaType || "image/png" });
+      }
     }
     let text = texts.join("\n");
-    if (images) text += `${text ? "\n" : ""}[${images} image(s) omitted]`;
-    if (text) return text;
+    if (!text && images.length) text = `[${images.length} image(s) attached]`;
+    if (text) return { text, images };
   }
-  if (result.error !== undefined && Object.keys(result).length === 1) return String(result.error);
+  if (result.error !== undefined && Object.keys(result).length === 1) return { text: String(result.error), images: [] };
   try {
-    return JSON.stringify(result);
+    return { text: JSON.stringify(result), images: [] };
   } catch {
-    return String(result);
+    return { text: String(result), images: [] };
   }
+}
+
+function resultValue(result) {
+  return resultMedia(result).text;
 }
 
 function tryParse(text) {
@@ -1267,13 +1724,20 @@ function stableStringify(value) {
   return `{${keys.map((key) => `${JSON.stringify(key)}:${stableStringify(value[key])}`).join(",")}}`;
 }
 
-function errorText(body) {
-  const message = body?.error?.message || body?.error || body?.message || (typeof body?.detail === "string" ? body.detail : body?.detail?.message);
-  if (!message) return "";
-  const hint = body?.error?.hint ? ` (${body.error.hint})` : "";
-  // Google (Antigravity) asks the account holder to verify the account — «Verify your account to continue.»
-  // with the link only in details; without it the person cannot act (Ms. Mansouri, 2026-11-22).
-  const verify = (Array.isArray(body?.error?.details) ? body.error.details : []).map((d) => d?.metadata?.validation_url).find((u) => typeof u === "string" && /^https:\/\/accounts\.google\.com\//.test(u));
-  const link = verify ? ` — حساب گوگل باید یک بار تأیید شود: این لینک را با همان حساب باز کنید: ${verify}` : "";
-  return `${String(message)}${hint}${link}`;
+function errorText(body, rawText = "") {
+  const item = Array.isArray(body) ? body[0] : body;
+  const message = item?.error?.message || item?.error || item?.message || (typeof item?.detail === "string" ? item.detail : item?.detail?.message);
+  if (message) {
+    const hint = item?.error?.hint ? ` (${item.error.hint})` : "";
+    // Google (Antigravity) asks the account holder to verify the account — «Verify your account to continue.»
+    // with the link only in details; without it the person cannot act (Ms. Mansouri, 2026-11-22).
+    const verify = (Array.isArray(item?.error?.details) ? item.error.details : []).map((d) => d?.metadata?.validation_url).find((u) => typeof u === "string" && /^https:\/\/accounts\.google\.com\//.test(u));
+    const link = verify ? ` — حساب گوگل باید یک بار تأیید شود: این لینک را با همان حساب باز کنید: ${verify}` : "";
+    return `${String(message)}${hint}${link}`;
+  }
+  const raw = String(rawText || "").trim();
+  if (!raw) return "";
+  const titleMatch = raw.match(/<title[^>]*>([^<]+)<\/title>/i);
+  if (titleMatch?.[1]) return titleMatch[1].replace(/\s+/g, " ").trim().slice(0, 240);
+  return raw.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim().slice(0, 240);
 }

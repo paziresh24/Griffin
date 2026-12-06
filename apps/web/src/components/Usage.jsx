@@ -1,95 +1,268 @@
-import { Gauge } from "lucide-react";
+import { Gauge, Loader2, RefreshCw } from "lucide-react";
 import { useState } from "react";
-import { usePolling } from "../api.js";
-import { BRAND } from "../brand.js";
-import { num, t } from "../i18n.js";
-import { useLook } from "../ui-prefs.js";
-import { ClaudeLimits, ZaiQuota } from "./PlanLimits.jsx";
+import { api, usePolling } from "../api.js";
+import { useFlag, useLook } from "../ui-prefs.js";
+import { EngineLogo, engineLogoId, engineIconSrc } from "./EngineLogo.jsx";
+import { formatTokens } from "../tokens-format.js";
+import { exactTime } from "../elapsed.js";
+import { locale, t } from "../i18n.js";
 
-const fa = (n) => num(Number(n || 0));
-const pct = (n) => num(Number(n || 0) / 100, { style: "percent" });
+// Settings → «مصرف و سهمیه» (when open={true}) & header/compact usage popover (when open={false}).
+// Each active provider/account is shown independently by its unique id (never merged by label) with
+// its vendor icon, clear service badge, live windows, and reset time in Tehran time.
 
-function tokens(n) {
-  n = Number(n) || 0;
-  if (n >= 1e9) return `${(n / 1e9).toFixed(1)}B`;
-  if (n >= 1e6) return `${(n / 1e6).toFixed(1)}M`;
-  if (n >= 1e3) return `${Math.round(n / 1e3)}k`;
-  return String(n);
+const fmt = (n) => formatTokens(n);
+const num = (n) => Number(n || 0).toLocaleString(locale);
+const fresh = (p) => Math.max(0, Number(p?.total || 0) - Number(p?.cacheRead || 0));
+
+const quotaWindows = (p) => (p.windows || []).filter((w) => w.percentage != null && Number.isFinite(Number(w.percentage)));
+
+function statusBadge(p) {
+  if (!p.enabled) return { label: t("خاموش"), cls: "bg-muted text-muted-foreground" };
+  if (p.licenseRequired) return { label: t("مجوز آنتی‌گرویتی تأیید نشد"), cls: "bg-red-500/15 text-red-500" };
+  if (p.blocked) return { label: t("دسترسی حساب مسدود است"), cls: "bg-red-500/15 text-red-500" };
+  if (p.state === "no_key") return { label: t("نیاز به ورود"), cls: "bg-red-500/15 text-red-500" };
+  if (p.state === "credit") return { label: t("اعتبار تمام"), cls: "bg-red-500/15 text-red-500" };
+  if (p.state === "auth") return { label: t("نیاز به ورود"), cls: "bg-red-500/15 text-red-500" };
+  if (p.limitedUntil) return { label: t("محدود تا {time}", { time: exactTime(p.limitedUntil) }), cls: "bg-amber-500/15 text-amber-500" };
+  const maxPct = Math.max(0, ...quotaWindows(p).map((w) => Number(w.percentage)));
+  if (maxPct >= 95) return { label: t("سقف پر"), cls: "bg-red-500/15 text-red-500" };
+  if (maxPct >= 80) return { label: t("نزدیک سقف"), cls: "bg-amber-500/15 text-amber-500" };
+  if (p.plan === "antigravity" && !p.checked) return { label: t("وارد شده، در انتظار تست"), cls: "bg-muted text-muted-foreground" };
+  return { label: t("فعال"), cls: "bg-emerald-500/15 text-emerald-500" };
 }
 
-function resetIn(at) {
-  if (!at) return null;
-  const ms = new Date(typeof at === "number" ? at : at).getTime() - Date.now();
-  if (!Number.isFinite(ms) || ms <= 0) return null;
-  const h = Math.floor(ms / 3600_000);
-  const m = Math.round((ms % 3600_000) / 60_000);
-  return h >= 24 ? t("{n} روز", { n: fa(Math.floor(h / 24)) }) : h ? t("{h} ساعت و {m} دقیقه", { h: fa(h), m: fa(m) }) : t("{n} دقیقه", { n: fa(m) });
+function barTone(p) {
+  if (p >= 95) return "bg-red-500";
+  if (p >= 80) return "bg-amber-500";
+  return "bg-primary";
 }
 
-function percentOf(w) {
-  if (w.percentage != null) return Math.round(Number(w.percentage));
-  if (w.limit) return Math.round((Number(w.used) / Number(w.limit)) * 100);
-  return null;
-}
-
-// "Token usage" in the sidebar's settings menu (it left the chat header): the provider
-// plan windows (5-hour / weekly) at a glance, details unfold in place on click (a popover inside the
-// menu would close with it).
-export function UsageBadge({ open: startOpen = false } = {}) {
-  const [open, setOpen] = useState(startOpen);
-  const data = usePolling("/api/usage", 60_000);
-  // The Karsara look warns from 75%, the default look from 70%; both turn red at 90%.
-  const warnAt = useLook() === "karsara" ? 75 : 70;
-  const windows = (data?.providers || []).flatMap((p) => (p.windows || []).map((w) => ({ ...w, provider: p.id, engine: p.label || p.id })));
-  const worst = windows.reduce((max, w) => Math.max(max, percentOf(w) ?? 0), 0);
-  const tone = worst >= 90 ? "text-bad" : worst >= warnAt ? "text-warn" : "text-muted-foreground";
-  const summary = windows.length ? windows.map((w) => `${t(w.label)} ${pct(percentOf(w) ?? 0)}`).join(" · ") : data ? tokens(data.local?.last5h?.input + data.local?.last5h?.output) + " tok/5h" : "…";
+function ProviderQuotaCard({ p, zaiExtra }) {
+  const logo = engineLogoId(p) || p.logo || p.kind;
+  const st = statusBadge(p);
+  const windows = quotaWindows(p);
+  const showZaiCalls = logo === "zai" && zaiExtra?.ok && zaiExtra.remainingCalls != null;
 
   return (
-    <div>
-      <button type="button" onClick={() => setOpen(!open)} aria-expanded={open} className={`g-menu-row flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2.5 text-sm hover:bg-muted ${open ? "bg-muted" : ""}`}>
-        <Gauge className="size-4 text-muted-foreground" />
-        <span className="flex-1 text-start">{t("مصرف توکن")}</span>
-        <span className={`text-[11px] ${tone}`}>{summary}</span>
-      </button>
-      {open ? (
-        <div className="px-2.5 py-2 text-xs">
-          <div className="mb-2 font-medium">{t("سهمیهٔ پلن")}</div>
-          {windows.length ? (
-            windows.map((w, i) => {
-              const p = percentOf(w);
-              return (
-                <div key={i} className="mb-2">
-                  <div className="flex justify-between">
-                    <span>{t(w.label)} <bdi className="text-muted-foreground" dir="auto">({w.engine})</bdi></span>
-                    <span>{p == null ? "—" : pct(p)}</span>
-                  </div>
-                  <div className="g-usage-bar mt-1 h-1.5 overflow-hidden rounded-full bg-muted">
-                    <div className={`h-full ${p >= 90 ? "bg-bad" : p >= warnAt ? "bg-warn" : "bg-ok"}`} style={{ width: `${Math.min(100, p || 0)}%` }} />
-                  </div>
-                  {resetIn(w.resetAt) ? <div className="mt-0.5 text-muted-foreground">{t("ریست تا {time}", { time: resetIn(w.resetAt) })}</div> : null}
-                </div>
-              );
-            })
-          ) : (
-            <div className="mb-2 text-muted-foreground">
-              {(data?.providers || []).find((p) => p.error)?.error || t("پروایدر فعلی سهمیهٔ پلن گزارش نمی‌دهد.")}
+    <div className="flex flex-col justify-between gap-2.5 rounded-2xl border bg-card p-3.5">
+      <div className="flex items-start justify-between gap-2">
+        <div className="flex min-w-0 items-center gap-2.5">
+          <div className="flex size-8 shrink-0 items-center justify-center rounded-xl border bg-muted/40">
+            <EngineLogo id={logo} iconSrc={engineIconSrc(p)} className="size-4.5" bare />
+          </div>
+          <div className="min-w-0">
+            <div className="flex flex-wrap items-center gap-1.5">
+              <span className="truncate text-xs font-semibold">{p.label || p.id}</span>
+              {p.providerName && (
+                <span className="rounded-md bg-muted px-1.5 py-0.5 text-[10px] font-medium text-muted-foreground">
+                  {p.providerName}
+                </span>
+              )}
             </div>
-          )}
-          <div className="mb-1 mt-3 font-medium">{t("سقف دقیق اشتراک Claude")}</div>
-          <ClaudeLimits />
-          <ZaiQuota title={<div className="mb-1 mt-3 font-medium">Z.ai</div>} hideWhenUnused />
-          <div className="mb-1 mt-3 font-medium">{t("مصرف خود {name}", { name: BRAND.name })}</div>
-          {[[t("۵ ساعت اخیر"), data?.local?.last5h], [t("۷ روز اخیر"), data?.local?.last7d]].map(([label, u]) => (
-            <div key={label} className="flex justify-between py-0.5">
-              <span>{label}</span>
-              <span dir="ltr" title={u ? `in ${fa(u.input)} · cached ${fa(u.cached)} · out ${fa(u.output)}` : ""}>
-                {u ? `${tokens(u.input)} in · ${tokens(u.output)} out · ${fa(u.requests)} req` : "…"}
+            {p.email && p.email !== p.label && (
+              <div className="truncate text-[10px] text-muted-foreground">
+                <bdi className="ltr">{p.email}</bdi>
+              </div>
+            )}
+          </div>
+        </div>
+        <span className={`shrink-0 rounded-full px-2 py-0.5 text-[10px] font-medium ${st.cls}`}>{st.label}</span>
+      </div>
+
+      {windows.length > 0 ? (
+        <div className="space-y-2 rounded-xl bg-muted/35 p-2.5">
+          {windows.map((w) => {
+            const pctVal = Math.min(100, Math.max(0, Math.round(Number(w.percentage))));
+            return (
+              <div key={w.label} className="space-y-1">
+                <div className="flex items-center justify-between gap-2 text-[11px]">
+                  <span className="truncate font-medium text-foreground/90">{w.label}</span>
+                  <span className="flex shrink-0 items-center gap-1.5 tabular-nums">
+                    <bdi className="ltr font-semibold">{pctVal}%</bdi>
+                    {w.resetAt ? <span className="text-[10px] text-muted-foreground">· {exactTime(w.resetAt)}</span> : null}
+                  </span>
+                </div>
+                <div className="h-1.5 w-full overflow-hidden rounded-full bg-muted">
+                  <div className={`h-full rounded-full transition-all ${barTone(pctVal)}`} style={{ width: `${Math.max(pctVal, pctVal > 0 ? 2 : 0)}%` }} />
+                </div>
+              </div>
+            );
+          })}
+          {showZaiCalls && (
+            <div className="flex items-center justify-between border-t border-border/50 pt-1.5 text-[11px] text-muted-foreground">
+              <span>{t("سقف تماس ۵ ساعته Z.ai")}</span>
+              <span className="tabular-nums text-foreground">
+                <bdi className="ltr">
+                  {num(zaiExtra.remainingCalls)} / {num(zaiExtra.limitCalls || 0)}
+                </bdi>
               </span>
             </div>
-          ))}
+          )}
         </div>
-      ) : null}
+      ) : (
+        <div className="rounded-xl bg-muted/25 px-2.5 py-2 text-[11px] text-muted-foreground">
+          {p.error
+            ? t("خطا در خواندن سهمیه: {err}", { err: p.error })
+            : p.limitedUntil
+              ? t("محدودیت موقت تا {time}", { time: exactTime(p.limitedUntil) })
+              : p.quotaUnavailable
+                ? t("درصد سهمیه در دسترس نیست.")
+                : t("این سرویس پنجرهٔ درصدی ندارد؛ وضعیت اتصال فعال است.")}
+        </div>
+      )}
+    </div>
+  );
+}
+
+export function UsageBadge({ open: alwaysOpen = false } = {}) {
+  const [tick, setTick] = useState(0);
+  const data = usePolling(`/api/usage?t=${tick}`, 30_000);
+  const zaiExtra = usePolling(alwaysOpen ? `/api/usage/zai?t=${tick}` : null, 60_000);
+  const [open, setOpen] = useState(false);
+  const [refreshing, setRefreshing] = useState(false);
+  const show = useFlag("usageMeters");
+  const karsara = useLook() === "karsara";
+
+  const providers = data?.providers || [];
+  const hasWindows = providers.some((p) => quotaWindows(p).length > 0);
+  const last5h = data?.local?.last5h || {};
+  const last7d = data?.local?.last7d || {};
+
+  const refresh = async () => {
+    setRefreshing(true);
+    try {
+      await api("/api/usage");
+      setTick((n) => n + 1);
+    } finally {
+      setRefreshing(false);
+    }
+  };
+
+  if (alwaysOpen) {
+    return (
+      <div className="space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h2 className="text-sm font-semibold">{t("سهمیه و وضعیت موتورها")}</h2>
+            <p className="text-xs text-muted-foreground">{t("پایش لحظه‌ای سقف ۵ ساعته، هفتگی و سلامت همهٔ موتورهای روشن همین نصب")}</p>
+          </div>
+          <button
+            type="button"
+            onClick={refresh}
+            disabled={refreshing}
+            className="press inline-flex items-center gap-1.5 rounded-xl border bg-card px-3 py-1.5 text-xs hover:bg-muted"
+          >
+            <RefreshCw className={`size-3.5 ${refreshing ? "animate-spin" : ""}`} />
+            {t("به‌روزرسانی")}
+          </button>
+        </div>
+
+        {/* Local quick summary (5h & 7d) */}
+        <div className="grid grid-cols-2 gap-2.5">
+          <div className="rounded-xl border bg-card px-3.5 py-2.5">
+            <div className="text-[11px] text-muted-foreground">{t("مصرف ۵ ساعت اخیر")}</div>
+            <div className="mt-0.5 text-base font-semibold tabular-nums">
+              <bdi className="ltr">{fmt(fresh(last5h))}</bdi>{" "}
+              <span className="text-xs font-normal text-muted-foreground">{t("تازه")}</span>
+            </div>
+            <div className="mt-0.5 text-[11px] text-muted-foreground">
+              {t("کل با کش")}: <bdi className="ltr">{fmt(last5h.total)}</bdi>
+            </div>
+          </div>
+          <div className="rounded-xl border bg-card px-3.5 py-2.5">
+            <div className="text-[11px] text-muted-foreground">{t("مصرف ۷ روز اخیر")}</div>
+            <div className="mt-0.5 text-base font-semibold tabular-nums">
+              <bdi className="ltr">{fmt(fresh(last7d))}</bdi>{" "}
+              <span className="text-xs font-normal text-muted-foreground">{t("تازه")}</span>
+            </div>
+            <div className="mt-0.5 text-[11px] text-muted-foreground">
+              {t("کل با کش")}: <bdi className="ltr">{fmt(last7d.total)}</bdi>
+            </div>
+          </div>
+        </div>
+
+        {!data ? (
+          <div className="flex items-center gap-2 py-6 text-xs text-muted-foreground">
+            <Loader2 className="size-4 animate-spin" />
+            {t("در حال خواندن سهمیه موتورها…")}
+          </div>
+        ) : providers.length === 0 ? (
+          <div className="rounded-2xl border border-dashed p-6 text-center text-xs text-muted-foreground">
+            {t("هیچ موتور فعالی روشن نیست.")}
+          </div>
+        ) : (
+          <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
+            {providers.map((p) => (
+              <ProviderQuotaCard key={p.id} p={p} zaiExtra={zaiExtra} />
+            ))}
+          </div>
+        )}
+      </div>
+    );
+  }
+
+  if (karsara || !show || !data) return null;
+  if (!hasWindows && !last5h.total && !last7d.total) return null;
+
+  const compactSummary = providers
+    .filter((p) => quotaWindows(p).length)
+    .slice(0, 2)
+    .map((p) => `${p.label}: ${quotaWindows(p).map((w) => `${Math.round(w.percentage)}%`).join("/")}`)
+    .join(" · ");
+
+  return (
+    <div className="relative">
+      <button
+        type="button"
+        onClick={() => setOpen((o) => !o)}
+        className="press flex h-8 items-center gap-1.5 rounded-lg border px-2 text-xs text-muted-foreground hover:text-foreground"
+        title={t("سهمیه و مصرف")}
+      >
+        <Gauge className="size-3.5" />
+        <span className="hidden max-w-44 truncate sm:inline">{compactSummary || `${fmt(last5h.total)} / ${t("۵س")}`}</span>
+      </button>
+      {open && (
+        <div
+          className="absolute left-0 top-9 z-40 w-80 space-y-2.5 rounded-2xl border bg-popover p-3 text-xs shadow-lg"
+          onMouseLeave={() => setOpen(false)}
+        >
+          {providers.map((p) => (
+            <div key={p.id} className="space-y-1.5 rounded-xl border border-border/60 bg-background/50 p-2">
+              <div className="flex items-center justify-between gap-2">
+                <span className="flex min-w-0 items-center gap-1.5">
+                  <EngineLogo id={engineLogoId(p) || p.logo || p.kind} iconSrc={engineIconSrc(p)} className="size-3.5 shrink-0" bare />
+                  <span className="truncate font-semibold">{p.label || p.id}</span>
+                </span>
+                {p.providerName && <span className="rounded bg-muted px-1.5 py-0.5 text-[10px] text-muted-foreground">{p.providerName}</span>}
+              </div>
+              {p.windows?.length ? (
+                quotaWindows(p).map((w) => (
+                  <div key={w.label}>
+                    <div className="flex justify-between text-[11px] text-muted-foreground">
+                      <span>{w.label}</span>
+                      <span className="tabular-nums">{Math.round(w.percentage)}%</span>
+                    </div>
+                    <div className="mt-1 h-1.5 overflow-hidden rounded-full bg-muted">
+                      <div className={`h-full ${barTone(w.percentage)}`} style={{ width: `${Math.min(100, w.percentage)}%` }} />
+                    </div>
+                  </div>
+                ))
+              ) : (
+                <div className="text-[11px] text-muted-foreground">{statusBadge(p).label}</div>
+              )}
+            </div>
+          ))}
+          <div className="flex justify-between border-t pt-2 text-[11px] text-muted-foreground">
+            <span>{t("۵ ساعت")}</span>
+            <span>{fmt(last5h.total)}</span>
+          </div>
+          <div className="flex justify-between text-[11px] text-muted-foreground">
+            <span>{t("۷ روز")}</span>
+            <span>{fmt(last7d.total)}</span>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

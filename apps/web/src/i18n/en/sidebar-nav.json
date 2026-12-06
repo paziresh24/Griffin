@@ -9,5 +9,15 @@
   "آیکون": "Icons",
   "یک ردیف آیکون؛ اسم با نگه داشتن نشانگر": "One row of icons; the name shows on hover",
   "همه": "All",
-  "کم (مثل کارسرا)": "Few (like Karsara)"
+  "کم (مثل کارسرا)": "Few (like Karsara)",
+  "جستجو": "Search",
+  "جستجو در گفتگوها و بخش‌ها…": "Search chats and sections…",
+  "نتایج گفتگوها": "Matching chats",
+  "گفتگوهای اخیر": "Recent chats",
+  "متن": "Match",
+  "تم روشن": "Light mode",
+  "تم تیره": "Dark mode",
+  "تغییر به تم روشن": "Switch to light mode",
+  "تغییر به تم تیره": "Switch to dark mode",
+  "ظاهر": "Theme"
 }

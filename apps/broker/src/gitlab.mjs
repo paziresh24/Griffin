@@ -277,13 +277,15 @@ export function createGitlabTools({ vault, fetchImpl = fetch, canMutate = () => 
     },
 
     gitlab_mr: {
-      description: "Read, close/reopen or merge a GitLab merge request. Reading is free; the rest are live changes and disabled unless the broker caller explicitly allows it. close keeps the branch and can be undone with reopen.",
+      description: "Read, edit (title/description), close/reopen or merge a GitLab merge request. Reading is free; the rest are live changes and disabled unless the broker caller explicitly allows it. close keeps the branch and can be undone with reopen; edit only rewrites the MR's own title/description text.",
       inputSchema: {
         type: "object",
         properties: {
           project: { type: "string" },
           iid: { type: "integer", minimum: 1 },
-          action: { type: "string", enum: ["view", "ready", "close", "reopen", "merge"], description: "ready = remove the Draft: prefix so it can be merged; close/reopen = the MR only, the branch stays" },
+          action: { type: "string", enum: ["view", "ready", "edit", "close", "reopen", "merge"], description: "ready = remove the Draft: prefix so it can be merged; edit = change the title and/or description (give at least one; a Draft MR stays Draft); close/reopen = the MR only, the branch stays" },
+          title: { type: "string", minLength: 5, maxLength: 200, description: "for action edit: the new title" },
+          description: { type: "string", maxLength: 20_000, description: "for action edit: the new description (replaces the old one)" },
           mergeMethod: { type: "string", enum: ["merge", "squash", "rebase_merge", "ff"] },
           sha: { type: "string", maxLength: 64 },
         },
@@ -305,6 +307,22 @@ export function createGitlabTools({ vault, fetchImpl = fetch, canMutate = () => 
           const { body: current } = await api(path);
           const title = String(current.title || "").replace(/^(Draft:|\[Draft\]|\(Draft\))\s*/i, "");
           const { body } = await api(path, { method: "PUT", json: { title } });
+          return { iid, project: args.project, title: body.title, draft: Boolean(body.draft), webUrl: body.web_url, source: "gitlab api" };
+        }
+        if (action === "edit") {
+          const hasTitle = typeof args.title === "string";
+          const hasDescription = typeof args.description === "string";
+          if (!hasTitle && !hasDescription) throw new ToolInputError("edit needs a title and/or a description");
+          const json = {};
+          if (hasTitle) {
+            const wanted = String(args.title).trim();
+            if (wanted.length < 5) throw new ToolInputError("title is too short");
+            const { body: current } = await api(path);
+            const bare = wanted.replace(/^(Draft:|\[Draft\]|\(Draft\))\s*/i, "");
+            json.title = current.draft ? `Draft: ${bare}` : bare;
+          }
+          if (hasDescription) json.description = String(args.description);
+          const { body } = await api(path, { method: "PUT", json });
           return { iid, project: args.project, title: body.title, draft: Boolean(body.draft), webUrl: body.web_url, source: "gitlab api" };
         }
         if (action === "close" || action === "reopen") {
@@ -493,6 +511,24 @@ export function createGitlabTools({ vault, fetchImpl = fetch, canMutate = () => 
       },
     },
 
+    gitlab_protected_branches: {
+      description: "List the protected branches of one GitLab project (name, whether force-push is allowed). Read-only.",
+      inputSchema: {
+        type: "object",
+        properties: { project: { type: "string", description: "id or path like group/name" } },
+        required: ["project"],
+        additionalProperties: false,
+      },
+      async execute(args) {
+        const { body } = await api(`/projects/${projectRef(args.project)}/protected_branches`, { params: { per_page: 100 } });
+        return {
+          project: args.project,
+          branches: (body || []).map((b) => ({ name: b.name, allowForcePush: Boolean(b.allow_force_push) })),
+          source: "gitlab api protected_branches",
+        };
+      },
+    },
+
     gitlab_mrs: {
       description:
         "List merge requests of one GitLab project (newest update first), or across the whole instance when project is omitted: iid, title, author, state, draft, branches, pipeline status, updated time, link. Read-only. Use it to find the MR a colleague means, then gitlab_mr / gitlab_mr_changes for its detail.",
@@ -503,6 +539,7 @@ export function createGitlabTools({ vault, fetchImpl = fetch, canMutate = () => 
           state: { type: "string", enum: ["opened", "merged", "closed", "all"], description: "default opened" },
           author: { type: "string", maxLength: 100, description: "GitLab username" },
           search: { type: "string", maxLength: 200, description: "words in the title or description" },
+          targetBranch: { type: "string", maxLength: 255, description: "only merge requests aimed at this branch" },
           limit: { type: "integer", minimum: 1, maximum: 100 },
         },
         additionalProperties: false,
@@ -512,7 +549,7 @@ export function createGitlabTools({ vault, fetchImpl = fetch, canMutate = () => 
         if (!["opened", "merged", "closed", "all"].includes(state)) throw new ToolInputError("invalid state");
         const path = args.project ? `/projects/${projectRef(args.project)}/merge_requests` : "/merge_requests";
         const { body } = await api(path, {
-          params: { state, scope: args.project ? undefined : "all", author_username: args.author || undefined, search: args.search || undefined, order_by: "updated_at", sort: "desc", per_page: Math.min(Number(args.limit) || 30, 100) },
+          params: { state, scope: args.project ? undefined : "all", author_username: args.author || undefined, search: args.search || undefined, target_branch: args.targetBranch || undefined, order_by: "updated_at", sort: "desc", per_page: Math.min(Number(args.limit) || 30, 100) },
         });
         return {
           project: args.project || null,

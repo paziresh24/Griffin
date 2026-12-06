@@ -1,0 +1,145 @@
+import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { after, describe, it } from "node:test";
+import { fileURLToPath } from "node:url";
+import { createCodexCliAuth, createCodexCliProvider, stopAppServer } from "../src/providers/codex-cli.mjs";
+import { createProviders, PROVIDER_OPENAI, SECURITY_ISOLATED, setAccounts } from "../src/providers/index.mjs";
+
+const fake = fileURLToPath(new URL("./fixtures/fake-codex-app-server.js", import.meta.url));
+const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), "codex-cli-test-"));
+const spawnImpl = (_bin, args, opts) => spawn(process.execPath, [fake, ...args], opts);
+const env = { ...process.env, GRIFFIN_DATA: dataDir };
+const ids = [];
+const idOf = (n) => (ids.push(n), n);
+after(() => {
+  for (const id of ids) stopAppServer(id);
+  fs.rmSync(dataDir, { recursive: true, force: true });
+});
+
+const tools = { echo: { description: "echo", inputSchema: { type: "object", properties: {} }, execute: async () => "hi" } };
+
+describe("codex-cli provider", () => {
+  it("streams a turn: text, tool call, usage, finish; the thread id becomes the agent id", async () => {
+    const p = createCodexCliProvider({ id: idOf("openai-t1"), dataDir, spawnImpl, env });
+    const agent = p.create({ cwd: dataDir, customTools: tools });
+    const events = [];
+    const run = await agent.send("hello", { onDelta: (d) => events.push(d.update) });
+    assert.deepEqual(await run.wait(), { status: "finished" });
+    assert.equal(events.filter((e) => e.type === "text-delta").map((e) => e.text).join(""), "hello");
+    const started = events.find((e) => e.type === "tool-call-started");
+    assert.equal(started.toolCall.args.toolName, "echo");
+    assert.equal(events.find((e) => e.type === "tool-call-completed").toolCall.result.status, "success");
+    assert.deepEqual(events.find((e) => e.type === "turn-ended").usage, { input: 40, output: 7, cacheRead: 60, cacheWrite: 0 });
+    assert.equal(agent.agentId, "t1");
+  });
+
+  it("starts a new thread when Codex no longer has the one it was asked to resume", async () => {
+    const p = createCodexCliProvider({ id: idOf("openai-t6"), dataDir, spawnImpl, env });
+    const agent = p.resume("gone", { cwd: dataDir });
+    const run = await agent.send("hello");
+    assert.deepEqual(await run.wait(), { status: "finished" });
+    assert.equal(agent.agentId, "t1", "the new thread's id replaces the lost one");
+  });
+
+  it("says plainly that another Codex client holds the conversation", async () => {
+    const p = createCodexCliProvider({ id: idOf("openai-t7"), dataDir, spawnImpl, env });
+    const res = await (await p.resume("busy", { cwd: dataDir }).send("hello")).wait();
+    assert.equal(res.status, "error");
+    assert.equal(res.error.code, "thread_busy");
+    assert.match(res.error.message, /Codex/);
+  });
+
+  it("retires an app-server that never answers a thread start, and the next turn gets a fresh one", async () => {
+    const wedged = createCodexCliProvider({ id: idOf("openai-t8"), dataDir, spawnImpl, env: { ...env, FAKE_WEDGE: "1" }, setupDeadlineMs: 2500 });
+    const res = await (await wedged.create({ cwd: dataDir }).send("hello")).wait();
+    assert.equal(res.status, "error");
+    assert.equal(res.error.code, "engine_unavailable");
+    assert.match(res.error.message, /codex thread\/start did not answer/);
+  });
+
+  it("accepts «Already initialized» and gives each thread T3's settings", async () => {
+    const p = createCodexCliProvider({ id: idOf("openai-t9"), dataDir, spawnImpl, env: { ...env, FAKE_ALREADY_INIT: "1", FAKE_CHECK_CONFIG: "1" } });
+    const res = await (await p.create({ cwd: dataDir }).send("hello")).wait();
+    assert.deepEqual(res, { status: "finished" });
+  });
+
+  it("maps a usage limit to plan_limit", async () => {
+    const p = createCodexCliProvider({ id: idOf("openai-t2"), dataDir, spawnImpl, env });
+    const run = await p.create({ cwd: dataDir }).send("FAIL");
+    const res = await run.wait();
+    assert.equal(res.status, "error");
+    assert.equal(res.error.code, "plan_limit");
+  });
+
+  it("lists the app-server's models and reports sign-in state in health", async () => {
+    const p = createCodexCliProvider({ id: idOf("openai-t3"), dataDir, spawnImpl, env });
+    assert.deepEqual((await p.listModels()).map((m) => m.id), ["gpt-x"]);
+    assert.equal((await p.health()).ok, false);
+  });
+
+  it("is built by the factory only for plan codex + transport cli", () => {
+    setAccounts([{ id: "openai-x", kind: PROVIDER_OPENAI }]);
+    const base = { id: "openai-x", plan: "codex", model: "m" };
+    assert.equal(createProviders({ accounts: [{ ...base, transport: "cli" }], dataDir })["openai-x"].mode, "codex-cli");
+    assert.notEqual(createProviders({ accounts: [{ ...base }], dataDir })["openai-x"].mode, "codex-cli");
+    setAccounts([]);
+  });
+
+  it("an isolated profile gets a read-only sandbox", async () => {
+    const p = createCodexCliProvider({ id: idOf("openai-t4"), dataDir, securityProfile: SECURITY_ISOLATED, spawnImpl, env });
+    assert.equal(p.securityProfile, SECURITY_ISOLATED);
+  });
+});
+
+describe("codex-cli sign-in (device code)", () => {
+  it("starts, completes through the notification, and exposes the identity", async () => {
+    const id = idOf("openai-t5");
+    let connected = null;
+    const auth = createCodexCliAuth({ dataDir, spawnImpl, env, onConnected: (x) => (connected = x) });
+    const started = await auth.start(id);
+    assert.equal(started.status, "pending");
+    assert.equal(started.userCode, "ABCD-1234");
+    assert.match(started.verificationUrl, /auth\.openai\.com/);
+    for (let i = 0; i < 50 && auth.status(id).status === "pending"; i++) await new Promise((r) => setTimeout(r, 20));
+    assert.equal(auth.status(id).status, "ready");
+    // onConnected runs after the identity check (a process start), so wait for it rather than a fixed pause.
+    for (let i = 0; i < 100 && connected !== id; i++) await new Promise((r) => setTimeout(r, 50));
+    assert.equal(connected, id);
+    assert.equal((await auth.refreshIdentity(id)).email, "a@b.c");
+  });
+});
+
+describe("codex-cli key account (a site that allows only Codex)", () => {
+  it("writes a custom-provider config.toml and passes the key only through the env var", async () => {
+    const id = idOf("openai-key1");
+    const fetchImpl = async (url, opts) => {
+      assert.equal(url, "https://site.test/v1/models");
+      assert.equal(opts.headers.authorization, "Bearer sk-test");
+      return { ok: true, status: 200, json: async () => ({ data: [{ id: "gpt-x", display_name: "GPT X" }] }) };
+    };
+    let seenEnv = null;
+    const spy = (bin, args, opts) => ((seenEnv = opts.env), spawnImpl(bin, args, opts));
+    const p = createCodexCliProvider({ id, dataDir, spawnImpl: spy, env, apiKey: "sk-test", baseUrl: "https://site.test/v1/", fetchImpl });
+    assert.deepEqual(await p.health(), { ok: true, status: 200, mode: "codex-cli-key" });
+    assert.deepEqual((await p.listModels()).map((m) => m.id), ["gpt-x"]);
+    const run = await p.create({ cwd: dataDir, customTools: {} }).send("hello", { onDelta: () => {} });
+    assert.deepEqual(await run.wait(), { status: "finished" });
+    assert.equal(seenEnv.GRIFFIN_CODEX_PROVIDER_KEY, "sk-test");
+    const toml = fs.readFileSync(path.join(dataDir, "codex-accounts", id, "config.toml"), "utf8");
+    assert.match(toml, /base_url = "https:\/\/site\.test\/v1"/);
+    assert.match(toml, /wire_api = "responses"/);
+    assert.match(toml, /env_key = "GRIFFIN_CODEX_PROVIDER_KEY"/);
+    assert.ok(!toml.includes("sk-test"));
+  });
+
+
+  it("health fails when the site refuses the key", async () => {
+    const p = createCodexCliProvider({ id: idOf("openai-key2"), dataDir, spawnImpl, env, apiKey: "bad", baseUrl: "https://site.test/v1", fetchImpl: async () => ({ ok: false, status: 401 }) });
+    const h = await p.health();
+    assert.equal(h.ok, false);
+    assert.match(h.error, /401/);
+  });
+});

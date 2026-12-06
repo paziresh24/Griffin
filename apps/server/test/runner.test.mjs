@@ -42,6 +42,50 @@ function makeAgent(agentId, { busyOnce = false, sends } = {}) {
   };
 }
 
+test("a resumed bridge gets the current chat grants after a tool is revoked", async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "griffin-refresh-tools-"));
+  const store = openStore(path.join(dir, "db.sqlite"));
+  t.after(() => {
+    store.close();
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+  const sent = [];
+  const grants = (customTools) => Object.keys(customTools);
+  const sdk = {
+    refreshToolsPerTurn: true,
+    async create(options) {
+      sent.push({ session: "new", tools: grants(options.customTools) });
+      const agent = makeAgent("starting-session", { sends: [] });
+      return {
+        ...agent,
+        send(message, sendOptions) {
+          sendOptions.onSessionId("native-session");
+          return agent.send(message, sendOptions);
+        },
+      };
+    },
+    async resume(id, options) {
+      sent.push({ session: id, tools: grants(options.customTools) });
+      return makeAgent(id, { sends: [] });
+    },
+  };
+  let customTools = { repo_read: {}, repo_write: {} };
+  const runner = createRunner({ store, sdk, agentOptions: () => ({ customTools }), log: {} });
+  const chat = store.createChat({ title: "t", caller: "peer:test" });
+  const send = async (text) => {
+    const { runId } = await runner.send(chat.id, { text });
+    await until(() => store.eventsAfter(chat.id).some((event) => event.type === "run.finished" && event.runId === runId) && !runner.isActive(chat.id));
+  };
+  await send("first");
+  assert.equal(store.getChat(chat.id).agent_id, "native-session");
+  customTools = { repo_read: {} };
+  await send("second");
+  assert.deepEqual(sent, [
+    { session: "new", tools: ["repo_read", "repo_write"] },
+    { session: "native-session", tools: ["repo_read"] },
+  ]);
+});
+
 test("AgentBusyError clears stuck run then retries; falls back to fresh agent", async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "griffin-busy-"));
   const store = openStore(path.join(dir, "db.sqlite"));
@@ -230,6 +274,7 @@ test("sweepStale cancels a run that produced no event for staleMs (e.g. a hung n
 test("sweepStale finalizes the run locally when the SDK never confirms a cancel, so activeRuns cannot stay stuck forever", async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "griffin-stale-force-"));
   const store = openStore(path.join(dir, "db.sqlite"));
+  let waiting = false;
   const sdk = {
     async create() {
       return {
@@ -242,6 +287,7 @@ test("sweepStale finalizes the run locally when the SDK never confirms a cancel,
               /* accepted, but the underlying connection is wedged: wait() never returns */
             },
             async wait() {
+              waiting = true;
               return new Promise(() => {}); // never settles
             },
           };
@@ -257,7 +303,7 @@ test("sweepStale finalizes the run locally when the SDK never confirms a cancel,
   const runner = createRunner({ store, sdk, agentOptions: async () => ({}), onCancel: (id) => cancelled.push(id), log: {} });
   const chat = store.createChat({ title: "t" });
   await runner.send(chat.id, { text: "کار گیرکرده" });
-  await until(() => runner.isActive(chat.id));
+  await until(() => waiting); // connected: a cancel now reaches the run
 
   // First pass: requests the cancel, but forceMs has not elapsed yet — still active.
   const first = await runner.sweepStale({ staleMs: -1, forceMs: 999_999 });
@@ -685,39 +731,6 @@ test("«فوری»: an engine that cannot steer has its turn interrupted, and th
   fs.rmSync(dir, { recursive: true, force: true });
 });
 
-test("«فوری»: an engine that steers takes the message into the running turn", async () => {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "griffin-force-steer-"));
-  const store = openStore(path.join(dir, "db.sqlite"));
-  const sends = [];
-  const steered = [];
-  let release;
-  const gate = new Promise((r) => { release = r; });
-  const agent = {
-    agentId: "a1",
-    async send(message) {
-      sends.push(message);
-      return { id: `r${sends.length}`, supports: () => true, async steer(m) { steered.push(m); return "complete_delivered"; }, async cancel() {}, async wait() { await gate; return { status: "finished" }; } };
-    },
-    close() {},
-  };
-  const sdk = { async create() { return agent; }, async resume() { return agent; } };
-  const runner = createRunner({ store, sdk, agentOptions: async () => ({}), log: { error() {} } });
-  const chat = store.createChat({ title: "t" });
-
-  await runner.send(chat.id, { text: "اول" });
-  await until(() => sends.length === 1);
-  const out = await runner.send(chat.id, { text: "فوری", intent: "force" });
-  assert.equal(out.delivered, "steered");
-  assert.equal(steered.length, 1);
-  release();
-  await until(() => !runner.isActive(chat.id));
-  assert.equal(sends.length, 1, "no second turn");
-  assert.equal(store.eventsAfter(chat.id).filter((e) => e.type === "user").at(-1).data.intent, "steer");
-
-  store.close();
-  fs.rmSync(dir, { recursive: true, force: true });
-});
-
 test("a chat moved to another repo gets a new agent (same session) instead of the one made for the old tree", async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "griffin-repo-move-"));
   const store = openStore(path.join(dir, "db.sqlite"));
@@ -812,7 +825,7 @@ test("a refused login marks its account and retries the turn once on another", a
     const chat = store.createChat({ title: "t" });
     await runner.send(chat.id, { text: "سلام", images: [] });
     // Two turns back to back: 2 s ran out on a busy CI runner (MRs !506, !507), never locally.
-    await until(() => !store.runningRuns().length && sends.length === 2, 15_000);
+    await until(() => !store.runningRuns().length && sends.length === 2, 25_000);
     assert.deepEqual(marked, ["claude-5"]);
     assert.deepEqual(sends, ["claude-5", "claude-6"]);
   } finally {
@@ -852,6 +865,165 @@ test("a kept agent is remade when someone else's words close the shell, and agai
   held = false;
   await turn("چهار");
   assert.deepEqual(made, ["create", "resume:agent-1", "resume:agent-1"], "his yes: the next turn has the shell");
+  store.close();
+  fs.rmSync(dir, { recursive: true, force: true });
+});
+
+test("plan-limit hops across multiple exhausted accounts in a pool until a usable account runs", async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "griffin-multihop-"));
+  const store = openStore(path.join(dir, "db.sqlite"));
+  const pool = ["antigravity3", "antigravity4", "antigravity5", "antigravity6"];
+  const limited = new Set();
+  const calls = [];
+  const nextUsable = () => pool.find((id) => !limited.has(id)) || pool[0];
+  const sdk = {
+    async create(opts) {
+      const p = opts.provider;
+      return {
+        agentId: `ag-${p}`,
+        async send() {
+          calls.push(p);
+          return {
+            id: `run-${p}`,
+            supports: () => true,
+            async cancel() {},
+            wait: async () => (p === "antigravity6" ? { status: "finished" } : { status: "error", error: { code: "plan_limit", message: `Quota exceeded on ${p}` } }),
+          };
+        },
+      };
+    },
+    async resume(_id, opts) { return this.create(opts); },
+  };
+  const runner = createRunner({
+    store,
+    sdk,
+    agentOptions: () => ({ provider: nextUsable() }),
+    runLabel: () => ({ provider: nextUsable(), model: "gemini-4-hydrogen" }),
+    onPlanLimit: (_chat, _err, used) => {
+      limited.add(used || nextUsable());
+      return pool.some((id) => !limited.has(id));
+    },
+    log: { error() {} },
+  });
+  try {
+    const chat = store.createChat({ title: "t" });
+    await runner.send(chat.id, { text: "تست سوییچ چندتایی" });
+    await until(() => calls.includes("antigravity6") && !store.runningRuns().length);
+    assert.deepEqual(calls, ["antigravity3", "antigravity4", "antigravity5", "antigravity6"]);
+  } finally {
+    store.close();
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("«فوری» and Stop act while the engine is still connecting (no run to cancel yet)", async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "griffin-connecting-"));
+  const store = openStore(path.join(dir, "db.sqlite"));
+  const sends = [];
+  const late = [];
+  let release;
+  const hang = new Promise((r) => { release = r; });
+  const agent = {
+    agentId: "a1",
+    async send(message) {
+      sends.push(message);
+      if (sends.length === 1 || sends.length === 3) {
+        await hang; // connecting never answers until released
+        const run = { id: `late${sends.length}`, supports: () => true, async cancel() { late.push(run.id); }, async wait() { return { status: "cancelled" }; } };
+        return run;
+      }
+      return { id: `r${sends.length}`, supports: () => true, async cancel() {}, async wait() { return { status: "finished" }; } };
+    },
+    close() {},
+  };
+  const sdk = { async create() { return agent; }, async resume() { return agent; } };
+  const runner = createRunner({ store, sdk, agentOptions: async () => ({}), log: { error() {} } });
+  const chat = store.createChat({ title: "t" });
+
+  await runner.send(chat.id, { text: "اول" });
+  await until(() => sends.length === 1);
+  const out = await runner.send(chat.id, { text: "فوری", intent: "force" });
+  assert.equal(out.delivered, "forced");
+  await until(() => sends.length === 2, 1000); // the forced message starts without waiting for the first connect
+  await until(() => !runner.isActive(chat.id));
+
+  // Stop during connecting ends the turn at once too.
+  await runner.send(chat.id, { text: "سوم" });
+  await until(() => sends.length === 3);
+  await runner.cancel(chat.id);
+  await until(() => !runner.isActive(chat.id), 1000);
+
+  release();
+  await until(() => late.length === 2); // what connected late is cancelled, never run
+  store.close();
+  fs.rmSync(dir, { recursive: true, force: true });
+});
+
+test("«فوری» interrupts the running turn even on an engine that can steer", async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "griffin-force-steer-"));
+  const store = openStore(path.join(dir, "db.sqlite"));
+  const sends = [];
+  let steered = 0;
+  let cancels = 0;
+  let release;
+  const gate = new Promise((r) => { release = r; });
+  const agent = {
+    agentId: "a1",
+    async send(message) {
+      sends.push(message);
+      const first = sends.length === 1;
+      return {
+        id: `r${sends.length}`,
+        supports: () => true,
+        async steer() { steered += 1; return "complete_delivered"; },
+        async cancel() { if (first) { cancels += 1; release(); } },
+        async wait() { if (first) await gate; return { status: first ? "cancelled" : "finished" }; },
+      };
+    },
+    close() {},
+  };
+  const sdk = { async create() { return agent; }, async resume() { return agent; } };
+  const runner = createRunner({ store, sdk, agentOptions: async () => ({}), log: { error() {} } });
+  const chat = store.createChat({ title: "t" });
+  await runner.send(chat.id, { text: "اول" });
+  await until(() => sends.length === 1);
+  await new Promise((r) => setTimeout(r, 20));
+  const out = await runner.send(chat.id, { text: "فوری", intent: "force" });
+  assert.equal(out.delivered, "forced");
+  assert.equal(steered, 0, "force is not steered into the turn it should cut");
+  await until(() => sends.length === 2);
+  assert.equal(cancels, 1);
+  await until(() => !runner.isActive(chat.id));
+  store.close();
+  fs.rmSync(dir, { recursive: true, force: true });
+});
+
+// 2026-12-02: after a restart the route said claude-8/sonnet at the label, and by the time the agent existed it
+// said openai-codex/gpt-6.2-astra — the send carried «sonnet» to Codex. The model is read again once the agent exists.
+test("the model sent follows the route at send time, not the label taken before the agent was ready", async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "griffin-relabel-"));
+  const store = openStore(path.join(dir, "db.sqlite"));
+  const sent = [];
+  let route = { provider: "claude-8", model: "sonnet" };
+  const sdk = {
+    async create() {
+      route = { provider: "openai-codex", model: "gpt-6.2-astra" }; // the sign-in probe finished while the agent was made
+      return {
+        agentId: "a1",
+        async send(message, options) {
+          sent.push(options.model?.id);
+          return { id: "r1", supports: () => true, async cancel() {}, async wait() { return { id: "r1", status: "finished" }; } };
+        },
+        close() {},
+      };
+    },
+    async resume() { throw new Error("none"); },
+  };
+  const runner = createRunner({ store, sdk, agentOptions: async () => ({}), log: { error() {} }, runLabel: () => route });
+  const chat = store.createChat({ title: "t" });
+  const { runId } = await runner.send(chat.id, { text: "سلام" });
+  await until(() => store.eventsAfter(chat.id).some((e) => e.type === "run.finished" && e.runId === runId));
+  assert.deepEqual(sent, ["gpt-6.2-astra"]);
   store.close();
   fs.rmSync(dir, { recursive: true, force: true });
 });

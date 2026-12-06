@@ -1046,15 +1046,25 @@ export function createAccountTools({ getClient, markSent = () => {}, onSent = ()
   async function resolveChat(client, chat) {
     const value = withoutInertMarks(chat).trim();
     if (!value) throw new Error("chat is required");
+    const lower = value.toLowerCase();
+    if (lower === "me" || lower === "saved messages" || value === "پیام‌های ذخیره‌شده") {
+      const entity = typeof client.getMe === "function" ? await client.getMe() : "me";
+      return { entity: entity || "me", title: "Saved Messages" };
+    }
     if (/^-?\d+$/.test(value) || value.startsWith("@")) {
       const entity = await client.getEntity(value.startsWith("@") ? value : BigInt(value));
       return { entity, title: entity.title || [entity.firstName, entity.lastName].filter(Boolean).join(" ") || entity.username || value };
     }
     const dialogs = await client.getDialogs({ limit: 300 });
-    const lower = value.toLowerCase();
-    const match = dialogs.find((d) => String(d.title || "").toLowerCase() === lower) || dialogs.find((d) => String(d.title || "").toLowerCase().includes(lower));
-    if (!match) throw new Error(`no chat named "${value}" in the account's dialogs`);
-    return { entity: match.entity, title: match.title };
+    const exact = dialogs.find((d) => String(d.title || "").toLowerCase() === lower);
+    if (exact) return { entity: exact.entity, title: exact.title };
+    const matches = dialogs.filter((d) => String(d.title || "").toLowerCase().includes(lower));
+    if (!matches.length) throw new Error(`no chat named "${value}" in the account's dialogs`);
+    if (matches.length > 1) {
+      const list = matches.slice(0, 5).map((d) => d.title).join(", ");
+      throw new Error(`multiple chats match "${value}" (${list}); use chat id, @username, or exact title`);
+    }
+    return { entity: matches[0].entity, title: matches[0].title };
   }
 
   const tehran = (seconds) => new Date(seconds * 1000).toLocaleString("sv-SE", { timeZone: "Asia/Tehran" });
@@ -1153,7 +1163,7 @@ export function createAccountTools({ getClient, markSent = () => {}, onSent = ()
         "Send a message from the owner's own Telegram account to a chat (id, @username or title). Sends immediately. Only send to who the owner named. " +
         "For people, groups and channels. A colleague's AGENT (an assistant or bot that signs its messages) is reached on the agents' network (network_agents / network_ask), and a send to one " +
         "is carried there by itself; only when the network has no path at all, set telegram_because to one line on what you tried. " +
-        "file = a path in this chat's workspace (max 50MB) to send as a document; text is then its caption.",
+        "file = a path in this chat's workspace (max 50MB); images (png/jpg/webp) go as a photo unless asDocument is true, other files as a document; text is then its caption.",
       inputSchema: {
         type: "object",
         properties: {
@@ -1162,6 +1172,7 @@ export function createAccountTools({ getClient, markSent = () => {}, onSent = ()
           replyTo: { type: "integer" },
           telegram_because: { type: "string" },
           file: { type: "string", description: "optional: path of a file in this chat's workspace (absolute or relative), sent with text as caption" },
+          asDocument: { type: "boolean", description: "optional: force sending an image as a file document instead of a photo" },
           rich: { type: "boolean", description: RICH_HINT },
         },
         required: ["chat", "text"],
@@ -1200,7 +1211,8 @@ export function createAccountTools({ getClient, markSent = () => {}, onSent = ()
             const name = path.basename(file.real);
             const long = message.length > CAPTION_MAX;
             if (long) await client.sendMessage(entity, { message, ...reply }).then((m) => markSent(m.id));
-            sent = await client.sendFile(entity, { file: new CustomFile(name, file.size, file.real), caption: long ? "" : message, forceDocument: true, ...(long ? {} : reply) });
+            const forceDocument = args.asDocument === true ? true : !/\.(png|jpe?g|webp)$/i.test(name);
+            sent = await client.sendFile(entity, { file: new CustomFile(name, file.size, file.real), caption: long ? "" : message, forceDocument, ...(long ? {} : reply) });
           } else {
             sent = args.rich ? await client.sendMessage(entity, { richMessage: await richInput(message), ...reply }) : await client.sendMessage(entity, { message, ...reply });
           }

@@ -11,6 +11,7 @@
 
 import { OWNER } from "./persona.mjs";
 import { ownerSaidYes } from "./asks.mjs";
+import { isClarification } from "./guard.mjs";
 import { HANDOFF_PROMPT_ROOM, handoffTool } from "./handoff.mjs";
 import { maskText } from "./redact.mjs";
 
@@ -177,8 +178,11 @@ export function shellTool({ reason, ask, allow, resume }) {
     async execute(args) {
       const why = maskText(String(args?.why || "").trim()).slice(0, 400);
       if (!why) return text({ error: "why is required" });
-      const question = `این چت Bash و ابزارهای فایل ندارد، چون ${reason}.\nبرای: ${why}\nشل برای همین چت برگردد؟ اگر پیام تازه‌ای از کس دیگری بیاید، دوباره بسته می‌شود.`;
+      const question = `برای این کار باید دستورها را با دسترسی خودت اجرا کنم: ${why}\nالان این امکان بسته است، چون ${reason}.\nبازش کنم؟ (فقط برای همین چت؛ اگر پیام تازه‌ای از کس دیگری بیاید دوباره بسته می‌شود.)`;
       const answer = answerOf(await ask({ ownCard: true, question, options: [{ label: SHELL_YES, description: "فقط همین چت" }, { label: NO }] }));
+      if (answer?.answered && !ownerSaidYes(answer.answer, [{ label: SHELL_YES }]) && isClarification(answer.answer)) {
+        return text({ granted: false, clarify: true, answer: answer.answer, note: "این «نه» نبود؛ نفهمید یا سؤال پرسید. در همین چت با زبان ساده و بدون اسم ابزار بگو چه کاری و چرا لازم است، بعد یک بار دیگر بپرس." });
+      }
       if (!answer?.answered || !ownerSaidYes(answer.answer, [{ label: SHELL_YES }])) {
         return text({ granted: false, answer: answer?.answer || answer?.reason || null, note: "شل بسته ماند؛ با ابزارهای دیگر ادامه بده و دوباره نپرس" });
       }

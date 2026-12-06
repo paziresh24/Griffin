@@ -1,4 +1,4 @@
-import { autoMovesOn, claudeLimitCode, isClaudePlanLimit } from "../plan-fallback.mjs";
+import { autoMovesOn, claudeLimitCode, ENGINE_UNAVAILABLE, isClaudePlanLimit } from "../plan-fallback.mjs";
 import { isCreditError } from "../engine-state.mjs";
 import { randomUUID } from "node:crypto";
 import fs from "node:fs";
@@ -25,7 +25,7 @@ import { agentSlug } from "../persona.mjs";
 // The in-process MCP server carries the assistant's own name, so the model sees mcp__<name>__kube_get,
 // never mcp__griffin__… (each install's agent goes by its own name).
 const mcpName = () => agentSlug();
-import { endpointEnv, endpointModel, isEndpointPlanLimit, zaiQuota } from "./claude-endpoint.mjs";
+import { endpointEnv, endpointModel, isEndpointPlanLimit, syntheticQuota, zaiError, zaiQuota } from "./claude-endpoint.mjs";
 import { resetFromText } from "../plan-fallback.mjs";
 import { fromRunWindows } from "../plan-usage.mjs";
 import { execFile } from "node:child_process";
@@ -277,18 +277,52 @@ const runEnv = (apiKey, endpoint, modelId) => (endpoint ? endpointEnv(endpoint, 
 // Resolved per send (not at boot) so a change in Settings takes effect on the next message.
 const claudeSafetyFlags = () => claudeSafety(genv);
 
+// How a GLM (Z.ai) failure is told to the owner, one line each ahead of Z.ai's own body.
+const ZAI_TEXT = {
+  expired: "اشتراک GLM Coding Plan (Z.ai) تمام شده و تا تمدید در z.ai/subscribe کار نمی‌کند", // 1309/1314
+  model: "این مدل در پلن GLM Coding Plan نیست یا نامش نامعتبر است؛ یکی از GLM-5.4 / GLM-5.3 / GLM-5.3-Flash را انتخاب کنید", // 1211/1311
+  restricted: "Z.ai مصرف این حساب را طبق سیاست استفادهٔ منصفانه موقتاً محدود کرده", // 1313
+  key: "این کلید Z.ai برای پلن Coding ساخته نشده؛ کلید همان پلن را از z.ai/manage-apikey بگیرید و در تنظیمات ← موتورها بگذارید", // 1315
+  auth: "کلید GLM (Z.ai) پذیرفته نشد؛ کلید را در تنظیمات ← موتورها دوباره بگذارید یا با «ورود با Z.ai» جلسه را تازه کنید", // 1000–1005
+  blocked: "Z.ai این درخواست را به‌خاطر محتوای حساس رد کرد؛ عبارت یا فایل را تغییر دهید", // 1301
+};
+// A busy answer (1302/1305/5xx) or a wrong model pin rests the account for two minutes, not an hour:
+// the turn goes to the next engine, and the next message is back on GLM (engine_unavailable would
+// otherwise bench a whole plan for an hour on a passing blip).
+const ZAI_REST_MS = 2 * 60_000;
+
 // What a failed result says to the runner: plan_limit / engine_unavailable (plan-fallback.mjs), else
-// a gone session. An endpoint account's spent plan (Z.ai 1308/1310) is a plan limit like Claude's,
-// with the reset time Z.ai writes in the text.
+// a gone session. An endpoint account's spent plan (Z.ai 1308/1310/1316-1321) is a plan limit like
+// Claude's, with the reset time Z.ai writes in the text.
 function resultError(message, limit, endpoint) {
-  if (endpoint && isEndpointPlanLimit(message)) return { message, code: "plan_limit", autoFallback: true, resetsAt: resetFromText(message) };
+  if (endpoint?.id === "zai") {
+    const kind = zaiError(message);
+    const raw = maskText(String(message)).slice(0, 2_000);
+    // An expired plan is no window to wait for: the message carries it into isCreditError, so the
+    // engine rests out of routing (credit) until a renewal or a passing test.
+    if (kind === "expired") return { message: `${ZAI_TEXT.expired} (${raw})`, code: "plan_limit", autoFallback: true, resetsAt: resetFromText(message) };
+    if (kind === "blocked") return { message: `${ZAI_TEXT.blocked} (${raw})` };
+    if (kind === "key") return { message: `${ZAI_TEXT.key} (${raw})`, code: AUTH_FAILED_CODE };
+    // 1000–1005 is a refused key too, read from the body's code — not left to the English wording
+    // matching AUTH_RESULT later (a 1003 «Invalid token» matches none of those patterns).
+    if (kind === "auth") return { message: `${ZAI_TEXT.auth} (${raw})`, code: AUTH_FAILED_CODE };
+    if (kind === "model") return { message: `${ZAI_TEXT.model} (${raw})`, code: ENGINE_UNAVAILABLE, autoFallback: true, resetsAt: Date.now() + ZAI_REST_MS };
+    if (kind === "busy") return { message, code: ENGINE_UNAVAILABLE, autoFallback: true, resetsAt: Date.now() + ZAI_REST_MS };
+    if (kind === "restricted") return { message: `${ZAI_TEXT.restricted}؛ کار به موتور بعدی می‌رود (${raw})`, code: "plan_limit", autoFallback: true, resetsAt: resetFromText(message) };
+    if (kind === "plan_limit" || isEndpointPlanLimit(message)) return { message, code: "plan_limit", autoFallback: true, resetsAt: resetFromText(message) };
+  } else if (endpoint && isEndpointPlanLimit(message)) {
+    return { message, code: "plan_limit", autoFallback: true, resetsAt: resetFromText(message) };
+  }
   const code = claudeLimitCode(message, limit);
   return code ? { message, code, autoFallback: autoMovesOn(message, limit), resetsAt: limit?.resetsAt ? limit.resetsAt * 1000 : resetFromText(message) } : sessionGone(message);
 }
 
-// A login or key the endpoint refused, as Claude Code words it in a `result` (an
-// expired OAuth login can come back as subtype "success" + is_error true + zero tokens).
-const AUTH_RESULT = /failed to authenticate|oauth|\b401\b|invalid api key|not logged in/i;
+// A login or key the endpoint refused, as Claude Code words it in a `result` (Karsara 2026-10-03: an
+// expired OAuth login came back as subtype "success" + is_error true + zero tokens).
+// Z.ai words a refused key «Authentication Failed» / «Authentication parameter not received in
+// Header» / «Authentication Token expired» / «Need Two-Factor Authentication» (1000-1005), and the
+// body may arrive without its 401 status: the words count as much as the status.
+const AUTH_RESULT = /failed to authenticate|authentication (?:failed|parameter|token|required)|unable to authenticate|need two-factor|api key is limited to|oauth|\b401\b|invalid api key|not logged in/i;
 // The account's organization closed Claude Code to its subscription (owner 2026-11-14: «Your
 // organization has disabled Claude subscription access for Claude Code» stopped every chat on
 // claude-2 and its titles, and nothing moved). No waiting brings it back on its own: like a refused
@@ -310,7 +344,8 @@ export const NO_ANSWER_CODE = "no_answer";
 // first request and nothing compacts it (a chat at ~880k tokens died with it and only a
 // hand-typed /compact recovered it). So the send itself compacts — before, when the last
 // reading (getContextUsage) is near the window, and after, when the engine refuses the turn.
-export const PROMPT_TOO_LONG = /prompt is too long/i;
+// Claude says «Prompt is too long»; Z.ai's own code 1261 answers «Prompt too long» — both compact.
+export const PROMPT_TOO_LONG = /prompt (?:is )?too long/i;
 // `ratio` of the model's window or `window` (compactWindow) tokens, whichever comes first: a 1M
 // model compacts at 600k, a 200k one still at 160k.
 export function contextPressure(usage, ratio, window = 0) {
@@ -433,7 +468,7 @@ export function createClaudeProvider({ apiKey, defaultModel = "sonnet", queryImp
     // The folder of this account's full Claude Code login (claude-resets.mjs); none for a setup-token or key.
     loginDir: () => (endpoint ? null : isLoginDirKey(apiKey) ? loginDirOf(apiKey) : apiKey === CLAUDE_CODE_LOGIN ? mainConfigDir() : null),
     async listModels({ waitMs = 6_000 } = {}) {
-      if (endpoint) return endpoint.models.map(({ id, name }) => ({ id, name, provider: PROVIDER_CLAUDE }));
+      if (endpoint) return endpoint.models.map(({ id, name, defaultEffort, efforts }) => ({ id, name, provider: PROVIDER_CLAUDE, ...(efforts?.length ? { efforts } : {}), ...(defaultEffort ? { defaultEffort } : {}) }));
       const base = claudeModelList();
       const withProvider = (list) => list.map((m) => ({ ...m, provider: PROVIDER_CLAUDE }));
       // A subscription login's menu depends on its plan; an API key keeps the built-in aliases.
@@ -548,9 +583,13 @@ export function createClaudeProvider({ apiKey, defaultModel = "sonnet", queryImp
     // every run's rate_limit_event carries them instead (unifiedWindows, utilization 0-1).
     async usage() {
       if (endpoint) {
-        if (!apiKey || !zai) return null;
+        if (!apiKey) return null;
+        // Synthetic's endpoint answers no Z.ai quota: its weekly plan comes from /v2/quotas. Without
+        // this the panel (and routing's view) said «no windows» for a Synthetic account (2026-12-01).
+        const read = endpoint.id === "synthetic" ? (key, impl) => syntheticQuota(key, { fetchImpl: impl }) : (key, impl) => zaiQuota(endpoint.baseUrl, key, impl);
+        if (endpoint.id !== "synthetic" && !zai) return null;
         try {
-          const q = await zaiQuota(endpoint.baseUrl, apiKey, fetchImpl);
+          const q = await read(apiKey, fetchImpl);
           return q.ok ? { provider: PROVIDER_CLAUDE, windows: q.windows } : { error: `http ${q.status}` };
         } catch (error) {
           return { error: error?.name === "TimeoutError" ? "timeout" : String(error?.message || error) };
@@ -697,7 +736,9 @@ export async function planDecision(input, ask, { emit = async () => {}, toolUseI
   return { behavior: "deny", message: `The owner did not approve the plan; keep planning.${note}` };
 }
 
-function makeAgent(sessionId, options, { apiKey, defaultModel, lastLimits = {}, queryImpl = query, endpoint = null, egress = null }) {
+// drv (providers/qoder.mjs): another agent SDK of the same shape (Qoder) reuses this machinery.
+// Every field defaults to the Claude behaviour, so a Claude run is unchanged.
+export function makeAgent(sessionId, options, { apiKey, defaultModel, lastLimits = {}, queryImpl = query, endpoint = null, egress = null, drv = null }) {
   // Stable id from the start so runner can persist agent_id before the first stream frame.
   let currentSessionId = sessionId || randomUUID();
   let started = Boolean(sessionId);
@@ -1228,7 +1269,7 @@ function makeAgent(sessionId, options, { apiKey, defaultModel, lastLimits = {}, 
         lastContext = null;
         return result?.status === "finished" && !result.error;
       };
-      const window = endpoint ? 0 : compactWindow();
+      const window = endpoint ? 0 : drv?.compactWindow ?? compactWindow();
       if (contextPressure(lastContext, ratio, window)) {
         const raw = Number(lastContext.rawMaxTokens || lastContext.maxTokens);
         const used = Math.round((Number(lastContext.totalTokens) / raw) * 100);
@@ -1259,8 +1300,8 @@ function makeAgent(sessionId, options, { apiKey, defaultModel, lastLimits = {}, 
       lastUsedAt = Date.now();
       // A fresh in-process MCP server per send: the runner caches this agent, and one server
       // instance holds a single transport — a send that started while the previous query was still
-      // closing its transport came up with «MCP: failed».
-      const mcp = buildMcpServer(options.customTools || {});
+      // closing its transport came up with «MCP: failed» (2026-10-08, verify correction 1s later).
+      const mcp = buildMcpServer(options.customTools || {}, undefined, drv?.mcpSdk);
       const abort = new AbortController();
       const bridge = createClaudeEventBridge();
       let settle;
@@ -1296,10 +1337,17 @@ function makeAgent(sessionId, options, { apiKey, defaultModel, lastLimits = {}, 
         ...(checkpoint ? { checkpoint: { sessionId: currentSessionId, userMessageId: checkpoint, cwd: options.cwd } } : {}),
       };
 
-      const modelId = endpoint ? endpointModel(endpoint, sendOptions.model?.id || options.model?.id || defaultModel) : resolveModel(sendOptions.model?.id || options.model?.id || defaultModel);
-      // Claude-only extras (effort, fast mode, the next-message guess) stay off on another vendor's
-      // endpoint: GLM takes no effort level, and the guess spends its plan.
-      const extras = endpoint ? { ...sendOptions, effort: null, fast: false, onSuggestion: null } : sendOptions;
+      const modelId = endpoint ? endpointModel(endpoint, sendOptions.model?.id || options.model?.id || defaultModel) : (drv?.resolveModel || resolveModel)(sendOptions.model?.id || options.model?.id || defaultModel);
+      // Z.ai's Anthropic endpoint reads Claude Code's effort switch (docs.z.ai/devpack/latest-model,
+      // 2026-11: low→low, medium/high→high, xhigh/max→max; the model's own default is max), so the
+      // effort panel works on an endpoint account too. Fast mode stays Claude-only, and the
+      // next-message guess stays off: it spends the plan. Non-Claude drivers with noExtras (Qoder)
+      // keep effort off as well.
+      const extras = endpoint
+        ? { ...sendOptions, fast: false, onSuggestion: null }
+        : drv?.noExtras
+        ? { ...sendOptions, effort: null, fast: false, onSuggestion: null }
+        : sendOptions;
       const mode = PERMISSION_MODES[sendOptions.mode] ? sendOptions.mode : "agent";
       liveMode = mode;
       emitNow = async (update) => sendOptions.onDelta?.({ update });
@@ -1311,7 +1359,10 @@ function makeAgent(sessionId, options, { apiKey, defaultModel, lastLimits = {}, 
       // settings, skills and MCP servers — next to Griffin's tools. File tools still may not touch the
       // knowledge store or the agent's state (scope.deny); Bash is his, like his own terminal — unguarded
       // only under STATE_GUARD=off (below; on by default).
-      const full = Boolean(scope && options.claudeCode);
+      // A driver engine (Qoder) never takes the full Claude Code path: its kept-process machinery
+      // (streaming input, interrupt, per-task stop) is Claude-CLI-specific, and its query bypasses
+      // drv.prepareOptions — a daemon-bound SDK would get no auth («The auth option is required»).
+      const full = Boolean(scope && options.claudeCode) && !drv;
       // A folder login lives in the app's data folder. With GRIFFIN_CLAUDE_HOST_LOGIN_DIRS=1 the host sees it at
       // GRIFFIN_CLAUDE_HOST_DATA and the wrapper (griffin-claude-host, request field config_dir) uses it as the
       // config dir, so Claude Code there refreshes its own login. Otherwise the host run gets the folder's live
@@ -1330,7 +1381,7 @@ function makeAgent(sessionId, options, { apiKey, defaultModel, lastLimits = {}, 
       }
       if (full && options.onHost && !host) console.error("[claude] CLAUDE_HOST is set but GRIFFIN_CLAUDE_HOST_TARGET/_KEY are not: running in the container");
       const keep = full && Boolean(options.backgroundTasks);
-      const builtins = full ? null : withToolSearch(scope ? BUILTIN_TOOLS : NO_FILE_TOOLS);
+      const builtins = full ? null : drv?.noToolSearch ? (scope ? BUILTIN_TOOLS : NO_FILE_TOOLS) : withToolSearch(scope ? BUILTIN_TOOLS : NO_FILE_TOOLS);
       // options.stateGuard (index.mjs, config STATE_GUARD, on by default): { protect, except } — with full Claude
       // Code, Bash and every other tool also may not write the knowledge store or the data folder
       // (state-guard.mjs). STATE_GUARD=off: as before.
@@ -1405,7 +1456,10 @@ function makeAgent(sessionId, options, { apiKey, defaultModel, lastLimits = {}, 
             // language: Claude Code's own «# Language — Always respond in …» note, kept inside the conversation;
             // the Persian rule deep in the appended rules alone lost to the long English preset and tool
             // output (2026-10-25: three owner chats opened in English until he typed «فارسی»).
-            settings: sendSettings(claudeSafetyFlags(), { language: REPLY_LANGUAGE, ...(extras.fast ? { fastMode: true } : {}), ...(planGate ? { plansDirectory: PLANS_DIR } : {}) }),
+            // settings.language is OPT-IN since 2026-11-25 (claude-safety.mjs): a knob the official client
+            // does not set for a normal session is a fingerprint. Persian is carried by the assistant's own
+            // prompt; CLAUDE_LANGUAGE_FLAG=on puts the flag back exactly as it was.
+            ...(drv?.noSettings ? {} : { settings: sendSettings(claudeSafetyFlags(), { language: REPLY_LANGUAGE, ...(extras.fast ? { fastMode: true } : {}), ...(planGate ? { plansDirectory: PLANS_DIR } : {}) }) }),
             ...(resume ? { resume: currentSessionId } : { sessionId: currentSessionId }),
             ...(checkpoint ? { enableFileCheckpointing: true } : {}),
             permissionMode: PERMISSION_MODES[mode],
@@ -1417,7 +1471,8 @@ function makeAgent(sessionId, options, { apiKey, defaultModel, lastLimits = {}, 
             ...(options.maxTurns ? { maxTurns: options.maxTurns } : {}),
             ...(builtins ? { tools: planGate ? [...builtins, "ExitPlanMode"] : builtins, allowedTools: [...builtins, ...allowedMcp, `mcp__${mcpName()}__*`] } : { allowedTools: [...allowedMcp, `mcp__${mcpName()}__*`] }),
             // Config PLAN_APPROVAL: the handler, and leave to switch to agent mode on approval.
-            ...(planGate ? { canUseTool: planGate, allowDangerouslySkipPermissions: true } : {}),
+            // Qoder's SDK refuses bypassPermissions without the flag even when no handler is set.
+            ...(planGate ? { canUseTool: planGate, allowDangerouslySkipPermissions: true } : drv?.bypassNeedsFlag && PERMISSION_MODES[mode] === "bypassPermissions" ? { allowDangerouslySkipPermissions: true } : {}),
             hooks,
             // With a handler Claude Code would offer its own question tool (no card here) and EnterPlanMode
             // (plan mode is the owner's choice from the chat): both off, as without a handler.
@@ -1427,10 +1482,10 @@ function makeAgent(sessionId, options, { apiKey, defaultModel, lastLimits = {}, 
             // Rules come with the run, not from the shared workspace CLAUDE.md: concurrent chats of
             // one agent rewrite that file, so a colleague thread could run on the owner's rules.
             ...(options.rules && claudeSafetyFlags().promptAppend
-              ? { systemPrompt: { type: "preset", preset: "claude_code", append: full ? `${options.rules}\n\n${fullModeNote({ ownerJob: options.ownerJob, host: Boolean(host), onHost: options.onHost })}${rtk && rtkEnabled() ? ` ${RTK_NOTE}` : ""}` : options.rules }, settingSources: full ? ["user", "project", "local"] : [] }
+              ? { systemPrompt: { type: "preset", preset: drv?.preset || "claude_code", append: full ? `${options.rules}\n\n${fullModeNote({ ownerJob: options.ownerJob, host: Boolean(host), onHost: options.onHost })}${rtk && rtkEnabled() ? ` ${RTK_NOTE}` : ""}` : options.rules }, settingSources: full ? ["user", "project", "local"] : [] }
               : { settingSources: full ? ["user", "project", "local"] : ["project"] }),
             env: hardenedEnv(accountEgressEnv({
-              ...withRtkPath(withMcpSync(runEnv(host && hostLogin ? hostLogin.token : apiKey, endpoint, modelId), full && !host), rtk),
+              ...withRtkPath(withMcpSync((drv?.runEnv || runEnv)(host && hostLogin ? hostLogin.token : apiKey, endpoint, modelId), full && !host), rtk),
               ...gitAuthorEnv(options.gitAuthor),
               CLAUDE_CODE_SILENT_TURN_REMINDER_TEXT: SILENT_TURN_REMINDER,
               ...(extras.onSuggestion ? { CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION: "true" } : {}),
@@ -1445,13 +1500,14 @@ function makeAgent(sessionId, options, { apiKey, defaultModel, lastLimits = {}, 
 
       // Config CLAUDE_BACKGROUND_TASKS: the owner's full Claude Code keeps its process (and the
       // background shells and agents it started) after the turn, and the next send goes into it.
-      if (keep) return sendKept({ message, sendOptions, run, finish, abort, mcp, queryOptions, checkpoint, me, closeMe, prev, bridge, getLimit: () => limit, setLimit: (value) => (limit = value), isSettled: () => settled, settings: { modelId, mode, effort: extras.effort || null, fast: Boolean(extras.fast), ...(host && hostLogin ? { login: hostLogin.expiresAt } : {}) } });
+      if (keep) return sendKept({ message, sendOptions, run, finish, abort, mcp, queryOptions, checkpoint, me, closeMe, prev, bridge, getLimit: () => limit, setLimit: (value) => (limit = value), isSettled: () => settled, settings: { modelId, mode, effort: extras.effort || null, fast: Boolean(extras.fast), tools: Object.keys(options.customTools || {}).sort().join(","), ...(host && hostLogin ? { login: hostLogin.expiresAt } : {}) } });
 
       async function attempt(resume) {
         await loginGate(apiKey);
+        const opts = queryOptions(resume);
         const q = queryImpl({
           prompt: toPrompt(message, () => currentSessionId, checkpoint),
-          options: queryOptions(resume),
+          options: drv?.prepareOptions ? await drv.prepareOptions(opts) : opts,
         });
         let commandsAsked = false;
         for await (const msg of q) {
@@ -1525,7 +1581,7 @@ function makeAgent(sessionId, options, { apiKey, defaultModel, lastLimits = {}, 
 
       (async () => {
         try {
-          if (!apiKey) throw new Error(endpoint ? `${endpoint.label} key missing` : "Anthropic API key missing");
+          if (!apiKey) throw new Error(drv?.missingKey || (endpoint ? `${endpoint.label} key missing` : "Anthropic API key missing"));
           await afterPrevious();
           try {
             await attempt(started);
@@ -1609,12 +1665,14 @@ export function alwaysLoaded(env = process.env) {
 // ToolSearch reaches the deferred tools: a chain whose built-ins are restricted must still have it.
 export const withToolSearch = (builtins) => (builtins.includes("ToolSearch") ? builtins : [...builtins, "ToolSearch"]);
 
-export function buildMcpServer(customTools, isAlwaysLoaded = alwaysLoaded()) {
+export function buildMcpServer(customTools, isAlwaysLoaded = alwaysLoaded(), sdk = null) {
   const names = Object.keys(customTools || {});
   if (!names.length) return null;
+  const makeTool = sdk?.tool || tool;
+  const makeServer = sdk?.createSdkMcpServer || createSdkMcpServer;
   const tools = names.map((name) => {
     const def = customTools[name];
-    return tool(
+    return makeTool(
       name,
       def.description || name,
       jsonSchemaToZodShape(def.inputSchema || { type: "object", properties: {} }),
@@ -1626,7 +1684,7 @@ export function buildMcpServer(customTools, isAlwaysLoaded = alwaysLoaded()) {
     );
   });
   // No server-wide alwaysLoad: the SDK ORs it with each tool's and would load all of them again.
-  return createSdkMcpServer({
+  return makeServer({
     name: mcpName(),
     version: "1.0.0",
     tools,

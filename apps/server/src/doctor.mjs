@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import { CLAUDE_CODE_LOGIN } from "./providers/claude.mjs";
-import { isCreditError } from "./engine-state.mjs";
+import { parseApiKeys } from "./providers/openai.mjs";
+import { AGY_LICENSE_TEXT, isCreditError } from "./engine-state.mjs";
 import { resetFromText } from "./plan-fallback.mjs";
 import { maskText } from "./redact.mjs";
 
@@ -77,13 +78,24 @@ export const recentErrors = () => RECENT_ERRORS.slice();
 // is a region block, not a bad key.
 export function classifyEngineError({ status = 0, text = "", network = false } = {}) {
   const t = String(text);
+  if (AGY_LICENSE_TEXT.test(t)) return "license";
   if (network || /timeout|ENOTFOUND|ECONNREFUSED|ECONNRESET|EAI_AGAIN|fetch failed|socket hang up|certificate/i.test(t)) return "network";
   if (/region|country|territor|not available in your|unsupported_country|sanction/i.test(t)) return "region";
-  if (status === 402 || /quota|credit|insufficient|balance|usage limit|hit your limit/i.test(t)) return "quota";
+  // Z.ai's spent plan can also arrive as a 429: «Usage limit reached for 5 hour» (1308) or
+  // «Weekly/Monthly Limit Exhausted» (1310). The generic 429 → «busy» below read the weekly one as
+  // healthy, so the engines page stayed green on an exhausted plan (live probe, 2026-12-02).
+  // Z.ai's other plan answers (docs.z.ai/api-reference/api-code, 2026-12-03): an expired plan (1309/1314)
+  // and a Fair Usage restriction (1313) are a spent plan too, and 1316-1321 are the extra-usage windows;
+  // without them the page showed «busy»/green on an account that cannot answer.
+  if (status === 402 || /quota|credit|insufficient|balance|usage limit|hit your limit|limit exhausted|"code"\s*:\s*"?(?:130[89]|131[0346-9]|132[01])\b|(?:coding plan|enterprise) package has expired|fair usage policy/i.test(t)) return "quota";
+  // A model this plan/route does not have (Z.ai 1211 as a 400, 1311 as a 429): before «busy», which
+  // would otherwise read that 429 as a healthy engine.
+  if (status === 404 || /model.*(not found|does not exist|unknown)|unknown model|"code"\s*:\s*"?1211\b|does not (?:yet )?include access to/i.test(t)) return "model";
+  // A refused key stays a key problem even inside Z.ai's 429 envelope (1000-1005, 1315).
+  if (/"code"\s*:\s*"?(?:100[0-5]|1315)\b|api key is limited to/i.test(t)) return "bad_key";
   // Too many requests right now: the key works, the engine is just busy.
   if (status === 429 || /rate limit|too many requests|concurren/i.test(t)) return "busy";
-  if (status === 401 || /invalid[ _-]?(api[ _-]?)?key|unauthori[sz]ed|authentication|invalid x-api-key|invalid bearer|organization has disabled|subscription access (?:is |has been )?disabled|disabled claude subscription access|can(?:'|’|no)t receive replies from claude|verification portal/i.test(t)) return "bad_key";
-  if (status === 404 || /model.*(not found|does not exist|unknown)|unknown model/i.test(t)) return "model";
+  if (status === 401 || /invalid[ _-]?(api[ _-]?)?key|unauthori[sz]ed|authentication|invalid x-api-key|invalid bearer|organization has disabled|subscription access (?:is |has been )?disabled|disabled claude subscription access|can(?:'|’|no)t receive replies from claude|verification portal|"code"\s*:\s*"?(?:100[0-5]|1315)\b|api key is limited to/i.test(t)) return "bad_key";
   if (status === 403) return "forbidden";
   return "other";
 }
@@ -91,6 +103,7 @@ export function classifyEngineError({ status = 0, text = "", network = false } =
 export const CAUSE_ADVICE = {
   no_key: "کلیدی برای این موتور نیست",
   bad_key: "کلید رد شد (نامعتبر یا منقضی)",
+  license: "سرویس مجوز استفادهٔ این حساب را تأیید نکرد (#3501)",
   region: "سرویس از این کشور/IP جواب نمی‌دهد — یک پراکسی خروجی لازم است",
   network: "سرور به این موتور نمی‌رسد (شبکه/DNS/فیلتر) — پراکسی خروجی را چک کن",
   quota: "سهمیه یا اعتبار این موتور تمام شده",
@@ -107,7 +120,7 @@ const isOAuth = (key) => String(key || "").startsWith("sk-ant-oat");
 
 // Not a message: a long run may be waiting on him (the sweep handles a really stuck one), and a limit
 // mark clears itself with the next good probe.
-const QUIET_CHECK = /^(stuck$|limit:)/;
+const QUIET_CHECK = /^(stuck$|limit:|mcp:)/;
 const fillTitle = (title, vars = {}) => String(title).replace(/\{(\w+)\}/g, (all, key) => vars[key] ?? all);
 
 export function checkLine(check) {
@@ -117,7 +130,7 @@ export function checkLine(check) {
   return lines.join("\n");
 }
 
-export function createDoctor({ store, runner, providers, providerKey, providerConfig, openaiBaseUrl = () => "", engineIds, dataDir, integrations = null, backups = null, fetchImpl = globalThis.fetch, now = () => Date.now(), onProbe = () => {}, notify = null }) {
+export function createDoctor({ store, runner, providers, providerKey, providerConfig, openaiBaseUrl = () => "", engineIds, dataDir, integrations = null, backups = null, mcpServers = null, getCapabilities = null, fetchImpl = globalThis.fetch, now = () => Date.now(), onProbe = () => {}, notify = null }) {
   async function call(url, init, timeoutMs = 15_000) {
     try {
       const response = await fetchImpl(url, { ...init, signal: AbortSignal.timeout(timeoutMs) });
@@ -142,43 +155,78 @@ export function createDoctor({ store, runner, providers, providerKey, providerCo
   async function probeOnce(id, { optIn = false } = {}) {
     const started = now();
     const key = providerKey(id);
+    const keys = parseApiKeys(key);
+    const firstKey = keys[0] || "";
     const config = providerConfig(id) || {};
-    const done = (fields) => ({ id, hasKey: Boolean(key), ms: now() - started, ...fields });
-    if (!key) return done({ ok: false, cause: "no_key" });
+    const allowAnon = Boolean(config.allowAnonymous) || String(config.baseUrl || "").includes("api.kilo.ai/api/gateway");
+    // An ACP registry agent keeps its sign-in in its own HOME, not in a key of ours: probing it as «no key»
+    // said the Kimi account was not connected while it was signed in (owner 2026-12-03).
+    const vendorSignin = Boolean(config.acpAgent) || providers[id]?.mode === "agy-acp";
+    const done = (fields) => ({ id, hasKey: Boolean(key) || allowAnon, ms: now() - started, ...fields });
+    if (!firstKey && !allowAnon && !vendorSignin) return done({ ok: false, cause: "no_key" });
     let r;
     // Several accounts share a kind (claude, claude-2 …): branch on the kind, keep the account's own key.
     const kind = providers[id]?.kind || id;
-    if (kind === "openai" && providers[id]?.plan) {
-      // A subscription engine (Codex / Antigravity): the stored secret is the sign-in grant, never a key
-      // for api.openai.com — sending it there read «Incorrect API key» and marked the sign-in expired
-      // (2026-11-22). The provider's own health() renews the grant and asks the plan's backend.
+    if (kind === "opencode") {
       const h = await providers[id].health().catch((error) => ({ ok: false, error: String(error?.message || error) }));
-      if (h?.ok) return done({ ok: true, status: h.status || 200, plan: providers[id].plan });
-      const status = Number(h?.status) || (h?.error === "http_401" ? 401 : Number(String(h?.error || "").match(/^http_(\d+)$/)?.[1]) || 0);
+      if (h?.ok) return done({ ok: true, status: h.status || 200 });
+      const status = Number(h?.status) || Number(String(h?.error || "").match(/^http_(\d+)$/)?.[1]) || 0;
       r = { ok: false, status, text: String(h?.error || "no answer") };
+    } else if (kind === "openai" && providers[id]?.plan) {
+      // A subscription engine (Codex / Antigravity / an ACP agent): the stored secret is the sign-in grant,
+      // never a key for api.openai.com — sending it there read «Incorrect API key» and marked the sign-in
+      // expired (2026-11-22). A real tiny turn when the account can run one (optIn from the «تست» button): the
+      // model list answers 200 for a dead account too (2026-12-03: eight Antigravity accounts read
+      // «سالم» while generation was refused). health() stays the cheap passive signal otherwise.
+      const planProbe = optIn && typeof providers[id].probe === "function" ? await providers[id].probe().catch((error) => ({ ok: false, status: 0, detail: String(error?.message || error) })) : null;
+      if (planProbe) {
+        if (planProbe.ok) {
+          // A real turn just answered: a «limited» mark left over from an earlier window is stale, and
+          // the caller clears it from onProbe's verdict (index.mjs, real turn only — 2026-11-28).
+          return done({ ok: true, status: planProbe.status || 200, plan: providers[id].plan, real: true, detail: `تولید واقعی جواب داد (${planProbe.model || "—"})` });
+        }
+        r = { ok: false, status: planProbe.status || 0, text: String(planProbe.detail || "no answer") };
+      } else {
+        const h = await providers[id].health().catch((error) => ({ ok: false, error: String(error?.message || error) }));
+        if (h?.ok) return done({ ok: true, status: h.status || 200, plan: providers[id].plan, ...(providers[id].mode === "agy-acp" ? { passive: true } : {}) });
+        const status = Number(h?.status) || (h?.error === "http_401" ? 401 : Number(String(h?.error || "").match(/^http_(\d+)$/)?.[1]) || 0);
+        r = { ok: false, status, text: String(h?.error || "no answer") };
+      }
     } else if (kind === "openai") {
       const base = String(config.baseUrl || openaiBaseUrl() || "https://api.openai.com/v1").replace(/\/+$/, "");
       const model = config.model || providers[id]?.defaultModel;
       if (!model) return done({ ok: false, cause: "model", detail: "no default model" });
       r = await call(`${base}/chat/completions`, {
         method: "POST",
-        headers: { "content-type": "application/json", authorization: `Bearer ${key}` },
+        headers: { "content-type": "application/json", ...(firstKey ? { authorization: `Bearer ${firstKey}` } : {}) },
         body: JSON.stringify({ model, messages: [{ role: "user", content: "ping" }], max_tokens: 1, stream: false }),
       }, 30_000);
     } else if (kind === "claude" && providers[id]?.endpoint) {
       // Claude Code on another vendor's Anthropic-compatible endpoint: one real message, as Claude Code sends it.
       const endpoint = providers[id].endpoint;
+      const probeModel = String(providers[id].defaultModel || endpoint.defaultModel || "").replace(/\[1m\]$/i, "");
       r = await call(`${endpoint.baseUrl.replace(/\/+$/, "")}/v1/messages`, {
         method: "POST",
         headers: { "content-type": "application/json", authorization: `Bearer ${key}`, "anthropic-version": "2023-06-01" },
-        body: JSON.stringify({ model: providers[id].defaultModel || endpoint.defaultModel, max_tokens: 1, messages: [{ role: "user", content: "ping" }] }),
+        body: JSON.stringify({ model: probeModel, max_tokens: 1, messages: [{ role: "user", content: "ping" }] }),
       }, 30_000);
     } else if (kind === "claude" && typeof providers[id]?.probe === "function") {
       // A real tiny turn (claude.mjs probe): a spent plan or credit shows only there.
       const p = await providers[id].probe({ optIn });
-      if (p?.ok) return done({ ok: true, status: 200, ...(key === CLAUDE_CODE_LOGIN ? { login: "claude-code" } : {}) });
-      if (p?.state) return done({ ok: false, cause: p.state, state: p.state, until: p.until || null, detail: p.detail });
-      r = { ok: false, status: 0, text: p?.detail || "no answer", network: p?.detail === "timeout" };
+      if (p == null) {
+        // The probe refused to spend a message (CLAUDE_PROBE is off and nobody pressed «تست»). Its
+        // silence is not a failed engine: a login-dir account still answers its local login status,
+        // which is read and reported as passive — never marked, never «خطای ناشناخته: no answer»
+        // (owner 2026-12-03: every self_check on a Claude account showed an unknown error).
+        const h = await providers[id].health?.().catch((error) => ({ ok: false, error: String(error?.message || error) }));
+        if (h?.ok) return done({ ok: true, passive: true, status: h.status || 0, login: h.login });
+        r = { ok: false, status: Number(h?.status) || 0, text: String(h?.error || "login not readable") };
+        if (/timeout|ENOTFOUND|ECONN|EAI_AGAIN|fetch failed/i.test(r.text)) r.network = true;
+      } else if (p.ok) return done({ ok: true, status: 200, ...(key === CLAUDE_CODE_LOGIN ? { login: "claude-code" } : {}) });
+      else {
+        if (p?.state) return done({ ok: false, cause: p.state, state: p.state, until: p.until || null, detail: p.detail });
+        r = { ok: false, status: 0, text: p?.detail || "no answer", network: p?.detail === "timeout" };
+      }
     } else if (kind === "claude" && key === CLAUDE_CODE_LOGIN) {
       // Host install: Claude Code uses its own login folder; the marker is no key to send anywhere.
       return done({ ok: true, login: "claude-code" });
@@ -189,6 +237,13 @@ export function createDoctor({ store, runner, providers, providerKey, providerCo
           "anthropic-version": "2023-06-01",
         },
       });
+    } else if (kind === "qoder") {
+      // Qoder subscription PAT: health() lands the token on the account's own daemon and says whether
+      // it stands. listModels would answer from the static tier list even with a bad token, so it is
+      // no health signal here.
+      const h = await providers[id].health().catch((error) => ({ ok: false, error: String(error?.message || error) }));
+      if (h?.ok) return done({ ok: true, status: h.status || 200 });
+      r = { ok: false, status: Number(h?.status) || 0, text: String(h?.error || "no answer") };
     } else {
       try {
         const list = await providers[id].listModels();
@@ -261,7 +316,8 @@ export function createDoctor({ store, runner, providers, providerKey, providerCo
     // «claude-7 (x@y، اکانت شرکت)»: the slot named by its account.
     const engineName = (id) => (company.names[id] ? `${id} (${company.names[id]})` : id);
     for (const e of engines) {
-      if (e.ok) add({ id: `engine:${e.id}`, title: "موتور {engine} سالم است", vars: { engine: engineName(e.id) } });
+      if (e.passive) add({ id: `engine:${e.id}`, title: "موتور {engine}: ورود سالم است؛ بررسی زنده خاموش است (با «تست» یک پیام واقعی می‌رود)", vars: { engine: engineName(e.id) } });
+      else if (e.ok) add({ id: `engine:${e.id}`, title: "موتور {engine} سالم است", vars: { engine: engineName(e.id) } });
       else if (e.cause !== "no_key") add({ id: `engine:${e.id}`, level: "error", title: "موتور {engine}: {why}", vars: { engine: engineName(e.id), why: CAUSE_ADVICE[e.cause] || e.cause }, detail: e.detail, cause: e.cause });
     }
     for (const c of company.checks) add(c);
@@ -288,7 +344,7 @@ export function createDoctor({ store, runner, providers, providerKey, providerCo
     // Plan-limit marks on engines that answer now.
     for (const e of engines) {
       const until = Number(store.getKv(`limited:${e.id}`) || 0);
-      if (e.ok && until > now()) add({ id: `limit:${e.id}`, level: "warn", title: "موتور {engine} «سقف پر» علامت خورده ولی الان جواب می‌دهد", vars: { engine: e.id }, fix: { id: `clear_limit:${e.id}`, title: "برداشتن علامت سقف" } });
+      if (e.ok && !e.passive && until > now()) add({ id: `limit:${e.id}`, level: "warn", title: "موتور {engine} «سقف پر» علامت خورده ولی الان جواب می‌دهد", vars: { engine: e.id }, fix: { id: `clear_limit:${e.id}`, title: "برداشتن علامت سقف" } });
     }
 
     const runs = recentRuns();
@@ -319,8 +375,20 @@ export function createDoctor({ store, runner, providers, providerKey, providerCo
     const offsite = backups?.offsiteHealth?.();
     if (offsite) add({ id: "backup-offsite", ...offsite, ...(offsite.level === "error" ? { fix: { id: "backup", title: "بکاپ همین حالا" } } : {}) });
 
+    const capabilities = getCapabilities ? await getCapabilities(engines).catch(() => null) : null;
+    for (const issue of capabilities?.mcpIssues || []) {
+      add({
+        id: `mcp:${issue.name}`,
+        level: "warn",
+        title: "سرور MCP «{name}» مشکل دارد یا تکراری است",
+        vars: { name: issue.name },
+        detail: issue.message,
+        fix: mcpServers?.remove ? { id: `remove_mcp:${issue.name}`, title: "حذف MCP «{name}»", vars: { name: issue.name } } : null,
+      });
+    }
+
     const level = checks.some((c) => c.level === "error") ? "error" : checks.some((c) => c.level === "warn") ? "warn" : "ok";
-    const result = { at: new Date(now()).toISOString(), level, engines, checks, errors: recentErrors().slice(-15) };
+    const result = { at: new Date(now()).toISOString(), level, engines, checks, capabilities, errors: recentErrors().slice(-15) };
     store.setKv("doctor:last", JSON.stringify({ at: result.at, level }));
     return result;
   }
@@ -362,6 +430,10 @@ export function createDoctor({ store, runner, providers, providerKey, providerCo
       const r = await backups.run("doctor");
       if (!r.ok) throw new Error(r.error);
       return { ok: true, done: `backup ${r.file}` };
+    }
+    if (kind === "remove_mcp" && a && mcpServers?.remove) {
+      if (!mcpServers.remove(a)) throw new Error(`MCP server "${a}" not found`);
+      return { ok: true, done: `سرور MCP «${a}» حذف شد` };
     }
     throw new Error(`unknown fix: ${fixId}`);
   }
@@ -432,7 +504,7 @@ export function createDoctor({ store, runner, providers, providerKey, providerCo
   const tools = {
     self_check: {
       description:
-        "Check this app's own health for real: each engine (live call; why it fails — bad key, region block, network, quota), agents on a dead engine, recent failed/empty runs, stuck runs, messenger connections, disk, and the last server errors. Use when something «does not work», before guessing.",
+        "Check this app's own health and capabilities for real: each engine (live call; why it fails — bad key, region block, network, quota), agents on a dead engine, recent failed/empty runs, stuck runs, messenger connections, disk, capability checklist (which tools/secrets are ready, missing or disabled by BROKER_TOOLS, plus duplicate/broken MCP servers), and the last server errors. Use when something «does not work», before guessing.",
       inputSchema: { type: "object", properties: {}, additionalProperties: false },
       async execute() {
         const r = await report();
@@ -441,7 +513,7 @@ export function createDoctor({ store, runner, providers, providerKey, providerCo
     },
     self_fix: {
       description:
-        "Apply one fix that self_check offered (its fix.id, e.g. switch:<agent>:<engine>, restore:<agent>, clear_limit:<engine>, cancel_stuck, restart:<integration>). Manual fixes (wizard, relogin) need the owner in the UI.",
+        "Apply one fix that self_check offered (its fix.id, e.g. switch:<agent>:<engine>, restore:<agent>, clear_limit:<engine>, cancel_stuck, restart:<integration>, remove_mcp:<name>). Manual fixes (wizard, relogin) need the owner in the UI.",
       inputSchema: { type: "object", properties: { fix: { type: "string" } }, required: ["fix"], additionalProperties: false },
       async execute({ fix: id }) {
         try {

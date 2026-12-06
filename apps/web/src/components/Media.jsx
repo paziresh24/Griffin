@@ -5,6 +5,7 @@ import { useApiBase } from "../base.js";
 import { textDir } from "../dir.js";
 import { t } from "../i18n.js";
 import { DirBlock } from "./DirBlock.jsx";
+import { openImageLightbox } from "./ImageLightbox.jsx";
 
 const TEXT = /^text\/|^application\/(json|yaml|xml|x-ndjson)$/;
 
@@ -29,9 +30,14 @@ export function MediaView({ media, caption }) {
   let body;
   if (type.startsWith("image/")) {
     body = (
-      <a href={url} target="_blank" rel="noreferrer">
-        <img src={url} alt={name} loading="lazy" {...(imageSizes.get(url) || {})} onLoad={(e) => imageSizes.set(url, { width: e.currentTarget.naturalWidth, height: e.currentTarget.naturalHeight })} className="h-auto max-h-[28rem] max-w-full rounded-md border bg-muted/40 object-contain" />
-      </a>
+      <button
+        type="button"
+        onClick={() => openImageLightbox({ src: url, alt: name, caption, name })}
+        className="group relative block max-w-full cursor-zoom-in rounded-md text-start focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/50"
+        aria-label={caption || name}
+      >
+        <img src={url} alt={name} loading="lazy" {...(imageSizes.get(url) || {})} onLoad={(e) => imageSizes.set(url, { width: e.currentTarget.naturalWidth, height: e.currentTarget.naturalHeight })} className="h-auto max-h-[28rem] max-w-full rounded-md border bg-muted/40 object-contain transition-opacity group-hover:opacity-95" />
+      </button>
     );
   } else if (type.startsWith("video/")) {
     body = <video src={url} controls preload="metadata" className="max-h-[28rem] w-full rounded-md border bg-black" />;
@@ -56,9 +62,15 @@ export function MediaView({ media, caption }) {
       <figcaption className="flex items-center gap-2 text-xs text-muted-foreground">
         {caption ? <span dir="auto" className="min-w-0 truncate">{caption}</span> : null}
         <span className="ltr min-w-0 truncate font-mono">{name} · {type} · {formatBytes(media.bytes)}</span>
-        <a href={url} target="_blank" rel="noreferrer" className="ms-auto shrink-0 hover:text-foreground" title={t("باز کردن")}>
-          <ExternalLink className="size-3.5" />
-        </a>
+        {type.startsWith("image/") ? (
+          <button type="button" onClick={() => openImageLightbox({ src: url, alt: name, caption, name })} className="ms-auto shrink-0 hover:text-foreground" title={t("نمایش تمام‌صفحه")}>
+            <Maximize2 className="size-3.5" />
+          </button>
+        ) : (
+          <a href={url} target="_blank" rel="noreferrer" className="ms-auto shrink-0 hover:text-foreground" title={t("باز کردن")}>
+            <ExternalLink className="size-3.5" />
+          </a>
+        )}
         <a href={url} download={name} className="shrink-0 hover:text-foreground" title={t("دانلود")}>
           <Download className="size-3.5" />
         </a>

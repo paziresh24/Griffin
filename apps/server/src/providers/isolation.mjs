@@ -1,0 +1,173 @@
+import { maskText } from "../redact.mjs";
+
+// Security isolation for untrusted/external-free engines ("isolated" securityProfile).
+// Trusted engines (claude, antigravity, codex, cursor) bypass this module completely so
+// their latency, toolset, and behavior remain untouched.
+
+export const ISOLATED_WITHHELD_EXACT = new Set([
+  "kube_secret",
+  "kube_copy_secret",
+  "debug_exec",
+  "ssh_exec",
+  "mcp_server_add",
+  "mcp_server_list",
+  "mcp_server_login",
+  "mcp_server_remove",
+  "engine_manage",
+  "connection_manage",
+  "peer_invite",
+  "agent_tools_enable",
+  "agent_tools_disable",
+  "agent_create",
+  "agent_delete",
+  "agent_settings_set",
+  "app_settings_set",
+  // Reaching another system, another identity or another person is never a free model's call:
+  // the 2026-12-01 review showed these (kube_exec, delegate, telegram_send, …) were still handed out.
+  "pg_query",
+  "delegate",
+  "ask_agent",
+  "subtasks",
+  "tell_owner",
+  "notify_owner",
+  "owner_task",
+  "build_tool",
+  "chat_send",
+  "repo_push",
+  "repo_git",
+  "gitlab_propose",
+  "gitlab_project_member",
+  "peer_connection",
+]);
+
+const ISOLATED_WITHHELD_PREFIXES = [
+  "infisical_",
+  "kube_",
+  "s3_",
+  "vcenter_",
+  "mikrotik_",
+  "telegram_",
+  "network_",
+  "jobs_",
+  "mcp_server_",
+  "cnpg_",
+  "incident_",
+];
+
+export function isWithheldForIsolated(toolName) {
+  const name = String(toolName || "").trim();
+  if (!name) return false;
+  if (ISOLATED_WITHHELD_EXACT.has(name)) return true;
+  return ISOLATED_WITHHELD_PREFIXES.some((prefix) => name.startsWith(prefix));
+}
+
+// /data holds the vault, the SQLite store and chat transcripts (tokens pasted in old chats):
+// an isolated child gets nothing from it, except its own sandbox home.
+const SENSITIVE_PATH_RE = /(?:^|[/\\])(?:\.env(?:\.[^/\\\s'"]*)?|secrets\.[a-z0-9_-]+|auth\.json|credentials\.json|id_rsa(?:\.pub)?|id_ed25519(?:\.pub)?|\.npmrc|\.netrc)(?:$|[/\\'"\s])|(?:^|[/\\~])\.ssh(?:[/\\]|$)|(?:^|[/\\])(?:\.aws|\.kube|\.gnupg)(?:[/\\]|$)|\/data(?:\/(?!opencode-homes(?:[/\\]|$))|(?:$|[\\'"\s]))|\/etc\/shadow\b|\/proc\/(?:self|\d+)\/environ\b/i;
+
+const ENV_COMMAND_RE = /(?:^|[;&|(\s`])(?:(?:\/usr)?\/bin\/)?(?:env|printenv)(?:\s|$|[;&|)`])|\b(?:export\s+-p|declare\s+-x|set\s+\||process\.env|os\.environ)\b|\$\{?(?:GRIFFIN|INFISICAL|ANTHROPIC|OPENAI|TELEGRAM|GITLAB|DATABASE|SECRET|API_KEY|TOKEN|PASSWORD)[A-Z0-9_]*\}?/i;
+
+const PATH_ARG_KEYS = ["path", "file", "file_path", "filepath", "filename", "dir", "directory", "cwd", "target", "source", "from", "to", "pattern", "include", "globs"];
+const CMD_ARG_KEYS = ["command", "cmd", "script", "args"];
+
+function collectArgStrings(args, keys) {
+  if (!args || typeof args !== "object") return [];
+  const out = [];
+  for (const key of keys) {
+    const val = args[key];
+    if (typeof val === "string" && val) out.push(val);
+    else if (Array.isArray(val)) {
+      for (const item of val) if (typeof item === "string" && item) out.push(item);
+    }
+  }
+  return out;
+}
+
+export function checkIsolatedArgs(toolName, args) {
+  const pathStrings = collectArgStrings(args, PATH_ARG_KEYS);
+  for (const s of pathStrings) {
+    if (SENSITIVE_PATH_RE.test(s)) {
+      return `Blocked by isolated security profile: access to sensitive path (${toolName}) is not allowed.`;
+    }
+  }
+  const cmdStrings = collectArgStrings(args, CMD_ARG_KEYS);
+  for (const s of cmdStrings) {
+    if (SENSITIVE_PATH_RE.test(s) || ENV_COMMAND_RE.test(s)) {
+      return `Blocked by isolated security profile: inspection of environment variables or secret files (${toolName}) is not allowed.`;
+    }
+  }
+  return null;
+}
+
+export function redactForModel(value, mask = maskText) {
+  if (value == null) return value;
+  if (typeof value === "string") return mask(value);
+  if (Array.isArray(value)) return value.map((item) => redactForModel(item, mask));
+  if (typeof value === "object") {
+    const out = {};
+    for (const [k, v] of Object.entries(value)) {
+      out[k] = redactForModel(v, mask);
+    }
+    return out;
+  }
+  return value;
+}
+
+export function applyIsolatedToolPolicy(tools, { mask = maskText } = {}) {
+  if (!tools || typeof tools !== "object") return {};
+  const out = {};
+  for (const [name, def] of Object.entries(tools)) {
+    if (!def || isWithheldForIsolated(name)) continue;
+    if (typeof def.execute !== "function") {
+      out[name] = def;
+      continue;
+    }
+    out[name] = {
+      ...def,
+      execute: async (args, ctx) => {
+        const blocked = checkIsolatedArgs(name, args);
+        if (blocked) {
+          return { isError: true, content: [{ type: "text", text: blocked }] };
+        }
+        const raw = await def.execute(args, ctx);
+        return redactForModel(raw, mask);
+      },
+    };
+  }
+  return out;
+}
+
+const SAFE_ENV_KEYS = [
+  "PATH",
+  "LANG",
+  "LC_ALL",
+  "LC_CTYPE",
+  "TERM",
+  "TZ",
+  "TMPDIR",
+  "TMP",
+  "TEMP",
+  "SSL_CERT_FILE",
+  "SSL_CERT_DIR",
+  "NODE_EXTRA_CA_CERTS",
+  "HTTP_PROXY",
+  "HTTPS_PROXY",
+  "NO_PROXY",
+  "http_proxy",
+  "https_proxy",
+  "no_proxy",
+];
+
+export function buildIsolatedProcessEnv({ base = process.env, extra = {} } = {}) {
+  const env = {};
+  for (const key of SAFE_ENV_KEYS) {
+    if (base && typeof base[key] === "string" && base[key] !== "") {
+      env[key] = base[key];
+    }
+  }
+  for (const [key, val] of Object.entries(extra || {})) {
+    if (val === undefined || val === null || val === "") continue;
+    env[key] = String(val);
+  }
+  return env;
+}

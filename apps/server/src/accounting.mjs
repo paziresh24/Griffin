@@ -2,6 +2,12 @@
 // آیریس ارائه بده (برای بقیه در دسترس نباشه)… از دیتابیس‌های گریفین مصارف همه رو دربیاره و بگه هر
 // اینستنس چقدر مصرف داشته و آلرت بده. shared accounts»).
 //
+// PULL (owner 2026-12-06: «از پوش به پول تغییر بده»): the hub asks every install for its report itself, every 15
+// minutes and on «تازه کردن» (POST /api/public/network/usage-pull, with the token the install gave the hub), so
+// a member whose own token to the hub broke (seven installs, six days) no longer goes silent. The same call carries
+// the hub's answer back (company accounts, announcement). An install that hears the hub keeps quiet; one the hub
+// cannot reach, or one of an older version without the route, still pushes as before.
+//
 // Every install builds a report from its own database (the `usage` events of the last 14 days, by
 // engine account and model) plus what it knows of each Claude login: a fingerprint of the key (never
 // the key), the plan windows its last run saw, and the last limit it hit. It posts the report every
@@ -20,6 +26,8 @@ import { costOf, priceOf } from "./pricing.mjs";
 import { genv } from "./env.mjs";
 
 export const REPORT_DAYS = 14;
+const ACCOUNT_MODELS = 12;
+const MAX_SLOTS = 40;
 const DAY = 86_400_000;
 const PUSH_MS = 15 * 60_000;
 const ALERT_COOLDOWN_MS = 6 * 3600_000;
@@ -31,6 +39,37 @@ const KV_LABELS = "accounting:labels";
 const KV_ALERTED = "accounting:alerted";
 const KV_HISTORY = "accounting:alerts";
 const KV_ROSTER = "accounting:roster";
+const KV_HOURLY = "accounting:hourly";
+// hub: { install: { at, ok, error } } of the last pull of each install; member: when the hub last pulled it.
+const KV_PULL = "accounting:pull";
+const KV_PULLED_AT = "accounting:pulledAt";
+// A member that was pulled this recently does not push (two pull rounds and a little more).
+const PULL_FRESH_MS = 2 * PUSH_MS + 5 * 60_000;
+const PULL_PARALLEL = 5;
+// The install's own clock (GRIFFIN_TZ): its offset from UTC at that moment, in ms.
+const tzOffsetMs = (now) => {
+  const at = new Date(now);
+  const parts = Object.fromEntries(
+    new Intl.DateTimeFormat("en-US", { timeZone: DEFAULT_TZ, hourCycle: "h23", year: "numeric", month: "numeric", day: "numeric", hour: "numeric", minute: "numeric", second: "numeric" })
+      .formatToParts(at)
+      .map((p) => [p.type, p.value]),
+  );
+  return Date.UTC(parts.year, parts.month - 1, parts.day, parts.hour, parts.minute, parts.second) - Math.floor(at.getTime() / 1000) * 1000;
+};
+const localMidnightMs = (now = new Date()) => {
+  const offset = tzOffsetMs(now);
+  const local = now.getTime() + offset;
+  return local - ((local % DAY + DAY) % DAY) - offset;
+};
+const localClock = (now = new Date()) => {
+  const d = new Date(now.getTime() + tzOffsetMs(now));
+  const yyyy = d.getUTCFullYear();
+  const mm = String(d.getUTCMonth() + 1).padStart(2, "0");
+  const dd = String(d.getUTCDate()).padStart(2, "0");
+  const hh = String(d.getUTCHours()).padStart(2, "0");
+  const min = String(d.getUTCMinutes()).padStart(2, "0");
+  return { date: `${yyyy}-${mm}-${dd}`, hour: d.getUTCHours(), hhmm: `${hh}:${min}`, hourKey: `${yyyy}-${mm}-${dd}T${hh}` };
+};
 // On every install: what the hub said of this install's Claude slots (doctor.mjs reads it).
 export const KV_COMPANY = "company-accounts";
 // An announcement from the maintainer to every install (owner 2026-11-24: «یک سیستم اعلام پیام در گریفین
@@ -60,11 +99,18 @@ const addParts = (into, p) => {
 // Tokens that load an account: a cache read is cheap for a plan, the rest is not.
 export const fresh = (p) => num(p?.total) - num(p?.cacheRead);
 
-// USD at list price of one { last24h, last7d } pair of a model: what the install reported, else priced here from the parts.
-const costPair = (model, v) => ({ last24h: num(v?.cost?.last24h ?? costOf(v?.last24h, model)), last7d: num(v?.cost?.last7d ?? costOf(v?.last7d, model)) });
-const sumCost = (list) => list.reduce((a, c) => ({ last24h: a.last24h + c.last24h, last7d: a.last7d + c.last7d }), { last24h: 0, last7d: 0 });
+// USD at list price of one { last24h, last7d, today } tuple of a model: what the install reported, else priced here from the parts.
+const costPair = (model, v) => ({
+  last24h: num(v?.cost?.last24h ?? costOf(v?.last24h, model)),
+  last7d: num(v?.cost?.last7d ?? costOf(v?.last7d, model)),
+  today: num(v?.cost?.today ?? (v?.today ? costOf(v.today, model) : 0)),
+});
+const sumCost = (list) => list.reduce((a, c) => ({ last24h: a.last24h + c.last24h, last7d: a.last7d + c.last7d, today: a.today + c.today }), { last24h: 0, last7d: 0, today: 0 });
 // An install's cost: its reported total, else the sum over its models.
-const installCost = (r) => (r.usage?.cost ? { last24h: num(r.usage.cost.last24h), last7d: num(r.usage.cost.last7d) } : sumCost(Object.entries(r.usage?.byModel || {}).map(([m, v]) => costPair(m, v))));
+const installCost = (r) =>
+  r.usage?.cost
+    ? { last24h: num(r.usage.cost.last24h), last7d: num(r.usage.cost.last7d), today: num(r.usage.cost.today) }
+    : sumCost(Object.entries(r.usage?.byModel || {}).map(([m, v]) => costPair(m, v)));
 
 // The account behind a key: Anthropic names its organization on every API answer
 // (anthropic-organization-id). A subscription token gets no profile (email): 403 on the profile
@@ -111,6 +157,7 @@ const cleanBroken = (b) => (b && (b.state === "credit" || b.state === "auth") &&
 
 export function buildReport({ rows = [], accounts = [], install = "", owner = "", assistant = "", product = "", commit = null, now = new Date() }) {
   const t = now.getTime();
+  const localStart = localMidnightMs(now);
   const days = new Map();
   for (let i = REPORT_DAYS - 1; i >= 0; i -= 1) {
     const date = new Date(t - i * DAY).toISOString().slice(0, 10);
@@ -118,12 +165,14 @@ export function buildReport({ rows = [], accounts = [], install = "", owner = ""
   }
   const last24h = empty();
   const last7d = empty();
+  const today = empty();
   const byAccount = {};
   const byModel = {};
-  const cost = { last24h: 0, last7d: 0 };
-  const addCost = (into, usd, age) => {
+  const cost = { last24h: 0, last7d: 0, today: 0 };
+  const addCost = (into, usd, age, atMs) => {
     if (age <= 7 * DAY) into.last7d += usd;
     if (age <= DAY) into.last24h += usd;
+    if (atMs >= localStart) into.today += usd;
   };
   for (const row of rows) {
     const at = Date.parse(row.at);
@@ -135,22 +184,37 @@ export function buildReport({ rows = [], accounts = [], install = "", owner = ""
     const age = t - at;
     const account = str(row.provider || "unknown", 40);
     const model = str(row.model || "unknown", 60);
-    byAccount[account] ||= { last24h: empty(), last7d: empty(), cost: { last24h: 0, last7d: 0 } };
-    byModel[model] ||= { last24h: empty(), last7d: empty(), cost: { last24h: 0, last7d: 0 } };
+    const slot = () => ({ last24h: empty(), last7d: empty(), today: empty(), cost: { last24h: 0, last7d: 0, today: 0 } });
+    byAccount[account] ||= { ...slot(), models: {}, days: new Map() };
+    byModel[model] ||= slot();
+    // What each account spent on each model, and day by day: the page names who used what, from which login.
+    byAccount[account].models[model] ||= slot();
     const usd = costOf(p, row.model);
-    addCost(cost, usd, age);
-    addCost(byAccount[account].cost, usd, age);
-    addCost(byModel[model].cost, usd, age);
+    const dayKey = new Date(at).toISOString().slice(0, 10);
+    const accDay = byAccount[account].days.get(dayKey) || { date: dayKey, ...empty(), usd: 0 };
+    addParts(accDay, p);
+    accDay.usd += usd;
+    byAccount[account].days.set(dayKey, accDay);
+    const targets = [byAccount[account], byAccount[account].models[model], byModel[model]];
+    addCost(cost, usd, age, at);
+    for (const x of targets) addCost(x.cost, usd, age, at);
     if (age <= 7 * DAY) {
       addParts(last7d, p);
-      addParts(byAccount[account].last7d, p);
-      addParts(byModel[model].last7d, p);
+      for (const x of targets) addParts(x.last7d, p);
     }
     if (age <= DAY) {
       addParts(last24h, p);
-      addParts(byAccount[account].last24h, p);
-      addParts(byModel[model].last24h, p);
+      for (const x of targets) addParts(x.last24h, p);
     }
+    if (at >= localStart) {
+      addParts(today, p);
+      for (const x of targets) addParts(x.today, p);
+    }
+  }
+  // Per account: its biggest models only (the report stays small), its days as a list.
+  for (const acc of Object.values(byAccount)) {
+    acc.models = Object.fromEntries(Object.entries(acc.models).sort((x, y) => y[1].cost.last7d - x[1].cost.last7d || fresh(y[1].last7d) - fresh(x[1].last7d)).slice(0, ACCOUNT_MODELS));
+    acc.days = [...acc.days.values()].sort((x, y) => x.date.localeCompare(y.date));
   }
   return {
     v: 1,
@@ -160,9 +224,11 @@ export function buildReport({ rows = [], accounts = [], install = "", owner = ""
     assistant: str(assistant, 40),
     product: str(product, 20),
     commit: commit ? str(commit, 40) : null,
-    accounts: accounts.map((a) => ({
+    accounts: accounts.slice(0, MAX_SLOTS).map((a) => ({
       id: str(a.id, 40),
       kind: str(a.kind, 20),
+      plan: a.plan ? str(a.plan, 30) : null,
+      endpoint: a.endpoint ? str(a.endpoint, 30) : null,
       label: str(a.label, 60),
       enabled: a.enabled !== false,
       fingerprint: a.fingerprint ? str(a.fingerprint, 16) : null,
@@ -172,8 +238,11 @@ export function buildReport({ rows = [], accounts = [], install = "", owner = ""
       windowsAt: validIso(a.windowsAt),
       limit: a.limit && validIso(a.limit.until) ? { at: validIso(a.limit.at), until: validIso(a.limit.until) } : null,
       broken: cleanBroken(a.broken),
+      removed: a.removed === true,
+      since: validIso(a.since),
+      reassignedAt: validIso(a.reassignedAt),
     })),
-    usage: { last24h, last7d, cost, days: [...days.values()], byAccount, byModel },
+    usage: { last24h, last7d, today, cost, days: [...days.values()], byAccount, byModel },
   };
 }
 
@@ -191,14 +260,14 @@ export function cleanWindows(w) {
   if (Array.isArray(w)) {
     for (const r of w) {
       const key = WINDOW_KEYS[r?.label] || (typeof r?.id === "string" ? r.id : null);
-      if (!key || !Number.isFinite(Number(r.percentage ?? r.percent))) continue;
+      if (!key || (r.percentage ?? r.percent) == null || !Number.isFinite(Number(r.percentage ?? r.percent))) continue;
       out[key] = { percent: Math.max(0, Math.min(100, Math.round(Number(r.percentage ?? r.percent)))), resetsAt: validIso(r.resetAt ?? r.resetsAt) };
     }
   } else if (w && typeof w === "object") {
     for (const [key, v] of Object.entries(w)) {
       if (!/^[a-z_]{3,30}$/.test(key) || !v || typeof v !== "object") continue;
       const percent = v.percent ?? (v.utilization != null ? Number(v.utilization) * (Number(v.utilization) <= 1 ? 100 : 1) : null);
-      if (!Number.isFinite(Number(percent))) continue;
+      if (percent == null || !Number.isFinite(Number(percent))) continue;
       const reset = typeof v.resetsAt === "number" && v.resetsAt < 1e12 ? v.resetsAt * 1000 : v.resetsAt;
       out[key] = { percent: Math.max(0, Math.min(100, Math.round(Number(percent)))), resetsAt: validIso(reset) };
     }
@@ -216,10 +285,22 @@ export function cleanReport(raw, now = new Date()) {
   };
   const usd = (v) => Math.max(0, Math.min(1e7, num(v)));
   // `cost` (USD at list price) comes from installs of this version on; older ones report none and the hub prices their parts itself.
-  const cleanCost = (c) => (c && typeof c === "object" ? { last24h: usd(c.last24h), last7d: usd(c.last7d) } : null);
-  const pair = (x) => ({ last24h: cleanParts(x?.last24h), last7d: cleanParts(x?.last7d), cost: cleanCost(x?.cost) });
+  const cleanCost = (c) => (c && typeof c === "object" ? { last24h: usd(c.last24h), last7d: usd(c.last7d), ...(c.today != null ? { today: usd(c.today) } : {}) } : null);
+  const pair = (x) => ({ last24h: cleanParts(x?.last24h), last7d: cleanParts(x?.last7d), ...(x?.today ? { today: cleanParts(x.today) } : {}), cost: cleanCost(x?.cost) });
   const map = (m, max) => Object.fromEntries(Object.entries(m && typeof m === "object" ? m : {}).slice(0, max).map(([k, v]) => [str(k, 60), pair(v)]));
   const u = raw.usage || {};
+  // Per account: the pair plus its models and its days (newer installs; an older one sends neither).
+  const accountMap = (m) =>
+    Object.fromEntries(
+      Object.entries(m && typeof m === "object" ? m : {}).slice(0, MAX_SLOTS).map(([k, v]) => [
+        str(k, 60),
+        {
+          ...pair(v),
+          models: map(v?.models, ACCOUNT_MODELS),
+          days: (Array.isArray(v?.days) ? v.days : []).slice(-REPORT_DAYS).map((d) => ({ date: str(d?.date, 10), ...cleanParts(d), usd: usd(d?.usd) })),
+        },
+      ]),
+    );
   return {
     v: 1,
     at: validIso(raw.at) || now.toISOString(),
@@ -228,9 +309,11 @@ export function cleanReport(raw, now = new Date()) {
     assistant: str(raw.assistant, 40),
     product: str(raw.product, 20),
     commit: raw.commit ? str(raw.commit, 40) : null,
-    accounts: (Array.isArray(raw.accounts) ? raw.accounts : []).slice(0, 20).map((a) => ({
+    accounts: (Array.isArray(raw.accounts) ? raw.accounts : []).slice(0, MAX_SLOTS).map((a) => ({
       id: str(a?.id, 40),
       kind: str(a?.kind, 20),
+      plan: a?.plan ? str(a.plan, 30) : null,
+      endpoint: a?.endpoint ? str(a.endpoint, 30) : null,
       label: str(a?.label, 60),
       enabled: a?.enabled !== false,
       fingerprint: /^[0-9a-f]{12}$|^login$/.test(String(a?.fingerprint || "")) ? a.fingerprint : null,
@@ -240,53 +323,137 @@ export function cleanReport(raw, now = new Date()) {
       windowsAt: validIso(a?.windowsAt),
       limit: a?.limit && validIso(a.limit.until) ? { at: validIso(a.limit.at), until: validIso(a.limit.until) } : null,
       broken: cleanBroken(a?.broken),
+      removed: a?.removed === true,
+      since: validIso(a?.since),
+      reassignedAt: validIso(a?.reassignedAt),
     })),
     usage: {
       last24h: cleanParts(u.last24h),
       last7d: cleanParts(u.last7d),
+      ...(u.today ? { today: cleanParts(u.today) } : {}),
       cost: cleanCost(u.cost),
       days: (Array.isArray(u.days) ? u.days : []).slice(-REPORT_DAYS).map((d) => ({ date: str(d?.date, 10), ...cleanParts(d) })),
-      byAccount: map(u.byAccount, 20),
+      byAccount: accountMap(u.byAccount),
       byModel: map(u.byModel, 40),
     },
   };
 }
+
+// An account's models (report: { model: pair }) as rows for the page, biggest first; a model with no price says so.
+const modelRows = (m) =>
+  Object.entries(m || {})
+    .map(([model, v]) => ({ model, label: priceOf(model)?.label || null, priced: Boolean(priceOf(model)), last24h: v.last24h || empty(), last7d: v.last7d || empty(), today: v.today || empty(), cost: costPair(model, v) }))
+    .filter((x) => x.last7d.total || x.last24h.total)
+    .sort((x, y) => y.cost.last7d - x.cost.last7d || fresh(y.last7d) - fresh(x.last7d));
+
+// The provider type of a slot the report no longer lists, from its id («openai-antigravity3» → antigravity).
+const guessType = (id) =>
+  /antigravity/.test(id) ? "antigravity" : /zai/.test(id) ? "zai" : /codex/.test(id) ? "codex" : /qoder/.test(id) ? "qoder" : /synthetic/.test(id) ? "synthetic" : /openrouter/.test(id) ? "openrouter" : String(id).startsWith("claude") ? "claude" : "openai";
+// «alice Antigravity» and «alice» are one Google login named twice: compare names without the engine word.
+const nameKey = (v) => String(v || "").toLowerCase().replace(/antigravity|gemini|google|openai|account|api/g, "").replace(/[^a-z0-9]/g, "");
 
 /**
  * The fleet put together: one row per install, one per Claude account (logins grouped by key
  * fingerprint, the owner's name for it, or the same weekly reset), and totals.
  * labels: { fingerprint: name } the owner gave on the hub.
  */
-export function aggregateFleet(reports, { labels = {}, now = new Date() } = {}) {
+export function aggregateFleet(reports, { labels = {}, pulls = {}, now = new Date() } = {}) {
   const t = now.getTime();
+  const localStart = localMidnightMs(now);
+  const utcToday = now.toISOString().slice(0, 10);
+  const reportTodayUsage = (r) => {
+    if (Date.parse(r.at) < localStart) return empty();
+    if (r.usage?.today) return r.usage.today;
+    const dayRow = (r.usage?.days || []).find((d) => d.date === utcToday);
+    return dayRow ? { input: num(dayRow.input), output: num(dayRow.output), cacheWrite: num(dayRow.cacheWrite), cacheRead: num(dayRow.cacheRead), total: num(dayRow.total), turns: num(dayRow.turns) } : empty();
+  };
+  const reportTodayCost = (r) => {
+    if (Date.parse(r.at) < localStart) return 0;
+    if (r.usage?.cost?.today != null) return num(r.usage.cost.today);
+    const modelSum = Object.entries(r.usage?.byModel || {}).reduce((s, [m, v]) => s + num(v?.cost?.today ?? (v?.today ? costOf(v.today, m) : 0)), 0);
+    if (modelSum > 0) return modelSum;
+    const tUse = reportTodayUsage(r);
+    const day24 = num(r.usage?.last24h?.total);
+    return day24 > 0 && tUse.total > 0 ? installCost(r).last24h * Math.min(1, tUse.total / day24) : 0;
+  };
   // A report older than a day says nothing about now (an install off, or one that moved to a new
-  // name and reports there): listed, but not counted into accounts or totals — its history would be
-  // counted twice once the same install reports under its new name.
+  // name and reports there): listed, but not counted into totals — its history would be counted twice
+  // once the same install reports under its new name. Its accounts are still put on their seats, so
+  // «who is on this account» is complete; only their numbers are kept apart (`stale` on the account).
   const current = reports.filter((r) => t - Date.parse(r.at) <= DAY);
-  // Claude logins seen anywhere, each a node to group.
+  const isCurrent = new Set(current);
+  // Logins seen anywhere (Claude and other active providers), each a node to group within its own provider type.
+  const accountType = (a) => a.plan || a.endpoint || (a.id === "qoder" ? "qoder" : a.kind) || "claude";
   const logins = [];
-  for (const r of current) {
-    for (const a of r.accounts || []) {
-      if (a.kind !== "claude" || !a.fingerprint || a.enabled === false) continue;
-      const use = { ...(r.usage?.byAccount?.[a.id] || { last24h: empty(), last7d: empty() }) };
+  const hasUse = (v) => num(v?.last7d?.total) > 0 || num(v?.last24h?.total) > 0;
+  for (const r of reports) {
+    const live = isCurrent.has(r);
+    const rTodayMs = live && Date.parse(r.at) >= localStart;
+    const listed = new Set();
+    const slots = [...(r.accounts || [])];
+    // Usage under a slot the report no longer lists (deleted, or never reported): its own row, never lost.
+    for (const id of Object.keys(r.usage?.byAccount || {})) {
+      if (!slots.some((a) => a.id === id) && hasUse(r.usage.byAccount[id])) slots.push({ id, kind: id.split("-")[0], orphan: true });
+    }
+    for (const a of slots) {
+      const rawUse = r.usage?.byAccount?.[a.id] || { last24h: empty(), last7d: empty(), today: empty() };
+      const used = hasUse(rawUse);
+      const orphan = a.orphan === true || !a.fingerprint;
+      // A slot with no key, or switched off, only shows when it has spent something.
+      if ((orphan || a.enabled === false) && !used) continue;
+      if (listed.has(a.id)) continue;
+      listed.add(a.id);
+      const type = orphan && !a.plan && !a.endpoint ? guessType(a.id) : accountType(a);
+      const use = { ...rawUse, today: rTodayMs ? rawUse.today || empty() : empty() };
       // An install of an older version reports no cost per account: split its cost by the account's share of its tokens.
       if (!use.cost) {
         const total = installCost(r);
         const share = (k) => (num(r.usage?.[k]?.total) ? num(use[k]?.total) / num(r.usage[k].total) : 0);
-        use.cost = { last24h: total.last24h * share("last24h"), last7d: total.last7d * share("last7d") };
+        use.cost = {
+          last24h: total.last24h * share("last24h"),
+          last7d: total.last7d * share("last7d"),
+          today: rTodayMs ? reportTodayCost(r) * share("last24h") : 0,
+        };
+      } else {
+        use.cost = { ...use.cost, today: rTodayMs ? num(use.cost.today) : 0 };
       }
-      logins.push({ install: r.install, owner: r.owner, accountId: a.id, fingerprint: a.fingerprint, org: a.org || null, email: a.email ? a.email.toLowerCase() : null, windows: a.windows, windowsAt: a.windowsAt, limit: a.limit, broken: a.broken || null, use, reportAt: r.at });
+      logins.push({
+        install: r.install,
+        owner: r.owner,
+        accountId: a.id,
+        kind: a.kind,
+        plan: a.plan || null,
+        endpoint: a.endpoint || null,
+        type,
+        label: a.label || "",
+        fingerprint: a.fingerprint || null,
+        org: a.org || null,
+        email: a.email ? a.email.toLowerCase() : null,
+        windows: live ? a.windows : null,
+        windowsAt: live ? a.windowsAt : null,
+        limit: live ? a.limit : null,
+        broken: live ? a.broken || null : null,
+        off: a.enabled === false,
+        removed: a.removed === true || a.orphan === true,
+        orphan,
+        stale: !live,
+        reassignedAt: a.reassignedAt || null,
+        models: rawUse.models || null,
+        days: rawUse.days || null,
+        use,
+        reportAt: r.at,
+      });
     }
   }
-  // Union-find. The account id (organization) and the email name an account; two groups that name
-  // different ones are never joined, whatever else they share (2026-10-27: a folder login's
-  // fingerprint was the same on every install, and five accounts became one through it).
-  const label = (l) => (l.org && labels[l.org]) || labels[l.fingerprint] || null;
+  // Union-find. Keep distinct provider types and distinct seat emails in a Team org separated.
+  const label = (l) => (l.org && labels[l.org]) || labels[l.fingerprint] || (l.type !== "claude" ? l.label : null) || null;
   const parent = logins.map((_, i) => i);
-  const ident = logins.map((l) => ({ orgs: new Set(l.org ? [l.org] : []), emails: new Set(l.email ? [l.email] : []), guessed: false }));
+  const ident = logins.map((l) => ({ types: new Set([l.type]), orgs: new Set(l.org ? [l.org] : []), emails: new Set(l.email ? [l.email] : []), guessed: false }));
   const find = (i) => (parent[i] === i ? i : (parent[i] = find(parent[i])));
   const meets = (a, b) => [...a].some((x) => b.has(x));
   const canJoin = (a, b) => {
+    if (!meets(a.types, b.types)) return false;
+    if (a.emails.size && b.emails.size && !meets(a.emails, b.emails)) return false;
     if (a.orgs.size && b.orgs.size) return meets(a.orgs, b.orgs);
     if (a.emails.size && b.emails.size) return meets(a.emails, b.emails);
     return true;
@@ -296,31 +463,43 @@ export function aggregateFleet(reports, { labels = {}, now = new Date() } = {}) 
     const b = find(j);
     if (a === b || !canJoin(ident[a], ident[b])) return;
     parent[a] = b;
+    for (const tp of ident[a].types) ident[b].types.add(tp);
     for (const o of ident[a].orgs) ident[b].orgs.add(o);
     for (const e of ident[a].emails) ident[b].emails.add(e);
     ident[b].guessed ||= ident[a].guessed || guessed;
   };
   const pairs = (same, guessed = false) => {
-    for (let i = 0; i < logins.length; i += 1) for (let j = i + 1; j < logins.length; j += 1) if (same(logins[i], logins[j])) join(i, j, guessed);
+    for (let i = 0; i < logins.length; i += 1) {
+      if (logins[i].orphan) continue; // a slot with no key says nothing of whose it is: never merged on a guess
+      for (let j = i + 1; j < logins.length; j += 1) if (!logins[j].orphan && same(logins[i], logins[j])) join(i, j, guessed);
+    }
   };
-  // What names the account first, then the same token, then — for logins that name nothing — the
-  // same weekly reset (the window is the account's own).
-  pairs((a, b) => (a.org && a.org === b.org) || (a.email && a.email === b.email) || (label(a) && label(a) === label(b)));
-  // A fingerprint seen on logins of different accounts is no token's (an older install's folder-login
-  // marker): it joins nothing.
+  pairs((a, b) => a.type === b.type && ((a.email && a.email === b.email) || (a.org && a.org === b.org && (!a.email || !b.email || a.email === b.email)) || (label(a) && label(a) === label(b))));
   const fpAccounts = new Map();
   logins.forEach((l, i) => {
     const r = find(i);
-    if (!ident[r].orgs.size && !ident[r].emails.size) return;
+    if (l.orphan || (!ident[r].orgs.size && !ident[r].emails.size)) return;
     if (!fpAccounts.has(l.fingerprint)) fpAccounts.set(l.fingerprint, new Set());
     fpAccounts.get(l.fingerprint).add(r);
   });
-  pairs((a, b) => a.fingerprint === b.fingerprint && a.fingerprint !== "login" && (fpAccounts.get(a.fingerprint)?.size || 0) <= 1);
+  pairs((a, b) => a.type === b.type && a.fingerprint === b.fingerprint && a.fingerprint !== "login" && (fpAccounts.get(a.fingerprint)?.size || 0) <= 1);
+  // The same engine login named two ways («alice» on one install, «alice Antigravity» with its email on
+  // another): same type, and one's name is the other's name or the part of its email before the @. A guess, shown as such.
+  const localOf = (l) => nameKey(l.email?.split("@")[0]);
+  pairs((a, b) => {
+    if (a.type === b.type && a.type === "claude") return false;
+    const na = nameKey(label(a) || a.label);
+    const nb = nameKey(label(b) || b.label);
+    const la = localOf(a);
+    const lb = localOf(b);
+    return Boolean((na.length >= 4 && (na === nb || na === lb)) || (nb.length >= 4 && nb === la));
+  }, true);
   const weeklyReset = (l) => {
     const r = l.windows?.seven_day?.resetsAt ? Date.parse(l.windows.seven_day.resetsAt) : NaN;
     return Number.isFinite(r) && r > t ? r : null;
   };
   pairs((a, b) => {
+    if (a.type !== b.type) return false;
     const ra = weeklyReset(a);
     const rb = weeklyReset(b);
     return Boolean(ra && rb && Math.abs(ra - rb) <= SAME_RESET_MS);
@@ -340,50 +519,105 @@ export function aggregateFleet(reports, { labels = {}, now = new Date() } = {}) 
     const seen = members.filter((m) => m.windows && m.windowsAt).sort((x, y) => Date.parse(y.windowsAt) - Date.parse(x.windowsAt))[0] || null;
     const last24h = empty();
     const last7d = empty();
-    const cost = { last24h: 0, last7d: 0 };
+    const today = empty();
+    const cost = { last24h: 0, last7d: 0, today: 0 };
+    // An install whose report is a day old or more: its numbers are old, so they sit beside the account's (`stale`), not in them.
+    const staleSum = { install: new Map(), last7d: empty(), cost7d: 0 };
     for (const m of members) {
+      if (m.stale) {
+        addParts(staleSum.last7d, m.use.last7d);
+        staleSum.cost7d += num(m.use.cost?.last7d);
+        const o = staleSum.install.get(m.install) || { install: m.install, owner: m.owner, reportAt: m.reportAt, tokens: 0, usd: 0 };
+        o.tokens += fresh(m.use.last7d);
+        o.usd += num(m.use.cost?.last7d);
+        staleSum.install.set(m.install, o);
+        continue;
+      }
       addParts(last24h, m.use.last24h);
       addParts(last7d, m.use.last7d);
+      addParts(today, m.use.today || empty());
       cost.last24h += num(m.use.cost?.last24h);
       cost.last7d += num(m.use.cost?.last7d);
+      cost.today += num(m.use.cost?.today);
     }
+    const orphan = members.every((m) => m.orphan);
+    const staleOnly = members.every((m) => m.stale);
     const limited = members.filter((m) => m.limit && Date.parse(m.limit.until) > t).map((m) => ({ install: m.install, until: m.limit.until }));
     const broken = members.filter((m) => m.broken).map((m) => ({ install: m.install, state: m.broken.state, since: m.broken.since }));
-    const key = org || email || fingerprints[0];
+    const type = members[0]?.type || "claude";
+    const kind = members[0]?.kind || "claude";
+    const plan = members.map((m) => m.plan).find(Boolean) || null;
+    const endpoint = members.map((m) => m.endpoint).find(Boolean) || null;
+    const key = orphan ? `orphan:${members[0].install}:${members[0].accountId}` : type === "claude" && org && email ? `${org}:${email}` : org || email || `${type}:${fingerprints.find(Boolean) || members[0].install + ":" + members[0].accountId}`;
+    const brokenAll = broken.length > 0 && broken.length === members.length;
+    const hasIdentity = Boolean(org || email || members.map(label).find(Boolean));
+    const isLegacy = Boolean(!orphan && (brokenAll || (!hasIdentity && !fresh(last24h) && !staleOnly)));
     return {
       key,
+      type,
+      kind,
+      plan,
+      endpoint,
       name,
       org,
       email,
       fingerprints,
       // Joined by a guess (same weekly reset), not by the account id, the email or a name.
       inferred: ident[root].guessed,
+      brokenAll,
+      hasIdentity,
+      isLegacy,
+      // Usage under a slot that is gone or has no key: shown on its own, never merged into someone's account.
+      orphan,
+      // Every install on it sent its last report more than a day ago: the numbers below are the last ones known.
+      staleOnly,
+      stale: [...staleSum.install.values()].sort((x, y) => y.tokens - x.tokens),
+      staleUsage: { last7d: staleSum.last7d, cost7d: staleSum.cost7d },
       windows: seen?.windows || null,
       windowsAt: seen?.windowsAt || null,
       limited,
       broken,
       last24h,
       last7d,
+      today,
       cost,
       installs: members
-        .map((m) => ({ install: m.install, owner: m.owner, accountId: m.accountId, fingerprint: m.fingerprint, last24h: m.use.last24h, last7d: m.use.last7d, cost: m.use.cost }))
-        .sort((x, y) => fresh(y.last7d) - fresh(x.last7d)),
+        .map((m) => ({
+          install: m.install,
+          owner: m.owner,
+          accountId: m.accountId,
+          fingerprint: m.fingerprint,
+          last24h: m.use.last24h,
+          last7d: m.use.last7d,
+          today: m.use.today || empty(),
+          cost: m.use.cost,
+          stale: m.stale,
+          off: m.off,
+          removed: m.removed,
+          reportAt: m.reportAt,
+          reassignedAt: m.reassignedAt,
+          models: modelRows(m.models),
+          days: m.days || [],
+        }))
+        .sort((x, y) => Number(x.stale) - Number(y.stale) || fresh(y.last7d) - fresh(x.last7d)),
     };
   });
   accounts.sort((x, y) => fresh(y.last7d) - fresh(x.last7d));
   accounts.forEach((a, i) => {
-    a.title = a.name || `اکانت ${i + 1} (${a.key.slice(0, 8)})`;
+    a.title = a.name || (a.orphan ? `${a.installs[0].owner || a.installs[0].install} · ${a.installs[0].accountId}` : `اکانت ${i + 1} (${a.key.slice(0, 8)})`);
   });
 
-  const totals = { last24h: empty(), last7d: empty(), cost: { last24h: 0, last7d: 0 } };
+  const totals = { last24h: empty(), last7d: empty(), today: empty(), cost: { last24h: 0, last7d: 0, today: 0 } };
   // Per model across the fleet (the same model reported under one name by every install).
   const fleetModels = new Map();
   for (const r of current) {
     addParts(totals.last24h, r.usage.last24h);
     addParts(totals.last7d, r.usage.last7d);
+    addParts(totals.today, reportTodayUsage(r));
     const c = installCost(r);
     totals.cost.last24h += c.last24h;
     totals.cost.last7d += c.last7d;
+    totals.cost.today += reportTodayCost(r);
     for (const [model, v] of Object.entries(r.usage.byModel || {})) {
       if (!fleetModels.has(model)) fleetModels.set(model, { model, last24h: empty(), last7d: empty(), cost: { last24h: 0, last7d: 0 } });
       const f = fleetModels.get(model);
@@ -401,12 +635,13 @@ export function aggregateFleet(reports, { labels = {}, now = new Date() } = {}) 
     })
     .filter((f) => f.last7d.total || f.last24h.total)
     .sort((x, y) => y.cost.last7d - x.cost.last7d || fresh(y.last7d) - fresh(x.last7d));
-  const accountOf = new Map();
-  for (const a of accounts) for (const m of a.installs) accountOf.set(`${m.install}|${m.accountId}`, a.title);
+  const accountByKey = new Map();
+  for (const a of accounts) for (const m of a.installs) accountByKey.set(`${m.install}|${m.accountId}`, a);
   const installs = reports
     .map((r) => {
       const age = t - Date.parse(r.at);
       const counted = age <= DAY;
+      const baseCost = installCost(r);
       return {
         install: r.install,
         owner: r.owner,
@@ -415,16 +650,41 @@ export function aggregateFleet(reports, { labels = {}, now = new Date() } = {}) 
         commit: r.commit,
         reportAt: r.at,
         receivedAt: r.receivedAt || null,
+        // How the hub last tried to read this install: { at, ok, error, old } (null: never pulled).
+        pull: pulls[r.install] || null,
         stale: age > STALE_MS,
         last24h: r.usage.last24h,
         last7d: r.usage.last7d,
-        cost: installCost(r),
+        today: reportTodayUsage(r),
+        cost: { ...baseCost, today: reportTodayCost(r) },
         days: r.usage.days,
         share24h: counted && fresh(totals.last24h) ? fresh(r.usage.last24h) / fresh(totals.last24h) : 0,
         share7d: counted && fresh(totals.last7d) ? fresh(r.usage.last7d) / fresh(totals.last7d) : 0,
+        // Who used what, from which login: one row per account this install spent on, with its models and days.
         accounts: Object.entries(r.usage.byAccount || {})
-          .map(([id, v]) => ({ id, account: accountOf.get(`${r.install}|${id}`) || null, kind: (r.accounts || []).find((a) => a.id === id)?.kind || id.split("-")[0], last24h: v.last24h, last7d: v.last7d, cost: v.cost || { last24h: 0, last7d: 0 } }))
-          .filter((a) => a.last7d.total)
+          .map(([id, v]) => {
+            const slot = (r.accounts || []).find((a) => a.id === id);
+            const home = accountByKey.get(`${r.install}|${id}`);
+            return {
+              id,
+              account: home?.title || null,
+              accountKey: home?.key || null,
+              type: home?.type || guessType(id),
+              email: home?.email || (slot?.email ? lower(slot.email) : null),
+              orphan: Boolean(home?.orphan),
+              off: slot ? slot.enabled === false : true,
+              removed: slot ? slot.removed === true : true,
+              reassignedAt: slot?.reassignedAt || null,
+              kind: slot?.kind || id.split("-")[0],
+              last24h: v.last24h,
+              last7d: v.last7d,
+              today: v.today || empty(),
+              cost: v.cost ? { ...v.cost, today: num(v.cost.today) } : { last24h: 0, last7d: 0, today: 0 },
+              models: modelRows(v.models),
+              days: v.days || [],
+            };
+          })
+          .filter((a) => a.last7d.total || a.last24h.total)
           .sort((x, y) => fresh(y.last7d) - fresh(x.last7d)),
         models: Object.entries(r.usage.byModel || {})
           .map(([model, v]) => ({ model, label: priceOf(model)?.label || null, last24h: v.last24h, last7d: v.last7d, cost: costPair(model, v) }))
@@ -439,7 +699,7 @@ export function aggregateFleet(reports, { labels = {}, now = new Date() } = {}) 
   const perAccountUsd = Number(genv("ACCOUNTING_PLAN_WEEK_USD", "")) || 50;
   // Only accounts the owner named or that report an email are the paid plans; the unnamed ones are stray logins
   // (one install each), not extra subscriptions. ACCOUNTING_PLAN_ACCOUNTS sets the count outright.
-  const paid = Number(genv("ACCOUNTING_PLAN_ACCOUNTS", "")) || accounts.filter((a) => a.name || a.email).length;
+  const paid = Number(genv("ACCOUNTING_PLAN_ACCOUNTS", "")) || accounts.filter((a) => !a.orphan && (!a.type || a.type === "claude") && !a.endpoint && (a.name || a.email)).length;
   const plan = { accounts: paid, perAccountUsd, weeklyUsd: paid * perAccountUsd };
   return { at: now.toISOString(), totals, models, plan, accounts, installs };
 }
@@ -606,7 +866,7 @@ export const tokens = fmt;
 const pctOf = (x) => `${Math.round(x * 100)}٪`;
 const whoOf = (i) => (i.owner ? `${i.owner} (${i.install})` : i.install);
 
-// A moment as the owner reads it: Tehran time, «امروز/فردا ساعت ۰۴:۳۰» or the weekday — never UTC.
+// A moment as the owner reads it: the install time zone, «امروز/فردا ساعت ۰۴:۳۰» or the weekday — never UTC.
 const TEHRAN = DEFAULT_TZ;
 const dayOf = new Intl.DateTimeFormat("en-CA", { timeZone: TEHRAN });
 const clockOf = new Intl.DateTimeFormat("fa-IR", { timeZone: TEHRAN, hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
@@ -648,13 +908,14 @@ export function fleetAlerts(fleet, { weeklyWarn = 80, weeklyCrit = 95, sessionWa
   const out = [];
   const near = (a, b) => Boolean(a && b) && Math.abs(Date.parse(a) - Date.parse(b)) <= 10 * 60_000;
   for (const a of fleet.accounts) {
+    if ((a.type && a.type !== "claude") || a.endpoint || a.orphan || a.staleOnly) continue;
     const live = a.windowsAt && t - Date.parse(a.windowsAt) < 6 * 3600_000;
     const ahead = (w) => (w?.resetsAt && Date.parse(w.resetsAt) > t ? w : null);
     const week = live ? ahead(a.windows?.seven_day) : null;
     const session = live ? ahead(a.windows?.five_hour) : null;
     // Full: one message per account and reopening time, naming who sits on it.
     const untils = [...new Set(a.limited.map((l) => l.until))];
-    const all = byInstall(a.installs);
+    const all = byInstall(a.installs.filter((m) => !m.stale));
     for (const until of untils) {
       const hit = new Set(a.limited.filter((l) => l.until === until).map((l) => l.install));
       const which = near(until, ahead(a.windows?.seven_day)?.resetsAt) ? "سقف هفتگی" : near(until, ahead(a.windows?.five_hour)?.resetsAt) ? "سقف ۵ ساعتهٔ" : "سقف";
@@ -674,7 +935,7 @@ export function fleetAlerts(fleet, { weeklyWarn = 80, weeklyCrit = 95, sessionWa
         key: `broken:${a.key}:${state}:${since.slice(0, 13)}`,
         level: "critical",
         account: a.title,
-        text: `${accountOf(a)} ${state === "credit" ? "اعتبار یا پرداختش تمام شده («payment is past due» یا «credit balance»)" : "نشست ورودش منقضی شده و تمدید نمی‌شود"}؛ روی ${hit.length} نصب خراب است (${names(byInstall(a.installs).filter((i) => hit.some((b) => b.install === i.install)))}). باید پرداخت یا دوباره ورود شود؛ تا آن موقع چت‌ها با اکانت دیگر می‌روند.`,
+        text: `${accountOf(a)} ${state === "credit" ? "اعتبار یا پرداختش تمام شده («payment is past due» یا «credit balance»)" : "نشست ورودش منقضی شده و تمدید نمی‌شود"}؛ روی ${hit.length} نصب خراب است (${names(byInstall(a.installs.filter((m) => !m.stale)).filter((i) => hit.some((b) => b.install === i.install)))}). باید پرداخت یا دوباره ورود شود؛ تا آن موقع چت‌ها با اکانت دیگر می‌روند.`,
       });
     }
     if (week && week.percent >= weeklyWarn && !untils.some((u) => near(u, week.resetsAt))) {
@@ -699,7 +960,7 @@ export function fleetAlerts(fleet, { weeklyWarn = 80, weeklyCrit = 95, sessionWa
       out.push({ key: `session:${a.key}:${session.resetsAt}`, level: "warning", account: a.title, text: `${session.percent}٪ سقف ۵ ساعتهٔ ${accountOf(a)} مصرف شده؛ ${whenFa(session.resetsAt, now)} باز می‌شود.` });
     }
     const shared24 = fresh(a.last24h);
-    const users = byInstall(a.installs, (m) => fresh(m.last24h));
+    const users = byInstall(a.installs.filter((m) => !m.stale), (m) => fresh(m.last24h));
     if (users.length >= 2 && shared24 >= shareFloor) {
       for (const m of users) {
         const share = m.tokens / shared24;
@@ -722,6 +983,112 @@ export function fleetAlerts(fleet, { weeklyWarn = 80, weeklyCrit = 95, sessionWa
     }
   }
   return out;
+}
+
+const shortResetFa = (iso, now) => {
+  const ms = Date.parse(iso) - now.getTime();
+  if (!Number.isFinite(ms) || ms <= 0) return "";
+  const mins = Math.round(ms / 60_000);
+  if (mins < 60) return `${mins}د`;
+  const h = Math.floor(mins / 60);
+  const m = mins % 60;
+  if (h < 24) return m ? `${h}س ${m}د` : `${h}س`;
+  return whenFa(iso, now);
+};
+const usdText = (n) => {
+  const v = Number(n) || 0;
+  return `$${v >= 10 ? Math.round(v).toLocaleString("en-US") : v.toFixed(1).replace(/\.0$/, "")}`;
+};
+
+const TYPE_BADGE = {
+  claude: "Claude",
+  antigravity: "Antigravity",
+  codex: "Codex",
+  zai: "ZCode",
+  qoder: "Qoder",
+  openrouter: "OpenRouter",
+  openai: "OpenAI",
+  cursor: "Cursor",
+};
+
+// Ready-to-send Telegram hourly digest: active engine accounts (Claude, Antigravity, ZCode, Qoder, Codex)
+// + top morning-to-now users ranked by effective token consumption with emojis.
+export function formatHourlyDigest(fleet, { now = new Date(), topN = 5 } = {}) {
+  const clock = localClock(now);
+  const typeRank = (t) => (t === "claude" ? 0 : t === "antigravity" ? 1 : t === "zai" ? 2 : 3);
+  const accounts = (fleet?.accounts || [])
+    .filter((a) => !a.isLegacy && !a.brokenAll && !a.orphan && !a.staleOnly)
+    .sort((x, y) => typeRank(x.type || "claude") - typeRank(y.type || "claude") || fresh(y.today) - fresh(x.today) || fresh(y.last7d) - fresh(x.last7d));
+  const installs = fleet?.installs || [];
+
+  const activeEnginesOf = new Map();
+  for (const a of accounts) {
+    const brokenSet = new Set((a.broken || []).map((b) => b.install));
+    const tag = TYPE_BADGE[a.type || "claude"] || a.type || "Claude";
+    for (const m of a.installs || []) {
+      if (brokenSet.has(m.install)) continue;
+      if (!activeEnginesOf.has(m.install)) activeEnginesOf.set(m.install, []);
+      activeEnginesOf.get(m.install).push({ title: a.title, tag, type: a.type || "claude", todayFresh: fresh(m.today) });
+    }
+  }
+
+  const lines = [`📊 گزارش ساعتی مصرف موتورها — ساعت ${clock.hhmm}`, ""];
+
+  lines.push("🔌 اکانت‌های فعلی:");
+  if (!accounts.length) {
+    lines.push("▫️ اکانت فعالی ثبت نشده است.");
+  } else {
+    for (const a of accounts) {
+      const five = a.windows?.five_hour?.percent;
+      const week = a.windows?.seven_day?.percent;
+      const isHit = (a.limited?.length || 0) > 0 || (five ?? 0) >= 95 || (week ?? 0) >= 95;
+      const isWarn = !isHit && ((five ?? 0) >= 75 || (week ?? 0) >= 75 || (a.broken?.length || 0) > 0);
+      const badge = isHit ? "🔴" : isWarn ? "🟡" : "🟢";
+      const tag = TYPE_BADGE[a.type || "claude"] || a.type || "Claude";
+      const parts = [];
+      if (five != null) {
+        const rst = a.windows?.five_hour?.resetsAt ? shortResetFa(a.windows.five_hour.resetsAt, now) : "";
+        parts.push(`۵س: ${Math.round(five)}٪${rst ? ` (${rst})` : ""}`);
+      } else if ((a.limited?.length || 0) > 0) {
+        parts.push("محدود");
+      }
+      if (week != null) parts.push(`۷ر: ${Math.round(week)}٪`);
+      const tFresh = fresh(a.today);
+      if (num(a.cost?.today) > 0) parts.push(`امروز: ${usdText(a.cost.today)}`);
+      else if (tFresh > 0) parts.push(`امروز: ${fmt(tFresh)} تازه`);
+      lines.push(`${badge} [${tag}] ${a.title}${parts.length ? ` · ${parts.join(" · ")}` : ""}`);
+    }
+  }
+
+  lines.push("");
+  lines.push("🏆 بیشترین مصرف از اول صبح تا الان:");
+  const topUsers = installs
+    .filter((i) => fresh(i.today) > 0 || num(i.cost?.today) > 0)
+    .sort((x, y) => fresh(y.today) - fresh(x.today) || num(y.cost?.today) - num(x.cost?.today))
+    .slice(0, topN);
+
+  if (!topUsers.length) {
+    lines.push("▫️ از اول صبح تا الان هنوز مصرفی ثبت نشده است.");
+  } else {
+    const medals = ["🥇", "🥈", "🥉"];
+    topUsers.forEach((u, idx) => {
+      const icon = medals[idx] || "🔹";
+      const who = u.owner || u.install;
+      const engines = (activeEnginesOf.get(u.install) || []).sort((a, b) => b.todayFresh - a.todayFresh);
+      const topEng = engines[0];
+      const engText = topEng ? `${topEng.tag}: ${topEng.title}` : "";
+      const costPart = num(u.cost?.today) > 0 ? `${fmt(fresh(u.today))} تازه (${usdText(u.cost.today)})` : `${fmt(fresh(u.today))} تازه`;
+      lines.push(`${icon} ${who} — ${costPart}${engText ? ` · ${engText}` : ""}`);
+    });
+  }
+
+  const totalTodayFresh = fresh(fleet?.totals?.today);
+  const totalTodayCost = num(fleet?.totals?.cost?.today);
+  if (totalTodayCost > 0 || totalTodayFresh > 0) {
+    lines.push("");
+    lines.push(`💰 جمع کل از صبح: ${fmt(totalTodayFresh)} توکن تازه${totalTodayCost > 0 ? ` (${usdText(totalTodayCost)})` : ""}`);
+  }
+  return lines.join("\n");
 }
 
 /**
@@ -752,7 +1119,8 @@ export function createAccounting({ store, network = null, supportHost = () => ""
       .map((host) => kv(KV_REPORT(host), null))
       .filter((r) => r?.install && r.usage && now().getTime() - Date.parse(r.at) <= 7 * DAY);
   const labels = () => kv(KV_LABELS, {});
-  const fleet = () => aggregateFleet(reports(), { labels: labels(), now: now() });
+  const pulls = () => kv(KV_PULL, {});
+  const fleet = () => aggregateFleet(reports(), { labels: labels(), pulls: pulls(), now: now() });
   const rosterOverrides = () => kv(KV_ROSTER, {});
   const roster = (list = reports()) => companyRoster(list, { overrides: rosterOverrides(), labels: labels(), now: now() });
   // What one install is told about itself: the roster and its own slots against it.
@@ -764,8 +1132,14 @@ export function createAccounting({ store, network = null, supportHost = () => ""
     return { at: now().toISOString(), roster: r.map(({ org, email, name }) => ({ org, email, name })), ...installCoverage(mine, r) };
   }
 
+  // A member the hub pulled lately stays quiet: the hub already has its report (and answered it in the same call).
+  const pulledRecently = () => {
+    const at = Date.parse(String(store.getKv(KV_PULLED_AT) || ""));
+    return Number.isFinite(at) && now().getTime() - at < PULL_FRESH_MS;
+  };
   async function pushOnce() {
-    const report = await collect();
+    if (!isHub() && pulledRecently()) return { ok: true, via: "pull" };
+    const report = await collectOnce();
     if (!report?.install) return { ok: false, reason: "this install has no public address" };
     if (isHub()) {
       keep(report);
@@ -785,7 +1159,94 @@ export function createAccounting({ store, network = null, supportHost = () => ""
     return { ok: Boolean(r?.ok) };
   }
 
+  // ---- the hub reads every install (pull) ----
+  const hostName = (a) => hostOf(a.url);
+  async function pullOne(agent) {
+    const install = hostName(agent);
+    const mine = reports().find((r) => r.install === install);
+    const company = mine ? companyFor(install) : null;
+    const r = await network.post(agent.id, "/api/public/network/usage-pull", { company, announcement: announcement() });
+    const report = cleanReport(r?.report, now());
+    if (!report) throw new Error("no report in the answer");
+    if (report.install !== install) throw new Error(`the report names ${report.install}`);
+    keep(report, `pull ${agent.id}`);
+  }
+  // An answer that is a page or a 404: that install is of a version without the route (it still pushes).
+  const oldVersion = (e) => /http (404|405)\b|Unexpected token|not valid JSON|no report in the answer/i.test(String(e?.message || ""));
+  let pulling = null;
+  /** Read every connected install now → { ok, total, pulled, failed: [{ install, owner, error, old }] }. Calls made together share one round. */
+  function pullAll() {
+    if (!isHub()) return Promise.resolve({ ok: false, reason: "not hub" });
+    if (pulling) return pulling;
+    pulling = (async () => {
+      const self = String(selfHost() || "").toLowerCase();
+      const members = (network?.list?.() || []).filter((a) => a.connected && a.product && hostName(a) && hostName(a) !== self);
+      const results = [];
+      let next = 0;
+      const worker = async () => {
+        while (next < members.length) {
+          const a = members[next++];
+          try {
+            await pullOne(a);
+            results.push({ install: hostName(a), owner: a.owner || "", ok: true });
+          } catch (e) {
+            results.push({ install: hostName(a), owner: a.owner || "", ok: false, error: str(e?.message, 120), old: oldVersion(e) });
+          }
+        }
+      };
+      await Promise.all(Array.from({ length: Math.min(PULL_PARALLEL, members.length) }, worker));
+      const state = { ...pulls() };
+      const at = now().toISOString();
+      for (const x of results) state[x.install] = { at, ok: x.ok, ...(x.ok ? {} : { error: x.error, old: x.old }) };
+      store.setKv(KV_PULL, state);
+      if (results.some((x) => x.ok)) await check().catch((e) => log.error?.(`[accounting] check: ${e.message}`));
+      const failed = results.filter((x) => !x.ok).map(({ install, owner, error, old }) => ({ install, owner, error, old }));
+      return { ok: true, total: members.length, pulled: results.length - failed.length, failed };
+    })().finally(() => {
+      pulling = null;
+    });
+    return pulling;
+  }
+  // A member's cached report: the hub's pull and its own push do not each read 14 days of events.
+  let cached = null;
+  async function collectOnce() {
+    if (cached && now().getTime() - cached.at < 60_000) return cached.report;
+    const report = await collect();
+    cached = { at: now().getTime(), report };
+    return report;
+  }
+
   const history = () => kv(KV_HISTORY, []);
+  const hourlyState = () => kv(KV_HOURLY, { enabled: true, lastHourKey: null, lastAt: null, lastText: null });
+  // Hourly digest on the install clock: sends automatically once per hour (08:00..23:59 always, 00:00..07:59 only when morning usage > 0).
+  async function sendHourly({ force = false } = {}) {
+    if (!isHub()) return { ok: false, reason: "not hub" };
+    const tNow = now();
+    const clock = localClock(tNow);
+    const state = hourlyState();
+    if (!force) {
+      if (state.enabled === false) return { ok: false, skipped: "disabled" };
+      if (state.lastHourKey === clock.hourKey) return { ok: false, skipped: "already_sent" };
+      if (!reports().length) return { ok: false, skipped: "no_reports" };
+    }
+    const f = fleet();
+    const hasActivity = fresh(f.totals?.today) > 0 || num(f.totals?.cost?.today) > 0;
+    const hasActiveAcc = f.accounts.some((a) => !a.isLegacy && !a.brokenAll && !a.orphan && !a.staleOnly);
+    if (!force) {
+      if (clock.hour < 8 && !hasActivity) return { ok: false, skipped: "quiet_hours" };
+      if (!hasActivity && !hasActiveAcc) return { ok: false, skipped: "empty" };
+    }
+    const text = formatHourlyDigest(f, { now: tNow });
+    if (!notify) return { ok: false, reason: "notify not configured", text };
+    try {
+      await notify(text);
+      store.setKv(KV_HOURLY, { ...state, lastHourKey: clock.hourKey, lastAt: tNow.toISOString(), lastText: text });
+      return { ok: true, text, hourKey: clock.hourKey };
+    } catch (error) {
+      log.error?.(`[accounting] hourly digest not sent: ${error.message}`);
+      return { ok: false, reason: error.message, text };
+    }
+  }
   // Each alert once per key, again after the cooldown if it still holds.
   async function check() {
     if (!isHub()) return [];
@@ -831,6 +1292,24 @@ export function createAccounting({ store, network = null, supportHost = () => ""
       return c.json({ ok: true, company: companyFor(report.install), announcement: announcement() });
     });
   }
+  // The hub reads this install's report (and says what it knows of it: company accounts, announcement).
+  function pullRoutes(app, peerAuth) {
+    app.post("/api/public/network/usage-pull", async (c) => {
+      if (isHub()) return c.json({ error: "the hub pulls, it is not pulled" }, 404);
+      const who = peerAuth.authenticate(c.req.header("authorization"));
+      if (who.error) return c.json({ error: who.error }, who.status);
+      const hub = String(supportHost() || "").toLowerCase();
+      const fromHub = hub && (network?.memberIs ? await network.memberIs(who.userId, hub) : `net-${agentId(hub)}`.slice(0, 41) === who.userId);
+      if (!fromHub) return c.json({ error: "only the hub pulls" }, 403);
+      const body = await c.req.json().catch(() => ({}));
+      const report = await collectOnce();
+      if (!report?.install) return c.json({ error: "this install has no public address" }, 503);
+      if (body?.company && Array.isArray(body.company.accounts)) store.setKv(KV_COMPANY, body.company);
+      if (body && "announcement" in body) store.setKv(KV_ANNOUNCEMENT, cleanAnnouncement(body.announcement, now()));
+      store.setKv(KV_PULLED_AT, now().toISOString());
+      return c.json({ ok: true, report });
+    });
+  }
   // The hub's push of a new announcement (or its removal) to a member.
   function announceRoutes(app, peerAuth) {
     app.post("/api/public/network/announcement", async (c) => {
@@ -864,14 +1343,48 @@ export function createAccounting({ store, network = null, supportHost = () => ""
         const r = roster(list);
         const coverage = fleetCoverage(list, r, { now: now() });
         const alerts = [...fleetAlerts(f, { ...thresholds(), now: now() }), ...coverageAlerts(coverage, r, { now: now() })];
-        return c.json({ ...f, roster: r, coverage, candidates: rosterCandidates(list, r, { now: now() }), alerts, history: history().slice(0, 50), labels: labels() });
+        const hs = hourlyState();
+        return c.json({
+          ...f,
+          roster: r,
+          coverage,
+          candidates: rosterCandidates(list, r, { now: now() }),
+          alerts,
+          history: history().slice(0, 50),
+          labels: labels(),
+          hourly: {
+            enabled: hs.enabled !== false,
+            lastAt: hs.lastAt || null,
+            lastHourKey: hs.lastHourKey || null,
+            preview: formatHourlyDigest(f, { now: now() }),
+          },
+        });
+      }),
+    );
+    api.post(
+      "/api/accounting/hourly",
+      hubOnly(async (c) => {
+        const body = await c.req.json().catch(() => ({}));
+        if (body?.action === "send") {
+          const res = await sendHourly({ force: true });
+          return c.json(res, res.ok ? 200 : 500);
+        }
+        if ("enabled" in body) {
+          const hs = hourlyState();
+          const enabled = Boolean(body.enabled);
+          store.setKv(KV_HOURLY, { ...hs, enabled });
+          return c.json({ ok: true, enabled });
+        }
+        return c.json({ ok: true, preview: formatHourlyDigest(fleet(), { now: now() }) });
       }),
     );
     api.post(
       "/api/accounting/refresh",
       hubOnly(async (c) => {
         await pushOnce().catch((e) => log.error?.(`[accounting] own report: ${e.message}`));
-        return c.json({ ok: true });
+        // The button now reads every install, not only this one (it used to refresh the hub's own report).
+        const pulled = await pullAll().catch((e) => ({ ok: false, reason: str(e?.message, 120), failed: [] }));
+        return c.json({ ok: true, ...pulled });
       }),
     );
     api.put(
@@ -941,9 +1454,16 @@ export function createAccounting({ store, network = null, supportHost = () => ""
     const tick = () => pushOnce().catch((e) => log.error?.(`[accounting] report: ${e.message}`));
     setTimeout(tick, 90_000).unref?.();
     setInterval(tick, PUSH_MS).unref?.();
+    // The hub reads every install itself (a member's own push is only the fallback).
+    const pull = () => pullAll().catch((e) => log.error?.(`[accounting] pull: ${e.message}`));
+    setTimeout(pull, 120_000).unref?.();
+    setInterval(pull, PUSH_MS).unref?.();
     // The hub also looks again between reports (a window crossing a line, an install going quiet).
     setInterval(() => check().catch(() => {}), PUSH_MS).unref?.();
+    // Check every minute on the hub so the hourly digest lands cleanly at the top of each local hour.
+    setTimeout(() => sendHourly().catch(() => {}), 120_000).unref?.();
+    setInterval(() => sendHourly().catch(() => {}), 60_000).unref?.();
   }
 
-  return { isHub, pushOnce, check, fleet, reports, keep, routes: (app, peerAuth) => { routes(app, peerAuth); announceRoutes(app, peerAuth); }, ownerRoutes, start, announcement };
+  return { isHub, pushOnce, pullAll, check, sendHourly, fleet, reports, keep, routes: (app, peerAuth) => { routes(app, peerAuth); announceRoutes(app, peerAuth); pullRoutes(app, peerAuth); }, ownerRoutes, start, announcement };
 }

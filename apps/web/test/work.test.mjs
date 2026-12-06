@@ -99,7 +99,7 @@ test("refused, unwatched and withdrawn questions stay in the log; a timeout or a
   for (const part of closed) assert.ok(splitRun([work, part, work]).work.includes(part), JSON.stringify(part.result));
   const open = [
     ask(askResult({ answered: false, reason: "no answer from the owner in 30 minutes — record it in triage as waiting for him and go on" })),
-    ask(askResult({ answered: false, reason: "the owner stopped the run before answering" })),
+    ask(askResult({ answered: false, reason: "the question closed without an answer (the run was stopped or the server restarted) — this is NOT a refusal; if the step is still needed, ask again once with ask_owner" })),
     ask(null, "error"),
   ];
   for (const part of open) assert.ok(splitRun([work, part, work]).answer.includes(part), JSON.stringify(part.result));

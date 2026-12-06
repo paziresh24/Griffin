@@ -158,7 +158,7 @@ export function createAppSettingsTools({
       inputSchema: {
         type: "object",
         properties: {
-          look: { type: "string", enum: LOOK_IDS, description: "Theme/look: griffin or karsara" },
+          look: { type: "string", enum: LOOK_IDS, description: "Theme/look: griffin, karsara or nova" },
           navStyle: { type: "string", enum: NAV_STYLES.map((s) => s.id), description: "Sidebar section layout: list, icons, launcher, rail, menu" },
           flags: { type: "object", description: "UI flags to set (boolean flags, navHidden array, railPinned boolean, navOrder array)" },
           resetAppearance: { type: "boolean", description: "Reset look and all UI flags back to the install preset" },
@@ -257,7 +257,7 @@ export function createAppSettingsTools({
 
     engine_list: {
       description:
-        "List all AI engine accounts configured in Griffin (Claude, OpenAI/Codex/Antigravity/Z.ai/OpenRouter/Ollama, Cursor): id, label, kind, enabled, default, state, signedInAs, Claude 5h/7d usage windows, defaultModel and switchSameKind.",
+        "List all AI engine accounts configured in Griffin (Claude, OpenAI/Codex/Antigravity/Z.ai/OpenRouter/Ollama, Cursor, Qoder): id, label, kind, enabled, default, state, signedInAs, Claude 5h/7d usage windows, defaultModel and switchSameKind.",
       inputSchema: {
         type: "object",
         properties: {
@@ -273,7 +273,7 @@ export function createAppSettingsTools({
 
     engine_manage: {
       description:
-        "Manage AI engine accounts: add a new engine (claude/openai/cursor, optional label/plan/preset/baseUrl/endpoint), update an engine (rename label, enable/disable, auto fallback, defaultModel, reasoningEffort, preset/baseUrl, API key by Infisical/secret reference), set_default, clear_limit, test live health, start OAuth signin (returns sign-in URL), change global switchSameKind (action='settings'), or remove an engine (asks owner first). Never accepts raw API keys.",
+        "Manage AI engine accounts: add a new engine (claude/openai/cursor/qoder, optional label/plan/preset/baseUrl/endpoint), update an engine (rename label, enable/disable, auto fallback, defaultModel, reasoningEffort, preset/baseUrl, API key by Infisical/secret reference), set_default, clear_limit, test live health, start OAuth signin (returns sign-in URL), change global switchSameKind (action='settings'), or remove an engine (asks owner first). Qoder takes a subscription personal access token (qoder.com/account/integrations) as its key. Never accepts raw API keys.",
       inputSchema: {
         type: "object",
         properties: {
@@ -282,13 +282,14 @@ export function createAppSettingsTools({
             enum: ["add", "update", "set_default", "clear_limit", "test", "signin", "remove", "settings"],
           },
           id: { type: "string", description: "Engine account id from engine_list (e.g. claude, claude-2, openai)" },
-          kind: { type: "string", enum: ["claude", "openai", "cursor"], description: "For add: engine kind" },
+          kind: { type: "string", enum: ["claude", "openai", "cursor", "qoder"], description: "For add: engine kind" },
           label: { type: "string", description: "Display name for the engine (add or rename in update)" },
           slug: { type: "string", description: "Optional latin id suffix when adding" },
           plan: { type: "string", enum: ["codex", "antigravity"], description: "For add kind=openai: subscription plan" },
-          preset: { type: "string", enum: ["zai", "freebucks", "openai", "openrouter", "ollama"], description: "OpenAI-compatible preset" },
+          preset: { type: "string", enum: ["zai", "openai", "synthetic", "openrouter", "ollama"], description: "OpenAI-compatible preset" },
           baseUrl: { type: "string", description: "Custom OpenAI-compatible base URL" },
-          endpoint: { type: "string", enum: ["anthropic", "zai", "custom"], description: "For claude-* accounts: endpoint" },
+          codexCli: { type: "boolean", description: "For add kind=openai with baseUrl and an Infisical/secret key: run the official codex binary against that Responses-API site (sites that allow only Codex-like clients)" },
+          endpoint: { type: "string", enum: ["anthropic", "zai", "synthetic", "custom"], description: "For claude-* accounts: endpoint" },
           defaultModel: { type: "string", description: "Default model id (empty string clears to auto)" },
           reasoningEffort: { type: "string", enum: ["", "low", "medium", "high", "max"], description: "Reasoning effort level" },
           enabled: { type: "boolean", description: "Enable or disable the engine" },
@@ -321,7 +322,7 @@ export function createAppSettingsTools({
           }
 
           if (action === "add") {
-            if (!["claude", "openai", "cursor"].includes(args.kind)) return errMsg("نوع موتور باید claude، openai یا cursor باشد.");
+            if (!["claude", "openai", "cursor", "qoder"].includes(args.kind)) return errMsg("نوع موتور باید claude، openai، cursor یا qoder باشد.");
             const apiKey = await resolveSecretValue({ fromInfisical: args.fromInfisical, secretName: args.secretName });
             const created = await providersApi.add({
               kind: args.kind,
@@ -332,6 +333,7 @@ export function createAppSettingsTools({
               baseUrl: args.baseUrl,
               endpoint: args.endpoint,
               defaultModel: args.defaultModel,
+              codexCli: args.codexCli === true,
               apiKey,
             });
             emitPrefs("providers");

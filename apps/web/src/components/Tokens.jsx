@@ -2,67 +2,195 @@ import { useEffect, useMemo, useState } from "react";
 import { Loader2 } from "lucide-react";
 import { api, navigate } from "../api.js";
 import { textDir } from "../dir.js";
-import { dayBars, formatTokens, labelledDays, modelOrder } from "../tokens-format.js";
-import { locale, num, t } from "../i18n.js";
+import { chartBars, dayFresh, formatDayCalendar, formatTokens, labelledDays, modelOrder } from "../tokens-format.js";
+import { locale, t } from "../i18n.js";
 
-// Settings → "Token usage": what every chat consumed over time (GET /api/usage/tokens) —
-// a bar per day stacked by model, then the same window by model and by chat. Every recorded turn:
-// fresh input, output, and the cache written and read.
+// Settings → «مصرف توکن»: daily chart (effective vs total vs turns) with Y-axis,
+// gridlines, interactive hover/tap inspection, model shares, and top chats.
 
 const RANGES = [7, 30, 90];
-const SERIES = 6; // colours --series-0..5 (styles.css, per skin); later models share the last one
+const METRICS = [
+  { id: "fresh", label: () => t("مصرف مؤثر (بدون کش)") },
+  { id: "total", label: () => t("کل توکن (با کش)") },
+  { id: "turns", label: () => t("تعداد نوبت") },
+];
+const SERIES = 6;
 const colour = (index) => `var(--series-${Math.min(Math.max(index, 0), SERIES - 1)})`;
-const dayLabel = (date, options) => new Date(`${date}T12:00:00Z`).toLocaleDateString(locale, { timeZone: "UTC", ...options });
-const fa = (n) => num(Number(n || 0));
+const fmtNum = (n) => Number(n || 0).toLocaleString(locale);
 const share = (part, whole) => `${whole ? Math.round((part / whole) * 100) : 0}%`;
+const usd = (n) => `$${Number(n || 0).toFixed(n >= 100 ? 0 : n >= 10 ? 1 : 2)}`;
 
-function Stat({ label, value, hint }) {
+function Stat({ label, value, sub }) {
   return (
-    <div className="g-tok-stat rounded-xl border bg-card px-3 py-2" title={hint}>
+    <div className="g-tok-stat rounded-xl border bg-card px-3.5 py-2.5">
       <div className="text-[11px] text-muted-foreground">{label}</div>
-      <bdi className="ltr text-sm font-semibold">{formatTokens(value)}</bdi>
+      <div className="mt-0.5 text-lg font-semibold tabular-nums">
+        <bdi className="ltr">{value}</bdi>
+      </div>
+      {sub && <div className="mt-1 truncate text-[11px] text-muted-foreground">{sub}</div>}
     </div>
   );
 }
 
-function DailyChart({ days, order }) {
-  const bars = useMemo(() => dayBars(days, order), [days, order]);
-  const labelled = labelledDays(bars.length);
+function DailyChart({ days, order, metric, onMetric }) {
+  const { axisMax, ticks, bars } = useMemo(() => chartBars(days, order, metric), [days, order, metric]);
+  const labelled = useMemo(() => labelledDays(bars.length), [bars.length]);
+  const [hovered, setHovered] = useState(null);
+
+  const activeIndex = useMemo(() => {
+    if (hovered != null && bars[hovered]) return hovered;
+    for (let i = bars.length - 1; i >= 0; i--) if (bars[i].value > 0) return i;
+    return bars.length - 1;
+  }, [hovered, bars]);
+  const active = bars[activeIndex] || null;
+  const formatVal = (v) => (metric === "turns" ? fmtNum(v) : formatTokens(v));
+
   return (
-    <div className="g-tok-chart flex h-44 items-end gap-px rounded-2xl border bg-card p-3" dir="ltr" role="img" aria-label={t("مصرف روزانهٔ توکن به تفکیک مدل")}>
-      {bars.map((bar, i) => (
-        <div
-          key={bar.date}
-          className="flex h-full min-w-0 flex-1 flex-col items-center"
-          title={`${dayLabel(bar.date, { weekday: "long", month: "long", day: "numeric" })}\n${t("{n} توکن", { n: formatTokens(bar.total) })}${bar.segments.map((s) => `\n${s.model}: ${formatTokens(s.tokens)}`).join("")}`}
-        >
-          <div className="flex w-full flex-1 items-end justify-center">
-            <div className="flex w-full max-w-4 flex-col-reverse overflow-hidden rounded-t-sm" style={{ height: `${bar.height * 100}%` }}>
-              {bar.segments.map((s) => <span key={s.model} style={{ flexGrow: s.share, background: colour(s.index) }} />)}
-            </div>
+    <div className="rounded-2xl border bg-card p-3.5 sm:p-4">
+      <div className="flex flex-wrap items-center justify-between gap-2 pb-3">
+        <div>
+          <div className="text-sm font-medium">{t("روند مصرف روزانه")}</div>
+          <div className="text-[11px] text-muted-foreground">
+            {metric === "fresh"
+              ? t("ورودی تازه، خروجی و ساخت کش (بدون خواندن از کش تا روزهای پرکش مقیاس را خراب نکنند)")
+              : metric === "total"
+                ? t("جمع کل توکن‌های پردازش‌شده شامل خواندن از کش")
+                : t("تعداد پیام‌ها و نوبت‌های پاسخ‌دهی در هر روز")}
           </div>
-          <span className="mt-1 h-3 whitespace-nowrap text-[9px] text-muted-foreground">{labelled(i) ? dayLabel(bar.date, { month: "numeric", day: "numeric" }) : ""}</span>
         </div>
-      ))}
-    </div>
-  );
-}
+        <div className="g-tok-ranges flex flex-wrap gap-1 rounded-xl border bg-muted/40 p-1" role="group" aria-label={t("نوع نمودار")}>
+          {METRICS.map((m) => (
+            <button
+              key={m.id}
+              type="button"
+              aria-pressed={metric === m.id}
+              onClick={() => onMetric(m.id)}
+              className={`press rounded-lg px-2.5 py-1 text-[11px] transition-colors ${metric === m.id ? "bg-background font-medium text-foreground shadow-xs" : "text-muted-foreground hover:text-foreground"}`}
+            >
+              {m.label()}
+            </button>
+          ))}
+        </div>
+      </div>
 
-function Table({ head, children }) {
-  return (
-    <div className="g-tok-table scrollbar-thin overflow-x-auto rounded-2xl border bg-card">
-      <table className="w-full text-xs">
-        <thead className="text-muted-foreground">
-          <tr>{head.map((h) => <th key={h} className="px-3 py-2 text-start font-medium">{h}</th>)}</tr>
-        </thead>
-        <tbody className="divide-y">{children}</tbody>
-      </table>
+      {/* Inspected day strip (updates on hover or tap without covering bars) */}
+      {active && (
+        <div className="mb-3 flex flex-wrap items-center justify-between gap-x-4 gap-y-1.5 rounded-xl border border-border/60 bg-muted/30 px-3 py-2 text-xs">
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="font-semibold">{formatDayCalendar(active.date, "full")}</span>
+            <span className="text-muted-foreground">·</span>
+            <span className="font-medium">
+              <bdi className="ltr">{formatVal(active.value)}</bdi>{" "}
+              <span className="font-normal text-muted-foreground">{metric === "turns" ? t("نوبت") : t("توکن")}</span>
+            </span>
+            {metric !== "turns" && (
+              <span className="text-[11px] text-muted-foreground">({t("{n} نوبت", { n: fmtNum(active.turns) })})</span>
+            )}
+          </div>
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-muted-foreground">
+            <span>{t("ورودی {n}", { n: formatTokens(active.input) })}</span>
+            <span>{t("خروجی {n}", { n: formatTokens(active.output) })}</span>
+            <span>{t("کش {n}", { n: formatTokens(active.cacheRead) })}</span>
+            {active.segments.slice(0, 3).map((s) => (
+              <span key={s.model} className="inline-flex items-center gap-1 text-foreground">
+                <span className="size-2 rounded-full" style={{ background: colour(s.index) }} />
+                <bdi className="ltr font-mono text-[10px]">{s.model}</bdi>
+                <bdi className="ltr text-[10px] text-muted-foreground">{formatVal(s.tokens)}</bdi>
+              </span>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {/* Chart area with left Y-axis, horizontal gridlines, and stacked bars */}
+      <div className="flex gap-2.5" dir="ltr">
+        <div className="flex h-48 w-10 shrink-0 flex-col justify-between pb-6 text-right font-mono text-[10px] text-muted-foreground tabular-nums">
+          {ticks.map((tick, idx) => (
+            <span key={idx} className="leading-none">
+              {axisMax > 0 ? formatVal(tick) : idx === ticks.length - 1 ? "0" : ""}
+            </span>
+          ))}
+        </div>
+        <div className="relative flex min-w-0 flex-1 flex-col">
+          <div className="relative flex h-48 items-end gap-[2px] border-b border-border/80" role="img" aria-label={t("مصرف روزانهٔ توکن به تفکیک مدل")}>
+            <div className="pointer-events-none absolute inset-0 flex flex-col justify-between">
+              {ticks.map((_, idx) => (
+                <div
+                  key={idx}
+                  className={`w-full ${idx === ticks.length - 1 ? "border-b border-transparent" : "border-t border-dashed border-border/50"}`}
+                />
+              ))}
+            </div>
+
+            {bars.map((bar, i) => {
+              const isSelected = activeIndex === i;
+              return (
+                <button
+                  key={bar.date}
+                  type="button"
+                  onMouseEnter={() => setHovered(i)}
+                  onFocus={() => setHovered(i)}
+                  onClick={() => setHovered(i)}
+                  aria-label={`${formatDayCalendar(bar.date, "full")}: ${formatVal(bar.value)}`}
+                  className={`group relative z-10 flex h-full min-w-0 flex-1 flex-col items-center justify-end rounded-t px-px transition-colors focus:outline-none ${isSelected ? "bg-accent/35" : "hover:bg-accent/20"}`}
+                >
+                  <div
+                    className={`flex w-full max-w-6 flex-col-reverse overflow-hidden rounded-t transition-opacity ${bar.value > 0 ? (isSelected ? "opacity-100 ring-1 ring-primary/40" : "opacity-85 group-hover:opacity-100") : "opacity-0"}`}
+                    style={{ height: `${bar.heightPct}%` }}
+                  >
+                    {bar.segments.map((s) => (
+                      <div
+                        key={s.model}
+                        style={{
+                          height: `${s.share * 100}%`,
+                          background: colour(s.index),
+                          minHeight: s.tokens > 0 ? "1.5px" : 0,
+                        }}
+                      />
+                    ))}
+                  </div>
+                </button>
+              );
+            })}
+          </div>
+
+          <div className="flex h-6 items-center gap-[2px] pt-1 text-[10px] text-muted-foreground tabular-nums">
+            {bars.map((bar, i) => (
+              <div key={bar.date} className="relative min-w-0 flex-1 text-center">
+                {labelled(i) && (
+                  <span className="absolute left-1/2 top-0 -translate-x-1/2 whitespace-nowrap" dir="auto">
+                    {formatDayCalendar(bar.date, "short")}
+                  </span>
+                )}
+              </div>
+            ))}
+          </div>
+        </div>
+      </div>
+
+      {order.length > 0 && (
+        <div className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1.5 border-t border-border/50 pt-2.5 text-[11px] text-muted-foreground">
+          {order.map((model, i) => (
+            <span key={model} className="inline-flex items-center gap-1.5">
+              <span className="size-2.5 shrink-0 rounded-full" style={{ background: colour(i) }} />
+              <bdi className="ltr font-mono text-foreground">{model}</bdi>
+            </span>
+          ))}
+          {days.some((d) => Object.keys(d.byModel || {}).length > order.length) && (
+            <span className="inline-flex items-center gap-1.5">
+              <span className="size-2.5 shrink-0 rounded-full" style={{ background: colour(order.length) }} />
+              <span>{t("سایر مدل‌ها")}</span>
+            </span>
+          )}
+        </div>
+      )}
     </div>
   );
 }
 
 export function TokensSection() {
   const [days, setDays] = useState(30);
+  const [metric, setMetric] = useState("fresh");
   const [data, setData] = useState(null);
   const [failed, setFailed] = useState(false);
 
@@ -78,95 +206,170 @@ export function TokensSection() {
     };
   }, [days]);
 
-  const order = useMemo(() => (data ? modelOrder(data.days) : []), [data]);
-  const cell = "px-3 py-2";
-  const heading = "mb-2 text-sm font-semibold";
+  const order = useMemo(() => (data?.days ? modelOrder(data.days) : []), [data]);
+  const colorOf = useMemo(() => new Map(order.map((m, i) => [m, colour(i)])), [order]);
+
+  const totals = data?.totals || {};
+  const byModel = data?.byModel || [];
+  const byChat = data?.byChat || [];
+  const freshTotal = dayFresh(totals);
+  const allTotal = Number(totals.total) || 0;
+  const cachePct = allTotal > 0 ? Math.round(((Number(totals.cacheRead) || 0) / allTotal) * 100) : 0;
+  const totalTurns = useMemo(() => byModel.reduce((s, m) => s + (m.turns || 0), 0), [byModel]);
+  const activeDays = useMemo(() => (data?.days || []).filter((d) => (d.total || 0) > 0).length, [data]);
+  const topModel = byModel[0] || null;
+  const maxChatFresh = useMemo(() => Math.max(1, ...byChat.map((c) => dayFresh(c))), [byChat]);
 
   return (
-    <div className="space-y-5">
-      <div className="g-tok-ranges flex gap-1.5" role="group" aria-label={t("بازهٔ زمانی")}>
-        {RANGES.map((n) => (
-          <button
-            key={n}
-            type="button"
-            onClick={() => setDays(n)}
-            aria-pressed={days === n}
-            className={`press rounded-full border px-3 py-1 text-xs ${days === n ? "border-primary/40 bg-primary/10 font-medium" : "text-muted-foreground hover:bg-muted"}`}
-          >
-            {t("{n} روز", { n: fa(n) })}
-          </button>
-        ))}
+    <div className="space-y-4">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div>
+          <h2 className="text-sm font-semibold">{t("مصرف توکن")}</h2>
+          <p className="text-xs text-muted-foreground">
+            {t("تفکیک مصرف مؤثر، کش و مدل‌ها در گفتگوهای همین نصب")}
+            {data?.timeZone ? (
+              <>
+                {" "}
+                · <bdi className="ltr">{data.timeZone}</bdi>
+              </>
+            ) : null}
+          </p>
+        </div>
+        <div className="g-tok-ranges flex gap-1.5" role="group" aria-label={t("بازهٔ زمانی")}>
+          {RANGES.map((d) => (
+            <button
+              key={d}
+              type="button"
+              aria-pressed={days === d}
+              onClick={() => setDays(d)}
+              className={`press rounded-full px-3 py-1 text-xs ${days === d ? "bg-accent font-medium text-primary" : "border text-muted-foreground hover:text-foreground"}`}
+            >
+              {t("{n} روز", { n: fmtNum(d) })}
+            </button>
+          ))}
+        </div>
       </div>
 
       {failed && !data ? (
         <p className="py-12 text-center text-sm text-muted-foreground">{t("خوانده نشد. کمی بعد دوباره امتحان کنید.")}</p>
       ) : !data ? (
-        <div className="flex justify-center py-12"><Loader2 className="size-5 animate-spin text-muted-foreground" /></div>
-      ) : !data.totals.total ? (
-        <p className="py-12 text-center text-sm text-muted-foreground">{t("در این بازه مصرفی ثبت نشده است.")}</p>
+        <div className="flex justify-center py-12">
+          <Loader2 className="size-5 animate-spin text-muted-foreground" />
+        </div>
+      ) : !allTotal ? (
+        <p className="rounded-2xl border border-dashed py-12 text-center text-sm text-muted-foreground">{t("در این بازه مصرفی ثبت نشده است.")}</p>
       ) : (
-        <div className={`space-y-5 ${data.range !== days ? "opacity-60" : ""}`}>
-          <div className="g-tok-stats grid grid-cols-2 gap-2 sm:grid-cols-5">
-            <Stat label={t("کل")} value={data.totals.total} hint={t("همهٔ توکن‌های ثبت‌شده در این بازه")} />
-            <Stat label={t("ورودی تازه")} value={data.totals.input} hint={t("متن تازه‌ای که به مدل رفته")} />
-            <Stat label={t("خروجی")} value={data.totals.output} hint={t("آنچه مدل نوشته، با فکرکردنش")} />
-            <Stat label={t("نوشتن در کش")} value={data.totals.cacheWrite} hint={t("متنی که برای استفادهٔ دوباره ذخیره شده")} />
-            <Stat label={t("خواندن از کش")} value={data.totals.cacheRead} hint={t("متن ذخیره‌شده‌ای که دوباره خوانده شده؛ معمولاً بیشترین سهم و ارزان‌ترین")} />
+        <div className={`space-y-4 ${data.range !== days ? "opacity-60" : ""}`}>
+          <div className="g-tok-stats grid grid-cols-2 gap-2.5 lg:grid-cols-4">
+            <Stat
+              label={t("مصرف مؤثر (بدون کش)")}
+              value={formatTokens(freshTotal)}
+              sub={t("ورودی {i} · خروجی {o}", { i: formatTokens(totals.input), o: formatTokens(totals.output) })}
+            />
+            <Stat
+              label={t("خواندن از کش")}
+              value={`${cachePct}%`}
+              sub={t("{c} از {tot} کل توکن", { c: formatTokens(totals.cacheRead), tot: formatTokens(allTotal) })}
+            />
+            <Stat
+              label={t("نوبت‌های گفتگو")}
+              value={fmtNum(totalTurns)}
+              sub={t("در {d} روز فعال · میانگین {a} توکن", {
+                d: fmtNum(activeDays),
+                a: formatTokens(totalTurns ? freshTotal / totalTurns : 0),
+              })}
+            />
+            <Stat
+              label={totals.cost > 0 ? t("معادل تعرفهٔ API") : t("مدل پرمصرف")}
+              value={totals.cost > 0 ? usd(totals.cost) : topModel?.model || "—"}
+              sub={topModel ? t("{m} ({p} کل مصرف)", { m: topModel.model, p: share(dayFresh(topModel), freshTotal || 1) }) : undefined}
+            />
           </div>
 
-          <div>
-          <h2 className={heading}>{t("روزانه")}</h2>
-          <DailyChart days={data.days} order={order} />
-          <ul className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-muted-foreground">
-            {order.map((model, index) => (
-              <li key={model} className="flex items-center gap-1.5">
-                <i className="inline-block size-2.5 rounded-sm" style={{ background: colour(index) }} aria-hidden />
-                <bdi className="ltr">{model}</bdi>
-              </li>
-            ))}
-          </ul>
-          </div>
+          <DailyChart days={data.days} order={order} metric={metric} onMetric={setMetric} />
 
-          <div>
-          <h2 className={heading}>{t("به تفکیک مدل")}</h2>
-          <Table head={[t("مدل"), t("کل"), t("سهم"), t("ورودی"), t("خروجی"), t("نوبت")]}>
-            {data.byModel.map((m) => (
-              <tr key={m.model}>
-                <td className={cell}><i className="me-1.5 inline-block size-2.5 rounded-sm align-[-1px]" style={{ background: colour(order.indexOf(m.model)) }} aria-hidden /><bdi className="ltr">{m.model}</bdi></td>
-                <td className={`${cell} ltr`}>{formatTokens(m.total)}</td>
-                <td className={`${cell} ltr`}>{share(m.total, data.totals.total)}</td>
-                <td className={`${cell} ltr`}>{formatTokens(m.input + m.cacheWrite + m.cacheRead)}</td>
-                <td className={`${cell} ltr`}>{formatTokens(m.output)}</td>
-                <td className={cell}>{fa(m.turns)}</td>
-              </tr>
-            ))}
-          </Table>
-          </div>
+          <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+            {/* Models breakdown */}
+            <div className="g-tok-table rounded-2xl border bg-card p-3.5">
+              <div className="mb-2.5 flex items-center justify-between text-xs font-medium">
+                <span>{t("سهم مدل‌ها")}</span>
+                <span className="text-[11px] font-normal text-muted-foreground">{t("بر اساس مصرف مؤثر")}</span>
+              </div>
+              <div className="space-y-2.5">
+                {byModel.map((m) => {
+                  const mFresh = dayFresh(m);
+                  const pctBar = freshTotal > 0 ? Math.round((mFresh / freshTotal) * 100) : 0;
+                  const c = colorOf.get(m.model) || colour(SERIES - 1);
+                  return (
+                    <div key={m.model} className="space-y-1 text-xs">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="flex min-w-0 items-center gap-2">
+                          <span className="size-2.5 shrink-0 rounded-full" style={{ background: c }} />
+                          <bdi className="ltr truncate font-mono text-[11px] font-medium">{m.model}</bdi>
+                        </span>
+                        <span className="flex shrink-0 items-center gap-2 text-[11px] tabular-nums">
+                          <span className="text-muted-foreground">{t("{n} نوبت", { n: fmtNum(m.turns) })}</span>
+                          <bdi className="ltr font-semibold">{formatTokens(mFresh)}</bdi>
+                          <span className="w-8 text-left text-muted-foreground">{pctBar}%</span>
+                        </span>
+                      </div>
+                      <div className="h-1.5 w-full overflow-hidden rounded-full bg-muted">
+                        <div className="h-full rounded-full" style={{ width: `${Math.max(pctBar, mFresh > 0 ? 2 : 0)}%`, background: c }} />
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
 
-          <div>
-          <h2 className={heading}>
-            {t("به تفکیک گفتگو")}
-            {data.chatCount > data.byChat.length ? <span className="text-xs font-normal text-muted-foreground"> · {t("{shown} گفتگوی پرمصرف از {total}", { shown: fa(data.byChat.length), total: fa(data.chatCount) })}</span> : null}
-          </h2>
-          <Table head={[t("گفتگو"), t("کل"), t("سهم"), t("مدل"), t("نوبت")]}>
-            {data.byChat.map((c) => (
-              <tr key={c.chatId}>
-                <td className={`${cell} max-w-56`}>
-                  <button type="button" className="block max-w-full truncate text-start hover:underline" dir={textDir(c.title || t("گفتگو"))} onClick={() => navigate(c.chatId)}>
-                    {c.title || t("گفتگو")}
-                  </button>
-                </td>
-                <td className={`${cell} ltr`}>{formatTokens(c.total)}</td>
-                <td className={`${cell} ltr`}>{share(c.total, data.totals.total)}</td>
-                <td className={cell}><bdi className="ltr">{c.models.join(" · ")}</bdi></td>
-                <td className={cell}>{fa(c.turns)}</td>
-              </tr>
-            ))}
-          </Table>
+            {/* Top chats breakdown */}
+            {byChat.length > 0 && (
+              <div className="g-tok-table rounded-2xl border bg-card p-3.5">
+                <div className="mb-2.5 flex items-center justify-between text-xs font-medium">
+                  <span>{t("پرمصرف‌ترین گفتگوها")}</span>
+                  <span className="text-[11px] font-normal text-muted-foreground">
+                    {data.chatCount > byChat.length
+                      ? t("{shown} از {total}", { shown: fmtNum(byChat.length), total: fmtNum(data.chatCount) })
+                      : t("مصرف مؤثر / کل")}
+                  </span>
+                </div>
+                <div className="space-y-2">
+                  {byChat.slice(0, 8).map((c) => {
+                    const cFresh = dayFresh(c);
+                    const barPct = Math.max(3, Math.round((cFresh / maxChatFresh) * 100));
+                    return (
+                      <div key={c.chatId} className="rounded-xl border border-border/50 bg-background/40 px-2.5 py-2 text-xs">
+                        <div className="flex items-center justify-between gap-2">
+                          <button
+                            type="button"
+                            onClick={() => navigate(c.chatId)}
+                            dir={textDir(c.title || t("گفتگو"))}
+                            className="min-w-0 flex-1 truncate text-start font-medium hover:text-primary hover:underline"
+                          >
+                            {c.title || t("چت بدون نام")}
+                          </button>
+                          <span className="shrink-0 text-[11px] tabular-nums">
+                            <bdi className="ltr font-semibold">{formatTokens(cFresh)}</bdi>{" "}
+                            <span className="text-muted-foreground">
+                              / <bdi className="ltr">{formatTokens(c.total)}</bdi>
+                            </span>
+                          </span>
+                        </div>
+                        <div className="mt-1.5 flex items-center gap-2">
+                          <div className="h-1 min-w-0 flex-1 overflow-hidden rounded-full bg-muted">
+                            <div className="h-full rounded-full bg-primary/70" style={{ width: `${barPct}%` }} />
+                          </div>
+                          <span className="shrink-0 text-[10px] text-muted-foreground">
+                            {t("{n} نوبت", { n: fmtNum(c.turns) })}
+                          </span>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
           </div>
-          <p className="text-xs leading-6 text-muted-foreground">
-            {t("روزها به وقت")} <bdi className="ltr">{data.timeZone}</bdi> {t("است. «ورودی» در جدول مدل‌ها متن تازه و کش را با هم می‌شمارد.")}
-          </p>
         </div>
       )}
     </div>

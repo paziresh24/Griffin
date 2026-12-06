@@ -8,7 +8,8 @@ import { locale, num, t } from "../i18n.js";
 import { clockLabel, exactTime } from "../elapsed.js";
 import { NetworkSection } from "./Network.jsx";
 import { activeClients, initial, lastSeen, openAgents, peerList, taskTitle } from "../peers-list.js";
-
+import { useLook } from "../ui-prefs.js";
+import { NovaMascot } from "./NovaMascot.jsx";
 import { askConfirm } from "../dialog.jsx";
 
 // External agents (MCP now, A2A later): a short list of colleagues (peers-list.js); a row opens
@@ -46,6 +47,7 @@ const TABS = [
 ];
 
 export function PeersPage({ onBack }) {
+  const nova = useLook() === "nova";
   const [data, setData] = useState(null);
   const [adding, setAdding] = useState(false);
   const [tab, setTab] = useState("people");
@@ -91,7 +93,7 @@ export function PeersPage({ onBack }) {
         ) : null}
       </div>
 
-      <div role="tablist" className="mb-4 flex gap-1 rounded-xl bg-muted/60 p-1 text-sm">
+      <div role="tablist" className="g-nova-tabs-bar mb-4 flex gap-1 overflow-x-auto rounded-xl bg-muted/60 p-1 text-sm">
         {TABS.map((t) => (
           <button key={t.id} type="button" role="tab" aria-selected={tab === t.id} onClick={() => setTab(t.id)} className={`press flex-1 rounded-lg px-3 py-1.5 ${tab === t.id ? "bg-background font-medium shadow-sm" : "text-muted-foreground hover:text-foreground"}`}>
             {t.label}
@@ -123,7 +125,10 @@ export function PeersPage({ onBack }) {
               ) : null}
             </>
           ) : (
-            <p className="rounded-xl border bg-card px-4 py-8 text-center text-sm text-muted-foreground">{query ? t("همکاری با این نام نیست.") : t("هنوز ایجنتی از همکاران تعریف نشده.")}</p>
+            <div className="g-nova-empty flex flex-col items-center gap-2.5 rounded-xl border bg-card px-4 py-10 text-center text-sm text-muted-foreground">
+              {nova ? <NovaMascot size={46} mood="curious" /> : null}
+              <p>{query ? t("همکاری با این نام نیست.") : t("هنوز ایجنتی از همکاران تعریف نشده.")}</p>
+            </div>
           )}
         </>
       )}
@@ -260,7 +265,7 @@ function PeerDetail({ user, defaults, onChange, onBack }) {
         </label>
       </div>
 
-      <div role="tablist" className="mb-4 flex gap-1 rounded-xl bg-muted/60 p-1 text-sm">
+      <div role="tablist" className="g-nova-tabs-bar mb-4 flex gap-1 overflow-x-auto rounded-xl bg-muted/60 p-1 text-sm">
         {SECTIONS.map((s) => (
           <button key={s.id} type="button" role="tab" aria-selected={section === s.id} onClick={() => setSection(s.id)} className={`press flex-1 rounded-lg px-3 py-1.5 ${section === s.id ? "bg-background font-medium shadow-sm" : "text-muted-foreground hover:text-foreground"}`}>
             {s.label}

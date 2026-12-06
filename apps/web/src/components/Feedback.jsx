@@ -1,3 +1,4 @@
+import { openImageLightbox } from "./ImageLightbox.jsx";
 import { useEffect, useState } from "react";
 import { Dialog } from "radix-ui";
 import { Bug, Info, LifeBuoy, Loader2, LogOut, MessageSquareHeart, Send, UserRound, X } from "lucide-react";
@@ -89,7 +90,7 @@ export function FeedbackDialogs() {
                 <><Loader2 className="size-3.5 animate-spin" /> {t("در حال گرفتن تصویر صفحه…")}</>
               ) : shot ? (
                 <>
-                  <a href={shot} target="_blank" rel="noreferrer" title={t("تصویر صفحه که همراه بازخورد می‌رود")}><img src={shot} alt={t("تصویر صفحه")} className="h-16 rounded-md border object-cover object-top" /></a>
+                  <button type="button" onClick={() => openImageLightbox({ src: shot, alt: t("تصویر صفحه") })} className="cursor-zoom-in" title={t("تصویر صفحه که همراه بازخورد می‌رود")}><img src={shot} alt={t("تصویر صفحه")} className="h-16 rounded-md border object-cover object-top" /></button>
                   <span className="flex-1">{t("تصویر صفحه همراهش می‌رود.")}</span>
                   <button type="button" onClick={() => setShot(null)} className="press rounded-lg border px-2 py-1 hover:bg-muted">{t("حذف تصویر")}</button>
                 </>
@@ -224,9 +225,9 @@ export function FeedbackInbox() {
           </div>
           <p className="whitespace-pre-wrap leading-7" dir="auto">{f.text}</p>
           {f.shot ? (
-            <a href={`/api/feedback/inbox/${f.id}/shot`} target="_blank" rel="noreferrer" className="mt-2 block">
+            <button type="button" onClick={() => openImageLightbox({ src: `/api/feedback/inbox/${f.id}/shot`, alt: t("تصویر صفحه") })} className="mt-2 block cursor-zoom-in">
               <img src={`/api/feedback/inbox/${f.id}/shot`} alt={t("تصویر صفحه")} loading="lazy" className="max-h-56 rounded-lg border object-cover object-top" />
-            </a>
+            </button>
           ) : null}
           <details className="mt-2 text-xs text-muted-foreground">
             <summary className="cursor-pointer">{t("جزئیات")}</summary>

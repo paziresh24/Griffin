@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { dayBars, formatTokens, labelledDays, modelOrder } from "../src/tokens-format.js";
+import { axisTicks, chartBars, dayBars, formatDayCalendar, formatTokens, labelledDays, modelOrder, niceAxisMax } from "../src/tokens-format.js";
 
 const DAYS = [
   { date: "2026-10-04", total: 0, byModel: {} },
@@ -33,4 +33,28 @@ test("labelledDays: about eight evenly spaced labels that always include today a
   const ninety = picks(90);
   assert.equal(ninety.at(-1), 89);
   assert.ok(ninety.every((v, k) => k === 0 || v - ninety[k - 1] === 12), "even gaps");
+});
+
+test("niceAxisMax and chartBars compute readable Y ticks and separate fresh usage from cache reads", () => {
+  assert.equal(niceAxisMax(420_000), 500_000);
+  assert.equal(niceAxisMax(1_300_000), 1_500_000);
+  const ticks = axisTicks(420_000, 3);
+  assert.equal(ticks[0], 500_000);
+  assert.equal(ticks.at(-1), 0);
+
+  const sample = [
+    { date: "2026-11-28", input: 100, output: 50, cacheWrite: 50, cacheRead: 10_000, total: 10_200, turns: 4, byModel: { a: 10_200 }, freshByModel: { a: 200 }, turnsByModel: { a: 4 } },
+    { date: "2026-11-29", input: 300, output: 100, cacheWrite: 0, cacheRead: 500, total: 900, turns: 2, byModel: { a: 900 }, freshByModel: { a: 400 }, turnsByModel: { a: 2 } },
+  ];
+  const freshChart = chartBars(sample, ["a"], "fresh");
+  assert.equal(freshChart.rawMax, 400);
+  assert.equal(freshChart.bars[0].value, 200);
+  assert.equal(freshChart.bars[1].value, 400);
+  assert.equal(freshChart.bars[1].heightPct, 100);
+
+  const turnsChart = chartBars(sample, ["a"], "turns");
+  assert.equal(turnsChart.rawMax, 4);
+  assert.equal(turnsChart.bars[0].value, 4);
+
+  assert.equal(formatDayCalendar("2026-11-29", "short", "en"), "Nov 29");
 });

@@ -60,7 +60,7 @@ export function listModuleDirs(dir) {
  * @param jobs the app's scheduled jobs (jobs/index.mjs) or a function returning them (they are made after the
  *   modules); a module reaches them only through api.jobs, and only with requires.jobs
  */
-export async function createModuleHost({ dir, store, enabled = "", product = "griffin", callTool = async () => { throw new Error("no tool source"); }, env = (_n, d = "") => d, getConfig = () => "", setConfig = () => {}, onChange = () => {}, defaultProvider = "cursor", mcpServers = null, jobs = null, complete = async () => "", log = console }) {
+export async function createModuleHost({ dir, store, enabled = "", product = "griffin", callTool = async () => { throw new Error("no tool source"); }, env = (_n, d = "") => d, getConfig = () => "", setConfig = () => {}, onChange = () => {}, defaultProvider = "cursor", mcpServers = null, hasRepo = () => false, jobs = null, complete = async () => "", log = console }) {
   const available = listModuleDirs(dir);
   // The preset needs every manifest read first: a module that does not parse is simply not in it.
   const presetIds = available.filter((id) => {
@@ -357,8 +357,8 @@ export async function createModuleHost({ dir, store, enabled = "", product = "gr
 
   /** Every installed module as the marketplace shows it. */
   function market() {
-    // A module with `mcpOnly` has a card only where every requires.mcp server is set (or it is already on).
-    const shown = [...manifests.values()].filter((m) => !m.mcpOnly || on.has(m.id) || m.requires.mcp.every((name) => mcpServers?.get(name)));
+    // A module with `mcpOnly` has a card only where every requires.mcp server is set, its gated repo is accessible, or it is already on.
+    const shown = [...manifests.values()].filter((m) => !m.mcpOnly || on.has(m.id) || m.requires.mcp.every((name) => mcpServers?.get(name)) || (m.requires.repos.length > 0 && m.requires.repos.every((r) => hasRepo(r))));
     const rows = shown.map((m) => ({
       id: m.id,
       title: m.title,

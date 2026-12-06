@@ -1,6 +1,6 @@
 import { fallbackLabel } from "../fallback.js";
 import { DotsSpinner } from "./Spinner.jsx";
-import { createContext, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { createContext, memo, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import {
   ActionBarPrimitive, AttachmentPrimitive, ComposerPrimitive, MessagePrimitive, ThreadPrimitive, unstable_useComposerInput, useAui, useAuiEvent, useAuiState,
 } from "@assistant-ui/react";
@@ -8,7 +8,7 @@ import { Streamdown } from "streamdown";
 import { code } from "@streamdown/code";
 import { motion } from "motion/react";
 import {
-  AlertCircle, Archive, ArrowDown, ArrowUp, Brain, Check, ChevronDown, Clock, Copy, CornerDownLeft, FileText, ImagePlus, Info, ListTodo, Loader2, Mic, MicOff, Network, Pencil, Plus, Quote, RotateCcw, Send, Sparkles, Square, StickyNote, Wrench, X, Zap,
+  AlertCircle, Archive, ArrowDown, ArrowUp, Brain, Check, ChevronDown, Clock, Copy, CornerDownLeft, FileText, ImagePlus, Info, ListTodo, Loader2, Mic, MicOff, Network, Pencil, Plus, Quote, RotateCcw, Send, SlidersHorizontal, Sparkles, Square, StickyNote, Wrench, X, Zap,
 } from "lucide-react";
 import { ToolCard } from "./Tool.jsx";
 import { formatAnsweredAt, formatDuration, splitRun, toolProps, WorkLog } from "./Work.jsx";
@@ -21,10 +21,15 @@ import { agentMeta } from "../brand.js";
 import { pickSuggestions } from "../suggestions.js";
 import { toast } from "sonner";
 import { countProblem, dragHasFiles, formatBytes, isImageAttachment, overLimit } from "../attachments.js";
-import { api, navigate, reloadTimeline } from "../api.js";
+import { api, navigate, reloadTimeline, usePolling } from "../api.js";
 import { RESTORE_EVENT, editSend, retrySend, returnToBox, useRuntimeChat } from "../runtime.jsx";
 import { FAILED_LABEL, SENDING_LABEL } from "../outbox.js";
 import { parseQuoted, quoteStore } from "../quotes.js";
+import { readProfileCache } from "../profile.js";
+import { NovaMascot } from "./NovaMascot.jsx";
+import { NovaSheet } from "./NovaSheet.jsx";
+import { openImageLightbox } from "./ImageLightbox.jsx";
+import { NovaCheckIcon, NovaCopyIcon, NovaNewIcon, NovaSendIcon } from "./NovaIcons.jsx";
 import { statusLabel, statusTone, systemNote } from "../system-note.js";
 import { SelectionActions } from "./SelectionActions.jsx";
 import { QuoteList, QuotedText } from "./QuoteChip.jsx";
@@ -73,6 +78,14 @@ function riseFromComposer(bubble) {
   const thread = bubble?.closest("[data-griffin-thread]");
   if (!thread || window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
   thread.dispatchEvent(new CustomEvent("griffin:pin"));
+  // «نوا»: the bubble also rises a few pixels and settles from 97٪, out of the box it was typed in.
+  if (document.documentElement.dataset.look === "nova") {
+    bubble.animate(
+      [{ opacity: 0, transform: "translateY(10px) scale(0.97)" }, { opacity: 0.4, transform: "translateY(6px) scale(0.98)", offset: 0.3 }, { opacity: 1, transform: "none" }],
+      { duration: 380, easing: "cubic-bezier(0.16, 1, 0.3, 1)" },
+    );
+    return;
+  }
   bubble.animate([{ opacity: 0 }, { opacity: 0, offset: 0.3 }, { opacity: 1 }], { duration: 300, easing: "ease-out" }); // seen once above the chips
 }
 
@@ -261,7 +274,8 @@ function ThreadBody({ runInfo, readOnly, agentLabel, agent, fresh, recentTitles,
   // «کارهای منتظر شما و در جریان» off (ui-prefs.js): Karsara's centred home page — the blurb, the
   // setup card and the composer in the middle, no board.
   const karsara = useLook() === "karsara";
-  const homeBoard = useFlag("homeBoard");
+  const nova = useLook() === "nova";
+  const homeBoard = useFlag("homeBoard") && !nova;
   const docked = showHero && !compact && homeBoard;
   const composerProps = { agentLabel, mode, model, agent, onModeChange, onModelChange, effort, onEffortChange, top: composerTop, compact, placeholder };
   // A chat opens at its end in the frame it first draws, not at its top and then a jump down.
@@ -279,7 +293,7 @@ function ThreadBody({ runInfo, readOnly, agentLabel, agent, fresh, recentTitles,
   return (
     // The hero has no messages to follow; a tall home-page board would be pulled to its bottom.
     <ThreadPrimitive.Viewport ref={viewport} data-griffin-thread="" autoScroll={!showHero} className="scrollbar-thin relative flex min-h-0 flex-1 flex-col overflow-y-auto">
-      <div ref={content} className={`mx-auto flex w-full ${karsara ? "max-w-3xl" : "max-w-5xl"} flex-1 flex-col px-3 pt-4 sm:px-6 ${showHero && (!homeBoard || !board) ? "justify-center" : ""}`}>
+      <div ref={content} className={`g-thread-col mx-auto flex w-full ${karsara ? "max-w-3xl" : "max-w-5xl"} flex-1 flex-col px-3 pt-4 sm:px-6 ${showHero && (!homeBoard || !board) ? "justify-center" : ""}`}>
         {showHero ? (
           <WelcomeHero
             agent={agent}
@@ -305,7 +319,7 @@ function ThreadBody({ runInfo, readOnly, agentLabel, agent, fresh, recentTitles,
         <ThreadPrimitive.ViewportFooter className={`g-thread-footer sticky bottom-0 mx-auto w-full ${karsara ? "max-w-3xl" : "max-w-5xl"} bg-gradient-to-t from-background via-background to-transparent px-3 pb-[max(env(safe-area-inset-bottom),0.75rem)] pt-2 sm:px-6`}>
           {showHero ? null : (
             <>
-              <ThreadPrimitive.ScrollToBottom className="absolute -top-10 left-1/2 flex size-8 -translate-x-1/2 items-center justify-center rounded-full border bg-card shadow disabled:invisible">
+              <ThreadPrimitive.ScrollToBottom className="g-scroll-bottom absolute -top-10 left-1/2 flex size-8 -translate-x-1/2 items-center justify-center rounded-full border bg-card shadow disabled:invisible">
                 <ArrowDown className="size-4" />
               </ThreadPrimitive.ScrollToBottom>
               <ThreadTools />
@@ -323,6 +337,7 @@ function ThreadBody({ runInfo, readOnly, agentLabel, agent, fresh, recentTitles,
 // docked: the composer is in the page's footer (ThreadBody), so the hero leaves its slot empty.
 function WelcomeHero({ agent, agentLabel, recentTitles, onSuggestion, mode, model, onModeChange, onModelChange, effort, onEffortChange, top, compact, board, docked = false }) {
   const meta = agentMeta(agent);
+  const nova = useLook() === "nova";
   const homeBoard = useFlag("homeBoard");
   const suggestions = useMemo(
     () => pickSuggestions(agent, { count: 4, recentTitles, salt: String(recentTitles[0] || "") }),
@@ -346,6 +361,73 @@ function WelcomeHero({ agent, agentLabel, recentTitles, onSuggestion, mode, mode
 
   // The board takes the blurb's place: «منتظر شما», then the task lists (above the docked box).
   const bottom = board && !compact ? board.bottom : null;
+
+  // «نوا»: Claude desktop's centered new-chat hero — agent logo + varied time-of-day greeting
+  // (never repeating the composer placeholder), spacious 2-row composer right underneath.
+  const [heroSeed] = useState(() => Math.floor(Math.random() * 1000));
+  if (nova) {
+    const profileName = (readProfileCache()?.name || "").trim();
+    const first = profileName && profileName.toLowerCase() !== "owner" ? profileName.split(/\s+/)[0] : "";
+    const hr = new Date().getHours();
+    const pool =
+      hr < 5 || hr >= 23
+        ? first
+          ? [t("سلام شب‌زنده‌دار، {first}", { first }), t("هنوز بیداری، {first}؟", { first }), t("شب بخیر، {first}", { first })]
+          : [t("سلام، شب‌زنده‌دار"), t("وقتِ کارهای بی‌سروصداست"), t("شبِ آرام، از کجا شروع کنیم؟")]
+        : hr < 12
+          ? first
+            ? [t("صبح بخیر، {first}", { first }), t("روزت بخیر، {first}", { first }), t("خوش اومدی، {first}", { first })]
+            : [t("صبح بخیر"), t("روزت بخیر، آمادهٔ شروعیم"), t("بگو از کجا شروع کنیم")]
+          : hr < 17
+            ? first
+              ? [t("ظهر بخیر، {first}", { first }), t("خوش برگشتی، {first}", { first }), t("سلام، {first}", { first })]
+              : [t("ظهر بخیر"), t("بگو از کجا شروع کنیم"), t("آماده‌ام، چی تو ذهنته؟")]
+            : first
+              ? [t("عصر بخیر، {first}", { first }), t("شب بخیر، {first}", { first }), t("خوش اومدی، {first}", { first })]
+              : [t("عصر بخیر"), t("سلام، شب‌زنده‌دار"), t("آماده‌ام، از کجا شروع کنیم؟")];
+    const greeting = pool[heroSeed % pool.length];
+    return (
+      <div className="g-nova-hero mx-auto flex min-h-full w-full max-w-[58rem] flex-col items-center justify-between px-3 pb-[max(env(safe-area-inset-bottom),12px)] pt-4 sm:justify-center sm:py-8">
+        <div className="g-nova-hero-top order-1 flex w-full flex-1 flex-col items-center justify-center sm:order-1 sm:flex-none">
+          <div className="g-nova-greeting mb-5 flex flex-col items-center justify-center gap-3 text-center sm:mb-7 sm:flex-row">
+            <AgentGlyph id={agent} className="g-nova-agent-hero size-12 shrink-0 sm:size-10" />
+            <h2 className="g-nova-greeting-text" dir={isRtl ? "rtl" : "ltr"}>{greeting}</h2>
+          </div>
+          {compact ? null : <div className="mt-1 w-full empty:hidden sm:hidden"><SetupCard /></div>}
+          {board?.top ? <div className="mb-4 mt-3 w-full empty:hidden sm:mb-7">{board.top}</div> : null}
+          {bottom ? <div className="mt-3 w-full empty:hidden sm:hidden">{bottom}</div> : null}
+          {compact ? null : <div className="mt-3 w-full empty:hidden sm:hidden"><HomeNotes /></div>}
+        </div>
+        <div className="g-nova-hero-dock order-2 flex w-full shrink-0 flex-col sm:contents">
+          {!board && suggestions.length > 0 ? (
+            <div className="g-nova-suggestions order-1 mb-2.5 flex w-full flex-nowrap items-center justify-start gap-2 overflow-x-auto pb-0.5 sm:order-3 sm:mb-0 sm:mt-3.5 sm:flex-wrap sm:justify-center sm:overflow-visible">
+              {suggestions.map((item) => (
+                <button
+                  key={item.title}
+                  type="button"
+                  onClick={() => onSuggestion?.(item.prompt)}
+                  className="g-nova-pill shrink-0 whitespace-nowrap"
+                >
+                  {item.title}
+                </button>
+              ))}
+            </div>
+          ) : null}
+          {composer ? (
+            <div className="relative order-2 w-full sm:order-2">
+              <div className="g-nova-composer-buddy pointer-events-auto absolute -top-[18px] end-7 z-10 hidden sm:block">
+                <NovaMascot size={38} mood="peek" interactive title={meta.label} />
+              </div>
+              {composer}
+            </div>
+          ) : null}
+        </div>
+        {compact ? null : <div className="order-4 mt-5 hidden w-full empty:hidden sm:block"><SetupCard /></div>}
+        {bottom ? <div className="order-5 mt-2 hidden w-full empty:hidden sm:block">{bottom}</div> : null}
+        {compact ? null : <div className="order-6 mt-4 hidden w-full empty:hidden sm:block"><HomeNotes /></div>}
+      </div>
+    );
+  }
 
   // Board off: one quiet line, what is not connected yet, the composer. No glyph, no pills, no motion.
   if (!homeBoard) {
@@ -452,7 +534,9 @@ export function setupItems(setup, report) {
 }
 
 function SetupCard() {
-  const karsara = useLook() === "karsara";
+  const look = useLook();
+  const karsara = look === "karsara";
+  const nova = look === "nova";
   const [setup, setSetup] = useState(null);
   const [report, setReport] = useState(null);
   const [later, setLater] = useState(readLater);
@@ -475,6 +559,20 @@ function SetupCard() {
       // storage unavailable: hidden for this page only
     }
   };
+  if (nova) {
+    const first = items[0];
+    return (
+      <div className="g-nova-setup-pill mx-auto flex w-fit items-center gap-2 rounded-xl border py-1.5 pe-1.5 ps-3 text-xs text-muted-foreground" dir={isRtl ? "rtl" : "ltr"}>
+        <span>{first.text}</span>
+        <a href={`#/setup/${first.flow}`} className="g-nova-notice-cta inline-flex items-center rounded-lg px-2.5 py-1 text-xs font-medium no-underline">
+          {t("وصل کن")}
+        </a>
+        <button type="button" onClick={() => putOff(first.id)} className="g-nova-notice-x inline-flex size-6 items-center justify-center rounded-lg text-muted-foreground hover:text-foreground" title={t("بعداً")} aria-label={t("بعداً")}>
+          <X className="size-3.5" />
+        </button>
+      </div>
+    );
+  }
   if (karsara) {
     // Karsara's SetupRow (Karsara Setup.jsx): an icon tile, the line, «وصل کن», and ✕ for «بعداً».
     return (
@@ -521,9 +619,12 @@ function SetupCard() {
 }
 
 function chatDir(value) {
-  // Chat UI is Persian-first: English text is LTR (dir.js decides); Persian, digits-only and
-  // empty are RTL, so a Persian line that opens with an English name stays right-aligned.
-  return textDir(value) === "ltr" ? "ltr" : "rtl";
+  const trimmed = String(value || "").trim();
+  if (!trimmed) return isRtl ? "rtl" : "ltr";
+  const detected = textDir(trimmed);
+  if (detected === "ltr") return "ltr";
+  if (detected === "rtl") return "rtl";
+  return isRtl ? "rtl" : "ltr";
 }
 
 // One bad message never blanks the thread: it alone shows «نمایش این پیام ممکن نشد».
@@ -591,16 +692,17 @@ function subscribeClock(onChange) {
 // When, as a clock («۱۴:۰۳», «دیروز ۱۴:۰۳»; owner: «۳ دقیقه پیش کلا خوب نیست»), while the pointer
 // rests on the message; the exact date and time (weekday, seconds) as its tooltip. The Karsara skin
 // keeps Karsara's elapsed time («۲ روز و ۲ ساعت پیش»), as its owner reads it today.
-function MessageTime({ at }) {
+const MessageTime = memo(function MessageTime({ at }) {
   useSyncExternalStore(subscribeClock, () => tickClock.tick, () => 0);
+  const exact = useMemo(() => exactTime(at), [at]);
   const text = useFlag("timeAgo") ? fullAgo(at) : clockLabel(at);
   if (!text) return null;
   return (
-    <span className="text-xs text-muted-foreground opacity-0 transition-opacity group-hover:opacity-100 group-focus-within:opacity-100 pointer-coarse:opacity-80" title={exactTime(at)}>
+    <span className="text-xs text-muted-foreground opacity-0 transition-opacity group-hover:opacity-100 group-focus-within:opacity-100 pointer-coarse:opacity-80" title={exact}>
       {text}
     </span>
   );
-}
+});
 
 // The agent's own `later` reminder coming due: one folded line, not a message to the person (a colleague
 // 10-24: «چرا چیزی که من نباید کاری براش بکنم رو به من میگه»). A tap shows what it wrote and when.
@@ -913,13 +1015,13 @@ function AssistantMessage() {
   }, [run]);
   if (!run) return null;
   const running = run.status === "running";
-  const textStatus = (part) => ({ type: running && part === run.parts.at(-1) ? "running" : "complete" });
+  const isStreamingText = (part) => running && part === run.parts.at(-1);
   return (
     <MessagePrimitive.Root className={`${entering} group my-3`}>
       <WorkLog
         run={run}
         parts={work}
-        renderText={(part) => <MarkdownText text={part.text} status={textStatus(part)} compact />}
+        renderText={(part) => <MarkdownText text={part.text} streaming={isStreamingText(part)} compact />}
         renderReasoning={(part) => <Reasoning text={part.text} status={{ type: running && !part.done ? "running" : "complete" }} />}
       />
       {answer.map((part, i) =>
@@ -932,7 +1034,7 @@ function AssistantMessage() {
         ) : isNoReply(part.text) ? (
           <p key={`t${i}`} className="text-sm text-muted-foreground">{t("💬 جوابی لازم نبود")}</p>
         ) : (
-          <MarkdownText key={`t${i}`} text={part.text} status={textStatus(part)} />
+          <MarkdownText key={`t${i}`} text={part.text} streaming={isStreamingText(part)} />
         ),
       )}
       {/* Continued under the owner's message (a later piece of the same run): one footer, at its end. */}
@@ -1033,32 +1135,37 @@ function KeptActions() {
   );
 }
 
-function MarkdownText({ text, status, compact = false }) {
+// «نوا»: the streaming answer's new words fade in quietly — Streamdown's own `animated`, only while the
+// text streams (old answers stay still). No caret: a dot after the text read as noise (owner 2026-12-05).
+const NOVA_WORDS = { animation: "fadeIn", duration: 180, easing: "ease-out", sep: "word" };
+// Live chunks update the current text without re-rendering earlier narration and answers.
+const MarkdownText = memo(function MarkdownText({ text, streaming, compact = false }) {
   const dir = chatDir(text);
+  const nova = useLook() === "nova";
   return (
     <div className={`sd-block ${compact ? "leading-7" : "g-answer leading-8"} [&_pre]:my-2`} dir={dir}>
-      <Streamdown dir={dir} BlockComponent={DirBlock} plugins={plugins} controls={controls} isAnimating={status?.type === "running"} shikiTheme={shikiTheme} translations={answerLabels}>
+      <Streamdown dir={dir} BlockComponent={DirBlock} plugins={plugins} controls={controls} isAnimating={streaming} animated={nova ? NOVA_WORDS : undefined} shikiTheme={shikiTheme} translations={answerLabels}>
         {text}
       </Streamdown>
     </div>
   );
-}
+});
 
 function Reasoning({ text, status }) {
   const [open, setOpen] = useState(false);
   const running = status?.type === "running";
   const dir = chatDir(text);
   return (
-    <div className="my-1.5">
+    <div className={`g-think my-1.5 ${running ? "is-running" : ""}`}>
       <button type="button" onClick={() => setOpen(!open)} className="flex items-center gap-1.5 text-sm text-muted-foreground hover:text-foreground">
-        <Brain className="size-4" />
-        <span className={running ? "agent-pulse" : ""}>{running ? t("در حال فکر کردن") : t("فکر کرد")}</span>
+        <Brain className="g-think-brain size-4" />
+        <span className={running ? "g-think-label agent-pulse" : "g-think-label"}>{running ? t("در حال فکر کردن") : t("فکر کرد")}</span>
         <ChevronDown className={`size-3.5 transition-transform ${open ? "rotate-180" : ""}`} />
       </button>
       {open || running ? (
         <div
           dir={dir}
-          className={`chat-text mt-1.5 whitespace-pre-wrap border-s-2 ps-3 text-sm leading-7 text-muted-foreground ${running && !open ? "line-clamp-3" : ""}`}
+          className={`g-think-body chat-text mt-1.5 whitespace-pre-wrap border-s-2 ps-3 text-sm leading-7 text-muted-foreground ${running && !open ? "line-clamp-3" : ""}`}
         >
           {text}
         </div>
@@ -1077,6 +1184,7 @@ function RunFooter({ run }) {
   const { chatId } = useContext(ChatContext);
   const [why, setWhy] = useState(false);
   const karsara = useFlag("runFooterDetailed"); // «زیر جواب: مدت، مدل و توکن»
+  const nova = useLook() === "nova";
   if (!run) return null;
   const copyable = run.status !== "running";
   // «چرا؟» once the reply is done; a shared page has no chat id (and no session to ask with).
@@ -1092,8 +1200,8 @@ function RunFooter({ run }) {
         className="g-icon-btn rounded-full p-1.5 text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
         title={t("کپی پاسخ")}
       >
-        <MessagePrimitive.If copied><Check className="size-3.5 text-ok" /></MessagePrimitive.If>
-        <MessagePrimitive.If copied={false}><Copy className="size-3.5" /></MessagePrimitive.If>
+        <MessagePrimitive.If copied>{nova ? <NovaCheckIcon size={15} className="text-ok" /> : <Check className="size-3.5 text-ok" />}</MessagePrimitive.If>
+        <MessagePrimitive.If copied={false}>{nova ? <NovaCopyIcon size={15} /> : <Copy className="size-3.5" />}</MessagePrimitive.If>
       </ActionBarPrimitive.Copy>
       {explainable ? <WhyButton open={why} onToggle={() => setWhy(!why)} /> : null}
       <ForkButton run={run} />
@@ -1102,7 +1210,7 @@ function RunFooter({ run }) {
 
   // Karsara skin: plain muted text and a ring, no pills; Karsara's footer — the run's length, model,
   // «۳.۶M توکن», then the elapsed time (MessageTime), no clock time in the meta.
-  if (karsara) {
+  if (karsara && !nova) {
     const kTokens = done ? answerTokens(run.usage) : null;
     return (
       <>
@@ -1140,7 +1248,7 @@ function RunFooter({ run }) {
     <div className="mt-2 flex min-h-7 flex-wrap items-center gap-2">
       {run.status === "running" ? <RunPhase run={run} /> : null}
       {run.status === "error" ? (
-        <span className="rounded-md bg-bad/10 px-2 py-0.5 text-xs text-bad" dir="auto">{run.error || t("خطا")}</span>
+        <span className="g-run-error rounded-md bg-bad/10 px-2 py-0.5 text-xs text-bad" dir="auto">{run.error || t("خطا")}</span>
       ) : null}
       {run.status === "cancelled" ? (
         <span className="rounded-md bg-muted px-2 py-0.5 text-xs text-muted-foreground" dir="auto">
@@ -1148,6 +1256,7 @@ function RunFooter({ run }) {
         </span>
       ) : null}
 
+      {nova ? actions : null}
       {/* One quiet line, like Claude's (owner 2026-10-17): clock and model; duration and tokens on hover. */}
       {done && (answeredAt || model) ? (
         <span
@@ -1160,7 +1269,7 @@ function RunFooter({ run }) {
           {[answeredAt, model].filter(Boolean).join(" · ")}
         </span>
       ) : null}
-      {actions}
+      {nova ? null : actions}
       {explainable && !why ? <WhyFlag count={run.manifestChanges} onClick={() => setWhy(true)} /> : null}
     </div>
     {explainable && why ? <WhyPanel chatId={chatId} runId={run.runId} /> : null}
@@ -1173,6 +1282,7 @@ function RunFooter({ run }) {
 // phase («در حال اتصال», «خلاصه‌سازی», a retry, a closed limit) or, while it simply works, how long so far.
 const WORKING = phaseLabel("working");
 function RunPhase({ run }) {
+  const nova = useLook() === "nova";
   const [, tick] = useState(0);
   useEffect(() => {
     const timer = setInterval(() => tick((n) => n + 1), 1000);
@@ -1185,7 +1295,7 @@ function RunPhase({ run }) {
   const last = run.parts?.at(-1);
   return (
     <span className="g-run-phase inline-flex items-center gap-2 text-xs text-muted-foreground" role="status" aria-label={label || WORKING}>
-      <DotsSpinner shape={last?.type === "tool" && last.status === "running" ? "grid" : "orbit"} />
+      {nova ? <NovaMascot size={22} mood="working" /> : <DotsSpinner shape={last?.type === "tool" && last.status === "running" ? "grid" : "orbit"} />}
       {label ? <span className="title-shimmer tabular-nums" dir={isRtl ? "rtl" : "ltr"}>{label}</span> : null}
     </span>
   );
@@ -1335,7 +1445,7 @@ function DictateButton({ value, setText, focus, size, className = "mb-1" }) {
   }
   if (state === "recording") {
     return (
-      <button type="button" onClick={stop} className={`${className} flex h-7 shrink-0 items-center gap-1.5 rounded-full bg-red-500/15 px-2.5 text-xs`} title={t("پایان ضبط و نوشتن متن")} aria-label={t("پایان ضبط")}>
+      <button type="button" onClick={stop} className={`${className} g-recording flex h-7 shrink-0 items-center gap-1.5 rounded-full bg-red-500/15 px-2.5 text-xs`} title={t("پایان ضبط و نوشتن متن")} aria-label={t("پایان ضبط")}>
         <span className="size-2 animate-pulse rounded-full bg-red-500" aria-hidden /> {recordClock(elapsed)}
       </button>
     );
@@ -1362,6 +1472,7 @@ function Composer({ agentLabel, variant = "dock", mode = "agent", model = "", ag
   // The look draws the box (Karsara's: flat, the microphone inside, a square send); the flags pick its
   // pieces (ui-prefs.js «کادر پیام»).
   const karsara = useLook() === "karsara";
+  const nova = useLook() === "nova";
   const { flags } = useUiPrefs();
   const inputRef = useRef(null);
   const rootRef = useRef(null);
@@ -1372,6 +1483,10 @@ function Composer({ agentLabel, variant = "dock", mode = "agent", model = "", ag
   // What was being typed in this chat comes back after a reload or a look at another chat
   // (draft.js). The composer is mounted once per chat, so this runs once per chat.
   const { boxId: chatId, sendQuotes, settings: runSettings } = useRuntimeChat();
+  // What the next run really uses when the chat is pinned on a model whose own account is at its
+  // plan limit (GET /api/chats/:id/route): the picker says so instead of showing the pin as current.
+  const routePath = chatId && String(model || "").includes(":") ? `/api/chats/${chatId}/route` : null;
+  const route = usePolling(routePath, 60_000);
   // What a note for later starts a new chat with: this composer's choices (notes.js noteBody).
   const laterOptions = { repo: runSettings?.repo ?? undefined, model: runSettings?.model, agent: runSettings?.agent, mode: runSettings?.mode, effort: runSettings?.effort, groupId: runSettings?.groupId || undefined };
   const boxText = useRef(composerText);
@@ -1579,6 +1694,8 @@ function Composer({ agentLabel, variant = "dock", mode = "agent", model = "", ag
     ? ""
     : own
     ? own
+    : nova
+    ? running ? t("پیامی بنویسید تا وسط کار برسد…") : hero ? t("چطور می‌تونم کمکتون کنم؟") : t("پیامی بنویسید…")
     : karsara
     ? running ? t("پیام بده تا وسط کار به ایجنت برسد…") : t("کاری را شرح دهید یا سؤالی بپرسید")
     : running ? (hero ? t("پیام بده تا وسط کار برسد…") : t("پیام بده تا وسط کار به ایجنت برسد…")) : t("از {agentLabel} بپرس…", { agentLabel });
@@ -1655,6 +1772,140 @@ function Composer({ agentLabel, variant = "dock", mode = "agent", model = "", ag
     </>
   );
   const fastInMenu = flags.fastChip ? null : <FastSwitch />;
+  const [mobToolsOpen, setMobToolsOpen] = useState(false);
+  // «نوا»: exact Claude desktop composer — on the new-chat hero, a spacious 2-row card with the
+  // toolbar inside the bottom; in an active chat, a crisp 44px single-row pill with quiet metadata below.
+  if (nova) {
+    const sendControl = (
+      <>
+        {running && canForce ? (
+          <ComposerPrimitive.Cancel className="g-nova-icon" data-stop="" title={t("توقف")} aria-label={t("توقف")}>
+            <Square className="size-3 fill-current" />
+          </ComposerPrimitive.Cancel>
+        ) : null}
+        {forceButton}
+        {running && !canForce ? (
+          <ComposerPrimitive.Cancel className="g-nova-send" data-stop="" title={t("توقف")} aria-label={t("توقف")}>
+            <Square className="size-3 fill-current" />
+          </ComposerPrimitive.Cancel>
+        ) : quotesOnly ? (
+          <button type="button" onClick={() => sendQuotes()} className="g-nova-send" data-ready="" title={t("ارسال نقل‌قول‌ها")} aria-label={t("ارسال")}>
+            <NovaSendIcon size={16} />
+          </button>
+        ) : (
+          withLater(
+            <ComposerPrimitive.Send className={NOVA_SEND} data-ready={composerText?.trim() ? "" : undefined} title={`${touch ? t("ارسال") : t("ارسال (Enter)")}${laterHint}`}>
+              <NovaSendIcon size={16} />
+            </ComposerPrimitive.Send>,
+          )
+        )}
+      </>
+    );
+    return (
+      <div ref={rootRef} className={`g-nova-composer min-w-0 ${hero ? "is-hero" : ""}`}>
+        {flags.scheduledPeek ? <ScheduledPeek chatId={chatId} /> : null}
+        <QueuePeek chatId={chatId} onEdit={takeBack} />
+        <TasksPeek chatId={chatId} />
+        {advice}
+        <ComposerPrimitive.Root className={`composer-box g-composer g-nova-box relative z-[1] ${hero ? "is-hero" : ""}`}>
+          <QuoteList chatId={chatId} quotes={quotes} onDone={focusInput} />
+          <ComposerAssist inputRef={inputRef} next={next} />
+          <MentionBackdrop inputRef={inputRef} />
+          <ComposerPrimitive.Attachments components={{ Attachment: ComposerAttachment }} />
+          {compact ? (
+            <div className="g-nova-line flex items-center gap-1">
+              <ComposerPrimitive.AddAttachment className="g-nova-icon" title={t("افزودن فایل یا تصویر")} aria-label={t("افزودن فایل یا تصویر")}>
+                <Plus />
+              </ComposerPrimitive.AddAttachment>
+              <div className="grid min-w-0 flex-1 [&>*]:min-w-0 [&>*]:[grid-area:1/1]" onClick={(event) => event.target === event.currentTarget && focusInput()}>
+                {input}
+                {flags.nextGhost ? ghost : null}
+              </div>
+              <DictateButton value={composerText} setText={setText} focus={focusInput} size="size-4" className="g-nova-icon" />
+              {sendControl}
+            </div>
+          ) : (
+            <>
+              <div className={`g-nova-hero-input ${hero ? "" : "is-thread"} grid min-w-0 flex-1 [&>*]:min-w-0 [&>*]:[grid-area:1/1]`} onClick={(event) => event.target === event.currentTarget && focusInput()}>
+                {input}
+                {flags.nextGhost ? ghost : null}
+              </div>
+              <div className="g-nova-hero-bar flex min-w-0 items-center gap-1">
+                <ComposerPrimitive.AddAttachment className="g-nova-icon" title={t("افزودن فایل یا تصویر")} aria-label={t("افزودن فایل یا تصویر")}>
+                  <NovaNewIcon size={17} />
+                </ComposerPrimitive.AddAttachment>
+                <span className="g-nova-bar-sep hidden sm:inline-block" aria-hidden="true" />
+                {onModeChange ? <span className="g-nova-bar-mode inline-flex items-center"><ModeToggle mode={mode} onChange={onModeChange} named /></span> : null}
+
+                {top || (!hero && barEnd) || onEffortChange ? (
+                  <button
+                    type="button"
+                    onClick={() => setMobToolsOpen(true)}
+                    title={t("تنظیمات گفتگو")}
+                    aria-label={t("تنظیمات گفتگو")}
+                    className="g-nova-icon press inline-flex items-center justify-center rounded-lg text-muted-foreground hover:bg-muted/70 hover:text-foreground sm:hidden"
+                  >
+                    <SlidersHorizontal className="size-4" />
+                  </button>
+                ) : null}
+                <span className="min-w-2 flex-1" />
+                <div className="g-nova-bar-model flex shrink-0 items-center gap-0.5">
+                  {onModelChange ? (
+                    <ModelPicker
+                      model={model}
+                      agent={agent}
+                      onChange={onModelChange}
+                      compact
+                      route={route}
+                      footer={fastInMenu}
+                      mobileFooter={onEffortChange ? <EffortPicker inline effort={effort} model={model} agent={agent} onChange={onEffortChange} /> : null}
+                    />
+                  ) : null}
+                  <span className="g-nova-bar-effort hidden items-center sm:inline-flex">{onEffortChange ? <EffortPicker effort={effort} model={model} agent={agent} onChange={onEffortChange} /> : null}</span>
+                </div>
+                {!hero && barEnd ? <div className="g-nova-bar-ctx hidden shrink-0 items-center sm:flex">{barEnd}</div> : null}
+                <DictateButton value={composerText} setText={setText} focus={focusInput} size="size-4" className="g-nova-icon" />
+                {sendControl}
+              </div>
+            </>
+          )}
+          {nonClaude}
+        </ComposerPrimitive.Root>
+        {!compact && top ? (
+          <div className="g-nova-composer-footer hidden items-center justify-between gap-2 px-3 pt-1.5 text-xs text-muted-foreground sm:flex">
+            {top}
+          </div>
+        ) : null}
+        <NovaSheet open={mobToolsOpen} onOpenChange={setMobToolsOpen} title={t("تنظیمات گفتگو")}>
+          <div className="space-y-4 px-2 py-1">
+            {top ? (
+              <div className="space-y-1.5">
+                <div className="px-1 text-xs font-medium text-muted-foreground">{t("ریپو و تسک")}</div>
+                <div className="flex flex-wrap items-center gap-2 rounded-xl border border-border/60 bg-muted/30 p-2.5">{top}</div>
+              </div>
+            ) : null}
+            {onEffortChange ? (
+              <div className="space-y-1.5">
+                <div className="px-1 text-xs font-medium text-muted-foreground">{t("تلاش مدل")}</div>
+                <div className="rounded-xl border border-border/60 bg-muted/30 p-2">
+                  <EffortPicker inline effort={effort} model={model} agent={agent} onChange={onEffortChange} />
+                </div>
+              </div>
+            ) : null}
+            {fastInMenu ? (
+              <div className="rounded-xl border border-border/60 bg-muted/30 px-2 py-1">{fastInMenu}</div>
+            ) : null}
+            {!hero && barEnd ? (
+              <div className="space-y-1.5">
+                <div className="px-1 text-xs font-medium text-muted-foreground">{t("مصرف گفتگو")}</div>
+                <div className="flex items-center justify-between rounded-xl border border-border/60 bg-muted/30 px-3 py-2.5">{barEnd}</div>
+              </div>
+            ) : null}
+          </div>
+        </NovaSheet>
+      </div>
+    );
+  }
   if (karsara) {
     return (
       <div ref={rootRef} className="min-w-0">
@@ -1706,7 +1957,7 @@ function Composer({ agentLabel, variant = "dock", mode = "agent", model = "", ag
           </ComposerPrimitive.AddAttachment>
           {onModeChange ? <ModeToggle mode={mode} onChange={onModeChange} /> : null}
           <span className="flex-1" />
-          {onModelChange ? <ModelPicker model={model} agent={agent} onChange={onModelChange} compact footer={fastInMenu} /> : null}
+          {onModelChange ? <ModelPicker model={model} agent={agent} onChange={onModelChange} compact footer={fastInMenu} route={route} /> : null}
           {onEffortChange ? <EffortPicker effort={effort} model={model} agent={agent} onChange={onEffortChange} /> : null}
           {barEnd}
         </div>}
@@ -1726,7 +1977,7 @@ function Composer({ agentLabel, variant = "dock", mode = "agent", model = "", ag
       <ComposerAssist inputRef={inputRef} next={next} />
           <MentionBackdrop inputRef={inputRef} />
       <ComposerPrimitive.Attachments components={{ Attachment: ComposerAttachment }} />
-      <div className="flex items-end gap-1 px-2 py-2">
+      <div className="g-composer-row flex items-end gap-1 px-2 py-2">
         {flags.nextGhost ? (
           <div className="grid min-w-0 flex-1 [&>*]:min-w-0 [&>*]:[grid-area:1/1]" onClick={(event) => event.target === event.currentTarget && focusInput()}>
             {input}
@@ -1775,7 +2026,7 @@ function Composer({ agentLabel, variant = "dock", mode = "agent", model = "", ag
       <DictateButton value={composerText} setText={setText} focus={focusInput} size="size-4" className="" />
       {onModeChange ? <ModeToggle mode={mode} onChange={onModeChange} named={hero} /> : null}
       <span className="flex-1" />
-      {onModelChange ? <ModelPicker model={model} agent={agent} onChange={onModelChange} compact footer={fastInMenu} /> : null}
+      {onModelChange ? <ModelPicker model={model} agent={agent} onChange={onModelChange} compact footer={fastInMenu} route={route} /> : null}
       {onEffortChange ? <EffortPicker effort={effort} model={model} agent={agent} onChange={onEffortChange} /> : null}
       {barEnd}
     </div>
@@ -1785,6 +2036,8 @@ function Composer({ agentLabel, variant = "dock", mode = "agent", model = "", ag
 
 // Karsara skin: a square send/stop the size of the icon buttons; its fill comes from the skin's
 // g-send rule (accent only while it can send).
+// «نوا»: Claude's 28px send, orange only while it can send (styles.css hides it on an empty box).
+const NOVA_SEND = "g-nova-send";
 const KC_SEND = "g-send g-icon-btn flex size-8 shrink-0 items-center justify-center rounded-lg text-muted-foreground disabled:opacity-50";
 
 function ComposerImage() {
@@ -1832,14 +2085,21 @@ function UploadBar() {
   );
 }
 
-// Under a message: the pictures it carried, as thumbnails that open full size in a new tab.
+// Under a message: the pictures it carried, as thumbnails that open full size in the in-app lightbox.
 function SentImages({ ids }) {
+  const items = ids.map((id) => ({ src: `/api/media/${id}`, alt: t("تصویر پیوست"), name: `image-${id}.png` }));
   return (
     <span className="mt-1.5 flex max-w-[88%] flex-wrap gap-1.5">
-      {ids.map((id) => (
-        <a key={id} href={`/api/media/${id}`} target="_blank" rel="noreferrer" className="block overflow-hidden rounded-xl border bg-muted/40">
+      {ids.map((id, idx) => (
+        <button
+          key={id}
+          type="button"
+          onClick={() => openImageLightbox({ items, index: idx })}
+          className="block cursor-zoom-in overflow-hidden rounded-xl border bg-muted/40"
+          aria-label={t("تصویر پیوست")}
+        >
           <img src={`/api/media/${id}`} alt={t("تصویر پیوست")} loading="lazy" className="max-h-56 max-w-full object-contain" />
-        </a>
+        </button>
       ))}
     </span>
   );

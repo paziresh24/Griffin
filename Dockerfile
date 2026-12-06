@@ -15,8 +15,14 @@ COPY packages/timeline/package.json packages/timeline/
 COPY apps/server/package.json apps/server/
 COPY apps/broker/package.json apps/broker/
 COPY apps/web/package.json apps/web/
-RUN if [ -d npm-cache ]; then npm ci --offline --cache npm-cache --no-audit --no-fund; \
-    else npm ci --no-audit --no-fund; fi
+# The Qoder SDK's postinstall downloads qodercli with a 60s timeout, and from some build hosts that
+# download stalls for hours. npm ci runs without it; the download is its own step, retried.
+RUN if [ -d npm-cache ]; then QODER_SKIP_DOWNLOAD=1 npm ci --offline --cache npm-cache --no-audit --no-fund; \
+    else QODER_SKIP_DOWNLOAD=1 npm ci --no-audit --no-fund; fi
+COPY apps/server/scripts/fetch-qodercli.mjs /fetch-qodercli.mjs
+# A build may pass an egress proxy here (fetch-qodercli.mjs) when its own line to that host stalls.
+ARG EGRESS_PROXY=""
+RUN EGRESS_PROXY="$EGRESS_PROXY" node /fetch-qodercli.mjs
 
 FROM deps AS web
 COPY packages packages
@@ -37,6 +43,33 @@ COPY apps/server/scripts/fetch-rtk.mjs /fetch-rtk.mjs
 ENV NODE_USE_ENV_PROXY=1
 RUN : "$RTK_RETRY" && mkdir /out && node /fetch-rtk.mjs /out
 
+FROM ${NODE_SLIM} AS opencode
+ARG OPENCODE_RETRY=
+ARG OPENCODE_BASE=
+ENV OPENCODE_BASE=$OPENCODE_BASE
+COPY apps/server/scripts/fetch-opencode.mjs /fetch-opencode.mjs
+ENV NODE_USE_ENV_PROXY=1
+RUN : "$OPENCODE_RETRY" && mkdir /out && node /fetch-opencode.mjs /out
+
+# The vendors' own programs for the subscription engines with transport "cli" (providers/codex-cli.mjs,
+# providers/agy-acp.mjs): Codex's `codex app-server` and Google's `agy acp`. Best effort, pinned by checksum;
+# an empty /out leaves the image without them and the engine says how to install the program.
+FROM ${NODE_SLIM} AS codex
+ARG CODEX_RETRY=
+ARG CODEX_BASE=
+ENV CODEX_BASE=$CODEX_BASE
+COPY apps/server/scripts/fetch-codex.mjs /fetch-codex.mjs
+ENV NODE_USE_ENV_PROXY=1
+RUN : "$CODEX_RETRY" && mkdir /out && node /fetch-codex.mjs /out
+
+FROM ${NODE_SLIM} AS agy
+ARG AGY_RETRY=
+ARG AGY_BASE=
+ENV AGY_BASE=$AGY_BASE
+COPY apps/server/scripts/fetch-agy.mjs /fetch-agy.mjs
+ENV NODE_USE_ENV_PROXY=1
+RUN : "$AGY_RETRY" && mkdir /out && node /fetch-agy.mjs /out
+
 FROM ${NODE_SLIM} AS app
 # git: per-chat worktrees and the repo_* file/git tools (apps/server/src/worktrees.mjs, repo-tools.mjs).
 # openssh-client: config CLAUDE_HOST runs the owner's Claude Code on the host (providers/host-spawn.mjs).
@@ -49,13 +82,18 @@ FROM ${NODE_SLIM} AS app
 # restic: the off-machine copy of each backup to the person's own S3 bucket (backup-offsite.mjs).
 # APT_MIRROR: CI's runners crawl to deb.debian.org (2026-11-05: 6 KB/s from a runner, every build timed out when
 # this layer missed the cache). Packages are signed, so a mirror cannot alter them; the image keeps the stock sources.
+# curl, jq, dnsutils (dig), postgresql-client (psql): standard everyday CLI tools so Bash in the app
+# container matches the sandbox basics instead of forcing chats to bounce files between two containers.
 ARG APT_MIRROR=
 RUN S=/etc/apt/sources.list.d/debian.sources && cp $S /tmp/debian.sources \
   && { [ -z "$APT_MIRROR" ] || sed -i "s#http://deb.debian.org#$APT_MIRROR#" $S; } \
   && apt-get -o Acquire::Retries=3 update \
-  && apt-get -o Acquire::Retries=3 install -y --no-install-recommends ca-certificates git openssh-client python3 adb tini restic \
+  && apt-get -o Acquire::Retries=3 install -y --no-install-recommends ca-certificates git openssh-client python3 adb tini restic curl jq dnsutils postgresql-client \
   && mv /tmp/debian.sources $S && rm -rf /var/lib/apt/lists/*
 COPY --from=rtk /out/ /usr/local/
+COPY --from=opencode /out/ /usr/local/
+COPY --from=codex /out/ /usr/local/
+COPY --from=agy /out/ /usr/local/
 WORKDIR /app
 COPY --from=prod-deps /src/package.json /src/package-lock.json ./
 COPY --from=prod-deps /src/node_modules node_modules

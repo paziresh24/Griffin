@@ -39,6 +39,8 @@ export function parseManifest(raw, dirName) {
     // The owner's MCP servers (Settings → MCP servers) whose address and headers this module may read
     // on the server, e.g. a personal API key it calls a service with. Never sent to the browser.
     mcp: Array.isArray(raw.requires?.mcp) ? raw.requires.mcp.map(String) : [],
+    // Repos (optional): module's market card is also shown where the user has access to these repos.
+    repos: Array.isArray(raw.requires?.repos) ? raw.requires.repos.map(String) : [],
     // true = the module may ask the install's small model one question at a time (api.complete): a
     // summary, a label. The text it sends leaves the server like a chat's does, so it says so here.
     ai: raw.requires?.ai === true,
@@ -48,6 +50,8 @@ export function parseManifest(raw, dirName) {
   };
   const badMcp = requires.mcp.find((n) => !/^[\w.-]{1,64}$/.test(n));
   if (badMcp) throw fail(id, `requires.mcp «${badMcp}» is not a server name`);
+  const badRepo = requires.repos.find((r) => !/^[\w.-]{1,64}$/.test(r));
+  if (badRepo) throw fail(id, `requires.repos «${badRepo}» is not a repo name`);
   const badRequired = requires.modules.find((m) => !MODULE_ID.test(m) || m === id);
   if (badRequired) throw fail(id, `requires.modules «${badRequired}» is not another module id`);
 

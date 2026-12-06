@@ -83,5 +83,20 @@
   "بیشتر": "More",
   "تنظیم بخش‌های منو…": "Customize menu sections…",
   "نتیجه‌ها ({n})": "Results ({n})",
-  "آخرین اجرای این گفتگو با خطا تمام شد (خطای سرور یا پر شدن اکانت)": "The last run of this chat ended with an error (server error or account full)"
+  "آخرین اجرای این گفتگو با خطا تمام شد (خطای سرور یا پر شدن اکانت)": "The last run of this chat ended with an error (server error or account full)",
+  "پوستهٔ رنگ": "Appearance",
+  "تغییر تم": "Toggle theme",
+  "روشن": "Light",
+  "تیره": "Dark",
+  "مرتب‌سازی و گروه‌بندی": "Sort & group",
+  "قبلی": "Back",
+  "بعدی": "Forward",
+  "گفتگوها": "Chats",
+  "مرتب‌سازی و فیلتر": "Filter & sort",
+  "نوع": "Type",
+  "فعال": "Active",
+  "آخرین فعالیت": "Last activity",
+  "۳۰ روز اخیر": "Last 30 days",
+  "مشاهدهٔ همه": "View all",
+  "نمایش کمتر": "Show less"
 }

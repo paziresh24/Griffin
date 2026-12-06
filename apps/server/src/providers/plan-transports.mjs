@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { ANTIGRAVITY_USER_AGENT } from "../subscription-auth.mjs";
+import { ANTIGRAVITY_USER_AGENT, MIMO_APP_VERSION, MIMO_BASE_URL, MIMO_SOURCE, MIMO_USER_AGENT, mimoCookieHeader } from "../subscription-auth.mjs";
 
 // The wire of the subscription engines (subscription-auth.mjs). openai.mjs keeps its session in
 // chat-completions shape and its tool loop as it is; for a plan account each round is translated here
@@ -48,18 +48,43 @@ const textOf = (content) => (typeof content === "string" ? content : Array.isArr
 
 // ---------------------------------------------------------------- codex (Responses API)
 
+function parseDataUrl(url, defaultMime = "image/png") {
+  const raw = String(url || "");
+  const m = raw.match(/^data:([^;]+);base64,(.+)$/s);
+  if (m) return { mimeType: m[1] || defaultMime, data: m[2] };
+  return null;
+}
+
+function codexUserContent(content) {
+  if (!Array.isArray(content)) return [{ type: "input_text", text: textOf(content) }];
+  const parts = [];
+  for (const part of content) {
+    if (part?.type === "text" && part.text) parts.push({ type: "input_text", text: part.text });
+    else if (part?.type === "image_url" && part.image_url?.url) {
+      parts.push({ type: "input_image", image_url: part.image_url.url });
+    } else if (part?.type === "file" && part.file?.file_data) {
+      parts.push({
+        type: "input_file",
+        filename: part.file.filename || "document.pdf",
+        file_data: part.file.file_data,
+      });
+    }
+  }
+  return parts.length ? parts : [{ type: "input_text", text: "" }];
+}
+
 export function codexBody(payload, { sessionId } = {}) {
   const input = [];
   for (const m of payload.messages || []) {
     if (m.role === "system") continue;
-    if (m.role === "user") input.push({ type: "message", role: "user", content: [{ type: "input_text", text: textOf(m.content) }] });
+    if (m.role === "user") input.push({ type: "message", role: "user", content: codexUserContent(m.content) });
     else if (m.role === "assistant") {
       if (textOf(m.content)) input.push({ type: "message", role: "assistant", content: [{ type: "output_text", text: textOf(m.content) }] });
       for (const call of m.tool_calls || []) input.push({ type: "function_call", call_id: call.id, name: call.function?.name || "", arguments: call.function?.arguments || "{}" });
     } else if (m.role === "tool") {
       // A note the loop adds as a tool message without a call id (pruneMiddle's repeat counter) is plain text.
       if (m.tool_call_id) input.push({ type: "function_call_output", call_id: m.tool_call_id, output: textOf(m.content) });
-      else input.push({ type: "message", role: "user", content: [{ type: "input_text", text: textOf(m.content) }] });
+      else input.push({ type: "message", role: "user", content: codexUserContent(m.content) });
     }
   }
   const effort = payload.reasoning_effort;
@@ -156,7 +181,12 @@ export const codexTransport = {
     return list
       .filter((m) => (m.visibility ?? "list") === "list" && m.supported_in_api !== false)
       .sort((a, b) => (a.priority ?? 999) - (b.priority ?? 999))
-      .map((m) => ({ id: String(m.slug || m.id), name: String(m.display_name || m.slug || m.id) }));
+      .map((m) => {
+        const id = String(m.slug || m.id);
+        const more = /^gpt-[0-4](?:[.-]|$)|^o[134](?:-|$)/i.test(id);
+        return { id, name: String(m.display_name || m.slug || m.id), ...(more ? { more: true } : {}) };
+      })
+      .sort((a, b) => Number(Boolean(a.more)) - Number(Boolean(b.more)));
   },
   // The plan's windows as Codex itself reads them (GET backend-api/wham/usage): the 5-hour and the
   // weekly one, each with the percent used and when it resets.
@@ -229,6 +259,22 @@ export function geminiSchema(schema) {
   return out;
 }
 
+function geminiUserParts(content) {
+  if (!Array.isArray(content)) return [{ text: textOf(content) || " " }];
+  const parts = [];
+  for (const part of content) {
+    if (part?.type === "text" && part.text) parts.push({ text: part.text });
+    else if (part?.type === "image_url") {
+      const parsed = parseDataUrl(part.image_url?.url, "image/png");
+      if (parsed) parts.push({ inlineData: { mimeType: parsed.mimeType, data: parsed.data } });
+    } else if (part?.type === "file") {
+      const parsed = parseDataUrl(part.file?.file_data, "application/pdf");
+      if (parsed) parts.push({ inlineData: { mimeType: parsed.mimeType, data: parsed.data } });
+    }
+  }
+  return parts.length ? parts : [{ text: " " }];
+}
+
 export function geminiRequest(payload) {
   const contents = [];
   const nameOf = new Map(); // tool_call id -> function name
@@ -239,8 +285,9 @@ export function geminiRequest(payload) {
   };
   for (const m of payload.messages || []) {
     if (m.role === "system") continue;
-    if (m.role === "user") push("user", { text: textOf(m.content) || " " });
-    else if (m.role === "assistant") {
+    if (m.role === "user") {
+      for (const part of geminiUserParts(m.content)) push("user", part);
+    } else if (m.role === "assistant") {
       if (textOf(m.content)) push("model", { text: textOf(m.content) });
       for (const call of m.tool_calls || []) {
         nameOf.set(call.id, call.function?.name || "");
@@ -265,7 +312,7 @@ export function geminiRequest(payload) {
     contents,
     ...(system ? { systemInstruction: { role: "user", parts: [{ text: system }] } } : {}),
     ...(tools.length ? { tools: [{ functionDeclarations: tools }], toolConfig: { functionCallingConfig: { mode: "AUTO" } } } : {}),
-    generationConfig: { thinkingConfig: { includeThoughts: true, ...(effort ? { thinkingLevel: effort === "low" ? "low" : "high" } : {}) } },
+    generationConfig: { thinkingConfig: { includeThoughts: true, ...(effort ? { thinkingLevel: effort === "low" ? "low" : effort === "medium" ? "medium" : "high" } : {}) } },
   };
 }
 
@@ -424,12 +471,22 @@ export function antigravityCatalog(body) {
     percentage: Math.max(0, Math.min(100, Math.round((1 - frac) * 100))),
     resetAt,
   }));
+  const mapped = rows
+    .map((m) => {
+      const base = m.levels ? { id: m.id, name: m.name, efforts: [...m.levels].sort(byLevel) } : m;
+      // Gemini 3 and older are legacy/non-frontier: tuck behind «قدیمی‌تر» and never default to them.
+      return /^gemini-[0-3](?:\.|-|$)/i.test(base.id) ? { ...base, more: true } : base;
+    })
+    .sort((a, b) => Number(Boolean(a.more)) - Number(Boolean(b.more)));
+  const rawDefault = body?.defaultAgentModelId || null;
+  const frontierDefault = mapped.find((m) => !m.more)?.id || null;
+  const defaultId = rawDefault && !/^gemini-[0-3](?:\.|-|$)/i.test(rawDefault) ? rawDefault : frontierDefault || rawDefault;
   return {
     windows,
-    models: rows.map((m) => (m.levels ? { id: m.id, name: m.name, efforts: [...m.levels].sort(byLevel) } : m)),
+    models: mapped,
     families,
     ids: new Set(usable),
-    defaultId: body?.defaultAgentModelId || null,
+    defaultId,
   };
 }
 
@@ -520,4 +577,47 @@ export function antigravityQuotaSummary(body, now = Date.now()) {
   return { windows, hasSharedGemini };
 }
 
-export const PLAN_TRANSPORTS = { codex: codexTransport, antigravity: antigravityTransport };
+export const mimoTransport = {
+  request(payload, grant, { baseUrl } = {}) {
+    let cookies = {};
+    try { cookies = JSON.parse(grant.access || "{}") || {}; } catch {}
+    const root = String(grant.base || baseUrl || MIMO_BASE_URL).replace(/\/+$/, "");
+    const model = !payload.model || payload.model === "auto" ? "mimo-pro" : payload.model;
+    return {
+      url: `${root}/route/chat/completions`,
+      headers: {
+        Cookie: mimoCookieHeader(cookies),
+        "X-Mimo-Source": MIMO_SOURCE,
+        "User-Agent": MIMO_USER_AGENT,
+        "X-Client-Version": MIMO_APP_VERSION,
+        "content-type": "application/json",
+        accept: "text/event-stream",
+      },
+      body: { ...payload, model, stream: true },
+    };
+  },
+  async models() {
+    return [
+      { id: "mimo-pro", name: "MiMo Pro (1M)" },
+      { id: "mimo-flash", name: "MiMo Flash (1M)" },
+    ];
+  },
+  async usage(grant, { baseUrl, fetchImpl } = {}) {
+    let cookies = {};
+    try { cookies = JSON.parse(grant.access || "{}") || {}; } catch {}
+    const root = String(grant.base || baseUrl || MIMO_BASE_URL).replace(/\/+$/, "");
+    const res = await fetchImpl(`${root}/user/usage`, {
+      headers: { Cookie: mimoCookieHeader(cookies), "User-Agent": MIMO_USER_AGENT, "X-Client-Version": MIMO_APP_VERSION },
+      signal: AbortSignal.timeout(10_000),
+    });
+    if (!res.ok) throw Object.assign(new Error(`mimo usage http ${res.status}`), { status: res.status });
+    const body = await res.json().catch(() => ({}));
+    const d = body?.data || {};
+    if (typeof d.percent === "number" && typeof d.resetDate === "string") {
+      return [{ label: "هفتگی", percentage: Math.max(0, Math.min(100, Math.round(100 - d.percent))), resetAt: d.resetDate }];
+    }
+    return [];
+  },
+};
+
+export const PLAN_TRANSPORTS = { codex: codexTransport, antigravity: antigravityTransport, mimo: mimoTransport };

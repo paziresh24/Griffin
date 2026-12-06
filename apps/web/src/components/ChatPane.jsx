@@ -1,10 +1,14 @@
 import { useCallback, useEffect, useReducer, useRef, useState } from "react";
 import { Popover } from "radix-ui";
-import { Check, CheckCircle2, ChevronDown, Circle, GitCompare, Globe, Lightbulb, ListChecks, Loader2, MessagesSquare, PanelLeft, Pin, Plus, RefreshCw, SquareTerminal, X } from "lucide-react";
+import { Check, CheckCircle2, ChevronDown, Circle, Columns2, GitCompare, Globe, LayoutGrid, Lightbulb, ListChecks, Loader2, Maximize2, MessagesSquare, PanelBottom, PanelLeft, Pin, Plus, RefreshCw, Rows2, Square, SquareTerminal, X } from "lucide-react";
+import { useBackClose } from "../lib/back-stack.js";
+import { useIsMobile } from "./NovaSheet.jsx";
 import { toast } from "sonner";
 import { api } from "../api.js";
 import { emptyPane, cleanPane, diffRows, missingViews, paneReducer, planSummary, taskDone, PANE_VIEWS } from "../chat-pane.js";
 import { isRtl, num, t } from "../i18n.js";
+import { useLook } from "../ui-prefs.js";
+import { NovaMascot } from "./NovaMascot.jsx";
 import { BrowserPanel } from "./BrowserPanel.jsx";
 import { SidePanel } from "./SideChat.jsx";
 import { Terminal } from "./Workbench.jsx";
@@ -23,6 +27,21 @@ const VIEW = {
 
 const STORE_KEY = "griffin.chatPane";
 const WIDTH_KEY = "griffin.chatPane.width";
+const NOVA_LAYOUT_KEY = "griffin.nova.wsLayout";
+const NOVA_LAYOUTS = ["tabs", "columns", "rows", "grid"];
+
+export function useNovaWorkspaceLayout() {
+  const [layout, setLayout] = useState(() => {
+    try {
+      const saved = localStorage.getItem(NOVA_LAYOUT_KEY);
+      return NOVA_LAYOUTS.includes(saved) ? saved : "grid";
+    } catch { return "grid"; }
+  });
+  useEffect(() => {
+    try { localStorage.setItem(NOVA_LAYOUT_KEY, layout); } catch {}
+  }, [layout]);
+  return [layout, setLayout];
+}
 const read = (key) => { try { return JSON.parse(localStorage.getItem(key)); } catch { return null; } };
 const write = (key, value) => { try { localStorage.setItem(key, JSON.stringify(value)); } catch { /* this browser keeps nothing */ } };
 
@@ -98,11 +117,140 @@ function PlanLabel({ summary }) {
 }
 
 /** Top of the chat: its body opens and closes the pane, its arrow lists every view with a pin. */
-export function PaneButton({ pane, dispatch, summary, available, counts }) {
+const LAYOUT_META = [
+  { id: "tabs", Icon: Square, label: () => t("تب") },
+  { id: "columns", Icon: Columns2, label: () => t("ستونی") },
+  { id: "rows", Icon: Rows2, label: () => t("عمودی") },
+  { id: "grid", Icon: LayoutGrid, label: () => t("شبکه") },
+];
+
+function NovaWorkspacePopover({ pane, dispatch, available, summary, counts = {}, layout, setLayout, terminalOpen, onToggleTerminal, trigger }) {
+  const [menu, setMenu] = useState(false);
+  const openTabs = pane.open ? pane.tabs.filter((id) => available.includes(id)) : [];
+  const totalOpen = openTabs.length + (terminalOpen && !openTabs.includes("terminal") ? 1 : 0);
+
+  const isViewOpen = (id) => openTabs.includes(id) || (id === "terminal" && terminalOpen);
+  const toggleView = (id) => {
+    if (id === "terminal" && terminalOpen && !openTabs.includes("terminal")) {
+      onToggleTerminal?.();
+      return;
+    }
+    dispatch({ type: "togglePanel", id });
+  };
+
+  return (
+    <Popover.Root open={menu} onOpenChange={setMenu}>
+      <Popover.Trigger asChild>{trigger}</Popover.Trigger>
+      <Popover.Portal>
+        <Popover.Content sideOffset={6} align="end" dir={isRtl ? "rtl" : "ltr"} className="g-nova-ws-menu pop z-50 w-[256px] rounded-xl border bg-popover p-1.5 text-popover-foreground shadow-lg outline-none">
+          <div className="flex items-center justify-between px-2 py-1">
+            <span className="text-[11px] font-medium text-muted-foreground">{t("پنل‌ها")}</span>
+            {totalOpen > 0 ? (
+              <button
+                type="button"
+                className="text-[11px] text-muted-foreground transition hover:text-foreground"
+                onClick={() => {
+                  dispatch({ type: "close" });
+                  if (terminalOpen) onToggleTerminal?.();
+                  setMenu(false);
+                }}
+              >
+                {t("بستن همه")}
+              </button>
+            ) : null}
+          </div>
+          <div className="space-y-0.5">
+            {available.map((id) => {
+              const { label, Icon } = VIEW[id];
+              const active = isViewOpen(id);
+              const isPlan = id === "plan";
+              const extra = isPlan
+                ? (summary?.proposed ? t("· منتظر تأیید") : counts.plan || "")
+                : counts[id] || (id === "terminal" ? "Ctrl+`" : "");
+              return (
+                <button
+                  key={id}
+                  type="button"
+                  onClick={() => toggleView(id)}
+                  aria-pressed={active}
+                  className={`g-nova-ws-row flex h-9 w-full items-center gap-2.5 rounded-lg px-2 text-[13px] transition ${active ? "is-active text-foreground" : "text-foreground/80 hover:bg-muted/70"}`}
+                >
+                  <Icon className="size-4 shrink-0 text-muted-foreground" />
+                  <span className="truncate">{label()}</span>
+                  {extra ? <span className={`ms-1 shrink-0 text-[11px] tabular-nums ${isPlan && summary?.proposed ? "text-warn" : "text-muted-foreground"} ${id === "terminal" ? "font-mono opacity-70" : ""}`} dir={id === "terminal" ? "ltr" : undefined}>{extra}</span> : null}
+                  <span className={`ms-auto flex size-4 shrink-0 items-center justify-center rounded-md border transition ${active ? "border-foreground bg-foreground text-background" : "border-foreground/30 bg-transparent"}`}>
+                    {active ? <Check className="size-3 stroke-[2.5]" /> : null}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+          <div className="my-1.5 border-t border-border/60" />
+          <div className="px-2 pb-1 pt-0.5 text-[11px] font-medium text-muted-foreground">{t("چیدمان")}</div>
+          <div className="g-nova-layout-seg grid grid-cols-4 gap-1 px-1 pb-1" role="radiogroup" aria-label={t("چیدمان")}>
+            {LAYOUT_META.map(({ id, Icon, label }) => {
+              const selected = layout === id;
+              return (
+                <button
+                  key={id}
+                  type="button"
+                  role="radio"
+                  aria-checked={selected}
+                  onClick={() => setLayout(id)}
+                  className={`g-nova-layout-opt flex flex-col items-center justify-center gap-1 rounded-lg py-1.5 text-[11px] transition ${selected ? "is-selected font-medium text-foreground" : "text-muted-foreground hover:bg-muted/60 hover:text-foreground"}`}
+                >
+                  <Icon className="size-3.5" />
+                  <span>{label()}</span>
+                </button>
+              );
+            })}
+          </div>
+        </Popover.Content>
+      </Popover.Portal>
+    </Popover.Root>
+  );
+}
+
+export function PaneButton({ pane, dispatch, summary, available, counts = {}, layout = "grid", setLayout = () => {}, terminalOpen = false, onToggleTerminal = null }) {
+  const nova = useLook() === "nova";
   const [menu, setMenu] = useState(false);
   const pinned = pane.pinned && available.includes(pane.pinned) ? pane.pinned : null;
   const Icon = pinned ? VIEW[pinned].Icon : PanelLeft;
   const open = pane.open;
+
+  if (nova) {
+    const openTabs = pane.open ? pane.tabs.filter((id) => available.includes(id)) : [];
+    const totalOpen = openTabs.length + (terminalOpen && !openTabs.includes("terminal") ? 1 : 0);
+    const TriggerIcon = totalOpen > 1 && layout !== "tabs"
+      ? (LAYOUT_META.find((m) => m.id === layout)?.Icon || LayoutGrid)
+      : PanelLeft;
+    return (
+      <NovaWorkspacePopover
+        pane={pane}
+        dispatch={dispatch}
+        available={available}
+        summary={summary}
+        counts={counts}
+        layout={layout}
+        setLayout={setLayout}
+        terminalOpen={terminalOpen}
+        onToggleTerminal={onToggleTerminal}
+        trigger={
+          <button
+            type="button"
+            title={t("فضای کار")}
+            aria-label={t("فضای کار")}
+            aria-pressed={totalOpen > 0}
+            className={`g-nova-ws-trigger press relative inline-flex size-7 items-center justify-center rounded-lg transition ${totalOpen > 0 ? "is-active" : ""}`}
+          >
+            <TriggerIcon className={`size-4 shrink-0 ${TriggerIcon === PanelLeft ? "rtl-mirror" : ""}`} />
+            {summary?.proposed && !openTabs.includes("plan") ? <span className="absolute end-1 top-1 size-1.5 rounded-full bg-warn" /> : null}
+          </button>
+        }
+      />
+    );
+  }
+
   return (
     <div className={`g-chip flex h-[1.875rem] shrink-0 items-stretch rounded-lg border text-xs ${open ? "border-transparent bg-accent text-primary" : "text-foreground"}`}>
       <button type="button" className="flex items-center gap-1.5 rounded-s-[0.45rem] px-2 font-medium hover:bg-foreground/10" onClick={() => dispatch({ type: "toggle" })} aria-pressed={open} title={open ? t("بستن پنل") : t("باز کردن پنل")}>
@@ -145,10 +293,25 @@ export function PaneButton({ pane, dispatch, summary, available, counts }) {
   );
 }
 
-function ViewTab({ id, pane, dispatch, full }) {
+function ViewTab({ id, pane, dispatch, full, nova = false }) {
   const { Icon, label } = VIEW[id];
   const active = pane.tab === id;
   const isPin = pane.pinned === id;
+  if (nova) {
+    return (
+      <div className={`g-nova-pane-tab group relative flex h-full shrink-0 items-center text-[12.5px] ${active ? "is-active font-medium text-foreground" : "text-muted-foreground hover:text-foreground"}`}>
+        <button type="button" className={`flex h-full items-center gap-1.5 ${full ? "px-2.5" : "px-2"}`} onClick={() => dispatch({ type: "tab", id })} aria-pressed={active} title={label()} aria-label={label()}>
+          <Icon className="size-[14px] shrink-0 opacity-85" />
+          {full ? <span>{label()}</span> : null}
+        </button>
+        {!isPin && full ? (
+          <button type="button" className={`me-1 flex size-5 items-center justify-center rounded text-muted-foreground hover:bg-muted hover:text-foreground ${active ? "opacity-70 hover:opacity-100" : "opacity-0 group-hover:opacity-70"}`} onClick={() => dispatch({ type: "closeTab", id })} title={`${t("بستن")} ${label()}`} aria-label={`${t("بستن")} ${label()}`}>
+            <X className="size-3" />
+          </button>
+        ) : null}
+      </div>
+    );
+  }
   return (
     <div className={`group relative flex h-8 shrink-0 items-center rounded-lg text-xs ${active ? "bg-muted font-medium text-foreground" : "text-muted-foreground hover:bg-muted hover:text-foreground"}`}>
       <button type="button" className={`flex h-8 items-center gap-1.5 rounded-lg ${full ? "px-2.5" : "px-2"} ${active ? "pe-1" : ""}`} onClick={() => dispatch({ type: "tab", id })} aria-pressed={active} title={label()} aria-label={label()}>
@@ -171,20 +334,38 @@ function ViewTab({ id, pane, dispatch, full }) {
   );
 }
 
-export function ChatPane({ chatId, pane, dispatch, available, plan, act, onSend, browserExists, sideProps, onRefine }) {
+export function ChatPane({ chatId, pane, dispatch, available, plan, act, onSend, browserExists, sideProps, onRefine, layout = "grid", setLayout = () => {}, terminalOpen = false, onToggleTerminal = null, onDockTerminal = null }) {
+  const nova = useLook() === "nova";
+  const mobile = useIsMobile(767);
   const [width, setWidth] = useState(() => (typeof localStorage === "undefined" ? null : read(WIDTH_KEY)) || 470);
   const drag = useRef(null);
   const [dragging, setDragging] = useState(false);
   const [menu, setMenu] = useState(false);
-  // The terminals keep their output while another view is on screen.
-  const [terminalSeen, setTerminalSeen] = useState(pane.tab === "terminal");
-  useEffect(() => { if (pane.tab === "terminal") setTerminalSeen(true); }, [pane.tab]);
-  useEffect(() => { setTerminalSeen(pane.tab === "terminal"); }, [chatId]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const tabs = pane.tabs.filter((id) => available.includes(id));
+  const tab = tabs.includes(pane.tab) ? pane.tab : tabs[0];
+  const isMulti = nova && tabs.length >= 2;
+  const isTiled = isMulti && layout !== "tabs" && !mobile;
+  const missing = missingViews(pane, available);
+  const summary = planSummary(plan);
+  const close = () => dispatch({ type: "close" });
+
+  useBackClose(mobile, close);
+
+  const [terminalSeen, setTerminalSeen] = useState(pane.tab === "terminal" || tabs.includes("terminal"));
+  useEffect(() => { if (pane.tab === "terminal" || tabs.includes("terminal")) setTerminalSeen(true); }, [pane.tab, tabs.length]);
+  useEffect(() => { setTerminalSeen(pane.tab === "terminal" || tabs.includes("terminal")); }, [chatId]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const winW = typeof window !== "undefined" ? window.innerWidth : 1280;
+  const maxDesktopW = Math.max(380, Math.min(1080, winW - 420));
+  const autoMinMulti = isTiled && (layout === "grid" || layout === "columns") ? Math.min(maxDesktopW, Math.max(560, Math.round(winW * 0.45))) : 360;
+  const effectiveWidth = nova && isTiled ? Math.min(maxDesktopW, Math.max(width, autoMinMulti)) : Math.min(maxDesktopW, width);
+
   useEffect(() => {
     if (!dragging) return undefined;
     const onMove = (event) => {
       const moved = (event.clientX - drag.current.x) * (isRtl ? 1 : -1);
-      setWidth(Math.min(Math.max(360, drag.current.width + moved), Math.round(window.innerWidth * 0.65)));
+      setWidth(Math.min(Math.max(360, drag.current.width + moved), Math.round(window.innerWidth * 0.72)));
     };
     const onUp = () => setDragging(false);
     window.addEventListener("pointermove", onMove);
@@ -193,54 +374,187 @@ export function ChatPane({ chatId, pane, dispatch, available, plan, act, onSend,
   }, [dragging]);
   useEffect(() => { if (!dragging) write(WIDTH_KEY, width); }, [dragging, width]);
 
-  const tabs = pane.tabs.filter((id) => available.includes(id));
-  const tab = tabs.includes(pane.tab) ? pane.tab : tabs[0];
-  const missing = missingViews(pane, available);
-  // Many open views: only the active and the pinned one keep a name, the rest stay as icons on one line.
+  const novaAddBtn = nova ? (
+    <NovaWorkspacePopover
+      pane={pane}
+      dispatch={dispatch}
+      available={available}
+      summary={summary}
+      counts={{ plan: summary.active ? `${num(summary.done)}/${num(summary.total)}` : "" }}
+      layout={layout}
+      setLayout={setLayout}
+      terminalOpen={terminalOpen}
+      onToggleTerminal={onToggleTerminal}
+      trigger={
+        <button type="button" className="g-icon-btn flex size-7 shrink-0 items-center justify-center rounded-lg text-muted-foreground hover:bg-muted hover:text-foreground" title={t("افزودن پنل")} aria-label={t("افزودن پنل")}>
+          <Plus className="size-3.5" />
+        </button>
+      }
+    />
+  ) : null;
+
+  const renderTileBody = (id) => {
+    if (id === "plan") return <PlanView plan={plan} act={act} onRefine={onRefine} />;
+    if (id === "changes") return <ChangesView chatId={chatId} onSend={onSend} tile />;
+    if (id === "terminal") return <Terminals key={chatId} chatId={chatId} />;
+    if (id === "browser") return <BrowserPanel key={chatId} chatId={chatId} exists={browserExists} embedded tile onClose={close} />;
+    if (id === "side") return <SidePanel {...sideProps} embedded />;
+    return null;
+  };
+
   const full = (id) => id === tab || id === pane.pinned || tabs.length <= 3;
-  const isWide = typeof window !== "undefined" && window.innerWidth >= 768;
+  const novaSelfHeader = nova && !isMulti && (tab === "browser" || tab === "changes");
+
   return (
-    <aside className="chat-pane fixed inset-0 z-40 flex min-w-0 flex-col bg-background md:relative md:inset-auto md:z-auto md:shrink-0 md:border-s" style={{ width: isWide ? width : undefined }} aria-label={t("پنل گفتگو")} dir={isRtl ? "rtl" : "ltr"}>
+    <aside className={`chat-pane ${nova ? "g-nova-pane" : ""} fixed inset-0 z-40 flex min-w-0 flex-col bg-background md:relative md:inset-auto md:z-auto md:shrink-0 md:border-s`} style={{ width: !mobile ? effectiveWidth : undefined }} aria-label={t("پنل گفتگو")} dir={isRtl ? "rtl" : "ltr"}>
       <div
         role="separator"
         aria-orientation="vertical"
         title={t("کشیدن برای تغییر پهنا")}
-        className="absolute inset-y-0 start-0 z-10 hidden w-1.5 cursor-col-resize hover:bg-primary/30 md:block"
-        onPointerDown={(e) => { drag.current = { x: e.clientX, width }; setDragging(true); e.preventDefault(); }}
+        className={`absolute inset-y-0 start-0 z-10 hidden w-1.5 cursor-col-resize md:block ${nova ? "g-nova-splitter" : "hover:bg-primary/30"}`}
+        onPointerDown={(e) => { drag.current = { x: e.clientX, width: effectiveWidth }; setDragging(true); e.preventDefault(); }}
       />
-      <div className="flex h-[3.25rem] shrink-0 items-center gap-0.5 border-b px-2 pt-[env(safe-area-inset-top)]">
-        {tabs.map((id) => <ViewTab key={id} id={id} pane={pane} dispatch={dispatch} full={full(id)} />)}
-        {missing.length ? (
-          <Popover.Root open={menu} onOpenChange={setMenu}>
-            <Popover.Trigger asChild>
-              <button type="button" className="g-icon-btn flex size-8 shrink-0 items-center justify-center rounded-lg text-muted-foreground hover:bg-muted hover:text-foreground" title={t("افزودن نما")} aria-label={t("افزودن نما")}>
-                <Plus className="size-4" />
-              </button>
-            </Popover.Trigger>
-            <Popover.Portal>
-              <Popover.Content align="start" sideOffset={6} dir={isRtl ? "rtl" : "ltr"} className="pop z-50 w-48 rounded-xl border bg-card p-1 text-sm shadow-xl">
-                {missing.map((id) => {
-                  const { Icon, label } = VIEW[id];
-                  return (
-                    <button key={id} type="button" className="flex h-9 w-full items-center gap-2 rounded-lg px-2 text-start hover:bg-muted" onClick={() => { dispatch({ type: "tab", id }); setMenu(false); }}>
-                      <Icon className="size-4 shrink-0" /><span>{label()}</span>
+      {novaSelfHeader ? null : (
+        <div className={`${nova ? "g-nova-pane-head flex h-[44px] shrink-0 items-center gap-1.5 border-b px-2.5 pt-[env(safe-area-inset-top)]" : "flex h-[3.25rem] shrink-0 items-center gap-0.5 border-b px-2 pt-[env(safe-area-inset-top)]"}`}>
+          {nova ? (
+            isMulti ? (
+              <>
+                {layout === "tabs" || mobile ? (
+                  <div className="flex min-w-0 flex-1 items-center gap-0.5 overflow-x-auto">
+                    {tabs.map((id) => {
+                      const { label, Icon } = VIEW[id];
+                      const active = id === tab;
+                      return (
+                        <div key={id} className={`g-nova-pane-tab group flex h-7 shrink-0 items-center rounded-lg text-[12.5px] ${active ? "is-active font-medium text-foreground" : "text-muted-foreground hover:bg-muted/50 hover:text-foreground"}`}>
+                          <button type="button" className="flex h-7 items-center gap-1.5 px-2" onClick={() => dispatch({ type: "tab", id })}>
+                            <Icon className="size-3.5 shrink-0" />
+                            <span>{label()}</span>
+                          </button>
+                          <button type="button" className="me-1 flex size-4 items-center justify-center rounded opacity-60 hover:bg-background/60 hover:opacity-100" onClick={() => dispatch({ type: "removeTab", id })} title={t("بستن این پنل")} aria-label={t("بستن تب {name}", { name: label() })}>
+                            <X className="size-3" />
+                          </button>
+                        </div>
+                      );
+                    })}
+                  </div>
+                ) : (
+                  <div className="flex min-w-0 flex-1 items-center gap-1.5 px-1">
+                    <span className="truncate text-[13px] font-medium text-foreground">{t("فضای کار")}</span>
+                    <span className="rounded-md bg-muted/70 px-1.5 py-0.5 text-[11px] tabular-nums text-muted-foreground">{t("{n} پنل", { n: num(tabs.length) })}</span>
+                  </div>
+                )}
+                <div className="g-nova-layout-inline hidden items-center gap-0.5 rounded-lg p-0.5 md:inline-flex" role="radiogroup" aria-label={t("چیدمان")}>
+                  {LAYOUT_META.map(({ id, Icon, label }) => {
+                    const selected = layout === id;
+                    return (
+                      <button
+                        key={id}
+                        type="button"
+                        role="radio"
+                        aria-checked={selected}
+                        title={label()}
+                        aria-label={label()}
+                        onClick={() => setLayout(id)}
+                        className={`flex size-6 items-center justify-center rounded-md transition ${selected ? "is-selected text-foreground" : "text-muted-foreground hover:text-foreground"}`}
+                      >
+                        <Icon className="size-3.5" />
+                      </button>
+                    );
+                  })}
+                </div>
+                {novaAddBtn}
+                <button type="button" className="g-icon-btn flex size-7 shrink-0 items-center justify-center rounded-lg text-muted-foreground hover:bg-muted hover:text-foreground" onClick={close} title={t("بستن پنل")} aria-label={t("بستن پنل")}>
+                  <X className="size-4" />
+                </button>
+              </>
+            ) : (
+              <>
+                {(() => { const V = VIEW[tab]; return V ? <><V.Icon className="size-4 shrink-0 text-muted-foreground" /><span className="truncate text-[13.5px] font-medium text-foreground">{V.label()}</span></> : null; })()}
+                <span className="ms-auto flex items-center gap-0.5">
+                  {tab === "terminal" && onDockTerminal && !mobile ? (
+                    <button type="button" className="g-icon-btn flex size-7 items-center justify-center rounded-lg text-muted-foreground hover:bg-muted hover:text-foreground" onClick={onDockTerminal} title={t("انتقال به پایین چت")} aria-label={t("انتقال به پایین چت")}>
+                      <PanelBottom className="size-3.5" />
                     </button>
-                  );
-                })}
-              </Popover.Content>
-            </Popover.Portal>
-          </Popover.Root>
-        ) : null}
-        <button type="button" className="g-icon-btn ms-auto flex size-8 shrink-0 items-center justify-center rounded-lg text-muted-foreground hover:bg-muted hover:text-foreground" onClick={() => dispatch({ type: "close" })} title={t("بستن پنل")} aria-label={t("بستن پنل")}>
-          <X className="size-4" />
-        </button>
-      </div>
+                  ) : null}
+                  {novaAddBtn}
+                  <button type="button" className="g-icon-btn flex size-7 shrink-0 items-center justify-center rounded-lg text-muted-foreground hover:bg-muted hover:text-foreground" onClick={close} title={t("بستن پنل")} aria-label={t("بستن پنل")}>
+                    <X className="size-4" />
+                  </button>
+                </span>
+              </>
+            )
+          ) : (
+            <>
+              {tabs.map((id) => <ViewTab key={id} id={id} pane={pane} dispatch={dispatch} full={full(id)} nova={nova} />)}
+              {missing.length ? (
+                <Popover.Root open={menu} onOpenChange={setMenu}>
+                  <Popover.Trigger asChild>
+                    <button type="button" className="g-icon-btn flex size-8 shrink-0 items-center justify-center rounded-lg text-muted-foreground hover:bg-muted hover:text-foreground" title={t("افزودن نما")} aria-label={t("افزودن نما")}>
+                      <Plus className="size-4" />
+                    </button>
+                  </Popover.Trigger>
+                  <Popover.Portal>
+                    <Popover.Content align="start" sideOffset={6} dir={isRtl ? "rtl" : "ltr"} className="pop z-50 w-48 rounded-xl border bg-card p-1 text-sm shadow-xl">
+                      {missing.map((id) => {
+                        const { Icon, label } = VIEW[id];
+                        return (
+                          <button key={id} type="button" className="flex h-9 w-full items-center gap-2 rounded-lg px-2 text-start hover:bg-muted" onClick={() => { dispatch({ type: "tab", id }); setMenu(false); }}>
+                            <Icon className="size-4 shrink-0" /><span>{label()}</span>
+                          </button>
+                        );
+                      })}
+                    </Popover.Content>
+                  </Popover.Portal>
+                </Popover.Root>
+              ) : null}
+              <button type="button" className="g-icon-btn ms-auto flex size-8 shrink-0 items-center justify-center rounded-lg text-muted-foreground hover:bg-muted hover:text-foreground" onClick={close} title={t("بستن پنل")} aria-label={t("بستن پنل")}>
+                <X className="size-4" />
+              </button>
+            </>
+          )}
+        </div>
+      )}
       <div className="relative flex min-h-0 flex-1 flex-col">
-        {tab === "plan" ? <PlanView plan={plan} act={act} onRefine={onRefine} /> : null}
-        {tab === "changes" ? <ChangesView chatId={chatId} onSend={onSend} /> : null}
-        {terminalSeen ? <div className={tab === "terminal" ? "flex min-h-0 flex-1 flex-col" : "hidden"}><Terminals key={chatId} chatId={chatId} /></div> : null}
-        {tab === "browser" ? <BrowserPanel key={chatId} chatId={chatId} exists={browserExists} embedded onClose={() => dispatch({ type: "closeTab", id: "browser" })} /> : null}
-        {tab === "side" ? <SidePanel {...sideProps} embedded /> : null}
+        {isTiled ? (
+          <div className={`g-nova-ws-grid is-${layout} min-h-0 flex-1`} data-count={tabs.length}>
+            {tabs.map((id) => {
+              const meta = VIEW[id];
+              const TileIcon = meta.Icon;
+              return (
+                <section key={id} className="g-nova-ws-tile flex min-h-0 min-w-0 flex-col overflow-hidden" aria-label={meta.label()}>
+                  <div className="g-nova-tile-head flex h-[32px] shrink-0 items-center gap-1.5 border-b px-2.5">
+                    <TileIcon className="size-3.5 shrink-0 text-muted-foreground" />
+                    <span className="truncate text-[12px] font-medium text-foreground/90">{meta.label()}</span>
+                    <span className="ms-auto flex items-center gap-0.5">
+                      {id === "terminal" && onDockTerminal ? (
+                        <button type="button" className="flex size-5 items-center justify-center rounded text-muted-foreground hover:bg-muted hover:text-foreground" onClick={onDockTerminal} title={t("انتقال به پایین چت")} aria-label={t("انتقال به پایین چت")}>
+                          <PanelBottom className="size-3" />
+                        </button>
+                      ) : null}
+                      <button type="button" className="flex size-5 items-center justify-center rounded text-muted-foreground hover:bg-muted hover:text-foreground" onClick={() => { dispatch({ type: "tab", id }); setLayout("tabs"); }} title={t("بزرگ‌نمایی")} aria-label={t("بزرگ‌نمایی")}>
+                        <Maximize2 className="size-3" />
+                      </button>
+                      <button type="button" className="flex size-5 items-center justify-center rounded text-muted-foreground hover:bg-muted hover:text-foreground" onClick={() => dispatch({ type: "removeTab", id })} title={t("بستن این پنل")} aria-label={t("بستن تب {name}", { name: meta.label() })}>
+                        <X className="size-3" />
+                      </button>
+                    </span>
+                  </div>
+                  <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
+                    {renderTileBody(id)}
+                  </div>
+                </section>
+              );
+            })}
+          </div>
+        ) : (
+          <>
+            {tab === "plan" ? <PlanView plan={plan} act={act} onRefine={onRefine} /> : null}
+            {tab === "changes" ? <ChangesView chatId={chatId} onSend={onSend} onClose={nova ? close : null} extraAction={novaSelfHeader ? novaAddBtn : null} /> : null}
+            {terminalSeen ? <div className={tab === "terminal" ? "flex min-h-0 flex-1 flex-col" : "hidden"}><Terminals key={chatId} chatId={chatId} /></div> : null}
+            {tab === "browser" ? <BrowserPanel key={chatId} chatId={chatId} exists={browserExists} embedded onClose={close} extraAction={novaSelfHeader ? novaAddBtn : null} /> : null}
+            {tab === "side" ? <SidePanel {...sideProps} embedded /> : null}
+          </>
+        )}
         {dragging ? <div className="absolute inset-0 cursor-col-resize" /> : null}
       </div>
     </aside>
@@ -263,26 +577,27 @@ function AddInput({ placeholder, onAdd, className = "" }) {
       placeholder={placeholder}
       aria-label={placeholder}
       dir="auto"
-      className={`min-w-0 flex-1 bg-transparent outline-none placeholder:text-muted-foreground ${className}`}
+      className={`g-nova-bare-input min-w-0 w-full flex-1 bg-transparent outline-none placeholder:text-muted-foreground ${className}`}
     />
   );
 }
 
 export function PlanView({ plan, act, onRefine }) {
+  const nova = useLook() === "nova";
   const [closed, setClosed] = useState(() => new Set());
   const summary = planSummary(plan);
   const addTask = (title) => act("edit", { op: "add-task", title });
   const addTaskRow = (
-    <label className="flex h-9 items-center gap-2 rounded-lg border bg-card px-3 text-sm focus-within:border-primary/60">
-      <Plus className="size-4 shrink-0 text-muted-foreground" />
-      <AddInput placeholder={t("تسک تازه برای این گفتگو")} onAdd={addTask} />
+    <label className="flex h-9 min-w-0 w-full items-center gap-2 overflow-hidden rounded-lg border bg-card px-2.5 text-[13px] focus-within:border-foreground/30">
+      <Plus className="size-3.5 shrink-0 text-muted-foreground" />
+      <AddInput placeholder={t("تسک تازه برای این گفتگو")} onAdd={addTask} className="text-[13px]" />
     </label>
   );
   if (!plan) {
     return (
-      <div className="scrollbar-thin min-h-0 flex-1 overflow-y-auto px-6 py-12">
+      <div className="scrollbar-thin min-h-0 flex-1 overflow-y-auto px-4 py-8">
         <div className="mx-auto flex max-w-sm flex-col items-center gap-2 text-center">
-          <ListChecks className="size-7 text-muted-foreground" />
+          {nova ? <NovaMascot size={46} mood="curious" /> : <ListChecks className="size-7 text-muted-foreground" />}
           <p className="font-semibold">{t("این گفتگو هنوز پلنی ندارد")}</p>
           <p className="text-sm text-muted-foreground">{t("خودتان تسک بنویسید، یا از ایجنت بخواهید پیشنهاد بدهد.")}</p>
           <div className="mt-3 w-full text-start">{addTaskRow}</div>
@@ -461,7 +776,8 @@ export function PlanInChat({ plan, act, onOpen, onRefine, part }) {
   );
 }
 
-function ChangesView({ chatId, onSend }) {
+function ChangesView({ chatId, onSend, onClose = null, tile = false, extraAction = null }) {
+  const nova = useLook() === "nova";
   const { changes, loaded, load } = useChanges(chatId, true);
   const [picked, setPicked] = useState(null);
   const [diff, setDiff] = useState(null);
@@ -478,40 +794,74 @@ function ChangesView({ chatId, onSend }) {
     return () => { alive = false; };
   }, [chatId, current, stampKey]);
   if (!loaded) return <div className="flex flex-1 items-center justify-center"><Loader2 className="size-5 animate-spin text-muted-foreground" /></div>;
-  if (!changes) return <p className="px-6 py-12 text-center text-sm text-muted-foreground">{t("این گفتگو پوشهٔ کد ندارد. وقتی ایجنت روی یک ریپو کار کند، تغییراتش همین‌جا می‌آید.")}</p>;
+  if (!changes) return (
+    <>
+      {onClose ? (
+        <div className="g-nova-changes-bar flex h-[44px] shrink-0 items-center gap-1 border-b px-3">
+          {(() => { const I = VIEW.changes.Icon; return <I className="size-4 text-muted-foreground" />; })()}
+          <span className="ms-1 text-[13.5px] font-medium text-foreground">{t("تغییرات")}</span>
+          <span className="ms-auto flex items-center gap-0.5">
+            {extraAction}
+            <button type="button" className="g-icon-btn flex size-7 items-center justify-center rounded-lg text-muted-foreground hover:bg-muted hover:text-foreground" onClick={onClose} title={t("بستن پنل")} aria-label={t("بستن پنل")}><X className="size-4" /></button>
+          </span>
+        </div>
+      ) : null}
+      <div className="flex flex-1 flex-col items-center justify-center gap-2.5 px-6 py-12 text-center text-sm text-muted-foreground">
+        {nova ? <NovaMascot size={46} mood="curious" /> : null}
+        <p className="max-w-xs leading-6">{t("این گفتگو پوشهٔ کد ندارد. وقتی ایجنت روی یک ریپو کار کند، تغییراتش همین‌جا می‌آید.")}</p>
+      </div>
+    </>
+  );
   return (
     <>
-      <div className="flex min-h-11 shrink-0 flex-wrap items-center gap-x-2.5 gap-y-1 border-b px-3 py-1.5 text-xs">
-        <bdi className="ltr max-w-52 truncate">{changes.branch}</bdi>
+      <div className={`g-nova-changes-bar flex shrink-0 flex-wrap items-center gap-x-2 gap-y-1 border-b px-3 py-1 text-xs ${tile ? "min-h-[36px]" : "min-h-[44px]"}`}>
+        <bdi className="ltr max-w-40 truncate rounded-md bg-muted/60 px-2 py-0.5 font-mono text-[11px]">{changes.branch}</bdi>
         <span className="tabular-nums text-muted-foreground">{t("{n} فایل", { n: num(files.length) })}</span>
-        <bdi className="ltr tabular-nums"><span className="text-ok">+{changes.add}</span> <span className="text-bad">−{changes.del}</span></bdi>
+        <bdi className="ltr font-mono text-[11.5px] tabular-nums"><span className="text-ok">+{changes.add}</span> <span className="text-bad">−{changes.del}</span></bdi>
         <span className="ms-auto flex items-center gap-1">
-          <button type="button" className="g-icon-btn rounded-md p-1 text-muted-foreground hover:bg-muted" onClick={load} title={t("تازه کردن")} aria-label={t("تازه کردن")}><RefreshCw className="size-3.5" /></button>
-          {files.length ? <button type="button" className="press rounded-md border px-2 py-1 hover:bg-muted" onClick={() => onSend(t("تغییرات این گفتگو را کامیت کن."))}>{t("کامیت")}</button> : null}
-          {files.length ? <button type="button" className="press rounded-md border px-2 py-1 hover:bg-muted" onClick={() => onSend(t("برای تغییرات این گفتگو MR باز کن."))}>{t("باز کردن MR")}</button> : null}
+          <button type="button" className="g-icon-btn rounded-md p-1.5 text-muted-foreground hover:bg-muted" onClick={load} title={t("تازه کردن")} aria-label={t("تازه کردن")}><RefreshCw className="size-3.5" /></button>
+          {files.length ? <button type="button" className="press rounded-lg border px-2 py-1 text-xs font-medium hover:bg-muted" onClick={() => onSend(t("تغییرات این گفتگو را کامیت کن."))}>{t("کامیت")}</button> : null}
+          {files.length ? <button type="button" className="press rounded-lg bg-primary px-2 py-1 text-xs font-medium text-primary-foreground" onClick={() => onSend(t("برای تغییرات این گفتگو MR باز کن."))}>{t("باز کردن MR")}</button> : null}
+          {extraAction}
+          {onClose ? <button type="button" className="g-icon-btn flex size-7 items-center justify-center rounded-lg text-muted-foreground hover:bg-muted hover:text-foreground" onClick={onClose} title={t("بستن پنل")} aria-label={t("بستن پنل")}><X className="size-4" /></button> : null}
         </span>
       </div>
       {files.length ? (
         <>
-          <div className="scrollbar-thin max-h-[35%] shrink-0 overflow-y-auto border-b" dir="ltr">
-            {files.map((file) => (
-              <button key={file.path} type="button" className={`flex h-8 w-full items-center gap-2.5 border-b border-border/50 px-3 text-left font-mono text-xs last:border-b-0 ${file.path === current ? "bg-accent" : "hover:bg-muted"}`} onClick={() => setPicked(file.path)}>
-                <span className="shrink-0 tabular-nums">{file.status === "new" ? <span className="text-ok">{t("تازه")}</span> : <><span className="text-ok">+{file.add}</span> <span className="text-bad">−{file.del}</span></>}</span>
-                <span className="min-w-0 flex-1 truncate">{file.path}</span>
-              </button>
-            ))}
+          <div className="g-nova-diff-files scrollbar-thin max-h-[34%] shrink-0 overflow-y-auto border-b" dir="ltr">
+            {files.map((file) => {
+              const slash = file.path.lastIndexOf("/");
+              const dir = slash > -1 ? file.path.slice(0, slash + 1) : "";
+              const base = slash > -1 ? file.path.slice(slash + 1) : file.path;
+              const badge = file.status === "new" ? "A" : file.status === "deleted" ? "D" : "M";
+              return (
+                <button key={file.path} type="button" className={`g-nova-diff-file flex h-8 w-full items-center gap-2 border-b border-border/40 px-3 text-left font-mono text-[12px] last:border-b-0 ${file.path === current ? "is-active bg-accent" : "hover:bg-muted"}`} onClick={() => setPicked(file.path)}>
+                  <span className={`flex size-4 shrink-0 items-center justify-center rounded text-[10px] font-semibold ${badge === "A" ? "bg-ok/15 text-ok" : badge === "D" ? "bg-bad/15 text-bad" : "bg-warn/15 text-warn"}`}>{badge}</span>
+                  <span className="min-w-0 flex-1 truncate">
+                    {dir ? <span className="text-muted-foreground">{dir}</span> : null}
+                    <span className="font-medium text-foreground">{base}</span>
+                  </span>
+                  <span className="shrink-0 text-[11px] tabular-nums">{file.status === "new" ? <span className="text-ok">+{file.add}</span> : <><span className="text-ok">+{file.add}</span> <span className="text-bad">−{file.del}</span></>}</span>
+                </button>
+              );
+            })}
           </div>
-          <div className="scrollbar-thin min-h-0 flex-1 overflow-auto py-2 font-mono text-xs leading-relaxed" dir="ltr">
+          <div className="g-nova-diff-body scrollbar-thin min-h-0 flex-1 overflow-auto py-2 font-mono text-[12px] leading-[1.6]" dir="ltr">
             {diff?.failed ? <p className="px-3 text-muted-foreground" dir="auto">{t("این فایل خوانده نشد.")}</p> : null}
             {diff && !diff.failed && !diffRows(diff.diff).length ? <p className="px-3 text-muted-foreground" dir="auto">{t("فایل باینری است یا متنی برای نمایش ندارد.")}</p> : null}
             {diff && !diff.failed ? diffRows(diff.diff).map((row, i) => (
               // eslint-disable-next-line react/no-array-index-key
-              <div key={i} className={`whitespace-pre-wrap break-words px-3 ${row.kind === "add" ? "bg-ok/15" : row.kind === "del" ? "bg-bad/15" : row.kind === "hunk" ? "py-1 text-muted-foreground" : ""}`}>{row.text || " "}</div>
+              <div key={i} className={`whitespace-pre-wrap break-words px-3 ${row.kind === "add" ? "g-nova-diff-add bg-ok/15" : row.kind === "del" ? "g-nova-diff-del bg-bad/15" : row.kind === "hunk" ? "g-nova-diff-hunk my-1 py-1 text-muted-foreground" : ""}`}>{row.text || " "}</div>
             )) : null}
             {diff?.truncated ? <p className="px-3 pt-2 text-muted-foreground" dir="auto">{t("این فایل بلند است و فقط اولش نشان داده شد.")}</p> : null}
           </div>
         </>
-      ) : <p className="px-6 py-12 text-center text-sm text-muted-foreground">{t("این گفتگو هنوز چیزی را تغییر نداده است.")}</p>}
+      ) : (
+        <div className="flex flex-1 flex-col items-center justify-center gap-2.5 px-6 py-12 text-center text-sm text-muted-foreground">
+          {nova ? <NovaMascot size={46} mood="curious" /> : null}
+          <p>{t("این گفتگو هنوز چیزی را تغییر نداده است.")}</p>
+        </div>
+      )}
     </>
   );
 }
@@ -527,7 +877,7 @@ function Terminals({ chatId }) {
   };
   return (
     <>
-      <div className="flex h-10 shrink-0 items-center gap-0.5 overflow-x-auto border-b px-2">
+      <div className="g-nova-term-tabs flex h-9 shrink-0 items-center gap-1 overflow-x-auto border-b px-2">
         {tabs.map((id) => (
           <div key={id} className={`flex h-7 shrink-0 items-center rounded-md text-xs ${id === current ? "bg-muted font-medium" : "text-muted-foreground hover:bg-muted"}`}>
             <button type="button" className="h-7 px-2.5" onClick={() => setCurrent(id)}>{t("ترمینال {n}", { n: num(id) })}</button>
@@ -542,6 +892,79 @@ function Terminals({ chatId }) {
         </div>
       ))}
     </>
+  );
+}
+
+export function NovaBottomTerminal({ chatId, open, onClose, onMoveToWorkspace = null }) {
+  const [height, setHeight] = useState(() => {
+    try { return Number(localStorage.getItem("griffin.nova.termHeight")) || 250; } catch { return 250; }
+  });
+  const [tabs, setTabs] = useState([1]);
+  const [current, setCurrent] = useState(1);
+  const [dragging, setDragging] = useState(false);
+  const drag = useRef(null);
+
+  useEffect(() => {
+    if (!dragging) return undefined;
+    const onMove = (e) => {
+      const next = Math.min(Math.max(150, drag.current.h + (drag.current.y - e.clientY)), Math.round(window.innerHeight * 0.62));
+      setHeight(next);
+    };
+    const onUp = () => setDragging(false);
+    window.addEventListener("pointermove", onMove);
+    window.addEventListener("pointerup", onUp);
+    return () => { window.removeEventListener("pointermove", onMove); window.removeEventListener("pointerup", onUp); };
+  }, [dragging]);
+
+  useEffect(() => {
+    if (!dragging) { try { localStorage.setItem("griffin.nova.termHeight", String(height)); } catch {} }
+  }, [dragging, height]);
+
+  const add = () => { const id = Math.max(...tabs) + 1; setTabs([...tabs, id]); setCurrent(id); };
+  const closeTab = (id) => {
+    const rest = tabs.filter((x) => x !== id);
+    if (!rest.length) { onClose(); return; }
+    setTabs(rest);
+    if (current === id) setCurrent(rest[rest.length - 1]);
+  };
+
+  if (!open || !chatId) return null;
+  return (
+    <section
+      className="g-nova-bottom-term relative flex shrink-0 flex-col border-t"
+      style={{ height }}
+      aria-label={t("ترمینال")}
+      dir={isRtl ? "rtl" : "ltr"}
+    >
+      <div
+        role="separator"
+        aria-orientation="horizontal"
+        title={t("کشیدن برای تغییر ارتفاع")}
+        className="g-nova-vsplitter absolute inset-x-0 top-0 z-10 h-1.5 cursor-row-resize"
+        onPointerDown={(e) => { drag.current = { y: e.clientY, h: height }; setDragging(true); e.preventDefault(); }}
+      />
+      <div className="g-nova-term-tabs flex h-[34px] shrink-0 items-center gap-1 overflow-x-auto border-b px-2.5">
+        {tabs.map((id) => (
+          <div key={id} className={`flex h-6 shrink-0 items-center rounded-md text-[12px] ${id === current ? "bg-white/10 font-medium text-white" : "text-white/55 hover:bg-white/5 hover:text-white/85"}`}>
+            <button type="button" className="h-6 px-2.5" onClick={() => setCurrent(id)}>{t("ترمینال {n}", { n: num(id) })}</button>
+            {tabs.length > 1 ? <button type="button" className="me-1 flex size-4 items-center justify-center rounded hover:bg-white/15" onClick={() => closeTab(id)} aria-label={t("بستن ترمینال {n}", { n: num(id) })}><X className="size-3" /></button> : null}
+          </div>
+        ))}
+        <button type="button" className="flex size-6 shrink-0 items-center justify-center rounded-md text-white/55 hover:bg-white/10 hover:text-white" onClick={add} title={t("ترمینال تازه")} aria-label={t("ترمینال تازه")}><Plus className="size-3.5" /></button>
+        <span className="ms-auto flex items-center gap-0.5">
+          {onMoveToWorkspace ? <button type="button" className="flex size-6 shrink-0 items-center justify-center rounded-md text-white/55 hover:bg-white/10 hover:text-white" onClick={onMoveToWorkspace} title={t("انتقال به فضای کار")} aria-label={t("انتقال به فضای کار")}><LayoutGrid className="size-3.5" /></button> : null}
+          <button type="button" className="flex size-6 shrink-0 items-center justify-center rounded-md text-white/55 hover:bg-white/10 hover:text-white" onClick={onClose} title={t("بستن ترمینال")} aria-label={t("بستن ترمینال")}><X className="size-3.5" /></button>
+        </span>
+      </div>
+      <div className="relative flex min-h-0 flex-1 flex-col">
+        {tabs.map((id) => (
+          <div key={id} className={id === current ? "flex min-h-0 flex-1 flex-col" : "hidden"}>
+            <Terminal path={`/api/chats/${chatId}/terminal`} startCwd="" intro={t("ترمینال این گفتگو، در پوشهٔ همین چت. هر دستور تا ۲ دقیقه اجرا می‌شود.")} />
+          </div>
+        ))}
+        {dragging ? <div className="absolute inset-0 cursor-row-resize" /> : null}
+      </div>
+    </section>
   );
 }
 

@@ -1,0 +1,328 @@
+// End to end, on the real server (index.mjs in demo mode, a temp data dir): a chat pinned on a model
+// keeps it across a plan limit on its own account, and a model switched off on an engine account is
+// neither routed to nor offered (owner 2026-11-28: «گزارش خیلی داشتیم که با اینکه مدل دیگه‌ای
+// انتخاب شده ولی با یک مدل خیلی ضعیف‌تر کار پیش می‌ره»).
+import test from "node:test";
+import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import { openStore } from "../src/db.mjs";
+import { createSecretStore } from "../src/secrets.mjs";
+import { KINDS } from "../src/providers/ids.mjs";
+
+const SRC = new URL("../src/index.mjs", import.meta.url).pathname;
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+// Two Antigravity sign-in accounts as a sign-in leaves them: a plan account is an openai-* id whose
+// settings carry the plan, and its default model is the plan's own light one (gemini-3-flash) until
+// the owner picks another. The first is at its plan limit, as a run's plan_limit result records it.
+function seed(dir) {
+  const store = openStore(path.join(dir, "griffin.sqlite"));
+  store.setKv("engines", JSON.stringify([
+    { id: "openai-antigravity", kind: "openai", enabled: true },
+    { id: "openai-antigravity2", kind: "openai", enabled: true },
+  ]));
+  store.setKv("provider:openai-antigravity", JSON.stringify({ plan: "antigravity" }));
+  store.setKv("provider:openai-antigravity2", JSON.stringify({ plan: "antigravity" }));
+  store.setKv("engine-default", "openai-antigravity2");
+  store.setKv("limited:openai-antigravity", Date.now() + 3_600_000);
+  store.close();
+}
+
+async function startServer(dir, extraEnv = {}) {
+  const port = 3200 + Math.floor(Math.random() * 2000);
+  // Everything the server would create outside its data dir (the agents' workspace, the broker
+  // socket) goes into the temp dir too: CI runs this as the unprivileged `node` user, where the
+  // default /workspace is not writable (pipeline 63966: EACCES mkdir '/workspace').
+  const env = {
+    ...process.env,
+    GRIFFIN_DEMO: "1",
+    GRIFFIN_DATA: dir,
+    GRIFFIN_WORKSPACE: path.join(dir, "workspace"),
+    GRIFFIN_BROKER_SOCKET: path.join(dir, "broker.sock"),
+    GRIFFIN_CLAUDE_CODE: "off", // no Claude Code in CI or the sandbox
+    PORT: String(port), // index.mjs reads the bare PORT
+    HOST: "127.0.0.1",
+    GRIFFIN_HOST: "127.0.0.1",
+    GRIFFIN_AUTH: "off", // demo, loopback only: no owner token, as the dev server runs
+    ...extraEnv, // a test may leave demo mode (GRIFFIN_DEMO: "")
+    HOME: dir, // ~/.claude, ~/.griffin-previews … of the test, never the runner's
+    TZ: "UTC",
+  };
+  for (const k of Object.keys(env)) if (/^GRIFFIN_(PLAN_FALLBACK|ACCOUNT_BALANCE|CLAUDE_BACKGROUND_OFF)/.test(k)) delete env[k];
+  const log = fs.openSync(path.join(dir, "server.log"), "w");
+  const child = spawn(process.execPath, [SRC], { env, stdio: ["ignore", log, log] });
+  const base = `http://127.0.0.1:${port}`;
+  let up = false;
+  for (let i = 0; i < 250; i += 1) {
+    if (child.exitCode !== null) throw new Error(`server exited ${child.exitCode}: ${fs.readFileSync(path.join(dir, "server.log"), "utf8").slice(-1200)}`);
+    try {
+      if ((await fetch(`${base}/api/health`)).ok) {
+        up = true;
+        break;
+      }
+    } catch {
+      /* not up yet */
+    }
+    await sleep(100);
+  }
+  if (!up) throw new Error(`server did not come up: ${fs.readFileSync(path.join(dir, "server.log"), "utf8").slice(-1200)}`);
+  const api = async (method, url, body) => {
+    const r = await fetch(base + url, { method, headers: { "content-type": "application/json" }, body: body === undefined ? undefined : JSON.stringify(body) });
+    const text = await r.text();
+    let json = null;
+    try {
+      json = JSON.parse(text);
+    } catch {
+      /* html */
+    }
+    return { status: r.status, json, text };
+  };
+  const stop = async () => {
+    child.kill("SIGTERM");
+    await new Promise((r) => child.once("exit", r));
+    fs.closeSync(log);
+  };
+  return { api, stop, port };
+}
+
+test("a pinned model survives a plan limit on its account; a switched-off model is neither run nor offered", async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "griffin-pinned-"));
+  seed(dir);
+  const { api, stop } = await startServer(dir);
+  t.after(async () => {
+    await stop();
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+
+  // A chat created on the strong model (as the picker's choice is sent with the first message).
+  let r = await api("POST", "/api/chats", { title: "پین", text: "سلام", model: "openai-antigravity:gemini-4-hydrogen" });
+  assert.equal(r.status, 201, r.text);
+  const chatId = r.json.chat.id;
+  assert.equal(r.json.chat.model, "openai-antigravity:gemini-4-hydrogen", r.text.slice(0, 300));
+
+  r = await api("GET", `/api/chats/${chatId}/route`);
+  assert.equal(r.status, 200, r.text);
+  assert.deepEqual(r.json.pinned, { provider: "openai-antigravity", model: "gemini-4-hydrogen" });
+  assert.equal(r.json.run?.provider, "openai-antigravity2", "the next account of the same plan runs it");
+  assert.equal(r.json.run?.model, "gemini-4-hydrogen", "…on the model the person chose, not the account's default gemini-3-flash");
+  assert.equal(r.json.same, false);
+  assert.match(r.json.why, /سقف/);
+
+  // The same chat once the limit is over: back on its own account.
+  const store = openStore(path.join(dir, "griffin.sqlite"));
+  store.setKv("limited:openai-antigravity", Date.now() - 1_000);
+  store.close();
+  r = await api("GET", `/api/chats/${chatId}/route`);
+  assert.equal(r.json.run?.provider, "openai-antigravity");
+  assert.equal(r.json.same, true);
+  assert.equal(r.json.why, null);
+});
+
+test("a model switched off on an engine account is not routed to there, and the page sees it off", async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "griffin-pinned-"));
+  // The second account defaults to the STRONG model and the light one is only a fallback candidate:
+  // switching the light one off must change where a chat pinned on it goes.
+  seed(dir);
+  const { api, stop } = await startServer(dir);
+  const ro = openStore(path.join(dir, "griffin.sqlite"));
+  t.after(async () => {
+    ro.close();
+    await stop();
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+  const saved = () => JSON.parse(ro.getKv("provider:openai-antigravity2") || "{}");
+  let r = await api("PATCH", "/api/providers/openai-antigravity2", { model: "gemini-4-hydrogen", offModels: "GEMINI-3-FLASH" });
+  assert.equal(r.status, 200, r.text);
+  const providers = await api("GET", "/api/providers");
+  const a2 = (providers.json?.providers || []).find((p) => p.id === "openai-antigravity2");
+  assert.deepEqual(a2.offModels, ["gemini-3-flash"], "kept lower-case, as stored");
+  assert.equal(saved().model, "gemini-4-hydrogen", "the new default was saved with the switch-off");
+
+  // A chat pinned on the light model, on the limited account: the second account has it switched
+  // off, so the copy of the pinned model does NOT go there — the run waits on the chat's own account.
+  r = await api("POST", "/api/chats", { title: "سبک", text: "سلام", model: "openai-antigravity:gemini-3-flash" });
+  assert.equal(r.status, 201, r.text);
+  const light = r.json.chat.id;
+  r = await api("GET", `/api/chats/${light}/route`);
+  assert.equal(r.status, 200, r.text);
+  assert.equal(r.json.run?.provider, "openai-antigravity", "gemini-3-flash is off on the sibling: not routed there");
+  assert.equal(r.json.run?.model, "gemini-3-flash", "the pin itself stays the person's choice");
+
+  // A chat pinned on the strong model still moves to the second account (nothing off about that model).
+  r = await api("POST", "/api/chats", { title: "قوی", text: "سلام", model: "openai-antigravity:gemini-4-hydrogen" });
+  assert.equal(r.status, 201, r.text);
+  const strong = r.json.chat.id;
+  r = await api("GET", `/api/chats/${strong}/route`);
+  assert.equal(r.json.run?.provider, "openai-antigravity2");
+  assert.equal(r.json.run?.model, "gemini-4-hydrogen");
+
+  // The account's default model cannot be switched off (400, in Persian, for the page)…
+  r = await api("PATCH", "/api/providers/openai-antigravity2", { offModels: "gemini-3-flash, gemini-4-hydrogen" });
+  assert.equal(r.status, 400);
+  assert.match(r.json?.error || "", /پیش‌فرض/);
+  // …and switching the default back to a switched-off model is refused too.
+  r = await api("PATCH", "/api/providers/openai-antigravity2", { model: "gemini-3-flash" });
+  assert.equal(r.status, 400, r.text);
+  assert.equal(saved().model, "gemini-4-hydrogen", "the refused change left the default alone");
+  assert.deepEqual(saved().offModels, ["gemini-3-flash"], "…and the switch-off list");
+  // Both in one request is fine: the default changes away and the old one goes off.
+  r = await api("PATCH", "/api/providers/openai-antigravity2", { model: "gemini-4-argon", offModels: "gemini-4-hydrogen" });
+  assert.equal(r.status, 200, r.text);
+  // Switched back on: routable again.
+  r = await api("PATCH", "/api/providers/openai-antigravity2", { offModels: "" });
+  assert.equal(r.status, 200, r.text);
+  assert.deepEqual((await api("GET", "/api/providers")).json.providers.find((p) => p.id === "openai-antigravity2").offModels, []);
+  r = await api("GET", `/api/chats/${light}/route`);
+  assert.equal(r.json.run?.provider, "openai-antigravity2", "with gemini-3-flash back on, the sibling carries the pinned model again");
+  assert.equal(r.json.run?.model, "gemini-3-flash");
+});
+
+// Demo mode lists one made-up model for every account, so the missing-default filter (index.mjs
+// rawModelCandidates → dropMissingModels) is fed no trusted list there and must drop nothing: a chat
+// without a pin still gets a route with a real model. Found the hard way on 2026-11-28 — the first
+// version of the filter emptied the demo list.
+test("demo: a chat without a pin still gets a route with a model", async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "griffin-route-demo-"));
+  const { api, stop } = await startServer(dir); // no seed: no account is set up, as on a fresh install
+  t.after(async () => {
+    await stop();
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+  let r = await api("POST", "/api/chats", { title: "بدون پین", text: "سلام" });
+  assert.equal(r.status, 201, JSON.stringify(r.json));
+  r = await api("GET", `/api/chats/${r.json.chat.id}/route`);
+  assert.equal(r.status, 200, JSON.stringify(r.json));
+  assert.equal(r.json.pinned, null);
+  assert.ok(r.json.run?.provider, JSON.stringify(r.json));
+  assert.ok(r.json.run?.model && r.json.run.model !== "auto", `the route lost its model: ${JSON.stringify(r.json)}`);
+});
+
+test("server: a rejected SubQ account falls back to Xingchi with Xingchi's own model", async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "griffin-route-provider-"));
+  const store = openStore(path.join(dir, "griffin.sqlite"));
+  store.setKv("engines", JSON.stringify([
+    ...KINDS.map((id) => ({ id, enabled: false })),
+    { id: "openai-subq", kind: "openai", label: "SubQ", enabled: true },
+    { id: "openai-xingchi", kind: "openai", enabled: true },
+  ]));
+  store.setKv("provider:openai-subq", JSON.stringify({ baseUrl: "http://127.0.0.1:1/v1", model: "subq-savant-1.4" }));
+  store.setKv("provider:openai-xingchi", JSON.stringify({ baseUrl: "http://127.0.0.1:2/v1", model: "gpt-6.1-sol" }));
+  store.setKv("engine-default", "openai-xingchi");
+  store.setKv("engine-switch-same-kind", "1");
+  store.setKv("auth:openai-subq", Date.now());
+  const chat = store.createChat({ title: "SubQ", model: "openai-subq:subq-savant-1.4" });
+  store.close();
+  // Demo ignores configured OpenAI defaults. Use the real router with local URLs and fixture keys.
+  const secrets = createSecretStore({ dataDir: dir });
+  secrets.set("engine/openai-subq", "fixture-subq");
+  secrets.set("engine/openai-xingchi", "fixture-xingchi");
+  const { api, stop } = await startServer(dir, { GRIFFIN_DEMO: "", GRIFFIN_NETWORK: "off", GRIFFIN_ACCOUNTING: "off" });
+  t.after(async () => {
+    await stop();
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+
+  const route = await api("GET", `/api/chats/${chat.id}/route`);
+  assert.equal(route.status, 200, route.text);
+  assert.deepEqual(route.json.pinned, { provider: "openai-subq", model: "subq-savant-1.4" });
+  assert.equal(route.json.run.provider, "openai-xingchi");
+  assert.equal(route.json.run.model, "gpt-6.1-sol");
+  assert.match(route.json.why, /ورود SubQ رد شده/);
+});
+
+// A real (non-demo) install, fresh after boot: nobody opened the model picker. The route drops a
+// retired account default only against the model cache (dropMissingModels), and until 2026-11-28
+// that cache filled only when the picker was opened — so the first run of a fresh install fell on
+// the retired model every time (owner: «مدل gemini-3.1-pro روی این حساب آنتی‌گریویتی نیست»,
+// 21 of 30 runs). Now the server warms the cache 15 s after boot and after every change, and a
+// candidate that only stood for "this account, its default" is re-pointed to a model the account
+// serves — not dropped, which would send the chat to another engine.
+test("a fresh install re-points a retired account default before anyone opens the model picker", async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "griffin-warm-"));
+  const fake = fileURLToPath(new URL("./fixtures/fake-agy-acp.js", import.meta.url));
+  const binary = path.join(dir, "agy");
+  fs.writeFileSync(binary, `#!/bin/sh\nexec "${process.execPath}" "${fake}" "$@"\n`, { mode: 0o700 });
+  const store = openStore(path.join(dir, "griffin.sqlite"));
+  // Only the plan account is on: every base account (claude, cursor, …) is switched off, so the route
+  // has nowhere else to go and must answer with what this account really serves.
+  store.setKv("engines", JSON.stringify([...KINDS.map((id) => ({ id, enabled: false })), { id: "openai-antigravity", kind: "openai", enabled: true }]));
+  store.setKv("provider:openai-antigravity", JSON.stringify({ plan: "antigravity", model: "gemini-3.1-pro" }));
+  store.setKv("engine-default", "openai-antigravity");
+  store.close();
+  const { api, stop } = await startServer(dir, {
+    GRIFFIN_DEMO: "", GRIFFIN_DEBUG_ROUTE: "1", GRIFFIN_AGY_BIN: binary, GRIFFIN_NETWORK: "off", GRIFFIN_ACCOUNTING: "off",
+    FAKE_SIGNED_IN: "1", FAKE_LIVE_MODELS: "1",
+    FAKE_MODEL_OPTIONS: JSON.stringify([
+      { value: "gemini-3-flash", name: "Gemini 3 Flash" },
+      { value: "gemini-4-hydrogen", name: "Gemini 4 Hydrogen" },
+    ]),
+  });
+  t.after(async () => {
+    await stop();
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+  const chat = (await api("POST", "/api/chats", { title: "تازه", text: "سلام" })).json.chat;
+  // Before the warm-up the cache is empty and the route keeps the retired default (it cannot know).
+  let route = (await api("GET", `/api/chats/${chat.id}/route`)).json;
+  assert.equal(route.run?.model, "gemini-3.1-pro", JSON.stringify(route));
+  // The warm-up fires 15 s after boot. Wait past it WITHOUT opening the picker: /api/models fills
+  // the cache itself, and would prove nothing.
+  await new Promise((r) => setTimeout(r, 22_000));
+  route = (await api("GET", `/api/chats/${chat.id}/route`)).json;
+  const log = fs.readFileSync(path.join(dir, "server.log"), "utf8");
+  assert.equal(route.run?.provider, "openai-antigravity", `the chat left its own account\nserver log:\n${log.slice(-1500)}`);
+  assert.equal(route.run?.model, "gemini-4-hydrogen", `the retired default did not prefer the frontier model\nserver log:\n${log.slice(-1500)}`);
+});
+
+test("server: applyOffToGroup propagates offModels to sibling plan accounts and replaces a switched-off default", async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "griffin-group-off-"));
+  seed(dir);
+  const s0 = openStore(path.join(dir, "griffin.sqlite"));
+  s0.setKv("provider:openai-antigravity2", JSON.stringify({ plan: "antigravity", model: "gemini-3-flash" }));
+  s0.close();
+  const { api, stop } = await startServer(dir);
+  t.after(async () => {
+    await stop();
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+
+  const res = await api("PATCH", "/api/providers/openai-antigravity", {
+    model: "gemini-4-hydrogen",
+    offModels: ["gemini-3-flash", "gemini-3.8-flash"],
+    applyOffToGroup: true,
+  });
+  assert.equal(res.status, 200, JSON.stringify(res.json));
+  assert.deepEqual(res.json.appliedTo, ["openai-antigravity2"]);
+
+  const store = openStore(path.join(dir, "griffin.sqlite"));
+  try {
+    const a2 = JSON.parse(store.getKv("provider:openai-antigravity2"));
+    assert.deepEqual(a2.offModels, ["gemini-3-flash", "gemini-3.8-flash"]);
+    assert.equal(a2.model, "gemini-4-hydrogen", "sibling account's switched-off default was moved to the open model");
+  } finally {
+    store.close();
+  }
+});
+
+test("server: doctor engine probe on a plan account does not wipe active limited:<id> marks", async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "griffin-probe-limit-"));
+  seed(dir);
+  const { api, stop } = await startServer(dir);
+  t.after(async () => {
+    await stop();
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+
+  const probe = await api("GET", "/api/doctor/engine/openai-antigravity");
+  assert.equal(probe.status, 200);
+  const store = openStore(path.join(dir, "griffin.sqlite"));
+  try {
+    assert.ok(Number(store.getKv("limited:openai-antigravity")) > Date.now(), "limited:<id> stayed intact after health probe");
+  } finally {
+    store.close();
+  }
+});

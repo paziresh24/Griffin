@@ -1,9 +1,42 @@
 import { createClaudeProvider, PROVIDER_CLAUDE, CLAUDE_MODELS, claudeModelList } from "./claude.mjs";
+import { createAcpRegistryProvider } from "./acp-agents.mjs";
+import { createAgyAcpProvider } from "./agy-acp.mjs";
+import { createCodexCliProvider } from "./codex-cli.mjs";
 import { createCursorProvider, PROVIDER_CURSOR } from "./cursor.mjs";
 import { createOpenAIProvider, PROVIDER_OPENAI } from "./openai.mjs";
-import { PROVIDER_IDS, normalizeProvider, kindOf, KINDS, setAccounts } from "./ids.mjs";
+import { createOpenCodeProvider, PROVIDER_OPENCODE } from "./opencode.mjs";
+import { createQoderProvider, PROVIDER_QODER } from "./qoder.mjs";
+import {
+  PROVIDER_IDS,
+  normalizeProvider,
+  kindOf,
+  KINDS,
+  ACCOUNT_KINDS,
+  setAccounts,
+  SECURITY_TRUSTED,
+  SECURITY_ISOLATED,
+  SECURITY_PROFILES,
+  securityProfileOf,
+} from "./ids.mjs";
 
-export { PROVIDER_CLAUDE, PROVIDER_CURSOR, PROVIDER_OPENAI, CLAUDE_MODELS, normalizeProvider, PROVIDER_IDS, kindOf, KINDS, setAccounts };
+export {
+  PROVIDER_CLAUDE,
+  PROVIDER_CURSOR,
+  PROVIDER_OPENAI,
+  PROVIDER_OPENCODE,
+  PROVIDER_QODER,
+  CLAUDE_MODELS,
+  normalizeProvider,
+  PROVIDER_IDS,
+  kindOf,
+  KINDS,
+  ACCOUNT_KINDS,
+  setAccounts,
+  SECURITY_TRUSTED,
+  SECURITY_ISOLATED,
+  SECURITY_PROFILES,
+  securityProfileOf,
+};
 
 // Every engine account id (live: setAccounts adds a second Claude account, an OpenRouter one, …).
 export const PROVIDERS = PROVIDER_IDS;
@@ -14,16 +47,58 @@ const FACTORY = {
   // a.endpoint (claude-endpoint.mjs): Claude Code against another vendor's Anthropic-compatible endpoint.
   [PROVIDER_CLAUDE]: (a) => createClaudeProvider({ apiKey: a.apiKey, defaultModel: a.model || (a.endpoint ? a.endpoint.defaultModel : "sonnet"), endpoint: a.endpoint || null, egress: a.egress || null, safety: a.safety || null }),
   // a.plan (subscription-auth.mjs): a ChatGPT/Codex or Antigravity sign-in instead of a key.
-  [PROVIDER_OPENAI]: (a) => createOpenAIProvider({ apiKey: a.apiKey, baseUrl: a.baseUrl, defaultModel: a.model || "gpt-4o-mini", reasoningEffort: a.reasoningEffort || "", plan: a.plan || null, credentials: a.credentials || null }),
+  // a.transport "cli": the vendor's own binary does the sign-in and the calls — `codex app-server` (codex-cli.mjs), `agy acp` (agy-acp.mjs).
+  [PROVIDER_OPENAI]: (a, _builtinTools, ctx) =>
+    a.acpAgent
+      ? createAcpRegistryProvider({ id: a.id, agentId: a.acpAgent, defaultModel: a.model || "", dataDir: ctx?.dataDir || "", egress: a.egress || null, extraEnv: a.acpEnv || {}, securityProfile: a.securityProfile || SECURITY_ISOLATED })
+      : a.plan === "antigravity"
+      ? createAgyAcpProvider({ id: a.id, defaultModel: a.model || undefined, dataDir: ctx?.dataDir || "", egress: a.egress || null, securityProfile: a.securityProfile || SECURITY_TRUSTED })
+      : a.codexCli
+      ? createCodexCliProvider({ id: a.id, defaultModel: a.model || undefined, apiKey: a.apiKey, baseUrl: a.baseUrl, dataDir: ctx?.dataDir || "", egress: a.egress || null, securityProfile: a.securityProfile || SECURITY_TRUSTED })
+      : a.plan === "codex" && a.transport === "cli"
+      ? createCodexCliProvider({ id: a.id, defaultModel: a.model || undefined, dataDir: ctx?.dataDir || "", egress: a.egress || null, securityProfile: a.securityProfile || SECURITY_TRUSTED })
+      : createOpenAIProvider({
+      apiKey: a.apiKey,
+      apiKeys: a.apiKeys,
+      baseUrl: a.baseUrl,
+      defaultModel: a.model || "gpt-4o-mini",
+      reasoningEffort: a.reasoningEffort || "",
+      plan: a.plan || null,
+      credentials: a.credentials || null,
+      securityProfile: a.securityProfile || SECURITY_TRUSTED,
+      allowAnonymous: Boolean(a.allowAnonymous),
+      allowXhigh: Boolean(a.allowXhigh),
+      curatedModels: a.curatedModels,
+      freeOnlyModels: Boolean(a.freeOnlyModels),
+      fallbackPool: a.fallbackPool,
+      contextWindows: a.contextWindows || null,
+      headers: a.headers,
+      sessionHeader: a.sessionHeader,
+    }),
+  // A Qoder subscription PAT (qoder.mjs): the official Qoder Agent SDK, one daemon per account.
+  [PROVIDER_QODER]: (a) => createQoderProvider({ id: a.id, apiKey: a.apiKey, defaultModel: a.model || "auto", egress: a.egress || null }),
+  [PROVIDER_OPENCODE]: (a, _builtinTools, ctx) =>
+    createOpenCodeProvider({
+      id: a.id,
+      apiKey: a.apiKey,
+      baseUrl: a.baseUrl,
+      defaultModel: a.model || "big-pickle",
+      reasoningEffort: a.reasoningEffort || "",
+      dataDir: ctx?.dataDir || "",
+      binary: a.binary || "",
+    }),
 };
 
-/** One provider object per engine account: accounts = [{ id, apiKey, baseUrl, model, reasoningEffort, endpoint }]. */
-export function createProviders({ accounts = [], builtinTools, demoSdk = null } = {}) {
+/** One provider object per engine account: accounts = [{ id, apiKey, baseUrl, model, reasoningEffort, endpoint, securityProfile }]. */
+export function createProviders({ accounts = [], builtinTools, demoSdk = null, dataDir = "" } = {}) {
   if (demoSdk) {
     return Object.fromEntries(PROVIDER_IDS.map((id) => [id, demoProvider(id, demoSdk)]));
   }
+  const ctx = { dataDir };
   return Object.fromEntries(
-    accounts.filter((a) => kindOf(a.id)).map((a) => [a.id, { ...FACTORY[kindOf(a.id)](a, builtinTools), id: a.id, kind: kindOf(a.id) }]),
+    accounts
+      .filter((a) => kindOf(a.id))
+      .map((a) => [a.id, { ...FACTORY[kindOf(a.id)](a, builtinTools, ctx), id: a.id, kind: kindOf(a.id) }]),
   );
 }
 
@@ -32,7 +107,8 @@ function demoProvider(id, demoSdk) {
   return {
     id,
     kind,
-    defaultModel: kind === PROVIDER_CLAUDE ? "sonnet" : "auto",
+    securityProfile: securityProfileOf({ id, kind }),
+    defaultModel: kind === PROVIDER_CLAUDE ? "sonnet" : kind === PROVIDER_OPENCODE ? "big-pickle" : "auto",
     listModels: async () =>
       kind === PROVIDER_CLAUDE ? claudeModelList().map((m) => ({ ...m, provider: id })) : [{ id: "demo", name: "Demo", provider: id }],
     health: async () => ({ ok: true, status: 200, ms: 1 }),

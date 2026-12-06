@@ -2,6 +2,13 @@ import { locale, num, t } from "./i18n.js";
 
 // Elapsed time written in full, as shown when the pointer rests on a message: «۲ ساعت و ۳ دقیقه
 // پیش» — two units at most, never abbreviated (the sidebar's short «۲ ساعت» is a different job).
+const fa = (n) => n.toLocaleString(locale);
+const exactFormatter = new Intl.DateTimeFormat(locale, { dateStyle: "full", timeStyle: "medium" });
+const clockFormatter = new Intl.DateTimeFormat(locale, { hour: "2-digit", minute: "2-digit", hour12: false });
+const persianYearFormatter = new Intl.DateTimeFormat("fa-IR-u-nu-latn", { year: "numeric" });
+const dayFormatter = new Intl.DateTimeFormat(locale, { day: "numeric", month: "long" });
+const dateFormatter = new Intl.DateTimeFormat(locale, { day: "numeric", month: "long", year: "numeric" });
+
 export function fullAgo(stamp, now = new Date()) {
   const at = stamp ? new Date(stamp).getTime() : NaN;
   if (!Number.isFinite(at)) return "";
@@ -21,7 +28,7 @@ export function fullAgo(stamp, now = new Date()) {
 export function exactTime(stamp) {
   const at = stamp ? new Date(stamp) : null;
   if (!at || Number.isNaN(at.getTime())) return "";
-  return at.toLocaleString(locale, { dateStyle: "full", timeStyle: "medium" });
+  return exactFormatter.format(at);
 }
 
 // When, as a clock — the time itself, the exact one on hover — rather than «۳ دقیقه پیش»:
@@ -29,12 +36,12 @@ export function exactTime(stamp) {
 export function clockLabel(stamp, now = new Date()) {
   const at = stamp ? new Date(stamp) : null;
   if (!at || Number.isNaN(at.getTime())) return "";
-  const clock = at.toLocaleTimeString(locale, { hour: "2-digit", minute: "2-digit", hour12: false });
+  const clock = clockFormatter.format(at);
   if (at.toDateString() === now.toDateString()) return clock;
   const yesterday = new Date(now);
   yesterday.setDate(now.getDate() - 1);
   if (at.toDateString() === yesterday.toDateString()) return t("دیروز {clock}", { clock });
-  const year = (d) => d.toLocaleDateString(`${locale}-u-nu-latn`, { year: "numeric" });
-  const day = at.toLocaleDateString(locale, { day: "numeric", month: "long" });
-  return year(at) === year(now) ? `${day} ${clock}` : at.toLocaleDateString(locale, { day: "numeric", month: "long", year: "numeric" });
+  return persianYearFormatter.format(at) === persianYearFormatter.format(now)
+    ? `${dayFormatter.format(at)} ${clock}`
+    : dateFormatter.format(at);
 }

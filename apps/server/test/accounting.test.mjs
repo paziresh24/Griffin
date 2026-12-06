@@ -1,7 +1,8 @@
+import "./tz-pin.mjs";
 import { DEFAULT_TZ } from "../src/jobs/cron.mjs";
 import test from "node:test";
 import assert from "node:assert/strict";
-import { aggregateFleet, buildReport, cleanReport, companyRoster, coverageAlerts, createAccounting, fleetAlerts, fleetCoverage, installCoverage, keyFingerprint, KV_COMPANY, rosterCandidates } from "../src/accounting.mjs";
+import { aggregateFleet, buildReport, cleanReport, companyRoster, coverageAlerts, createAccounting, fleetAlerts, fleetCoverage, formatHourlyDigest, installCoverage, keyFingerprint, KV_COMPANY, rosterCandidates } from "../src/accounting.mjs";
 import { companyChecks } from "../src/doctor.mjs";
 
 const NOW = new Date("2026-10-19T12:00:00Z");
@@ -177,8 +178,89 @@ test("a full account is one message naming its installs, in Tehran time; an old 
   assert.ok(!alerts.some((a) => a.key.startsWith("weekly")), "the full week is already the limit message");
   assert.ok(!alerts.some((a) => a.key.startsWith("spike")), "no spike from a day-old report");
   assert.equal(fleet.totals.last24h.input, 3e6);
-  assert.ok(!fleet.accounts.some((g) => g.installs.some((m) => m.install === "z.example.com")));
+  // The day-old install is listed on its own account as stale, and its numbers stay out of that account's.
+  const zAccount = fleet.accounts.find((g) => g.installs.some((m) => m.install === "z.example.com"));
+  assert.ok(zAccount.installs.find((m) => m.install === "z.example.com").stale);
+  assert.equal(zAccount.staleOnly, true);
+  assert.equal(fleet.accounts.find((g) => g.key.includes("aaaaaaaaaaaa")).last24h.input, 3e6);
   assert.equal(fleet.installs.find((i) => i.install === "z.example.com").stale, true);
+});
+
+test("usage under a slot nobody lists any more is shown on its own, so the person's rows add up", () => {
+  const rows = [turn(1, "claude", 5000), turn(2, "claude-8", 700), turn(3, "openai-zai", 300), turn(1, "claude-synthetic", 40)];
+  const r = cleanReport(
+    buildReport({ rows, accounts: [{ id: "claude", kind: "claude", enabled: true, fingerprint: "aaaaaaaaaaaa", email: "x@y.z" }], install: "a.example.com", owner: "الف", now: NOW }),
+    NOW,
+  );
+  const fleet = aggregateFleet([r], { now: NOW });
+  const inst = fleet.installs[0];
+  // every account row of the install, listed or not, adds up to the install's own total
+  assert.equal(inst.accounts.reduce((s, a) => s + a.last7d.total, 0), inst.last7d.total);
+  const orphans = fleet.accounts.filter((a) => a.orphan);
+  assert.deepEqual(orphans.map((a) => a.type).sort(), ["claude", "synthetic", "zai"]);
+  assert.ok(orphans.every((a) => a.key.startsWith("orphan:") && !a.isLegacy));
+  assert.ok(inst.accounts.find((a) => a.id === "claude-8").orphan);
+  // a stray slot is never taken for a paid plan, nor alerted on
+  assert.equal(fleet.plan.accounts, 1);
+  assert.equal(fleetAlerts(fleet, { now: NOW }).filter((a) => a.account && orphans.some((o) => o.title === a.account)).length, 0);
+});
+
+test("a deleted slot that kept its identity joins its account; a switched-off one with usage still shows", () => {
+  const acct = { id: "claude", kind: "claude", enabled: true, fingerprint: "aaaaaaaaaaaa", org: "de9262e8-bb65-4770-a253-30bcc3a3ff92", email: "dara@x.tech" };
+  const gone = { id: "claude-9", kind: "claude", enabled: false, removed: true, fingerprint: "bbbbbbbbbbbb", org: acct.org, email: "dara@x.tech", reassignedAt: ago(5) };
+  const off = { id: "claude-4", kind: "claude", enabled: false, fingerprint: "cccccccccccc", org: acct.org, email: "other@x.tech" };
+  const r = cleanReport(
+    buildReport({ rows: [turn(1, "claude", 100), turn(2, "claude-9", 50), turn(3, "claude-4", 20)], accounts: [acct, gone, off], install: "a.example.com", owner: "الف", now: NOW }),
+    NOW,
+  );
+  const fleet = aggregateFleet([r], { now: NOW });
+  const dara = fleet.accounts.find((a) => a.email === "dara@x.tech");
+  assert.equal(dara.last7d.total, 150, "the deleted slot's usage is on the same seat");
+  assert.equal(dara.installs.find((m) => m.accountId === "claude-9").removed, true);
+  assert.ok(dara.installs.find((m) => m.accountId === "claude-9").reassignedAt);
+  const other = fleet.accounts.find((a) => a.email === "other@x.tech");
+  assert.equal(other.last7d.total, 20, "a seat in the same org stays its own account");
+  assert.equal(fleet.accounts.filter((a) => a.orphan).length, 0);
+});
+
+test("one engine login named two ways is one account; two different logins stay two", () => {
+  const ag = (install, label, email, fp) =>
+    cleanReport(
+      buildReport({ rows: [turn(1, "openai-antigravity", 1000)], accounts: [{ id: "openai-antigravity", kind: "openai", plan: "antigravity", enabled: true, fingerprint: fp, label, email }], install, owner: install, now: NOW }),
+      NOW,
+    );
+  const fleet = aggregateFleet(
+    [ag("a.example.com", "alice", null, "aaaaaaaaaaaa"), ag("b.example.com", "alice Antigravity", "alice@gmail.com", "bbbbbbbbbbbb"), ag("c.example.com", "DEV", null, "cccccccccccc"), ag("d.example.com", "Expensive", "other@gmail.com", "dddddddddddd")],
+    { now: NOW },
+  );
+  assert.equal(fleet.accounts.length, 3);
+  const merged = fleet.accounts.find((a) => a.installs.length === 2);
+  assert.equal(merged.email, "alice@gmail.com");
+  assert.equal(merged.inferred, true);
+  assert.equal(merged.last7d.total, 2000);
+});
+
+test("a report carries what each account spent on each model and per day, and the page gets it back per person", () => {
+  const rows = [
+    { at: ago(1), provider: "claude", model: "opus", usage: { input_tokens: 100, output_tokens: 10 } },
+    { at: ago(2), provider: "claude", model: "sonnet", usage: { input_tokens: 40 } },
+    { at: ago(30), provider: "claude", model: "opus", usage: { input_tokens: 5 } },
+  ];
+  const built = buildReport({ rows, accounts: [{ id: "claude", kind: "claude", enabled: true, fingerprint: "aaaaaaaaaaaa", email: "x@y.z" }], install: "a.example.com", owner: "الف", now: NOW });
+  assert.equal(built.usage.byAccount.claude.models.opus.last7d.total, 115);
+  assert.equal(built.usage.byAccount.claude.models.sonnet.last24h.total, 40);
+  assert.equal(built.usage.byAccount.claude.days.reduce((s, d) => s + d.total, 0), 155);
+  const clean = cleanReport(JSON.parse(JSON.stringify(built)), NOW);
+  assert.equal(clean.usage.byAccount.claude.models.opus.last7d.total, 115);
+  const row = aggregateFleet([clean], { now: NOW }).installs[0].accounts[0];
+  assert.deepEqual(row.models.map((m) => m.model), ["opus", "sonnet"]);
+  assert.equal(row.models[0].priced, true);
+  assert.equal(row.days.length, 2);
+  // an older install sends neither: the row still stands
+  const old = JSON.parse(JSON.stringify(built));
+  delete old.usage.byAccount.claude.models;
+  delete old.usage.byAccount.claude.days;
+  assert.deepEqual(aggregateFleet([cleanReport(old, NOW)], { now: NOW }).installs[0].accounts[0].models, []);
 });
 
 test("pricing: model aliases and list prices; cache reads are priced, not ignored", async () => {
@@ -412,4 +494,245 @@ test("announcement: the hub sets it, members get it from the hub only, it expire
   await app.routes["DELETE /api/announcement"](c);
   assert.equal(c.out.b.announcement, null);
   assert.equal(pushed.at(-1).body.announcement, null);
+});
+
+test("aggregateFleet flags brokenAll and legacy unnamed accounts cleanly", () => {
+  const uuid = "11111111-1111-1111-1111-111111111111";
+  const rOk = cleanReport(
+    buildReport({
+      rows: [turn(1, "claude", 1e5)],
+      accounts: [{ id: "claude", kind: "claude", enabled: true, fingerprint: "aaaa1111bbbb", org: uuid, email: "live@example.com", label: "Live", windows: [{ label: "هفتگی", percentage: 20, resetAt: Date.parse(weekReset) }] }],
+      install: "live.example.com",
+      owner: "سالم",
+      now: NOW,
+    }),
+    NOW,
+  );
+  const rDead = report("dead.example.com", "قدیمی", {
+    fp: "dddd4444eeee",
+    rows: [],
+    reset: "2026-10-25T00:00:00Z",
+    broken: { state: "auth", since: ago(2) },
+  });
+  const fleet = aggregateFleet([rOk, rDead], { now: NOW });
+  const liveAcc = fleet.accounts.find((a) => a.org === uuid);
+  const deadAcc = fleet.accounts.find((a) => a.fingerprints.includes("dddd4444eeee"));
+  assert.equal(liveAcc.brokenAll, false);
+  assert.equal(liveAcc.isLegacy, false);
+  assert.equal(deadAcc.brokenAll, true);
+  assert.equal(deadAcc.isLegacy, true);
+});
+
+test("buildReport splits Tehran-today usage and formatHourlyDigest ranks top users cleanly", async () => {
+  // 2026-11-30T06:30:00Z = 10:00 Tehran; 00:00 Tehran was 2026-11-29T20:30:00Z.
+  const tNow = new Date("2026-11-30T06:30:00Z");
+  const uuid = "22222222-2222-2222-2222-222222222222";
+  const rA = cleanReport(
+    buildReport({
+      rows: [
+        { at: "2026-11-30T05:00:00Z", provider: "claude", model: "claude-sonnet-4-5", usage: { input_tokens: 200_000, output_tokens: 100_000 } },
+        // Before Tehran midnight (19:00Z = 22:30 Tehran previous night): counted in 24h, NOT in today.
+        { at: "2026-11-29T19:00:00Z", provider: "claude", model: "claude-sonnet-4-5", usage: { input_tokens: 500_000, output_tokens: 200_000 } },
+      ],
+      accounts: [{ id: "claude", kind: "claude", enabled: true, fingerprint: "aaaa1111bbbb", org: uuid, email: "team@example.com", label: "TeamA", windowsAt: tNow.toISOString(), windows: { five_hour: { percent: 42, resetsAt: "2026-11-30T08:30:00Z" }, seven_day: { percent: 60, resetsAt: "2026-12-03T00:00:00Z" } } }],
+      install: "a.example.com",
+      owner: "آیدا اردانی",
+      now: tNow,
+    }),
+    tNow,
+  );
+  const rB = cleanReport(
+    buildReport({
+      rows: [{ at: "2026-11-30T04:00:00Z", provider: "claude", model: "claude-sonnet-4-5", usage: { input_tokens: 50_000, output_tokens: 10_000 } }],
+      accounts: [{ id: "claude", kind: "claude", enabled: true, fingerprint: "aaaa1111bbbb", org: uuid, email: "team@example.com", label: "TeamA", windows: { five_hour: { percent: 42, resetsAt: "2026-11-30T08:30:00Z" } } }],
+      install: "b.example.com",
+      owner: "علیرضا صدر",
+      now: tNow,
+    }),
+    tNow,
+  );
+  assert.equal(rA.usage.today.input, 200_000);
+  assert.equal(rA.usage.last24h.input, 700_000);
+
+  const fleet = aggregateFleet([rA, rB], { now: tNow });
+  const digest = formatHourlyDigest(fleet, { now: tNow });
+  assert.match(digest, /10:00/);
+  assert.match(digest, /team@example\.com/);
+  assert.match(digest, /۵س: 42٪/);
+  assert.match(digest, /۷ر: 60٪/);
+  assert.match(digest, /🥇 آیدا اردانی/);
+  assert.match(digest, /🥈 علیرضا صدر/);
+  assert.ok(digest.indexOf("آیدا اردانی") < digest.indexOf("علیرضا صدر"));
+
+  // sendHourly deduplicates within the same Tehran hour.
+  const sent = [];
+  const kv = new Map();
+  const acc = createAccounting({
+    store: { getKv: (k) => kv.get(k), setKv: (k, v) => kv.set(k, v) },
+    supportHost: () => "hub.example.com",
+    selfHost: () => "hub.example.com",
+    collect: async () => rA,
+    notify: async (txt) => sent.push(txt),
+    now: () => tNow,
+  });
+  acc.keep(rA);
+  const first = await acc.sendHourly();
+  const second = await acc.sendHourly();
+  assert.equal(first.ok, true);
+  assert.equal(second.skipped, "already_sent");
+  assert.equal(sent.length, 1);
+});
+
+test("aggregateFleet keeps Team seats with different emails separate and includes Antigravity/ZCode in hourly digest", () => {
+  const tNow = new Date("2026-11-30T07:00:00Z"); // 10:30 Tehran
+  const teamOrg = "33333333-3333-3333-3333-333333333333";
+  const rSeat1 = cleanReport(
+    buildReport({
+      rows: [{ at: "2026-11-30T05:30:00Z", provider: "claude", model: "claude-sonnet-4-5", usage: { input_tokens: 100_000, output_tokens: 50_000 } }],
+      accounts: [{ id: "claude", kind: "claude", enabled: true, fingerprint: "1111aaaa2222", org: teamOrg, email: "seat1@silverliffey.com", windowsAt: tNow.toISOString(), windows: { five_hour: { percent: 15, resetsAt: "2026-11-30T10:00:00Z" } } }],
+      install: "seat1.example.com",
+      owner: "صدر",
+      now: tNow,
+    }),
+    tNow,
+  );
+  const rSeat2 = cleanReport(
+    buildReport({
+      rows: [{ at: "2026-11-30T06:00:00Z", provider: "claude", model: "claude-sonnet-4-5", usage: { input_tokens: 120_000, output_tokens: 60_000 } }],
+      accounts: [{ id: "claude", kind: "claude", enabled: true, fingerprint: "3333bbbb4444", org: teamOrg, email: "seat2@silverliffey.com", windowsAt: tNow.toISOString(), windows: { five_hour: { percent: 45, resetsAt: "2026-11-30T10:00:00Z" } } }],
+      install: "seat2.example.com",
+      owner: "خواجوی",
+      now: tNow,
+    }),
+    tNow,
+  );
+  const rAnti = cleanReport(
+    buildReport({
+      rows: [{ at: "2026-11-30T06:10:00Z", provider: "openai-antigravity", model: "gemini-4-hydrogen", usage: { input_tokens: 2_000_000, output_tokens: 500_000 } }],
+      accounts: [{ id: "openai-antigravity", kind: "openai", plan: "antigravity", label: "beigi-ag", enabled: true, fingerprint: "5555cccc6666", email: "beigi@gmail.com" }],
+      install: "beigi.example.com",
+      owner: "بیگی",
+      now: tNow,
+    }),
+    tNow,
+  );
+  const fleet = aggregateFleet([rSeat1, rSeat2, rAnti], { now: tNow });
+  const claudes = fleet.accounts.filter((a) => a.type === "claude");
+  assert.equal(claudes.length, 2, "two distinct emails in the same Team org stay separate");
+  assert.ok(fleet.accounts.some((a) => a.type === "antigravity"));
+  const digest = formatHourlyDigest(fleet, { now: tNow });
+  assert.match(digest, /seat1@silverliffey\.com/);
+  assert.match(digest, /seat2@silverliffey\.com/);
+  assert.match(digest, /\[Antigravity\]/);
+  // Beigi used 2.5M fresh tokens on Antigravity (zero USD) and should still rank #1 by fresh tokens.
+  assert.match(digest, /🥇 بیگی/);
+});
+
+// PULL (2026-12-06): the hub reads every connected install itself. Seven installs had gone silent for six days
+// because their own token to the hub was refused; the hub still held a working token to each of them.
+test("pull: the hub reads each connected install; an old version or a refusal is listed, not fatal; a pulled member stays quiet", async () => {
+  const hubStore = memStore();
+  const members = {};
+  const member = (host, { old = false, refuse = false } = {}) => {
+    const store = memStore();
+    const acc = createAccounting({
+      store,
+      supportHost: () => "iris.example.com",
+      selfHost: () => host,
+      collect: async () => buildReport({ rows: [turn(1, "claude", 1000)], accounts: [{ id: "claude", kind: "claude", enabled: true, fingerprint: "aaaaaaaaaaaa", email: "x@y.z" }], install: host, owner: host.split(".")[0], now: NOW }),
+      network: { memberIs: async (userId, h) => userId === `net-${h.replace(/\W/g, "-")}` },
+      now: () => NOW,
+    });
+    const app = fakeApp();
+    acc.routes(app, { authenticate: () => (refuse ? { error: "invalid token", status: 401 } : { userId: "net-iris-example-com", label: "iris" }) });
+    members[host] = { acc, app, store, old };
+    return members[host];
+  };
+  const a = member("a.example.com");
+  const b = member("b.example.com", { old: true });
+  const c = member("c.example.com", { refuse: true });
+  const wrong = member("w.example.com");
+  const posts = [];
+  const network = {
+    list: () => [
+      ...["a", "b", "c", "w"].map((h) => ({ id: `${h}-example-com`, url: `https://${h}.example.com`, product: "Griffin", owner: h, connected: true })),
+      { id: "off-example-com", url: "https://off.example.com", product: "Griffin", connected: false },
+      { id: "iris-example-com", url: "https://iris.example.com", product: "Griffin", connected: true },
+    ],
+    post: async (id, path, body) => {
+      posts.push({ id, path, body });
+      const m = members[`${id.replace("-example-com", "")}.example.com`];
+      if (m.old) throw new Error("http 404");
+      const x = ctx(body);
+      x.req.header = (h) => (h === "authorization" ? "Bearer t" : null);
+      await m.app.routes["POST /api/public/network/usage-pull"](x);
+      if (x.out.status !== 200) throw new Error(`http ${x.out.status}`);
+      // «w» answers with a report that names somebody else.
+      return id.startsWith("w-") ? { ...x.out.b, report: { ...x.out.b.report, install: "someone-else.example.com" } } : x.out.b;
+    },
+  };
+  const sent = [];
+  const hub = createAccounting({ store: hubStore, network, supportHost: () => "iris.example.com", selfHost: () => "iris.example.com", collect: async () => null, notify: async (t) => sent.push(t), now: () => NOW });
+  const app = fakeApp();
+  hub.ownerRoutes(app);
+  // Another member's report is already here (a push): the pulled install's company answer is built from it.
+  hub.keep(fleetOf([["a.example.com", [slot("claude", ORGS[0], { email: "one@x.com" })]]])[0]);
+
+  const r = await hub.pullAll();
+  assert.equal(r.total, 4, "the hub itself and a member with no token are not pulled");
+  assert.equal(r.pulled, 1);
+  assert.deepEqual(r.failed.map((f) => [f.install, Boolean(f.old)]).sort(), [["b.example.com", true], ["c.example.com", false], ["w.example.com", false]]);
+  assert.match(r.failed.find((f) => f.install === "w.example.com").error, /names someone-else/);
+  assert.equal(hub.reports().find((x) => x.install === "a.example.com").from, "pull a-example-com");
+  assert.ok(!hub.reports().some((x) => x.install === "someone-else.example.com"), "a report for another install is refused");
+  // The pull carried the hub's side too: the company answer, the announcement slot.
+  const first = posts.find((p) => p.id === "a-example-com");
+  assert.equal(first.path, "/api/public/network/usage-pull");
+  assert.ok("announcement" in first.body && "company" in first.body);
+  assert.equal(first.body.company.install, "a.example.com");
+  assert.equal(members["a.example.com"].store.getKv(KV_COMPANY).install, "a.example.com");
+  // The page shows how each install was last read.
+  const g = ctx();
+  await app.routes["GET /api/accounting"](g);
+  const row = (host) => g.out.b.installs.find((i) => i.install === host);
+  assert.equal(row("a.example.com").pull.ok, true);
+  assert.equal(row("b.example.com"), undefined, "an install never heard from is not invented");
+  const state = hubStore.getKv("accounting:pull");
+  assert.equal(state["b.example.com"].ok, false);
+  assert.equal(state["b.example.com"].old, true);
+  // «تازه کردن» reads everyone and says how it went.
+  const refresh = ctx();
+  await app.routes["POST /api/accounting/refresh"](refresh);
+  assert.equal(refresh.out.b.pulled, 1);
+  assert.equal(refresh.out.b.failed.length, 3);
+  // The pulled member stays quiet (no push to the hub); the others, not pulled, still would.
+  let pushed = 0;
+  const quiet = createAccounting({ store: members["a.example.com"].store, supportHost: () => "iris.example.com", selfHost: () => "a.example.com", collect: async () => buildReport({ install: "a.example.com", now: NOW }), network: { list: () => [{ id: "iris", connected: true, url: "https://iris.example.com" }], post: async () => (pushed++, { ok: true }) }, now: () => NOW });
+  assert.deepEqual(await quiet.pushOnce(), { ok: true, via: "pull" });
+  assert.equal(pushed, 0);
+  const loud = createAccounting({ store: members["b.example.com"].store, supportHost: () => "iris.example.com", selfHost: () => "b.example.com", collect: async () => buildReport({ install: "b.example.com", now: NOW }), network: { list: () => [{ id: "iris", connected: true, url: "https://iris.example.com" }], post: async () => (pushed++, { ok: true }) }, now: () => NOW });
+  assert.equal((await loud.pushOnce()).ok, true);
+  assert.equal(pushed, 1);
+  // Two days without a pull and the member pushes again (the hub cannot reach it).
+  const later = createAccounting({ store: members["a.example.com"].store, supportHost: () => "iris.example.com", selfHost: () => "a.example.com", collect: async () => buildReport({ install: "a.example.com", now: NOW }), network: { list: () => [{ id: "iris", connected: true, url: "https://iris.example.com" }], post: async () => (pushed++, { ok: true }) }, now: () => new Date(NOW.getTime() + 2 * 86_400_000) });
+  assert.equal((await later.pushOnce()).via, undefined);
+  assert.equal(pushed, 2);
+});
+
+test("pull: only the hub may pull a member; the hub itself is not pulled", async () => {
+  const mk = (self, who) => {
+    const acc = createAccounting({ store: memStore(), supportHost: () => "iris.example.com", selfHost: () => self, collect: async () => buildReport({ install: self, now: NOW }), network: { memberIs: async (u, h) => u === "net-iris-example-com" && h === "iris.example.com" }, now: () => NOW });
+    const app = fakeApp();
+    acc.routes(app, { authenticate: () => who });
+    return app;
+  };
+  const call = async (app, body = {}) => {
+    const c = ctx(body);
+    await app.routes["POST /api/public/network/usage-pull"](c);
+    return c.out;
+  };
+  assert.equal((await call(mk("a.example.com", { userId: "net-iris-example-com" }))).status, 200);
+  assert.equal((await call(mk("a.example.com", { userId: "net-b-example-com" }))).status, 403, "another member is not the hub");
+  assert.equal((await call(mk("a.example.com", { error: "invalid token", status: 401 }))).status, 401);
+  assert.equal((await call(mk("iris.example.com", { userId: "net-iris-example-com" }))).status, 404);
 });

@@ -56,6 +56,7 @@ const READ_PATHS = [
   "/ip/firewall/nat", "/ip/firewall/filter", "/ip/firewall/mangle", "/ip/firewall/raw",
   "/ip/firewall/address-list", "/ip/firewall/connection",
   "/ip/ipsec/active-peers", "/ip/ipsec/policy", "/queue/simple", "/queue/tree", "/routing/ospf/neighbor",
+  "/routing/table", "/routing/rule",
 ];
 
 // Paths whose tables can be huge: require at least one filter.
@@ -183,7 +184,7 @@ export function createMikrotikTools({ vault, routers = DEFAULT_ROUTERS, connect 
     const config = routers[name || firstRouter()];
     if (!config) throw new ToolInputError(`unknown router (known: ${Object.keys(routers).join(", ")})`);
     if (config.transport !== "winbox") {
-      throw new ToolInputError(`router "${name}" is reached over the RouterOS API — use mikrotik_print / mikrotik_* on it`);
+      throw new ToolInputError(`router "${name}" is reached over the RouterOS API — use mikrotik_print / mikrotik_api on it`);
     }
     const line = text(command, "command", { max: 900 });
     if (FORBIDDEN_CONSOLE.test(line)) throw new ToolInputError("این دستور (ریست/ریبوت/حذف کاربر یا فایل) از این مسیر مجاز نیست");
@@ -218,6 +219,19 @@ export function createMikrotikTools({ vault, routers = DEFAULT_ROUTERS, connect 
     if (!String(item.comment || "").startsWith(MARK)) {
       throw new ToolInputError(`${path} ${item[".id"]} was not created by Griffin (comment must start with "${MARK}"); change it on the router yourself`);
     }
+  }
+
+  // Catastrophic API commands: never from here (even with owner approval).
+  const FORBIDDEN_API = /^\/(system\/(reset-configuration|reset|shutdown|reboot|routerboard\/upgrade|package\/downgrade)|file\/remove|user\/(remove|set|add)|export)$/i;
+  const API_COMMAND = /^\/[a-z0-9][a-z0-9-]*(\/[a-z0-9][a-z0-9-]*)*$/i;
+  const SENSITIVE_FIELD = /^(password|secret|pre-shared-key|private-key|psk|passphrase)$/i;
+
+  function redactRecords(records) {
+    return records.map((rec) => {
+      const out = {};
+      for (const [k, v] of Object.entries(rec)) out[k] = SENSITIVE_FIELD.test(k) ? "***" : v;
+      return out;
+    });
   }
 
   const OWNED_PATHS = ["/ip/firewall/nat", "/ip/firewall/filter", "/ip/firewall/address-list"];
@@ -437,6 +451,47 @@ export function createMikrotikTools({ vault, routers = DEFAULT_ROUTERS, connect 
           requireOwned(item, path);
           await api.command([`${path}/remove`, `=.id=${id}`]);
           return { changed: "removed", path, id, removed: item };
+        });
+      },
+    },
+
+    mikrotik_api: {
+      description:
+        'Run ONE RouterOS API command on an API-managed router (a router id from the site config) — e.g. command="/routing/rule/add" args=["=src-address=192.0.2.10/32","=table=vpn-table"]. Reads (*/print, */getall, /ping) are free; writes (*/add, */set, */remove, */enable, */disable, */move) ask the owner first. Reset/reboot/user/file-remove and sensitive exports are refused outright.',
+      inputSchema: {
+        type: "object",
+        properties: {
+          router: router(routers),
+          command: { type: "string", description: 'RouterOS API command path, e.g. "/routing/rule/print" or "/ip/route/add"' },
+          args: { type: "array", items: { type: "string" }, description: 'Optional RouterOS API words, e.g. ["=src-address=192.0.2.10/32", "=table=vpn-table"] or ["?.id=*1"]' },
+          limit: { type: "integer", minimum: 1, maximum: 500 },
+          description: STEP_TITLE,
+        },
+        required: ["router", "command"],
+        additionalProperties: false,
+      },
+      async execute(args) {
+        const name = args.router || Object.keys(routers)[0];
+        const config = routers[name];
+        if (!config) throw new ToolInputError(`unknown router (known: ${Object.keys(routers).join(", ")})`);
+        if (config.transport === "winbox") {
+          throw new ToolInputError(`router "${name}" is reached over Winbox — use mikrotik_exec on it`);
+        }
+        const cmd = text(args.command, "command", { max: 160 });
+        if (!API_COMMAND.test(cmd)) throw new ToolInputError("command must be a RouterOS API path like /routing/rule/print");
+        if (FORBIDDEN_API.test(cmd)) throw new ToolInputError("این دستور (ریست/ریبوت/حذف یا تغییر کاربر یا فایل) از این مسیر مجاز نیست");
+        const words = Array.isArray(args.args) ? args.args.map((w) => text(w, "arg", { max: 300 })) : [];
+        if (words.length > 32) throw new ToolInputError("at most 32 args");
+        for (const w of words) {
+          if (!/^[=?.\-]/.test(w)) throw new ToolInputError(`invalid API word "${w}" (must start with =, ?, . or -)`);
+          if (/^=(show-sensitive|file)=?|^=file=/i.test(w) || /^=show-sensitive$/i.test(w)) {
+            throw new ToolInputError("file= and show-sensitive are not allowed");
+          }
+        }
+        const limit = Math.min(Math.max(Number(args.limit) || 200, 1), 500);
+        return session(name, async (api) => {
+          const { records, truncated } = await api.command([cmd, ...words], { limit, commandTimeoutMs: 30_000 });
+          return { router: name, command: cmd, count: records.length, truncated, items: redactRecords(records) };
         });
       },
     },

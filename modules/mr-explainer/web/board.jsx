@@ -31,15 +31,17 @@ export default function MrBoard({ mod, page, onBack }) {
   const [recent, setRecent] = useState(Array.isArray(saved.recent) ? saved.recent : []);
   const [shelf, setShelf] = useState(saved.shelf || "");
   const [author, setAuthor] = useState(saved.author || "");
+  const [branch, setBranch] = useState(saved.branch || "");
   const [search, setSearch] = useState("");
   const [nonce, setNonce] = useState(0);
   const [busy, setBusy] = useState(null);
   const [chats, setChats] = useState(() => explained.read());
   const [opened, setOpened] = useState(() => (saved.opened && typeof saved.opened === "object" ? saved.opened : {}));
 
-  useEffect(() => prefs.write({ state, project, recent, shelf, author, opened }), [prefs, state, project, recent, shelf, author, opened]);
+  useEffect(() => prefs.write({ state, project, recent, shelf, author, branch, opened }), [prefs, state, project, recent, shelf, author, branch, opened]);
 
-  const { rows, error, loading } = useRows(mod.id, page.id, { project, state }, nonce);
+  const { rows, meta, error, loading } = useRows(mod.id, page.id, { project, state, targetBranch: project === ALL ? "" : branch }, nonce);
+  const branches = meta?.protectedBranches || [];
   const view = useMemo(() => board(rows, { search, author, shelf: state === "opened" ? shelf : "" }), [rows, search, author, shelf, state]);
   const byId = useMemo(() => new Map((rows || []).map((r) => [r.id, r])), [rows]);
   const filtered = Boolean(search || author || (state === "opened" && shelf));
@@ -48,6 +50,7 @@ export default function MrBoard({ mod, page, onBack }) {
     const p = String(value || "").trim();
     if (!p) return;
     setProject(p);
+    setBranch("");
     if (p !== ALL && p !== defaultProject) setRecent((list) => [p, ...list.filter((x) => x !== p)].slice(0, 6));
   };
 
@@ -97,6 +100,12 @@ export default function MrBoard({ mod, page, onBack }) {
           ))}
         </div>
         <ProjectPicker value={project} defaultProject={defaultProject} recent={recent} onChange={chooseProject} />
+        {project !== ALL && (branches.length || branch) ? (
+          <select value={branch} aria-label={t("شاخهٔ protected")} onChange={(e) => setBranch(e.target.value)} className="rounded-lg border bg-card px-2 py-1.5 text-sm" dir="ltr">
+            <option value="">{t("همهٔ شاخه‌ها")}</option>
+            {[...new Set([...branches, branch].filter(Boolean))].map((b) => <option key={b} value={b}>{b}</option>)}
+          </select>
+        ) : null}
         <label className="relative ms-auto min-w-0 flex-1 sm:max-w-64">
           <Search className="pointer-events-none absolute start-2.5 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground" />
           <input value={search} onChange={(e) => setSearch(e.target.value)} placeholder={t("جستجو: عنوان، شماره، شاخه…")} aria-label={t("جستجو")} className="w-full rounded-lg border bg-background py-1.5 pe-2 ps-8 text-sm" />

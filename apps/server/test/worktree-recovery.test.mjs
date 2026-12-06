@@ -6,7 +6,7 @@ import { execFile, execFileSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { cleanupChatWorktree, ensureChatWorktree, worktreeDir } from "../src/worktrees.mjs";
+import { cleanupChatWorktree, ensureChatWorktree, staleTreeChats, worktreeDir } from "../src/worktrees.mjs";
 
 const git = (args, cwd) => execFileSync("git", args, { cwd, encoding: "utf8" }).trim();
 
@@ -238,6 +238,79 @@ test("a moved chat whose tree is gone comes back on its stored name's branch aft
   } finally {
     if (before === undefined) delete process.env.GRIFFIN_GIT_BRANCH_PREFIX;
     else process.env.GRIFFIN_GIT_BRANCH_PREFIX = before;
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("a leftover folder without .git (from partial remove) is moved aside and recreated on its branch", async () => {
+  const { root, reposRoot, repoDir } = setupRepo();
+  try {
+    const dir = await ensureChatWorktree(opts(reposRoot, "nogit001"));
+    fs.writeFileSync(path.join(dir, "mine.txt"), "x\n");
+    git(["add", "mine.txt"], dir);
+    git(["-c", "user.email=t@t.test", "-c", "user.name=t", "commit", "-q", "-m", "mine"], dir);
+    // Simulate a partial remove: `.git` and admin record are gone, leftover dir + files remain.
+    fs.rmSync(path.join(dir, ".git"));
+    fs.rmSync(adminDir(repoDir, dir), { recursive: true, force: true });
+    fs.mkdirSync(path.join(dir, "node_modules", "pkg"), { recursive: true });
+    fs.writeFileSync(path.join(dir, "node_modules", "pkg", "index.js"), "x");
+
+    const notes = [];
+    const again = await ensureChatWorktree({ ...opts(reposRoot, "nogit001"), currentDir: dir, onNote: (n) => notes.push(n) });
+    assert.equal(again, dir);
+    assert.ok(fs.existsSync(path.join(dir, ".git")), "worktree recreated at same path");
+    assert.ok(fs.existsSync(path.join(dir, "mine.txt")), "checked out on existing branch");
+    assert.equal(git(["rev-parse", "--abbrev-ref", "HEAD"], dir), "griffin/nogit001");
+    assert.ok(notes.some((n) => n.includes("moved non-git leftover")));
+    const stale = fs.readdirSync(path.dirname(dir)).filter((n) => n.startsWith(".stale-"));
+    assert.equal(stale.length, 1, "leftover dir preserved aside rather than deleted");
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("cleanupChatWorktree vacates leftover dir if git worktree remove fails after deleting .git", async () => {
+  const { root, reposRoot } = setupRepo();
+  try {
+    const dir = await ensureChatWorktree(opts(reposRoot, "partrm01"));
+    const { execFile } = await import("node:child_process");
+    const { promisify } = await import("node:util");
+    const execAsync = promisify(execFile);
+    const wrappedExec = async (cmd, args, options) => {
+      if (args[0] === "worktree" && args[1] === "remove") {
+        // Simulate git removing .git then failing on a root-owned subfolder (e.g. node_modules).
+        fs.rmSync(path.join(dir, ".git"));
+        throw Object.assign(new Error("Permission denied"), { stderr: "Permission denied" });
+      }
+      const res = await execAsync(cmd, args, options);
+      return res.stdout;
+    };
+    const out = await cleanupChatWorktree({ reposRoot, repo: "myrepo", chatId: "partrm01", execFn: wrappedExec, log: { warn: () => {} } });
+    assert.equal(out.removed, true);
+    assert.equal(fs.existsSync(dir), false, "slot dir is free for future worktree add");
+    // Re-adding at the same slot now succeeds cleanly.
+    const again = await ensureChatWorktree(opts(reposRoot, "partrm01"));
+    assert.equal(again, dir);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("staleTreeChats: a tree handed back by cleanup is stale; a live tree and a kept branch are not", async () => {
+  const { root, reposRoot, repoDir } = setupRepo();
+  try {
+    const live = await ensureChatWorktree(opts(reposRoot, "stale001"));
+    const gone = await ensureChatWorktree(opts(reposRoot, "stale002"));
+    const kept = await ensureChatWorktree(opts(reposRoot, "stale003"));
+    await cleanupChatWorktree({ reposRoot, repo: "myrepo", chatId: "stale002" }); // clean: removed with its branch
+    git(["worktree", "remove", "--force", kept], repoDir); // folder gone, branch kept
+    const rows = [
+      { id: "stale001", repo: "myrepo", worktree_path: live },
+      { id: "stale002", repo: "myrepo", worktree_path: gone },
+      { id: "stale003", repo: "myrepo", worktree_path: kept },
+    ];
+    assert.deepEqual(await staleTreeChats({ reposRoot, rows }), ["stale002"]);
+  } finally {
     fs.rmSync(root, { recursive: true, force: true });
   }
 });

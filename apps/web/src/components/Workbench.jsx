@@ -22,13 +22,13 @@ export function WorkbenchPage({ onBack }) {
   }, []);
   return (
     <div className="flex h-full min-h-0 min-w-0 flex-1 flex-col">
-      <header className="flex items-center gap-2 border-b px-3 pb-2 pt-[max(env(safe-area-inset-top),0.6rem)] sm:px-4">
-        <button type="button" onClick={onBack} className="press flex size-8 items-center justify-center rounded-full hover:bg-muted" aria-label={t("بازگشت")}><ArrowRight className="rtl-mirror size-4" /></button>
-        <h1 className="font-semibold">{t("میز کار")}</h1>
-        <span className="rounded-full bg-muted px-2 py-0.5 text-[11px] text-muted-foreground">{t("sandbox — بدون دسترسی به کلاستر")}</span>
-        <nav className="ms-auto flex gap-1">
+      <header className="g-nova-wb-head flex items-center gap-2 border-b px-3 pb-2 pt-[max(env(safe-area-inset-top),0.6rem)] sm:px-4">
+        <button type="button" onClick={onBack} className="press flex size-9 shrink-0 items-center justify-center rounded-xl hover:bg-muted sm:size-8 sm:rounded-full" aria-label={t("بازگشت")}><ArrowRight className="rtl-mirror size-4" /></button>
+        <h1 className="shrink-0 whitespace-nowrap font-semibold">{t("میز کار")}</h1>
+        <span className="hidden truncate rounded-full bg-muted px-2.5 py-0.5 text-[11px] text-muted-foreground sm:inline-flex">{t("sandbox — بدون دسترسی به کلاستر")}</span>
+        <nav className="ms-auto flex shrink-0 gap-1">
           {TABS.map(({ id, label, icon: Icon }) => (
-            <button key={id} type="button" onClick={() => setTab(id)} className={`press flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-sm ${tab === id ? "bg-muted font-medium" : "text-muted-foreground hover:bg-muted/60"}`}>
+            <button key={id} type="button" onClick={() => setTab(id)} className={`press flex items-center gap-1.5 whitespace-nowrap rounded-lg px-3 py-1.5 text-sm ${tab === id ? "bg-muted font-medium text-foreground" : "text-muted-foreground hover:bg-muted/60"}`}>
               <Icon className="size-4" /> {label}
             </button>
           ))}
@@ -92,7 +92,7 @@ export function Terminal({ path = "/api/sandbox/exec", startCwd = "/root", intro
   };
 
   return (
-    <div className="flex h-full flex-col bg-[#0b0e14] text-[#d7dce5]">
+    <div className="g-nova-terminal flex h-full flex-col bg-[#0b0e14] text-[#d7dce5]">
       <div className="scrollbar-thin flex-1 overflow-y-auto p-3 font-mono text-[13px] leading-6" dir="ltr">
         {lines.map((l, i) => (
           <pre key={i} className={`whitespace-pre-wrap break-words ${l.kind === "cmd" ? "text-sky-400" : l.kind === "err" ? "text-rose-400" : l.kind === "info" ? "text-slate-500" : ""}`}>{l.text}</pre>

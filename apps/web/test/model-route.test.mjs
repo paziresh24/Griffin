@@ -1,0 +1,86 @@
+// The model picker tells the truth about what the chat runs on, and a model switched off on an
+// engine account is visibly off (owner 2026-11-28: «گزارش خیلی داشتیم که با اینکه مدل دیگه‌ای
+// انتخاب شده ولی با یک مدل خیلی ضعیف‌تر کار پیش می‌ره … اینکه نمی‌شه برای یک موتور یک سری از
+// مدل‌ها رو خاموش یا روشن کرد هم بده»). Structural, like composer.test.mjs.
+import test from "node:test";
+import assert from "node:assert/strict";
+import fs from "node:fs";
+
+const read = (p) => fs.readFileSync(new URL(p, import.meta.url), "utf8");
+const controls = read("../src/components/Controls.jsx");
+const thread = read("../src/components/Thread.jsx");
+const providers = read("../src/components/Providers.jsx");
+
+test("the composer asks the server what the chat really runs on and hands it to both pickers", () => {
+  const composer = thread.slice(thread.indexOf("function Composer("), thread.indexOf("function ComposerImage("));
+  assert.match(composer, /\/api\/chats\/\$\{chatId\}\/route/, "the route of this chat is read");
+  assert.match(composer, /chatId && String\(model \|\| ""\)\.includes\(":"\)/, "…only for a chat pinned on a model");
+  assert.match(composer, /usePolling\(routePath, 60_000\)/, "…once a minute, not on every render");
+  const pickers = composer.match(/<ModelPicker\b[^>]*>/g) || [];
+  assert.equal(pickers.length, 3, "the docked, the wide and the nova composer each have one");
+  for (const p of pickers) assert.match(p, /route=\{route\}/, "each picker gets the real run");
+});
+
+test("when the run is not the pinned model, the chip and the menu say which model runs and why", () => {
+  const picker = controls.slice(controls.indexOf("export function ModelPicker("));
+  assert.match(picker, /route = null \}\) \{/, "route is optional: other callers keep working");
+  assert.match(picker, /const pin = pinnedOf\(model\);/, "the pin is read from the chat's own model");
+  assert.match(picker, /const otherModel = moved && !keptModel;/, "the same model on a sibling account is not a downgrade");
+  assert.match(picker, /t\("اجرا: \{model\}", \{ model: route\.run\.model \}\)/, "the menu names the model that runs");
+  assert.match(picker, /\{route\.why \? <span[^>]*>\{route\.why\}<\/span> : null\}/, "…and the server's reason (the plan limit, the refused login)");
+  assert.match(picker, /bg-amber-500\/10/, "as a warning, not a footnote");
+  assert.match(picker, /otherModel \? <span[^>]*bg-amber-500/, "the chip carries a dot only for a real downgrade");
+});
+
+test("the menu groups accounts by service behind one account button, lists every model of the service once, and routes each pick to an account that can run it", () => {
+  const picker = controls.slice(controls.indexOf("export function ModelPicker("));
+  assert.match(controls, /export function familyOf\(info, id\)/, "one rail entry per service");
+  assert.match(picker, /const shown = families\.filter\(\(f\) => f\.ids\.some\(ready\) \|\| \(Boolean\(model\) && f\.ids\.includes\(current\)\)\);/, "a service with no account on is not offered, except this chat's");
+  assert.match(picker, /if \(m\.off && !pinnedHere\) continue;/, "off models are hidden, except this chat's pin");
+  assert.match(picker, /const target = e\.has\.includes\(sel\) && usable\(sel\) \? sel : e\.has\.find\(usable\) \|\| null;/, "a model the chosen account lacks goes to one that has it and can run now");
+  assert.match(picker, /onClick=\{\(\) => \{ if \(!off\) pick\(`\$\{e\.target\}:\$\{e\.id\}`\); \}\}/, "a model no account can run now is shown but not picked");
+  assert.match(picker, /aria-expanded=\{acctOpen\}/, "accounts sit behind one button, not a row of chips");
+  assert.match(picker, /return f\.ids\.find\(usable\) \|\| f\.ids\.find\(ready\) \|\| f\.ids\[0\];/, "the account shown is one that can run now");
+  assert.doesNotMatch(picker, /line-through/);
+});
+
+test("the Engines page has a switch per model of an account, sends the list with the save, and shows the count on the card", () => {
+  const editor = providers.slice(providers.indexOf("function ProviderEditor("));
+  assert.match(editor, /new Set\(\(provider\.offModels \|\| \[\]\)/, "opens with what is stored");
+  assert.match(editor, /\.\.\.\(provider\.models\?\.length \|\| provider\.offModels\?\.length \? \{ offModels: \[...off\], \.\.\.\(applyToGroup \? \{ applyOffToGroup: true \} : \{\}\) \} : \{\}\)/, "saves the list and optional group propagation");
+  assert.match(editor, /groupSiblings > 0/, "offers applying off/on models across sibling accounts of the same provider");
+  assert.match(editor, /setOff\(\(prev\) => \{ const next = new Set\(prev\); next\.delete\(e\.target\.value\.toLowerCase\(\)\); return next; \}\)/, "choosing a default model switches it back on");
+  assert.match(editor, /const isDefault = Boolean\(model\) && id\.toLowerCase\(\) === model\.trim\(\)\.toLowerCase\(\);/, "the default is recognised whatever its letter case");
+  assert.match(editor, /const isOff = isDefault \? false : off\.has\(id\.toLowerCase\(\)\);/, "…and is never shown off");
+  assert.match(editor, /<Switch\.Root[\s\S]{0,200}checked=\{!isOff\}/, "one switch per model");
+  assert.match(editor, /aria-label=\{t\("مدل \{name\}", \{ name: m\.name \|\| id \}\)\}/, "each switch is named after its model");
+  assert.match(editor, /role="switch"|\{t\("پیش‌فرض"\)\}/, "the default is labelled, not switchable");
+  assert.match(providers, /p\.offModels\?\.length \? \(/, "the card shows how many are off");
+  assert.match(providers, /t\("\{n\} مدل خاموش", \{ n: p\.offModels\.length\.toLocaleString\(locale\) \}\)/);
+});
+
+test("non-frontier (more) models stay behind «قدیمی‌تر» and search reaches every service", () => {
+  const picker = controls.slice(controls.indexOf("export function ModelPicker("));
+  assert.match(picker, /const listed = entries\.filter\(\(e\) => !e\.more\);/);
+  assert.match(picker, /const olderBrowsing = listed\.length \? entries\.filter\(\(e\) => e\.more\) : \[\];/);
+  assert.match(picker, /shown\.map\(\(f\) => \(\{ f, own: entriesOf\(f\)\.filter\(matches\) \}\)\)/, "search reaches every service, older models included");
+});
+
+test("model names read as a person says them", async () => {
+  const { humanModelName } = await import("../src/model-names.js");
+  assert.equal(humanModelName({ id: "glm-5.4" }), "GLM 5.4");
+  assert.equal(humanModelName({ id: "claude-sonnet-5-5" }), "Claude Sonnet 5.5");
+  assert.equal(humanModelName({ id: "gemini-4-neon", name: "Gemini 4 Neon" }, "antigravity"), "Neon");
+  assert.equal(humanModelName({ id: "gemini-3.8-flash", name: "Gemini 3.8 Flash" }, "antigravity"), "Gemini 3.8 Flash");
+  assert.equal(humanModelName({ id: "opus", name: "opus", label: "Opus 5.5" }), "Opus 5.5");
+  assert.equal(humanModelName({ id: "hf:moonshotai/Kimi-K3.1-Pro" }), "Kimi K3.1 Pro");
+});
+
+test("every new Persian string has an English translation", () => {
+  for (const [file, source] of [["Controls.json", controls], ["Providers.json", providers]]) {
+    const en = JSON.parse(read(`../src/i18n/en/${file}`));
+    // The strings this change added (the others were translated — or left — before it).
+    const keys = [...new Set([...source.matchAll(/\bt\(\s*"((?:[^"\\]|\\.)*)"/g)].map((m) => m[1]))].filter((k) => /اجرا:|روی \{account\}|خاموش است|روشنش کنید|روی این موتور خاموش|مدل‌های این موتور|^مدل خاموش|^خاموش$|^مدل \{name\}$|مدل خاموش است$/.test(k));
+    for (const k of keys) assert.ok(k in en, `${file} lacks: ${k}`);
+  }
+});

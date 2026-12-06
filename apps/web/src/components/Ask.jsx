@@ -59,7 +59,7 @@ export function AskCard({ args = {}, result, isError, status, chatId: chatIdProp
   const closed = Boolean(answered) || sent || (planCard && !waiting);
   const done = planCard && Array.isArray(args.done) ? args.done : [];
   return (
-    <div className={`g-box my-2 rounded-lg border bg-card ${waiting && !closed ? "border-primary/60" : ""}`}>
+    <div className={`g-ask-card g-box my-2 rounded-lg border bg-card ${waiting && !closed ? "is-waiting border-primary/60" : ""}`}>
       <div className="flex items-start gap-2 px-3 pt-2.5 text-sm">
         <CircleHelp className="g-ask-icon mt-0.5 size-4 shrink-0 text-primary" />
         <p className="min-w-0 flex-1 font-medium" dir="auto">{args.question}</p>

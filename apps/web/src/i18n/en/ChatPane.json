@@ -64,5 +64,22 @@
   "پیشنهادهای ایجنت": "The agent's suggestions",
   "{n} پیشنهاد ایجنت برای پلن": "{n} suggestions from the agent for the plan",
   "همه را اضافه کن": "Add all",
-  "هیچ‌کدام": "None"
+  "هیچ‌کدام": "None",
+  "کشیدن برای تغییر ارتفاع": "Drag to resize height",
+  "بستن ترمینال": "Close terminal",
+  "فضای کار": "Workspace",
+  "پنل‌ها": "Panels",
+  "چیدمان": "Layout",
+  "بستن همه": "Close all",
+  "تب": "Tabs",
+  "ستونی": "Columns",
+  "عمودی": "Rows",
+  "شبکه": "Grid",
+  "افزودن پنل": "Add panel",
+  "بزرگ‌نمایی": "Focus panel",
+  "بستن این پنل": "Close this panel",
+  "انتقال به پایین چت": "Dock below chat",
+  "انتقال به فضای کار": "Move to workspace",
+  "{n} پنل": "{n} panels",
+  "بستن تب {name}": "Close {name} tab"
 }

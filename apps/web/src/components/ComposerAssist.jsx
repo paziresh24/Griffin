@@ -166,7 +166,7 @@ export function useMentionPicker({ inputRef, text, setText, chatId = null, chatA
   return { rows, index, agents, tag, onKey };
 }
 
-export function MentionList({ picker }) {
+export function MentionList({ picker, floating = false }) {
   const { rows, index, agents, tag } = picker;
   const listRef = useRef(null);
   useEffect(() => {
@@ -174,16 +174,16 @@ export function MentionList({ picker }) {
   }, [index]);
   if (!rows.length) return null;
   return (
-    <div className="overflow-hidden rounded-lg border bg-card text-xs">
-      <ul ref={listRef} role="listbox" aria-label={t("تگ با @")} className="scrollbar-thin max-h-72 overflow-y-auto pb-1">
+    <div className={floating ? "g-nova-assist-pop overflow-hidden rounded-2xl border bg-popover p-1.5 text-xs shadow-2xl" : "overflow-hidden rounded-lg border bg-card text-xs"}>
+      <ul ref={listRef} role="listbox" aria-label={t("تگ با @")} className={floating ? "g-nova-scroll max-h-[min(19rem,45dvh)] overflow-y-auto" : "scrollbar-thin max-h-72 overflow-y-auto pb-1"}>
         {rows.map((a, i) => {
           const kind = a.kind || "network";
           const heading = i === 0 || (rows[i - 1].kind || "network") !== kind;
           return (
             <li key={`${kind}:${a.id}`} role="option" aria-selected={i === index}>
               {heading ? (
-                <p className={`flex items-center gap-1.5 px-3 pb-1 pt-2 text-[11px] text-muted-foreground ${i ? "mt-1 border-t" : ""}`}>
-                  <AtSign className="size-3 shrink-0" />
+                <p className={`flex items-center gap-1.5 px-2.5 pb-1 pt-2 text-[11px] font-medium text-muted-foreground ${i ? "mt-1 border-t border-border/60" : ""}`}>
+                  <AtSign className="size-3 shrink-0 opacity-75" />
                   {SECTION[kind]}
                 </p>
               ) : null}
@@ -191,18 +191,20 @@ export function MentionList({ picker }) {
                 type="button"
                 onMouseDown={(e) => e.preventDefault()}
                 onClick={() => tag(a)}
-                className={`flex w-full items-center gap-2 px-3 py-1.5 text-start ${i === index ? "bg-muted" : "hover:bg-muted/60"}`}
+                className={floating
+                  ? `flex w-full items-center gap-2.5 rounded-xl px-2.5 py-2 text-start transition ${i === index ? "bg-muted text-foreground" : "hover:bg-muted/60"}`
+                  : `flex w-full items-center gap-2 px-3 py-1.5 text-start ${i === index ? "bg-muted" : "hover:bg-muted/60"}`}
               >
-                <span className="flex size-6 shrink-0 items-center justify-center rounded-full bg-primary/10 text-[11px] font-medium text-primary">
+                <span className={`flex size-6 shrink-0 items-center justify-center rounded-full text-[11px] font-medium ${floating ? "bg-foreground/10 text-foreground/85" : "bg-primary/10 text-primary"}`}>
                   {kind === "chat" ? <MessagesSquare className="size-3.5" /> : kind === "agent" ? <Bot className="size-3.5" /> : (a.name || "?").slice(0, 1)}
                 </span>
-                <span className="min-w-0 flex-1 truncate" dir="auto">
+                <span className="min-w-0 flex-1 truncate text-[13px]" dir="auto">
                   <span className="font-medium text-foreground">{a.name}</span>
-                  {kind === "network" && a.owner ? <span className="text-muted-foreground"> {t("· ایجنتِ {owner}", { owner: a.owner })}</span> : null}
-                  {kind === "agent" && a.domain ? <span className="text-muted-foreground"> · {a.domain}</span> : null}
-                  {kind === "chat" && a.runStatus === "running" ? <span className="text-muted-foreground"> {t("· در حال کار")}</span> : null}
+                  {kind === "network" && a.owner ? <span className="text-[12px] text-muted-foreground"> {t("· ایجنتِ {owner}", { owner: a.owner })}</span> : null}
+                  {kind === "agent" && a.domain ? <span className="text-[12px] text-muted-foreground"> · {a.domain}</span> : null}
+                  {kind === "chat" && a.runStatus === "running" ? <span className="text-[12px] text-muted-foreground"> {t("· در حال کار")}</span> : null}
                 </span>
-                {kind === "chat" ? null : <span className="shrink-0 text-muted-foreground" dir="auto">@{mentionHandle(a, agents)}</span>}
+                {kind === "chat" ? null : <span className="shrink-0 font-mono text-[11.5px] text-muted-foreground/85" dir="ltr">@{mentionHandle(a, agents)}</span>}
               </button>
             </li>
           );
@@ -229,6 +231,7 @@ export function useNextStep() {
 // sits in the toolbar under it and the auto-continue notice in the header, so none show here.
 export function ComposerAssist({ inputRef, next = null }) {
   const chat = useContext(ChatRecord);
+  const nova = useLook() === "nova";
   const headerResume = useFlag("headerCounts"); // the auto-continue notice sits in the header instead
   const ghost = useFlag("nextGhost"); // the next step is ghost text in the box instead
   const { value: text, setText } = unstable_useComposerInput();
@@ -301,6 +304,62 @@ export function ComposerAssist({ inputRef, next = null }) {
   const resumeShown = Boolean(chat?.limitResumeAt) && !headerResume;
   const nextShown = next && !ghost;
   if (!list.length && !picker.rows.length && !nextShown && !resumeShown) return null;
+
+  if (nova) {
+    const hasFloating = list.length > 0 || picker.rows.length > 0;
+    return (
+      <>
+        {hasFloating ? (
+          <div className="absolute inset-x-0 bottom-[calc(100%+8px)] z-40" dir={isRtl ? "rtl" : "ltr"}>
+            {list.length ? (
+              <div className="g-nova-assist-pop overflow-hidden rounded-2xl border bg-popover p-1.5 text-xs shadow-2xl">
+                <ul role="listbox" aria-label={t("فرمان‌ها")} className="g-nova-scroll max-h-[min(16rem,42dvh)] overflow-y-auto space-y-0.5">
+                  {list.map((c, i) => (
+                    <li key={`${c.name}-${i}`} role="option" aria-selected={i === index}>
+                      <button
+                        type="button"
+                        onMouseDown={(e) => e.preventDefault()}
+                        onClick={() => choose(c)}
+                        className={`flex w-full items-center gap-3 rounded-xl px-3 py-2 text-start transition ${i === index ? "bg-muted text-foreground" : "hover:bg-muted/60"}`}
+                      >
+                        <span className="shrink-0 rounded-md bg-foreground/8 px-2 py-0.5 font-mono text-[12.5px] font-medium text-foreground" dir="ltr">
+                          /{c.name}{c.argumentHint ? ` ${c.argumentHint}` : ""}
+                        </span>
+                        <span className="min-w-0 flex-1 truncate text-[13px] text-muted-foreground" dir="auto">{c.description}</span>
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            ) : (
+              <MentionList picker={picker} floating />
+            )}
+          </div>
+        ) : null}
+        {resumeShown || nextShown ? (
+          <div className="flex flex-col gap-1 px-2 pt-2 text-xs">
+            {resumeShown ? (
+              <div className="flex items-center gap-2 rounded-lg bg-muted/60 ps-2 text-muted-foreground">
+                <RefreshCw className="size-3.5 shrink-0" />
+                <span className="min-w-0 flex-1">{t("سقف مصرف پر شد؛ ساعت {clock} خودکار ادامه می‌دهد.", { clock: clock(chat.limitResumeAt) })}</span>
+                <LimitResetButton chat={chat} />
+                <button type="button" onClick={cancelResume} className="flex min-h-11 min-w-11 items-center justify-center gap-1 rounded-lg px-2 hover:bg-muted hover:text-foreground" aria-label={t("لغو ادامهٔ خودکار")}>
+                  <X className="size-3.5" /> {t("لغو")}
+                </button>
+              </div>
+            ) : null}
+            {nextShown ? (
+              <button type="button" onClick={() => { setText(next); inputRef.current?.focus(); }} className="flex items-center gap-1.5 rounded-lg px-2 py-1 text-start text-muted-foreground hover:bg-muted" title={t("Tab یا لمس: در کادر نوشته می‌شود؛ فقط با ارسال شما فرستاده می‌شود")}>
+                <Sparkles className="size-3.5 shrink-0" />
+                <span className="min-w-0 flex-1 truncate" dir="auto">{next}</span>
+                <kbd className="shrink-0 rounded border px-1 text-[10px]">Tab</kbd>
+              </button>
+            ) : null}
+          </div>
+        ) : null}
+      </>
+    );
+  }
 
   return (
     <div className="flex flex-col gap-1 px-2 pt-2 text-xs">

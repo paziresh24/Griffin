@@ -25,6 +25,7 @@ function install(host, net, extra = {}) {
     deleteKv: (k) => kv.delete(k),
     ...(extra.chats ? { getChat: (id) => (extra.chats.includes(id) ? { id } : null) } : {}),
     getPeerUser: (id) => users.get(id) || null,
+    listPeerUsers: () => [...users.values()],
     listPeerClients: (u) => clients.filter((c) => c.user === u).map((c) => ({ id: c.id, revoked_at: c.revoked ? 1 : null })),
     revokePeerClient: (u, id) => { const c = clients.find((x) => x.id === id); if (c) c.revoked = true; },
     setPeerUserEnabled: (id, on) => { const u = users.get(id); if (u) u.enabled = on; },
@@ -76,6 +77,33 @@ test("NETWORK_ADMIT=owner: a new member is made disabled with a card for the own
   assert.equal((b.kv.get("ownertasks") || []).length, 1);
   // Default (auto) keeps today's behaviour.
   assert.equal(a.users.get("net-b-example-com")?.enabled, true);
+});
+
+test("NETWORK_ADMIT=owner: a held member gets no token (no mint-and-revoke churn); a known member under a new name is not held again", async () => {
+  const hosts = {};
+  const net = (url, init = {}) => { const u = new URL(url); return hosts[u.host].app.request(u.pathname, init); };
+  const b = (hosts["b.example.com"] = install("b.example.com", net, { admit: "owner" }));
+  const settle = () => new Promise((r) => setTimeout(r, 50));
+  // An admitted colleague, and her old address redirects to the new name (app.mjs OLD_HOSTS).
+  b.users.set("net-old-example-com", { id: "net-old-example-com", label: "old", enabled: true });
+  const old = new Hono();
+  old.get("/api/public/network/card", (c) => c.redirect("https://new.example.com/api/public/network/card", 301));
+  hosts["old.example.com"] = { app: old };
+  const fresh = (hosts["new.example.com"] = install("new.example.com", net));
+  const stranger = (hosts["stranger.example.com"] = install("stranger.example.com", net));
+  await fresh.n.hello("https://b.example.com");
+  await stranger.n.hello("https://b.example.com");
+  for (let i = 0; i < 12; i++) await settle();
+  assert.equal(b.users.get("net-new-example-com")?.enabled, true, "the renamed colleague keeps her approval");
+  assert.ok(fresh.secrets.has("network/b-example-com"), "and gets a working token");
+  assert.equal(b.users.get("net-stranger-example-com")?.enabled, false, "a real stranger still waits");
+  assert.equal(b.clients.filter((c) => c.user === "net-stranger-example-com").length, 0, "no token minted for a held member");
+  assert.ok(!stranger.secrets.has("network/b-example-com"));
+  await stranger.n.hello("https://b.example.com");
+  await stranger.n.hello("https://b.example.com");
+  for (let i = 0; i < 12; i++) await settle();
+  assert.equal(b.clients.filter((c) => c.user === "net-stranger-example-com").length, 0, "hello again: still none");
+  assert.equal((b.kv.get("ownertasks") || []).length, 1, "one card, for the stranger only");
 });
 
 test("a new agent that meets one member meets the whole network, and they all meet it", async () => {
@@ -234,6 +262,34 @@ test("a member's rename, colour and logo are read again from its card, not only 
   assert.equal(n.list()[0].name, "نام تازه");
   assert.equal(n.list()[0].color, null);
   assert.equal((await app.request("/api/network/nobody/icon.svg")).status, 404);
+});
+
+// 2026-10-24: a colleague renamed «مانا» to «جرقه»; the other installs kept «مانا (سارا رضایی)» on what its
+// agent asked them — the peer user made at hello was never renamed, and the list waited for a refresh.
+test("a member's rename reaches its peer user and the list at the next presence probe", async () => {
+  const kv = new Map([["network:agents", { "b-example-com": { id: "b-example-com", url: "https://b.example.com", name: "مانا", latin: "Mana", owner: "سارا رضایی" } }]]);
+  const users = new Map([["net-b-example-com", { id: "net-b-example-com", label: "مانا (سارا رضایی)", enabled: 1 }]]);
+  const store = {
+    getKv: (k) => kv.get(k) ?? null,
+    setKv: (k, v) => kv.set(k, v),
+    deleteKv: (k) => kv.delete(k),
+    getPeerUser: (id) => users.get(id) || null,
+    setPeerUserLabel: (id, label) => users.set(id, { ...users.get(id), label }),
+  };
+  const secrets = { get: () => "grf_tokenforbxxxxxxxxxxxxxxxx", set() {}, delete() {} };
+  const card = { url: "https://b.example.com", name: "جرقه", latin: "Jaraghe", owner: "سارا رضایی", product: "Griffin", presence: { state: "ready" } };
+  const fetchFn = async () => new Response(JSON.stringify(card), { headers: { "content-type": "application/json" } });
+  const n = createNetwork({ store, peerAuth: {}, secrets, env: { GRIFFIN_NETWORK_SEEDS: "", GRIFFIN_NETWORK_DOMAINS: "example.com" }, publicUrl: () => "https://a.example.com", fetchFn, log: { log() {}, error() {} } });
+  await n.probeAll();
+  assert.equal(n.list()[0].name, "جرقه");
+  assert.equal(n.list()[0].latin, "Jaraghe");
+  assert.equal(users.get("net-b-example-com").label, "جرقه (سارا رضایی)");
+  // A card that claims another address renames nothing.
+  card.url = "https://evil.example.com";
+  card.name = "دیگری";
+  await n.probeAll();
+  assert.equal(n.list()[0].name, "جرقه");
+  assert.equal(users.get("net-b-example-com").label, "جرقه (سارا رضایی)");
 });
 
 // Owner 2026-10-20: agents did not know another agent was updating, and went to Telegram at once.

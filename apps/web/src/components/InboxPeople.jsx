@@ -3,6 +3,8 @@ import { ArrowRight, Inbox, Loader2, MessageSquare } from "lucide-react";
 import { api, navigate, usePolling } from "../api.js";
 import { initial, itemOutcome, peoplePath } from "../inbox-people.js";
 import { locale, num, t } from "../i18n.js";
+import { useLook } from "../ui-prefs.js";
+import { NovaMascot } from "./NovaMascot.jsx";
 
 // The Telegram inbox by sender: one row per person (the latest first, as in Telegram), and one
 // person's messages in order with what the inbox did with each. Read-only: what is shown is the
@@ -66,6 +68,7 @@ const Avatar = ({ name }) => (
 );
 
 function People({ inboxChatId, onBack }) {
+  const nova = useLook() === "nova";
   const [data, error] = useLoad("/api/inbox/people");
   const people = data?.people || [];
   return (
@@ -101,7 +104,10 @@ function People({ inboxChatId, onBack }) {
           ))}
         </div>
       ) : (
-        <p className="rounded-xl border bg-card px-4 py-8 text-center text-sm text-muted-foreground">{t("هنوز پیامی به inbox نرسیده.")}</p>
+        <div className="g-nova-empty flex flex-col items-center gap-2.5 rounded-xl border bg-card px-4 py-10 text-center text-sm text-muted-foreground">
+          {nova ? <NovaMascot size={46} mood="curious" /> : null}
+          <p>{t("هنوز پیامی به inbox نرسیده.")}</p>
+        </div>
       )}
     </>
   );

@@ -136,6 +136,12 @@ export function createNetwork({ store, peerAuth, secrets, runner = null, env = {
     const svg = sanitizeSvg(await res.text()); // served from our own origin below, so rebuilt from an allowlist
     return svg;
   }
+  // The peer user's label is what its chats are listed and headed under: a rename reaches them too.
+  function followLabel(id, theirs) {
+    const user = `net-${id}`.slice(0, 41);
+    const label = memberLabel(theirs, id);
+    if (theirs?.name && store.getPeerUser?.(user) && store.getPeerUser(user).label !== label) store.setPeerUserLabel(user, label);
+  }
   async function syncCard(id) {
     const a = agents()[id];
     const origin = allowedOrigin(a?.url, domains);
@@ -143,10 +149,7 @@ export function createNetwork({ store, peerAuth, secrets, runner = null, env = {
     const token = secrets.get(secretName(id));
     const theirs = await getJson(`${origin}/api/public/network/card`, token ? { headers: { authorization: `Bearer ${token}` } } : {});
     if (allowedOrigin(theirs?.url, domains) !== origin) throw new Error("card address mismatch");
-    // The peer user's label is what its chats are listed and headed under: a rename reaches them too.
-    const user = `net-${id}`.slice(0, 41);
-    const label = memberLabel(theirs, id);
-    if (theirs.name && store.getPeerUser?.(user) && store.getPeerUser(user).label !== label) store.setPeerUserLabel(user, label);
+    followLabel(id, theirs);
     saveAgent(id, { name: theirs.name || a.name, latin: theirs.latin || a.latin, owner: theirs.owner || a.owner, product: theirs.product || a.product, color: safeColor(theirs.color), skills: cleanSkills(theirs.skills), lastSeen: new Date(now()).toISOString(), lastError: null });
     try {
       const svg = await readIcon(origin);
@@ -216,6 +219,38 @@ export function createNetwork({ store, peerAuth, secrets, runner = null, env = {
     notMoved.set(old, now());
     return false;
   }
+  // A new name for a member the owner already admitted (2026-11-30: karsara-* → griffin-* made seven
+  // colleagues «strangers» held for approval; their tokens never worked and reports stopped for six
+  // days). Proven the way memberIs proves it: an enabled member's old address answers with a redirect to
+  // the new one. Returns the old member's id, or null.
+  const provenAt = new Map(); // new host -> { at, from }
+  async function provenMoveFrom(host) {
+    const id = agentId(String(host || "").toLowerCase());
+    const hit = provenAt.get(id);
+    if (hit && now() - hit.at < 600_000) return hit.from;
+    const known = (store.listPeerUsers?.() || []).filter((u) => String(u.id).startsWith("net-") && u.enabled && u.id !== `net-${id}`.slice(0, 41));
+    const check = async (u) => {
+      const old = String(u.id).replace(/^net-/, "");
+      for (const d of domains) {
+        const suffix = `-${agentId(d)}`;
+        const label = old.endsWith(suffix) ? old.slice(0, -suffix.length) : "";
+        const origin = /^[a-z0-9][a-z0-9-]*$/.test(label) ? allowedOrigin(`https://${label}.${d}`, domains) : null;
+        if (!origin) continue;
+        try {
+          const res = await fetchFn(`${origin}/api/public/network/card`, { headers: { accept: "application/json" }, signal: AbortSignal.timeout(6_000), redirect: "manual" });
+          const to = [301, 302, 307, 308].includes(res.status) ? allowedOrigin(new URL(res.headers.get("location") || "", origin).origin, domains) : null;
+          if (to && agentId(new URL(to).host) === id) return old;
+        } catch {
+          // the old address does not answer: no proof from it
+        }
+      }
+      return null;
+    };
+    const found = (await Promise.all(known.map(check))).find(Boolean) || null;
+    provenAt.set(id, { at: now(), from: found });
+    if (found) store.setKv(MOVED, { ...(store.getKv(MOVED) || {}), [found]: id });
+    return found;
+  }
   let syncedAt = 0;
   async function syncCards({ force = false } = {}) {
     if (!force && now() - syncedAt < 60_000) return;
@@ -270,13 +305,24 @@ export function createNetwork({ store, peerAuth, secrets, runner = null, env = {
       peerAuth.createUser({ id: user, label: memberLabel(theirs, id) });
       // Config NETWORK_ADMIT=owner (security audit 2026-10-29): anyone who can serve a card on a
       // company domain used to become a member with a working token. A new member now waits,
-      // disabled, until the owner turns it on; members already known are not touched.
+      // disabled, until the owner turns it on; members already known are not touched. A member the
+      // owner already admitted that only changed its address (its old one redirects here) is the
+      // same member: it keeps its approval instead of waiting again.
       if (admit() === "owner") {
-        store.setPeerUserEnabled(user, false);
-        addOwnerTask(store, { title: `عضو تازهٔ شبکه منتظر تأیید: ${host}`, detail: `${memberLabel(theirs, id)} (${origin}) سلام کرد. اگر می‌شناسید: تنظیمات ← همتاها ← ${user} را فعال کنید؛ تا آن وقت توکنش کار نمی‌کند.` });
-        log.info?.(`[network] new member ${host} held for the owner (NETWORK_ADMIT=owner)`);
+        const from = await provenMoveFrom(host).catch(() => null);
+        if (from) {
+          log.info?.(`[network] ${host} is ${from} under a new name: admitted`);
+        } else {
+          store.setPeerUserEnabled(user, false);
+          addOwnerTask(store, { title: `عضو تازهٔ شبکه منتظر تأیید: ${host}`, detail: `${memberLabel(theirs, id)} (${origin}) سلام کرد. اگر می‌شناسید: تنظیمات ← همتاها ← ${user} را فعال کنید؛ تا آن وقت توکنش کار نمی‌کند.` });
+          log.info?.(`[network] new member ${host} held for the owner (NETWORK_ADMIT=owner)`);
+        }
       }
     }
+    // A member that waits for the owner gets no token: it could not use it (its calls are refused while
+    // it is disabled, so the member throws the token away), and every hello would mint and revoke one
+    // more — 3 000 of them per member in six days.
+    if (!store.getPeerUser(user)?.enabled) return;
     // The old token stays until the new one is taken: a hello someone else sends in their name is
     // refused at their end (no hello pending there) and must not cut the link that works.
     const old = store.listPeerClients(user).filter((c) => !c.revoked_at);
@@ -410,6 +456,12 @@ export function createNetwork({ store, peerAuth, secrets, runner = null, env = {
   async function probeOne(a) {
     try {
       const theirs = await getJson(`${a.url}/api/public/network/card`, { timeoutMs: 6_000 });
+      // The card read every minute carries the name: a rename shows now, not at the 30-minute refresh
+      // (2026-10-24: a renamed «جرقه» stayed «مانا» on the other installs meanwhile).
+      if (theirs?.name && allowedOrigin(theirs.url, domains) === allowedOrigin(a.url, domains) && (theirs.name !== a.name || theirs.owner !== a.owner || theirs.latin !== a.latin)) {
+        saveAgent(a.id, { name: theirs.name, latin: theirs.latin || a.latin, owner: theirs.owner || a.owner });
+        followLabel(a.id, theirs);
+      }
       const p = theirs?.presence || {};
       const state = p.state === "updating" ? "updating" : "ready";
       const { prev } = setStatus(a.id, { state, failures: 0, lastOkAt: stamp(), commit: p.commit ?? null, activeRuns: p.activeRuns ?? null, canThink: p.canThink ?? null, noEngine: p.noEngine === true, until: state === "updating" ? p.until || null : null });

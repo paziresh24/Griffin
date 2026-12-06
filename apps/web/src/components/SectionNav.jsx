@@ -1,3 +1,5 @@
+import { NovaMascot } from "./NovaMascot.jsx";
+import { useBackClose } from "../lib/back-stack.js";
 // Where the sections (تلگرام، جاب، حادثه‌ها، …) sit, one choice in Settings → «ظاهر» (ui-prefs.js navStyle;
 // owner 2026-10-24 after a colleague's «اینا اینجا جاش نیست»: «همه حالات رو اضافه کن… برای بقیه به شکل فعلی بمونه»):
 //   list     — rows under «جدید» (or one row of icons, flag navIcons): as before, the default.
@@ -9,15 +11,15 @@
 import { useEffect, useRef, useState } from "react";
 import { Dialog, Popover } from "radix-ui";
 import { Command } from "cmdk";
-import { AlarmClock, ChevronUp, Command as CommandIcon, Grip, MessageCircle, MessageSquare, PanelLeftClose, Pin, PinOff, Plus, Radar, Search, Settings2, Store, TerminalSquare, Users } from "lucide-react";
+import { AlarmClock, ChevronUp, Command as CommandIcon, Grip, MessageCircle, MessageSquare, Moon, PanelLeftClose, Pin, PinOff, Plus, Radar, Search, Settings2, Store, Sun, TerminalSquare, Users } from "lucide-react";
 import { orderNav } from "../drag.js";
 import { moduleNavItems, sectionOn } from "../modules.js";
 import { isMember } from "../auth-me.js";
 import { useModuleBadges, useModuleList, useModuleRoute } from "../module-hooks.js";
 import { badgeText } from "../chat-tools.js";
-import { NAV_ITEMS, setUiPrefs, useUiPrefs } from "../ui-prefs.js";
+import { NAV_ITEMS, setUiPrefs, useLook, useUiPrefs } from "../ui-prefs.js";
 import { isPlainClick } from "../sidebar-width.js";
-import { navigate } from "../api.js";
+import { api, navigate } from "../api.js";
 import { MODULE_ICONS } from "./ModulePage.jsx";
 import { useNavDrag } from "./SidebarDrag.jsx";
 import { locale, t, isRtl } from "../i18n.js";
@@ -333,6 +335,7 @@ export function SectionMenuFoot() {
 }
 
 const PALETTE_EVENT = "griffin:sections-palette";
+export const openSearchPalette = () => window.dispatchEvent(new Event(PALETTE_EVENT));
 /** «Ctrl K» in the search box while the sections live in the user menu: opens the palette. */
 export function PaletteKey() {
   const { flags } = useSections();
@@ -345,11 +348,14 @@ export function PaletteKey() {
 }
 
 /** Ctrl/⌘+K while the sections live in the user menu: a section, a chat (by title) or a command, by name. */
-export function SectionsPalette({ chats = [], onNewChat = null }) {
+export function SectionsPalette({ chats = [], onNewChat = null, theme = "dark", onTheme = null }) {
   const { flags, items } = useSections();
+  const nova = useLook() === "nova";
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
-  const on = navStyleOf(flags) === "menu";
+  useBackClose(open, () => setOpen(false));
+  const [remoteHits, setRemoteHits] = useState([]);
+  const on = nova || navStyleOf(flags) === "menu";
   useEffect(() => {
     if (!on) return undefined;
     const onKey = (event) => {
@@ -366,12 +372,29 @@ export function SectionsPalette({ chats = [], onNewChat = null }) {
     };
   }, [on]);
   useEffect(() => {
-    if (!open) setQuery("");
+    if (!open) { setQuery(""); setRemoteHits([]); }
   }, [open]);
+  useEffect(() => {
+    if (!open || !nova) { setRemoteHits([]); return; }
+    const qStr = query.trim();
+    if (qStr.length < 2) { setRemoteHits([]); return; }
+    let alive = true;
+    const timer = setTimeout(() => {
+      api(`/api/chats/search?q=${encodeURIComponent(qStr)}&limit=8`).then((r) => {
+        if (alive) setRemoteHits(Array.isArray(r?.hits) ? r.hits : []);
+      }).catch(() => {});
+    }, 180);
+    return () => { alive = false; clearTimeout(timer); };
+  }, [open, nova, query]);
   if (!on) return null;
   const close = () => setOpen(false);
   const q = query.trim();
-  const found = q ? chats.filter((c) => !c.sideOf && String(c.title || "").includes(q)).slice(0, 6) : [];
+  const qLow = q.toLowerCase();
+  const found = q
+    ? chats.filter((c) => !c.sideOf && String(c.title || "").toLowerCase().includes(qLow)).slice(0, 10)
+    : (nova ? chats.filter((c) => !c.sideOf && !c.archived && (!c.source || c.source === "manual") && !c.jobId && !c.peer).slice(0, 10) : []);
+  const seen = new Set(found.map((c) => c.id));
+  const extraHits = nova ? remoteHits.filter((h) => !seen.has(h.chatId || h.id)).slice(0, 6) : [];
   const item = (key, value, Icon, label, kind, onSelect) => (
     <Command.Item key={key} value={value} onSelect={() => { close(); onSelect(); }} className="g-sn-palette-item">
       <Icon className="size-4" />
@@ -382,32 +405,52 @@ export function SectionsPalette({ chats = [], onNewChat = null }) {
   return (
     <Dialog.Root open={open} onOpenChange={setOpen}>
       <Dialog.Portal>
-        <Dialog.Overlay className="overlay fixed inset-0 z-40 bg-black/30" />
-        <Dialog.Content dir={isRtl ? "rtl" : "ltr"} className="g-sn-palette pop fixed left-1/2 top-[10vh] z-50 w-[min(35rem,calc(100vw-2rem))] -translate-x-1/2 overflow-hidden rounded-[14px] border bg-card shadow-2xl">
-          <Dialog.Title className="sr-only">{t("رفتن به")}</Dialog.Title>
+        <Dialog.Overlay className="overlay fixed inset-0 z-[68] bg-black/45 backdrop-blur-[2px]" />
+        <Dialog.Content dir={isRtl ? "rtl" : "ltr"} className={`g-sn-palette pop fixed z-[69] overflow-hidden border bg-card shadow-2xl ${nova ? "g-nova-palette inset-0 flex h-dvh w-screen flex-col rounded-none border-0 sm:inset-auto sm:left-1/2 sm:top-[10vh] sm:block sm:h-auto sm:w-[min(35rem,calc(100vw-2rem))] sm:-translate-x-1/2 sm:rounded-[14px] sm:border" : "left-1/2 top-[10vh] w-[min(35rem,calc(100vw-2rem))] -translate-x-1/2 rounded-[14px]"}`}>
+          <Dialog.Title className="sr-only">{t("جستجو")}</Dialog.Title>
           <Command loop>
             <div className="g-sn-palette-input">
               <Search className="size-[18px] shrink-0 text-muted-foreground" />
-              <Command.Input autoFocus value={query} onValueChange={setQuery} placeholder={t("برو به بخش، گفتگو یا کار…")} />
-              <kbd className="g-sn-kbd">Esc</kbd>
+              <Command.Input autoFocus value={query} onValueChange={setQuery} placeholder={nova ? t("جستجو در گفتگوها و بخش‌ها…") : t("برو به بخش، گفتگو یا کار…")} />
+              <kbd className="g-sn-kbd hidden sm:inline-flex">Esc</kbd>
+              <button type="button" onClick={() => setOpen(false)} className="inline-flex h-8 items-center rounded-lg px-2 text-sm text-muted-foreground hover:bg-muted hover:text-foreground sm:hidden">{t("بستن")}</button>
             </div>
-            <Command.List className="scrollbar-thin max-h-[380px] overflow-y-auto p-1.5">
-              <Command.Empty className="px-3 py-5 text-center text-sm text-muted-foreground">{t("چیزی پیدا نشد")}</Command.Empty>
+            <Command.List className="scrollbar-thin max-h-[calc(100dvh-76px)] overflow-y-auto p-1.5 sm:max-h-[380px]">
+              <Command.Empty className="px-3 py-8 text-center text-sm text-muted-foreground"><div className="flex flex-col items-center gap-2">{nova ? <NovaMascot size={42} mood="curious" /> : null}<span>{t("چیزی پیدا نشد")}</span></div></Command.Empty>
+              {nova && (found.length > 0 || extraHits.length > 0) ? (
+                <Command.Group heading={q ? t("نتایج گفتگوها") : t("گفتگوهای اخیر")}>
+                  {found.map((c) => item(`c:${c.id}`, t("گفتگو {title} {id}", { title: c.title, id: c.id }), MessageSquare, c.title, t("گفتگو"), () => navigate(c.id)))}
+                  {extraHits.map((h) => {
+                    const id = h.chatId || h.id;
+                    return item(`hit:${id}`, `${h.title || ""} ${h.snippet || ""} ${q}`, MessageSquare, h.title || t("گفتگو"), t("متن"), () => navigate(id));
+                  })}
+                </Command.Group>
+              ) : null}
+              {nova ? (
+                <Command.Group heading={t("کارها")}>
+                  {item("new", t("کار گفتگوی جدید"), Plus, t("گفتگوی جدید"), t("کار"), () => (onNewChat ? onNewChat() : navigate(null)))}
+                  {onTheme ? item("theme", `${t("تم روشن")} ${t("تم تیره")} theme dark light`, theme === "dark" ? Sun : Moon, theme === "dark" ? t("تغییر به تم روشن") : t("تغییر به تم تیره"), t("ظاهر"), () => onTheme(theme === "dark" ? "light" : "dark")) : null}
+                  {item("settings", t("کار تنظیمات"), Settings2, t("تنظیمات"), t("کار"), () => goTo("/settings"))}
+                </Command.Group>
+              ) : null}
               <Command.Group heading={t("بخش‌ها")}>
                 {items.map((s) => item(s.id, t("بخش {label}", { label: s.label }), s.icon, s.label, t("بخش"), () => goTo(s.path)))}
                 {item("market", t("بخش بازارچه"), Store, t("بازارچه"), t("بخش"), openMarket)}
               </Command.Group>
-              {found.length ? (
+              {!nova && found.length ? (
                 <Command.Group heading={t("گفتگوها")}>
                   {found.map((c) => item(`c:${c.id}`, t("گفتگو {title} {id}", { title: c.title, id: c.id }), MessageSquare, c.title, t("گفتگو"), () => navigate(c.id)))}
                 </Command.Group>
               ) : null}
-              <Command.Group heading={t("کارها")}>
-                {item("new", t("کار گفتگوی جدید"), Plus, t("گفتگوی جدید"), t("کار"), () => (onNewChat ? onNewChat() : navigate(null)))}
-                {item("settings", t("کار تنظیمات"), Settings2, t("تنظیمات"), t("کار"), () => goTo("/settings"))}
-              </Command.Group>
+              {!nova ? (
+                <Command.Group heading={t("کارها")}>
+                  {item("new", t("کار گفتگوی جدید"), Plus, t("گفتگوی جدید"), t("کار"), () => (onNewChat ? onNewChat() : navigate(null)))}
+                  {onTheme ? item("theme", `${t("تم روشن")} ${t("تم تیره")} theme dark light`, theme === "dark" ? Sun : Moon, theme === "dark" ? t("تغییر به تم روشن") : t("تغییر به تم تیره"), t("ظاهر"), () => onTheme(theme === "dark" ? "light" : "dark")) : null}
+                  {item("settings", t("کار تنظیمات"), Settings2, t("تنظیمات"), t("کار"), () => goTo("/settings"))}
+                </Command.Group>
+              ) : null}
             </Command.List>
-            <div className="g-sn-palette-foot">
+            <div className="g-sn-palette-foot hidden sm:flex">
               <span><kbd className="g-sn-kbd">↑</kbd><kbd className="g-sn-kbd">↓</kbd> {t("انتخاب")}</span>
               <span><kbd className="g-sn-kbd">Enter</kbd> {t("باز کردن")}</span>
               <span><kbd className="g-sn-kbd">Esc</kbd> {t("بستن")}</span>

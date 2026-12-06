@@ -3,5 +3,14 @@
   "دانلود": "Download",
   "بزرگ‌تر": "Expand",
   "[بریده شد]": "[truncated]",
-  "در حال بارگذاری…": "Loading…"
+  "در حال بارگذاری…": "Loading…",
+  "نمایش تمام‌صفحه": "View fullscreen",
+  "تصویر": "Image",
+  "کوچک‌نمایی": "Zoom out",
+  "بزرگ‌نمایی": "Zoom in",
+  "تغییر بزرگ‌نمایی": "Toggle zoom",
+  "اندازهٔ اصلی": "Reset zoom",
+  "بستن": "Close",
+  "قبلی": "Previous",
+  "بعدی": "Next"
 }

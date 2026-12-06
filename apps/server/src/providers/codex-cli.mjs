@@ -1,0 +1,526 @@
+import { spawn as nodeSpawn } from "node:child_process";
+import { createHash, randomUUID } from "node:crypto";
+import fs from "node:fs";
+import path from "node:path";
+import readline from "node:readline";
+import { PROVIDER_OPENAI, SECURITY_TRUSTED } from "./ids.mjs";
+import { openMcpTurn } from "./mcp-bridge.mjs";
+import { genv } from "../env.mjs";
+import { hardenedEnv } from "../claude-safety.mjs";
+import { accountEgressEnv } from "../account-egress.mjs";
+import { maskText } from "../redact.mjs";
+import { createTurnGate, gateAgent, maxTurnsFromEnv } from "./turn-gate.mjs";
+
+// A ChatGPT/Codex subscription through OpenAI's own `codex app-server` (JSON-RPC on stdio) instead of
+// Griffin calling chatgpt.com/backend-api with the CLI's OAuth client. The binary signs in, refreshes and
+// talks to the backend; Griffin only supplies the prompt and its tools (an MCP bridge, the same one
+// opencode.mjs uses). One app-server per account, with its own CODEX_HOME, exit and clock.
+//   sign-in   account/login/start {type:"chatgptDeviceCode"}  → userCode + verificationUrl (no browser here)
+//   a turn    thread/start | thread/resume → turn/start → item/* notifications → turn/completed
+
+export const CODEX_CLI_MODELS = [
+  { id: "gpt-5.4", name: "GPT-5.4", label: "GPT-5.4" },
+  { id: "gpt-5.4-mini", name: "GPT-5.4 mini", label: "GPT-5.4 mini", more: true },
+];
+export const DEFAULT_CODEX_CLI_MODEL = "gpt-5.4";
+const REQUEST_TIMEOUT_MS = 30_000;
+// Ported from T3 Code's Codex adapter (apps/server/src/orchestration-v2/Adapters/CodexAdapterV2.ts):
+const SETUP_DEADLINE_MS = 120_000; // initialize, thread start/resume, turn start: longer silence = a wedged app-server
+const SETUP_METHODS = new Set(["initialize", "thread/start", "thread/resume", "turn/start"]);
+// Codex holds a writer lock on a thread for as long as any app-server sharing the CODEX_HOME has it loaded.
+export const THREAD_IN_USE_MESSAGE = "این گفتگو در برنامهٔ دیگری از Codex (اپ، CLI یا افزونهٔ IDE) باز است و Codex هر بار فقط یک برنامه را اجازهٔ نوشتن می‌دهد. آن برنامه را ببندید و پیام را دوباره بفرستید.";
+export const isActiveWriterError = (e) => e?.rpc?.code === -32600 && String(e.rpc.message || "").includes("already has an active writer");
+export const isThreadNotFoundError = (e) => e?.rpc?.code === -32600 && String(e.rpc.message || "").startsWith("thread not found:");
+// Per-thread settings T3 sets for every thread: tool calls stop waiting on the reasoning summary, MCP servers get a grace period.
+const THREAD_CONFIG = { mcp_optional_startup_grace_ms: 10_000, "features.concurrent_reasoning_summaries": true };
+// A Griffin tool may run long (a shell, a deploy): Codex's own MCP tool timeout is raised to an hour.
+const MCP_TOOL_TIMEOUT_SEC = 3600;
+
+/** Where account `id` keeps its Codex state (auth.json, sessions): <data>/codex-accounts/<id>. */
+export const codexHomeDir = (id, env = process.env) => path.join(genv("DATA", "/data", env), "codex-accounts", String(id));
+
+export function resolveCodexBinary({ customBin = "", env = process.env } = {}) {
+  for (const candidate of [customBin, env?.GRIFFIN_CODEX_BIN]) if (candidate && fs.existsSync(candidate)) return candidate;
+  return "codex";
+}
+
+// The account's env: its own CODEX_HOME, its pinned exit and clock, telemetry off. A key in the env would
+// make codex use the API instead of the subscription, so none passes.
+export function codexEnv(id, egress = null, env = process.env, apiKey = "") {
+  const out = { ...env, CODEX_HOME: codexHomeDir(id, env) };
+  for (const k of ["OPENAI_API_KEY", "CODEX_API_KEY", "OPENAI_BASE_URL"]) delete out[k];
+  const hardened = hardenedEnv(accountEgressEnv(out, egress), { telemetry: false });
+  // A key account (a site that sells OpenAI-compatible access only to Codex): the key reaches the binary
+  // through the env var its config.toml names, never through a file.
+  return apiKey ? { ...hardened, [CODEX_API_ENV]: apiKey } : hardened;
+}
+
+export const CODEX_API_ENV = "GRIFFIN_CODEX_PROVIDER_KEY";
+const API_PROVIDER_ID = "griffin-api";
+const tomlString = (v) => JSON.stringify(String(v));
+
+/** config.toml of a key account: Codex's own custom model provider, speaking the Responses API to baseUrl. */
+export function codexApiConfigToml(baseUrl) {
+  return [
+    `model_provider = ${tomlString(API_PROVIDER_ID)}`,
+    "",
+    `[model_providers.${API_PROVIDER_ID}]`,
+    `name = ${tomlString("API")}`,
+    `base_url = ${tomlString(String(baseUrl).replace(/\/+$/, ""))}`,
+    'wire_api = "responses"',
+    `env_key = ${tomlString(CODEX_API_ENV)}`,
+    "",
+  ].join("\n");
+}
+
+/** JSON-RPC over the stdio of one `codex app-server`; restarts on the next call after it exits. */
+export function createAppServer({ id, bin, env, spawnImpl = nodeSpawn, requestTimeoutMs = REQUEST_TIMEOUT_MS, setupDeadlineMs = SETUP_DEADLINE_MS }) {
+  let child = null;
+  let ready = null;
+  let nextId = 0;
+  const pending = new Map();
+  const listeners = new Set();
+  // The server asks, the answer is policy and never per run (one app-server carries many threads):
+  // no command or patch is approved here, MCP elicitations of Griffin's own bridge are accepted.
+  const requestHandler = (req) => (req.method === "mcpServer/elicitation/request" ? { action: "accept", content: {} } : /Approval$/.test(req.method) ? { decision: "decline" } : {});
+  let stderrTail = "";
+
+  const failAll = (error) => {
+    for (const p of pending.values()) p.reject(error);
+    pending.clear();
+  };
+  const write = (msg) => child.stdin.write(`${JSON.stringify(msg)}\n`);
+
+  function start() {
+    fs.mkdirSync(env.CODEX_HOME, { recursive: true, mode: 0o700 });
+    const proc = spawnImpl(bin, ["app-server"], { env, stdio: ["pipe", "pipe", "pipe"] });
+    child = proc;
+    proc.stderr?.on("data", (chunk) => {
+      stderrTail = (stderrTail + String(chunk || "")).slice(-4_000);
+    });
+    readline.createInterface({ input: proc.stdout, crlfDelay: Infinity }).on("line", (line) => {
+      let msg;
+      try {
+        msg = JSON.parse(line);
+      } catch {
+        return;
+      }
+      if (msg.id !== undefined && !msg.method) {
+        const p = pending.get(msg.id);
+        if (!p) return;
+        pending.delete(msg.id);
+        if (msg.error) p.reject(Object.assign(new Error(String(msg.error.message || "codex error")), { rpc: msg.error }));
+        else p.resolve(msg.result);
+      } else if (msg.id !== undefined && msg.method) {
+        Promise.resolve(requestHandler(msg))
+          .catch(() => ({ decision: "decline" }))
+          .then((result) => write({ jsonrpc: "2.0", id: msg.id, result }));
+      } else if (msg.method) {
+        for (const fn of listeners) fn(msg);
+      }
+    });
+    const gone = (error) => {
+      if (child !== proc) return;
+      child = null;
+      ready = null;
+      failAll(error);
+    };
+    proc.once("error", (e) => gone(e?.code === "ENOENT" ? Object.assign(new Error("باینری codex نصب نیست؛ `npm i -g @openai/codex` یا GRIFFIN_CODEX_BIN."), { code: "engine_unavailable" }) : e));
+    proc.once("close", (code) => gone(new Error(`codex app-server exited (${code})${stderrTail ? `: ${stderrTail.trim().slice(-300)}` : ""}`)));
+  }
+
+  function request(method, params, timeoutMs = SETUP_METHODS.has(method) ? setupDeadlineMs : requestTimeoutMs) {
+    if (!child) return Promise.reject(new Error("codex app-server is not running"));
+    const rid = ++nextId;
+    return new Promise((resolve, reject) => {
+      const timer = setTimeout(() => {
+        pending.delete(rid);
+        // Session setup and a turn start answer promptly: silence this long is a wedged app-server (T3 Code).
+        // It is retired so the next call starts a fresh one; every other request just times out.
+        const wedged = SETUP_METHODS.has(method);
+        const error = Object.assign(new Error(`codex ${method} did not answer in ${Math.round(timeoutMs / 1000)}s${wedged ? "؛ app-server بسته شد و نوبت بعد از نو شروع می‌شود." : ""}`), wedged ? { code: "engine_unavailable", wedged: true } : {});
+        if (wedged) retire();
+        reject(error);
+      }, timeoutMs);
+      timer.unref?.();
+      pending.set(rid, {
+        resolve: (v) => (clearTimeout(timer), resolve(v)),
+        reject: (e) => (clearTimeout(timer), reject(e)),
+      });
+      write({ jsonrpc: "2.0", id: rid, method, params });
+    });
+  }
+
+  // Kill the process and forget it: whatever waits on it fails, the next call spawns a new one.
+  function retire() {
+    const proc = child;
+    child = null;
+    ready = null;
+    try { proc?.kill("SIGKILL"); } catch {}
+    failAll(new Error("codex app-server was retired"));
+  }
+
+  async function ensure() {
+    if (!ready) {
+      start();
+      ready = request("initialize", { clientInfo: { name: "griffin", title: "Griffin", version: "1" } })
+        // Codex answers a second initialize with «Already initialized»: the server is ready all the same.
+        .catch((e) => (e?.rpc?.code === -32600 && e.rpc.message === "Already initialized" ? undefined : Promise.reject(e)))
+        .then(() => write({ jsonrpc: "2.0", method: "initialized" }))
+        .catch((e) => {
+          ready = null;
+          try { child?.kill("SIGKILL"); } catch {}
+          child = null;
+          throw e;
+        });
+    }
+    await ready;
+    return { request };
+  }
+
+  return {
+    ensure,
+    request: async (method, params, timeoutMs) => (await ensure(), request(method, params, timeoutMs)),
+    onNotification(fn) {
+      listeners.add(fn);
+      return () => listeners.delete(fn);
+    },
+    stop() {
+      const proc = child;
+      child = null;
+      ready = null;
+      try { proc?.kill("SIGTERM"); } catch {}
+    },
+    get running() {
+      return Boolean(child);
+    },
+  };
+}
+
+const servers = new Map(); // id -> { fingerprint, server }
+export function appServerFor(id, { bin, egress = null, spawnImpl, env = process.env, setupDeadlineMs, apiKey = "", baseUrl = "" } = {}) {
+  const runEnv = codexEnv(id, egress, env, apiKey);
+  if (apiKey && baseUrl) {
+    fs.mkdirSync(runEnv.CODEX_HOME, { recursive: true, mode: 0o700 });
+    const file = path.join(runEnv.CODEX_HOME, "config.toml");
+    const toml = codexApiConfigToml(baseUrl);
+    if (!fs.existsSync(file) || fs.readFileSync(file, "utf8") !== toml) fs.writeFileSync(file, toml, { encoding: "utf8", mode: 0o600 });
+  }
+  const fingerprint = JSON.stringify([bin, runEnv.CODEX_HOME, egress?.proxyUrl || "", egress?.timezone || "", apiKey ? createHash("sha256").update(`${baseUrl}\n${apiKey}`).digest("hex") : ""]);
+  const cur = servers.get(id);
+  if (cur && cur.fingerprint === fingerprint) return cur.server;
+  cur?.server.stop();
+  const server = createAppServer({ id, bin, env: runEnv, spawnImpl, ...(setupDeadlineMs ? { setupDeadlineMs } : {}) });
+  servers.set(id, { fingerprint, server });
+  return server;
+}
+export const stopAppServer = (id) => {
+  servers.get(id)?.server.stop();
+  servers.delete(id);
+};
+
+// ---------------------------------------------------------------- sign-in (official device code)
+
+export function createCodexCliAuth({ dataDir = "", binary = "", egressOf = () => null, spawnImpl, env = process.env, now = () => Date.now(), onConnected = () => {} } = {}) {
+  const flows = new Map(); // id -> { status, userCode, verificationUrl, loginId, error, off, expiresAt }
+  const serverOf = (id) => appServerFor(id, { bin: resolveCodexBinary({ customBin: binary, env }), egress: egressOf(id), spawnImpl, env: { ...env, ...(dataDir ? { GRIFFIN_DATA: dataDir } : {}) } });
+
+  // identity() is read synchronously (the engine list), so it answers from the last account/read and
+  // asks the app-server again in the background.
+  const idents = new Map(); // id -> { value, at }
+  async function refreshIdentity(id) {
+    try {
+      const r = await serverOf(id).request("account/read", { refreshToken: false });
+      const a = r?.account;
+      const value = a?.type === "chatgpt" ? { email: a.email || null, plan: a.planType || null, method: "codex-cli" } : null;
+      idents.set(id, { value, at: now() });
+      return value;
+    } catch {
+      return idents.get(id)?.value || null;
+    }
+  }
+  function identity(id) {
+    const cur = idents.get(id);
+    if (!cur || now() - cur.at > 60_000) {
+      idents.set(id, { value: cur?.value || null, at: now() });
+      refreshIdentity(id);
+    }
+    return cur?.value || null;
+  }
+
+  const finish = (id, flow, patch) => {
+    flow.off?.();
+    flow.off = null;
+    Object.assign(flow, patch);
+    if (flow.status === "ready") {
+      refreshIdentity(id).finally(() => {
+        try { onConnected(id); } catch {}
+      });
+    }
+  };
+
+  return {
+    async start(id) {
+      this.cancel(id);
+      const server = serverOf(id);
+      const r = await server.request("account/login/start", { type: "chatgptDeviceCode" });
+      if (!r?.userCode || !r?.verificationUrl) throw new Error("codex کد ورود نداد");
+      const flow = { plan: "codex", status: "pending", userCode: String(r.userCode), verificationUrl: String(r.verificationUrl), loginId: r.loginId, expiresAt: now() + 15 * 60_000, off: null };
+      flow.off = server.onNotification((m) => {
+        if (m.method !== "account/login/completed" || (m.params?.loginId && m.params.loginId !== flow.loginId)) return;
+        finish(id, flow, m.params?.success ? { status: "ready" } : { status: "failed", error: String(m.params?.error || "ورود انجام نشد") });
+      });
+      flows.set(id, flow);
+      return this.status(id);
+    },
+    status(id) {
+      const flow = flows.get(id);
+      if (!flow) return { status: "idle" };
+      if (flow.status === "pending" && now() >= flow.expiresAt) finish(id, flow, { status: "failed", error: "مهلت ۱۵ دقیقه‌ای کد تمام شد؛ دوباره شروع کنید." });
+      return { plan: "codex", status: flow.status, userCode: flow.userCode, verificationUrl: flow.verificationUrl, ...(flow.error ? { error: flow.error } : {}), expiresAt: flow.expiresAt };
+    },
+    identity,
+    refreshIdentity,
+    async submit() {
+      throw new Error("ورود کدکس با کد دستگاه است؛ کدی برای ثبت نیست.");
+    },
+    async logout(id) {
+      await serverOf(id).request("account/logout", {}).catch(() => {});
+    },
+    cancel(id) {
+      const flow = flows.get(id);
+      flows.delete(id);
+      if (!flow) return;
+      flow.off?.();
+      if (flow.status === "pending" && flow.loginId) serverOf(id).request("account/login/cancel", { loginId: flow.loginId }).catch(() => {});
+    },
+    async rateLimits(id) {
+      return serverOf(id).request("account/rateLimits/read", {}).catch(() => null);
+    },
+  };
+}
+
+// ---------------------------------------------------------------- the provider
+
+const limitCodes = new Set(["usageLimitExceeded", "rateLimitExceeded", "sessionBudgetExceeded", "serverOverloaded"]);
+const errorInfoName = (info) => (typeof info === "string" ? info : info && typeof info === "object" ? Object.keys(info)[0] || "" : "");
+
+const mcpTool = (name, args) => ({ type: "mcp", args: { providerIdentifier: "custom-user-tools", toolName: String(name || "tool"), args: args && typeof args === "object" ? args : {} } });
+const toolResult = (item) => ({
+  status: item.status === "failed" || item.error ? "error" : "success",
+  value: { content: [{ type: "text", text: maskText(typeof item.result === "string" ? item.result : JSON.stringify(item.result?.content ?? item.result ?? item.error ?? item.aggregatedOutput ?? "")) }] },
+});
+
+export function createCodexCliProvider({ id, defaultModel = DEFAULT_CODEX_CLI_MODEL, binary = "", dataDir = "", egress = null, securityProfile = SECURITY_TRUSTED, spawnImpl, env = process.env, setupDeadlineMs, apiKey = "", baseUrl = "", fetchImpl = globalThis.fetch } = {}) {
+  // apiKey + baseUrl: a key account — Codex (the only client such a site allows) talks to baseUrl with the key.
+  const keyed = Boolean(apiKey && baseUrl);
+  const server = () => appServerFor(id, { bin: resolveCodexBinary({ customBin: binary, env }), egress, spawnImpl, setupDeadlineMs, ...(keyed ? { apiKey, baseUrl } : {}), env: { ...env, ...(dataDir ? { GRIFFIN_DATA: dataDir } : {}) } });
+
+  // The site's own /models answers with what the key may use (its Codex catalogue lists models it does not sell).
+  async function listKeyedModels() {
+    const r = await fetchImpl(`${String(baseUrl).replace(/\/+$/, "")}/models`, { headers: { authorization: `Bearer ${apiKey}` }, signal: AbortSignal.timeout(15_000) });
+    if (!r.ok) throw new Error(`models ${r.status}`);
+    const j = await r.json();
+    return (j?.data || []).map((m) => ({ id: String(m.id), name: String(m.display_name || m.id), label: String(m.display_name || m.id), provider: PROVIDER_OPENAI }));
+  }
+
+  async function listModels() {
+    if (keyed) {
+      try {
+        const list = await listKeyedModels();
+        if (list.length) return list;
+      } catch {}
+      return [{ id: defaultModel, name: defaultModel, label: defaultModel, provider: PROVIDER_OPENAI }];
+    }
+    try {
+      const r = await server().request("model/list", {});
+      const list = (r?.data || r?.models || []).filter((m) => !m.hidden).map((m) => ({ id: String(m.id || m.model), name: String(m.displayName || m.id || m.model), label: String(m.displayName || m.id || m.model), provider: PROVIDER_OPENAI }));
+      if (list.length) return list;
+    } catch {}
+    return CODEX_CLI_MODELS.map((m) => ({ ...m, provider: PROVIDER_OPENAI }));
+  }
+
+  async function health() {
+    if (keyed) {
+      try {
+        await listKeyedModels();
+        return { ok: true, status: 200, mode: "codex-cli-key" };
+      } catch (error) {
+        return { ok: false, error: String(error?.message || error), mode: "codex-cli-key" };
+      }
+    }
+    try {
+      const r = await server().request("account/read", { refreshToken: false });
+      return r?.account ? { ok: true, status: 200, mode: "codex-cli" } : { ok: false, status: 401, error: "not_signed_in", mode: "codex-cli" };
+    } catch (error) {
+      return { ok: false, error: String(error?.message || error), mode: "codex-cli" };
+    }
+  }
+
+  const turnGate = createTurnGate(maxTurnsFromEnv(env));
+  function makeAgent(initialThreadId, options = {}) {
+    let threadId = initialThreadId ? String(initialThreadId) : null;
+    const fallbackId = threadId || randomUUID();
+    return {
+      get agentId() {
+        return threadId || fallbackId;
+      },
+      async send(message, sendOptions = {}) {
+        let settle;
+        let settled = false;
+        const done = new Promise((resolve) => (settle = resolve));
+        const finish = (result) => {
+          if (settled) return;
+          settled = true;
+          settle(result);
+        };
+        let turnId = null;
+        let interrupted = false;
+        let mcp = null;
+        const run = {
+          id: randomUUID(),
+          supports: (cap) => cap === "cancel",
+          async cancel() {
+            interrupted = true;
+            mcp?.close().catch(() => {});
+            if (threadId && turnId) await server().request("turn/interrupt", { threadId, turnId }).catch(() => {});
+            else finish({ status: "cancelled" });
+          },
+          wait: () => done,
+        };
+        const emit = (update) => sendOptions.onDelta?.({ update });
+
+        (async () => {
+          let off = () => {};
+          try {
+            const srv = server();
+            const tools = options.customTools || {};
+            const home = codexHomeDir(id, { ...env, ...(dataDir ? { GRIFFIN_DATA: dataDir } : {}) });
+            const config = { ...THREAD_CONFIG };
+            const bindTools = async (sessionId) => {
+              mcp = await openMcpTurn({ root: home, chatId: options.chatId, sessionId, tools });
+              config.mcp_servers = mcp.command
+                ? { griffin: { command: mcp.command[0], args: mcp.command.slice(1), tool_timeout_sec: MCP_TOOL_TIMEOUT_SEC } }
+                : {};
+            };
+            await bindTools(threadId);
+            if (interrupted) return finish({ status: "cancelled" });
+            const model = String(sendOptions.model?.id || options.model?.id || options.model || defaultModel);
+            const rules = options.rules ? String(options.rules).trim() : "";
+            const threadParams = {
+              model,
+              cwd: options.cwd || process.cwd(),
+              approvalPolicy: "never",
+              sandbox: securityProfile === SECURITY_TRUSTED ? "workspace-write" : "read-only",
+              config,
+              ...(rules ? { developerInstructions: rules } : {}),
+            };
+            let started;
+            if (threadId) {
+              // A thread Codex no longer has (its rollout was cleaned up, another CODEX_HOME) starts again rather than failing the chat.
+              started = await srv.request("thread/resume", { threadId, ...threadParams }).catch((error) => (isThreadNotFoundError(error) ? null : Promise.reject(error)));
+              if (!started) {
+                threadId = null;
+                await mcp.close();
+                if (interrupted) return finish({ status: "cancelled" });
+                await bindTools(null);
+              }
+            }
+            if (interrupted) return finish({ status: "cancelled" });
+            if (!started) started = await srv.request("thread/start", threadParams);
+            threadId = String(started?.thread?.id || threadId || "");
+            if (!threadId) throw new Error("codex thread did not start");
+            mcp.remember(threadId);
+            sendOptions.onSessionId?.(threadId);
+            if (interrupted) return finish({ status: "cancelled" });
+
+            let usage = null;
+            let failure = null;
+            const items = new Map();
+            off = srv.onNotification((m) => {
+              const p = m.params || {};
+              if (p.threadId && p.threadId !== threadId) return;
+              switch (m.method) {
+                case "item/agentMessage/delta":
+                  emit({ type: "text-delta", text: String(p.delta || "") });
+                  break;
+                case "item/reasoning/summaryTextDelta":
+                case "item/reasoning/textDelta":
+                  emit({ type: "thinking-delta", text: String(p.delta || "") });
+                  break;
+                case "item/started": {
+                  const it = p.item || {};
+                  if (it.type === "mcpToolCall" || it.type === "commandExecution" || it.type === "fileChange") {
+                    items.set(it.id, it);
+                    const name = it.type === "mcpToolCall" ? it.tool : it.type === "commandExecution" ? "shell" : "apply_patch";
+                    emit({ type: "tool-call-started", callId: it.id, toolCall: mcpTool(name, it.type === "mcpToolCall" ? it.arguments : { command: it.command }) });
+                  }
+                  break;
+                }
+                case "item/completed": {
+                  const it = p.item || {};
+                  if (items.has(it.id)) {
+                    const name = it.type === "mcpToolCall" ? it.tool : it.type === "commandExecution" ? "shell" : "apply_patch";
+                    emit({ type: "tool-call-completed", callId: it.id, toolCall: { ...mcpTool(name, it.type === "mcpToolCall" ? it.arguments : { command: it.command }), result: toolResult(it) } });
+                  }
+                  break;
+                }
+                case "thread/tokenUsage/updated":
+                  usage = p.tokenUsage?.total || usage;
+                  break;
+                case "error":
+                  if (!p.willRetry) failure = p.error;
+                  break;
+                case "turn/completed": {
+                  const turn = p.turn || {};
+                  if (usage) emit({ type: "turn-ended", usage: { input: usage.inputTokens - (usage.cachedInputTokens || 0), output: usage.outputTokens, cacheRead: usage.cachedInputTokens || 0, cacheWrite: usage.cacheWriteInputTokens || 0 } });
+                  if (turn.status === "completed") return finish({ status: "finished" });
+                  if (turn.status === "interrupted" || interrupted) return finish({ status: "cancelled" });
+                  const err = turn.error || failure || {};
+                  const name = errorInfoName(err.codexErrorInfo);
+                  return finish({
+                    status: "error",
+                    error: { message: String(err.message || "codex turn failed"), ...(limitCodes.has(name) ? { code: "plan_limit" } : name === "unauthorized" || /\b401\b|Unauthorized/.test(String(err.message || "")) ? { code: "auth" } : {}) },
+                  });
+                }
+              }
+            });
+            const text = typeof message === "string" ? message : String(message?.text || "");
+            const turn = await srv.request("turn/start", {
+              threadId,
+              input: [{ type: "text", text, text_elements: [] }],
+              model,
+              ...(sendOptions.effort ? { effort: sendOptions.effort } : {}),
+            });
+            turnId = turn?.turn?.id || null;
+            if (interrupted && turnId) await srv.request("turn/interrupt", { threadId, turnId }).catch(() => {});
+            await done;
+          } catch (error) {
+            finish({
+              status: interrupted ? "cancelled" : "error",
+              error: isActiveWriterError(error) ? { message: THREAD_IN_USE_MESSAGE, code: "thread_busy" } : { message: String(error?.message || error), ...(error?.code ? { code: error.code } : {}) },
+            });
+          } finally {
+            off();
+            if (mcp) await mcp.close().catch(() => {});
+          }
+        })();
+        return run;
+      },
+    };
+  }
+
+  return {
+    kind: PROVIDER_OPENAI,
+    securityProfile,
+    mode: "codex-cli",
+    refreshToolsPerTurn: true,
+    plan: "codex",
+    defaultModel,
+    listModels,
+    health,
+    create: (options = {}) => gateAgent(makeAgent(options.agentId || null, options), turnGate),
+    resume: (agentId, options = {}) => gateAgent(makeAgent(agentId, options), turnGate),
+    resetSession: () => {},
+  };
+}

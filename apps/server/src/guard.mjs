@@ -222,6 +222,9 @@ export function classify(name, args = {}) {
     const command = String(args?.command || "");
     return routerReadOnly(command) ? null : { approve: `دستور روی روتر ${args?.router || ""}`.trim() };
   }
+  if (name === "mikrotik_api") {
+    return routerApiReadOnly(args?.command, args?.args) ? null : { approve: `دستور API روی روتر ${args?.router || ""}`.trim() };
+  }
   // Deleting is not creating (2026-10-29, freeturn-monitor): every call names its one object, has
   // no scope (scopeOf) so a yes is never learned for a namespace, and no colleague passes it on
   // their own namespace — only the owner's yes or a full-access grant (index.mjs skips the gate).
@@ -252,6 +255,18 @@ export function routerReadOnly(command) {
   });
 }
 
+export function routerApiReadOnly(command, args = []) {
+  const cmd = String(command || "").trim();
+  if (!/^\/[a-z0-9-/]+$/i.test(cmd)) return false;
+  if (!/\/(print|getall|ping)$/i.test(cmd) && cmd.toLowerCase() !== "/ping") return false;
+  const list = Array.isArray(args) ? args : [];
+  for (const w of list) {
+    const s = String(w || "");
+    if (/^=(file|dst-path|upload)=?/i.test(s)) return false;
+  }
+  return true;
+}
+
 // Persian answers make ASCII \b useless (word chars are [A-Za-z0-9_] only), so word ends are
 // expressed with a Unicode lookahead: "بله، بساز" is a yes, "بساز ولی جدا" too, "none" is not a no.
 const YES_RE = /^(بله|آره|باشه|برو|بزن|انجام|تأیید|تایید|yes|y|ok|۱|1)(?![\p{L}\p{N}])/iu;
@@ -265,6 +280,15 @@ const NEG_ANYWHERE = /نکن|نزن|نشه|نمی ?خوام|نمی ?خواهم|�
 // answer «مرج کن», «تأیید — مرج شود», «دوباره تأیید می‌کنم» and none of those matched the literal
 // yes-list (2026-09-29: one merge approval was therefore re-asked seven times). An answer that is
 // itself a question blesses nothing.
+// A typed reply that is a question or «I don't understand» is not a «no» (2026-12-01: a colleague answered
+// «نفهمیدم چی میگی؟» / «نمی فهمم یعنی چی» to jargon cards and the step stayed closed for good).
+const CONFUSED_RE = /نفهم|نمی ?فهم|یعنی چی|یعنی چه|چه نیازی|چرا |برای چی|چی میگی|متوجه نشد/;
+export function isClarification(reply) {
+  const r = String(reply || "").trim();
+  if (!r || NO_RE.test(r) || NEG_ANYWHERE.test(r)) return false;
+  return /[؟?]/.test(r) || CONFUSED_RE.test(r);
+}
+
 export function consentOf(conf) {
   if (typeof conf === "string") conf = { answered: true, answer: conf };
   // Only a real answer can consent: an unanswered or cancelled question (answered:false) is never
@@ -381,10 +405,14 @@ function approvalShaped(options) {
 const ORDER_MS = 30 * 60 * 1000;
 const orders = new Map(); // rootChatId -> { until, text }
 const ORDER_RE = /(?<![\p{L}])(بده|بدی|بدید|بکن|بکنی|بکنید|بزن|بزنی|بزنید|بساز|بسازی|بسازید|انجام|اعمال|مرج|مرجش|مرج کن|ادامه بده|حلش کن|درستش کن|ببرش|برو جلو|اوکیه|موافقم|بله|آره)(?![\p{L}])/u;
-export function noteOwnerOrder(store, chatId, text) {
+export function isOwnerOrder(text) {
   const s = String(text || "").trim();
   if (!s || NO_RE.test(s) || NEG_ANYWHERE.test(s) || !ORDER_RE.test(s)) return false;
-  if (/^(چرا|چی|کجا|کی|آیا)\b/.test(s)) return false;
+  return !/^(چرا|چی|کجا|کی|آیا)\b/.test(s);
+}
+export function noteOwnerOrder(store, chatId, text) {
+  const s = String(text || "").trim();
+  if (!isOwnerOrder(s)) return false;
   const root = store?.rootChatId?.(chatId) || chatId;
   orders.set(root, { until: Date.now() + ORDER_MS, text: s.slice(0, 300) });
   vetoes.delete(root);
@@ -453,13 +481,20 @@ function scopeOf(name, args) {
   // keeps its own question.
   if (name === "debug_exec" || name === "ssh_exec") {
     const cmd = String(a.command || a.cmd || "");
-    if (!cmd || gitWrite(cmd) || controlPlaneWrite(cmd) || SHELL_CHANGE.test(cmd)) return null;
+    if (!cmd || gitWrite(cmd) || controlPlaneWrite(cmd) || SHELL_CHANGE.test(quietRedirects(cmd))) return null;
     return { host: a.host || "sandbox" };
   }
   return null;
 }
 
 const SHELL_CHANGE = /\b(rm|mv|cp|dd|tee|chmod|chown|kill|pkill|reboot|shutdown|sed\s+-i|kubectl\b[^\n]*\b(apply|delete|patch|edit|scale|replace|create|annotate|label|drain|cordon|rollout)|helm\s+(install|upgrade|uninstall|rollback)|systemctl\s+(restart|stop|start|disable|enable|reload|kill|mask)|docker\s+(compose\s+\S*\s*)?(rm|stop|restart|kill|up|down|push|rmi|prune|update|exec)|psql|mysql|curl\b[^\n]*-(X|d)\b)|>/i;
+
+// `2>&1`, `2>/dev/null`, `&>/dev/null` write nothing; counting their `>` as a change kept every
+// read-only step on one host out of the per-host yes (2026-12-01, chat 5d3afd99: 61 separate cards
+// for ssh_exec reads on .46, almost all `… 2>/dev/null | head`).
+export function quietRedirects(cmd) {
+  return String(cmd || "").replace(/\d*>&\d+/g, " ").replace(/(?:&|\d)?>>?\s*\/dev\/null\b/g, " ");
+}
 
 function pageRulePrefix(url) {
   const m = /^https?:\/\/([^/]+)\/([^/*?]*)/i.exec(String(url || ""));
@@ -540,7 +575,7 @@ export function forgetDecisions() {
 const WHY = "why"; // older prompts still send it; stripped, never shown
 const INTENT = "intent";
 // Tools whose `description` is the step's name in the chat (apps/broker/src/step-title.mjs).
-const STEP_TITLED = new Set(["debug_exec", "ssh_exec", "kube_exec", "mikrotik_exec"]);
+const STEP_TITLED = new Set(["debug_exec", "ssh_exec", "kube_exec", "mikrotik_exec", "mikrotik_api"]);
 
 // A code-built question names the tool and its args, which tells the owner nothing about whether
 // the path is right. Only the agent knows what the requester wants, so gated tools take one plain
@@ -554,7 +589,7 @@ const INTENT_SCHEMA = {
 };
 
 function mayAsk(name, extra) {
-  return NEEDS_APPROVAL.has(name) || ["pg_query", "gitlab_mr", "gitlab_pipeline", "mikrotik_exec", "debug_exec", "ssh_exec", "arvan_cache_purge"].includes(name) || Boolean(extra?.has(name));
+  return NEEDS_APPROVAL.has(name) || ["pg_query", "gitlab_mr", "gitlab_pipeline", "mikrotik_exec", "mikrotik_api", "debug_exec", "ssh_exec", "arvan_cache_purge"].includes(name) || Boolean(extra?.has(name));
 }
 
 function withIntent(schema) {
@@ -714,7 +749,10 @@ export function secretsGate(tools, { chatId, asks, store = null, caller = "?", m
 // mode "escalate": a colleague's read-only chain — refused with the handoff instruction (handoff.mjs).
 // mode "refuse": nobody can approve on this path yet (external peers until a two-party approval
 // flow exists) — gated calls are refused and audited instead of asking.
-export function guardTools(tools, { chatId, asks, store = null, caller = "?", extra = null, allowPass = null, mode = "ask", verdictOf = classify } = {}) {
+// reclaim(why): his own chat held by someone else's words (index.mjs) — before the first per-call
+// question of a run, offer request_shell's one card; on {granted} the chat is his again and the next
+// turn starts on «بدون پرسیدن», so this call ends the turn instead of asking per command.
+export function guardTools(tools, { chatId, asks, store = null, caller = "?", extra = null, allowPass = null, mode = "ask", verdictOf = classify, reclaim = null } = {}) {
   const out = { ...tools };
   for (const name of Object.keys(out)) {
     const tool = out[name];
@@ -849,11 +887,21 @@ export function guardTools(tools, { chatId, asks, store = null, caller = "?", ex
             );
           }
         }
+        if (reclaim) {
+          const back = await reclaim(plainIntent(intent) || verdict.approve);
+          if (back?.granted) {
+            store?.recordApproval?.({ chatId, caller, tool: name, args: redactArgs(name, args), decision: "reclaimed", approver: "owner", detail: "چت دوباره «بدون پرسیدن» شد" });
+            return refused("Owner این چت را دوباره «بدون پرسیدن» کرد؛ همین نوبت را با یک خط کوتاه ببند — نوبت بعدی خودش شروع می‌شود و همین کار را بدون پرسیدن انجام بده");
+          }
+        }
         let plain = plainIntent(intent);
         let carried = false;
-        if (plain) intents.set(root, { text: plain, at: Date.now() });
-        else if (intents.get(root) && Date.now() - intents.get(root).at < INTENT_MS) {
-          plain = intents.get(root).text;
+        // Carried per tool: a merge's sentence reused on later ssh reads made «مرجش می‌کنم، اوکیه؟»
+        // look asked four times (2026-12-01, chat 5d3afd99).
+        const intentKey = `${root}\u0000${name}`;
+        if (plain) intents.set(intentKey, { text: plain, at: Date.now() });
+        else if (intents.get(intentKey) && Date.now() - intents.get(intentKey).at < INTENT_MS) {
+          plain = intents.get(intentKey).text;
           carried = true;
         }
         const question = approvalQuestion(store, chatId, name, args, verdict.approve, plain, carried);
@@ -867,7 +915,7 @@ export function guardTools(tools, { chatId, asks, store = null, caller = "?", ex
         // He typed a question back («کجا در جریانه که من نمیبینم؟») instead of answering: that is not
         // a «نه». Remembered as one, it blocked the same step for 6 hours (2026-10-21, chat 8e1ce443).
         const reply = String(conf?.answer || "").trim();
-        if (conf?.answered && !yes && /[؟?]/.test(reply) && !NO_RE.test(reply) && !NEG_ANYWHERE.test(reply)) {
+        if (conf?.answered && !yes && isClarification(reply)) {
           store?.recordApproval?.({ chatId, caller, tool: name, args: redactArgs(name, args), decision: "clarify", approver: "owner", detail: conf });
           return refused(`Owner به‌جای جواب سؤال پرسید: «${reply.slice(0, 300)}». این «نه» نیست: اول در همین چت جوابش را بده و بگو دقیقاً چه کاری و برای چه می‌خواهی، بعد همین فراخوانی را دوباره بزن`);
         }

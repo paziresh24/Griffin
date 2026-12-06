@@ -1,4 +1,4 @@
-import { classify, controlPlaneWrite, gitWrite, routerReadOnly, confirmWithOwner, consentOf } from "./guard.mjs";
+import { classify, controlPlaneWrite, gitWrite, routerReadOnly, routerApiReadOnly, confirmWithOwner, consentOf } from "./guard.mjs";
 import { redactArgs, maskText } from "./redact.mjs";
 import { OWNER } from "./persona.mjs";
 
@@ -76,6 +76,7 @@ export function changeOf(name, args = {}) {
   if (name === "ssh_exec") return shellChange(a.command, a.host || "?");
   if (name === "kube_exec") return shellChange(a.command, "pod");
   if (name === "mikrotik_exec") return routerReadOnly(a.command) ? null : `دستور روی روتر ${a.router || ""}`.trim();
+  if (name === "mikrotik_api") return routerApiReadOnly(a.command, a.args) ? null : `دستور API روی روتر ${a.router || ""}`.trim();
   if (name === "gitlab_mr") return a.action === "merge" ? "merge کردن MR" : null;
   if (name === "gitlab_pipeline") return a.retryFailed || a.playJob ? "اجرای job پایپ‌لاین" : null;
   if (ALWAYS.has(name)) return ALWAYS.get(name);

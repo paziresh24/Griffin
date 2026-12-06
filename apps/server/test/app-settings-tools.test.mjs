@@ -92,6 +92,7 @@ test("engine_list and engine_manage support add, update, set_default, test, sign
   const engines = [{ id: "claude", kind: "claude", label: "کلاد ۱", enabled: true, isDefault: true, state: "ok" }];
   const confirmCalls = [];
   let allowConfirm = false;
+  let lastAdd = null;
 
   const tools = createAppSettingsTools({
     store,
@@ -101,7 +102,9 @@ test("engine_list and engine_manage support add, update, set_default, test, sign
     },
     providersApi: {
       list: async () => ({ providers: engines, defaultEngine: engines.find((e) => e.isDefault)?.id || null }),
-      add: async ({ kind, label }) => {
+      add: async (args) => {
+        lastAdd = args;
+        const { kind, label } = args;
         const id = `${kind}-${engines.length + 1}`;
         engines.push({ id, kind, label: label || id, enabled: true, isDefault: false, state: "no_key" });
         return { id, kind, label: label || id };
@@ -127,6 +130,12 @@ test("engine_list and engine_manage support add, update, set_default, test, sign
       },
     },
   });
+
+  const keyed = JSON.parse((await tools.engine_manage.execute({ action: "add", kind: "openai", label: "سایت کدکس", baseUrl: "https://site.test/v1", codexCli: true })).content[0].text);
+  assert.equal(keyed.ok, true);
+  assert.equal(lastAdd.codexCli, true);
+  assert.equal(lastAdd.baseUrl, "https://site.test/v1");
+  engines.pop();
 
   const added = JSON.parse((await tools.engine_manage.execute({ action: "add", kind: "claude", label: "کلاد ۲" })).content[0].text);
   assert.equal(added.ok, true);

@@ -135,6 +135,8 @@ export function createSetupChecks({
   sttReady = () => false,
   now = () => Date.now(),
   vpn = null,
+  syncBrokerSecret = null,
+  hasBrokerSecret = null,
 }) {
   const cache = new Map();
   async function cached(key, ttl, compute) {
@@ -171,7 +173,12 @@ export function createSetupChecks({
   }
   async function gitlabStatus() {
     const token = await storedGitlabToken();
-    if (!token) return { state: "missing" };
+    if (!token) {
+      if (hasBrokerSecret && (await hasBrokerSecret("gitlab__token").catch(() => false))) {
+        return { state: "ok", user: "", source: "broker" };
+      }
+      return { state: "missing" };
+    }
     const found = await cached(`gitlab:${sha(token)}`, settled, () => gitlabUser(token));
     return found.state === "ok" ? { state: "ok", user: found.user } : { state: found.state };
   }
@@ -191,6 +198,9 @@ export function createSetupChecks({
     if (saved.code !== 0) throw new SetupError("git نتوانست توکن را نگه دارد.", 500);
     if (!(await config("user.name"))) await git(["config", "--global", "user.name", me.user]);
     if (!(await config("user.email")) && me.email) await git(["config", "--global", "user.email", me.email]);
+    // Also mirror the token into the broker's local secret store so gitlab_* and repo_push work
+    // right away without asking the user to paste the same GitLab token a second time.
+    if (syncBrokerSecret) await syncBrokerSecret("gitlab__token", token).catch(() => {});
     cache.set(`gitlab:${sha(token)}`, { at: now(), ttl: SETTLED_MS, value: me });
     return gitlabStatus();
   }
@@ -522,8 +532,8 @@ export function selfHome(dataDir, env = process.env) {
 }
 
 // One call from index.mjs: the checklist routes and the loopback vault route.
-export function setupChecksRoutes(api, { secrets, dataDir, applyProxy, sttReady, vpn = null, env = process.env }) {
-  const checks = createSetupChecks({ keyStore: secretSlots(secrets), home: selfHome(dataDir, env), applyProxy, sttReady, vpn, env });
+export function setupChecksRoutes(api, { secrets, dataDir, applyProxy, sttReady, vpn = null, env = process.env, syncBrokerSecret = null, hasBrokerSecret = null }) {
+  const checks = createSetupChecks({ keyStore: secretSlots(secrets), home: selfHome(dataDir, env), applyProxy, sttReady, vpn, env, syncBrokerSecret, hasBrokerSecret });
   setupRoutes(api, { checks });
   localVaultRoute(api, { checks, ownerTokenFile: path.join(dataDir, "owner.token") });
   return checks;

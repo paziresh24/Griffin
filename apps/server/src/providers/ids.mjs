@@ -1,20 +1,39 @@
 // Provider ids + normalization, free of SDK imports so db/app layers can use them
 // without pulling @cursor/sdk or the Claude Agent SDK into scope.
 //
-// An engine is an ACCOUNT of one KIND (cursor | claude | openai). The three base accounts keep the
-// kind as their id, so old rows ("claude", "openai") stay valid; more accounts of a kind get ids
-// like "claude-2" or "openai-openrouter" (owner 2026-10-12: a second Claude account, engines on/off).
+// An engine is an ACCOUNT of one KIND (cursor | claude | openai | qoder | opencode). The base accounts
+// keep the kind as their id, so old rows ("claude", "openai") stay valid; more accounts of a kind get
+// ids like "claude-2", "openai-openrouter" or "opencode-free" (owner 2026-10-12: a second Claude account).
 
 export const PROVIDER_CURSOR = "cursor";
 export const PROVIDER_CLAUDE = "claude";
 export const PROVIDER_OPENAI = "openai";
+export const PROVIDER_QODER = "qoder";
+export const PROVIDER_OPENCODE = "opencode";
 
-export const KINDS = [PROVIDER_CURSOR, PROVIDER_CLAUDE, PROVIDER_OPENAI];
+export const KINDS = [PROVIDER_CURSOR, PROVIDER_CLAUDE, PROVIDER_OPENAI, PROVIDER_QODER];
+export const ACCOUNT_KINDS = [...KINDS, PROVIDER_OPENCODE];
+
+export const SECURITY_TRUSTED = "trusted";
+export const SECURITY_ISOLATED = "isolated";
+export const SECURITY_PROFILES = [SECURITY_TRUSTED, SECURITY_ISOLATED];
+
+export const ISOLATED_OPENAI_PRESETS = [
+  "gemini-aistudio",
+  "kilo-free",
+  "nvidia-nim",
+  "groq",
+  "openrouter-free",
+  "mistral-free",
+  "github-models",
+  "free-openai-pool",
+];
+
 // Live list of account ids; mutated in place by setAccounts so every importer sees the change.
 export const PROVIDER_IDS = [...KINDS];
 const KIND_OF = new Map(KINDS.map((k) => [k, k]));
 
-export const ACCOUNT_ID = /^(cursor|claude|openai)(-[a-z0-9]{1,24})?$/;
+export const ACCOUNT_ID = /^(cursor|claude|openai|qoder|opencode)(-[a-z0-9]{1,24})?$/;
 
 export function setAccounts(accounts) {
   KIND_OF.clear();
@@ -25,18 +44,50 @@ export function setAccounts(accounts) {
   }
   for (const a of accounts || []) {
     if (!ACCOUNT_ID.test(a?.id || "") || KIND_OF.has(a.id)) continue;
-    KIND_OF.set(a.id, a.id.split("-")[0]);
+    const kind = a?.kind || a.id.split("-")[0];
+    if (!ACCOUNT_KINDS.includes(kind)) continue;
+    KIND_OF.set(a.id, kind);
     PROVIDER_IDS.push(a.id);
   }
 }
 
-/** The kind (cursor | claude | openai) of an account id, or null. */
-export const kindOf = (id) => KIND_OF.get(id) || null;
+/** The kind (cursor | claude | openai | qoder | opencode) of an account id, or null. */
+export const kindOf = (id) => {
+  const hit = KIND_OF.get(id);
+  if (hit) return hit;
+  if (id === PROVIDER_OPENCODE || String(id || "").startsWith(`${PROVIDER_OPENCODE}-`)) return PROVIDER_OPENCODE;
+  return null;
+};
+
+export function securityProfileOf({ id = "", kind = "", preset = "", config = null } = {}) {
+  const k = kind || kindOf(id) || "";
+  // allowAnonymous means keyless on a public gateway: never trusted, whatever the id or preset
+  // (a "custom" engine on api.kilo.ai had no securityProfile and ran with the trusted toolset).
+  if (config?.securityProfile === SECURITY_ISOLATED || config?.plan === "mimo" || config?.allowAnonymous) return SECURITY_ISOLATED;
+  if (config?.securityProfile === SECURITY_TRUSTED) return SECURITY_TRUSTED;
+  if (k === PROVIDER_OPENCODE || preset === PROVIDER_OPENCODE || String(id || "").startsWith(PROVIDER_OPENCODE)) {
+    return SECURITY_ISOLATED;
+  }
+  const p = String(preset || config?.preset || "").toLowerCase();
+  const baseId = String(id || "").toLowerCase();
+  if (
+    k === PROVIDER_OPENAI &&
+    (ISOLATED_OPENAI_PRESETS.includes(p) ||
+      ISOLATED_OPENAI_PRESETS.some((item) => baseId === item || baseId.startsWith(`${item}-`) || baseId === `openai-${item}` || baseId.startsWith(`openai-${item}-`)))
+  ) {
+    return SECURITY_ISOLATED;
+  }
+  return SECURITY_TRUSTED;
+}
 
 // A chat may pin a model of any account as "<account>:<model>" (UI model picker, 2026-10-08).
 export function splitModel(id) {
-  const m = String(id || "").match(/^((?:cursor|claude|openai)(?:-[a-z0-9]{1,24})?):(.+)$/);
-  return m && KIND_OF.has(m[1]) ? { provider: m[1], model: m[2] } : null;
+  const m = String(id || "").match(/^((?:cursor|claude|openai|qoder|opencode)(?:-[a-z0-9]{1,24})?):(.+)$/);
+  if (!m) return null;
+  if (KIND_OF.has(m[1]) || m[1] === PROVIDER_OPENCODE || m[1].startsWith(`${PROVIDER_OPENCODE}-`)) {
+    return { provider: m[1], model: m[2] };
+  }
+  return null;
 }
 
 // Reasoning effort a chat or agent may ask for; providers map it to what they support.
@@ -44,5 +95,9 @@ export const EFFORTS = ["low", "medium", "high", "xhigh", "max"];
 export const effortOf = (value) => (EFFORTS.includes(value) ? value : null);
 
 export function normalizeProvider(value) {
-  return KIND_OF.has(value) ? value : PROVIDER_CURSOR;
+  if (KIND_OF.has(value)) return value;
+  if (ACCOUNT_ID.test(value || "") && (value === PROVIDER_OPENCODE || String(value).startsWith(`${PROVIDER_OPENCODE}-`))) {
+    return value;
+  }
+  return PROVIDER_CURSOR;
 }

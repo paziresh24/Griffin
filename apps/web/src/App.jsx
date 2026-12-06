@@ -1,7 +1,7 @@
 import { useAuthMe } from "./auth-me.js";
 import { Suspense, lazy, memo, useCallback, useEffect, useMemo, useReducer, useRef, useState } from "react";
-import { ChevronDown, ListChecks, Menu, Network, PanelRightOpen, Square, Wifi, WifiOff, Zap } from "lucide-react";
-import { Popover } from "radix-ui";
+import { Archive, ChevronDown, ChevronLeft, ChevronRight, GitCompare, Globe, ListChecks, Menu, MessagesSquare, Network, PanelRightOpen, Pencil, Pin, PinOff, Share2, Square, SquareTerminal, Trash2, Wifi, WifiOff, Zap } from "lucide-react";
+import { Dialog, Popover } from "radix-ui";
 import { api, navigate, preloadPolls, useBrowserRoute, useChats, usePageRoute, useRoute, useTelegramPerson, useTimeline } from "./api.js";
 import { connectionNotice } from "./timeline-memo.js";
 import { lastRun } from "@griffin/timeline";
@@ -23,7 +23,7 @@ import { Sidebar } from "./components/Sidebar.jsx";
 import { ServerDown } from "./components/ServerDown.jsx";
 import { PageSkeleton } from "./components/Skeleton.jsx";
 import { AgentGlyph, ThemeToggle } from "./components/Controls.jsx";
-import { ShareButton } from "./components/Share.jsx";
+import { ShareButton, SharePanel } from "./components/Share.jsx";
 import { ModuleChatActions } from "./components/ModuleChatActions.jsx";
 import { Toaster, toast } from "sonner";
 import { FeedbackButton, FeedbackDialogs } from "./components/Feedback.jsx";
@@ -33,7 +33,8 @@ import { ChatRecord } from "./components/ComposerAssist.jsx";
 import { ChatChildrenContext } from "./components/Tool.jsx";
 import { useSideChats } from "./components/SideChat.jsx";
 import { WorkFloat, WorkPill } from "./components/WorkFloat.jsx";
-import { ChatPane, PaneButton, PlanInChat, paneViews, useChatPane, useChatPlan } from "./components/ChatPane.jsx";
+import { ChatPane, NovaBottomTerminal, PaneButton, PlanInChat, paneViews, useChatPane, useChatPlan, useNovaWorkspaceLayout } from "./components/ChatPane.jsx";
+import { useBackClose } from "./lib/back-stack.js";
 import { planSummary } from "./chat-pane.js";
 import { BrowserPanel, useChatBrowser } from "./components/BrowserPanel.jsx";
 import { RepoChips } from "./components/RepoChips.jsx";
@@ -52,11 +53,21 @@ import { useInbox } from "./inbox.js";
 import { hasBoard } from "./board.js";
 import { NeedsYou, TaskLists } from "./components/Board.jsx";
 import { UpdateNotice } from "./components/UpdateNotice.jsx";
+import { HostNotice } from "./components/HostNotice.jsx";
+import { PushNudge } from "./components/PushNudge.jsx";
+import { TwoStepNotice } from "./components/TwoStepNotice.jsx";
+import { SettingsNudge } from "./components/SettingsSuggest.jsx";
 import { AnnouncementBar } from "./components/AnnouncementBar.jsx";
 import { NavRail, SectionsPalette } from "./components/SectionNav.jsx";
+import { NovaNewIcon, NovaSidebarIcon } from "./components/NovaIcons.jsx";
+import { NovaArchiveIcon, NovaChevronDown, NovaListChecksIcon, NovaPencilIcon, NovaPinIcon, NovaPinOffIcon, NovaShareIcon, NovaTrashIcon } from "./components/NovaIcons.jsx";
 import { locale, num, t, isRtl } from "./i18n.js";
 import { isHeavyEffort, isHeavyModel } from "./model-policy.js";
-import { DialogHost, askConfirm } from "./dialog.jsx";
+import { DialogHost, askConfirm, askPrompt } from "./dialog.jsx";
+import { ImageLightboxHost } from "./components/ImageLightbox.jsx";
+import { NovaOnboarding } from "./components/NovaOnboarding.jsx";
+import { endedRuns, flashDone, playDone } from "./done-sound.js";
+import { NovaSheet, useIsMobile } from "./components/NovaSheet.jsx";
 
 // The sidebar draws only when its own props change: the open chat streams its answer from App's
 // state, and the whole list (hundreds of chats) used to redraw on every piece of it.
@@ -210,6 +221,7 @@ export default function App() {
   }, [chatId, seenTarget]);
   // The look (appearance only): the header's icon buttons, the drawer and the list's starting width.
   const karsara = useLook() === "karsara";
+  const nova = useLook() === "nova"; // «نوا»: notices sit as Claude's banners on top of the page, not under the sidebar
   const SidebarView = MemoSidebar;
   // The owner's look and flags from the server; the first load after the update saves this browser's.
   useEffect(() => {
@@ -249,7 +261,12 @@ export default function App() {
   // same keys open and close the drawer. Only in a chat: the other pages have no header to bring it back.
   const [sidebarHidden, setSidebarHidden] = useState(() => loadSidebarHidden(browserStorage()));
   useEffect(() => saveSidebarHidden(browserStorage(), sidebarHidden), [sidebarHidden]);
-  const listHidden = sidebarHidden && !page;
+  const lastChatRef = useRef(null);
+  useEffect(() => {
+    if (page !== "settings") lastChatRef.current = chatId || null;
+  }, [page, chatId]);
+  const closeNovaSettings = useCallback(() => navigate(lastChatRef.current || null), []);
+  const listHidden = sidebarHidden && (!page || (nova && page === "settings"));
   useEffect(() => {
     if (page) return undefined;
     const onKey = (event) => {
@@ -266,6 +283,8 @@ export default function App() {
   const [sidebarFilter, setSidebarFilter] = useState("all");
   // A Telegram chat's side panel opens as a bottom sheet on a phone.
   const [panelSheet, setPanelSheet] = useState(false);
+  useBackClose(drawer, () => setDrawer(false));
+  useBackClose(panelSheet, () => setPanelSheet(false));
   useEffect(() => setPanelSheet(false), [chatId]);
   const telegramChat = Boolean(chat?.mother || chat?.global);
   const touch = useTouchPrimary();
@@ -318,7 +337,8 @@ export default function App() {
       hasChat
         ? {
             mode: chat.mode,
-            model: chat.model || draft.model || "",
+            // A chat with no pinned model runs on its agent's default: never show the browser's last pick (draft.model) for it.
+            model: chat.model || "",
             effort: chat.effort || "",
             agent: chat.agent || draft.agent || "griffin",
             repo: chat.repo || "",
@@ -350,6 +370,14 @@ export default function App() {
   }, [settings.agent, chat]);
 
   const running = chats.some((c) => c.runStatus === "running");
+  // «نوا»: a chime when a chat's run ends (done-sound.js; flag «doneSound»).
+  const doneSound = useFlag("doneSound");
+  const runSeen = useRef(new Map());
+  useEffect(() => {
+    const ended = endedRuns(runSeen.current, chats);
+    if (nova && doneSound && ended.length) playDone(ended.some((e) => e.status === "finished"));
+    if (nova && ended.length) flashDone(ended.map((e) => e.id));
+  }, [chats, nova, doneSound]);
   // The tab names the open chat or page (and settings section), brand last (tab-title.js).
   const [settingsSection, setSettingsSection] = useState("");
   const chatTitle = chat ? chat.title || "" : null; // null: the chat's record has not loaded yet
@@ -443,6 +471,19 @@ export default function App() {
   // The pane beside the chat (ChatPane.jsx): his own chats; a Telegram chat keeps its own panel.
   const paneChat = ownChat && !chat?.global && !chat?.mother && !chat?.parentChatId;
   const [pane, paneDispatch] = useChatPane();
+  const [novaTermOpen, setNovaTermOpen] = useState(false);
+  const [novaLayout, setNovaLayout] = useNovaWorkspaceLayout();
+  useEffect(() => {
+    if (!nova || !chatId || !paneChat) return undefined;
+    const onKey = (e) => {
+      if ((e.ctrlKey || e.metaKey) && e.key === "`") {
+        e.preventDefault();
+        setNovaTermOpen((v) => !v);
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [nova, chatId, paneChat]);
   const { plan: chatPlan, act: planAct } = useChatPlan(paneChat ? chatId : null, chat?.runStatus === "running");
   const planInfo = planSummary(chatPlan);
   // The chat's work floats beside the thread (WorkFloat.jsx): small while the pane is open or he minimized it.
@@ -569,7 +610,7 @@ export default function App() {
         <BrowserPanel key={browserRoute} chatId={browserRoute} exists standalone onClose={() => navigate(browserRoute)} />
       ) : page === "setup" ? (
         <Suspense fallback={<PageLoading />}><SetupPage onClose={() => navigate(null)} /></Suspense>
-      ) : page === "settings" ? (
+      ) : page === "settings" && !nova ? (
         <Suspense fallback={<PageLoading />}><SettingsPage onBack={() => navigate(null)} onSection={setSettingsSection} theme={theme} onTheme={setTheme} /></Suspense>
       ) : (
         <>
@@ -588,12 +629,14 @@ export default function App() {
               agent={settings.agent}
               onAgentChange={selectAgent}
               onHide={page ? undefined : hideSidebar}
+              theme={theme}
+              onTheme={setTheme}
             />
           </ResizableSidebar>
           {drawer ? (
             <div className="fixed inset-0 z-40 md:hidden">
               <div className={`absolute inset-0 ${karsara ? "bg-black/40" : "bg-black/50"}`} onClick={() => setDrawer(false)} />
-              <div className={`absolute inset-y-0 start-0 ${karsara ? "w-[86%] max-w-80 border-e" : "w-[90%] max-w-96 shadow-xl"}`}>
+              <div className={`g-nova-drawer-wrap absolute inset-y-0 start-0 ${nova ? "w-[min(86vw,320px)] max-w-[320px] shadow-2xl" : karsara ? "w-[86%] max-w-80 border-e" : "w-[90%] max-w-96 shadow-xl"}`}>
                 <SidebarView
                   chats={chats}
                   archived={archived}
@@ -608,6 +651,8 @@ export default function App() {
                   agent={settings.agent}
                   onAgentChange={selectAgent}
                   onClose={closeDrawer}
+                  theme={theme}
+                  onTheme={setTheme}
                 />
               </div>
             </div>
@@ -627,18 +672,26 @@ export default function App() {
               <ChatRecord.Provider value={chat}>
               <Thread
                 header={
-                  <header className="border-b px-2 pb-2 pt-[max(env(safe-area-inset-top),0.5rem)] sm:px-4">
+                  <>
+                  <header className="g-thread-head border-b px-2 pb-2 pt-[max(env(safe-area-inset-top),0.5rem)] sm:px-4" data-fresh={!chatId ? "true" : undefined}>
                     <div className="flex items-center gap-2">
-                    <button type="button" onClick={() => setDrawer(true)} className={karsara ? "kc-icon-btn relative md:hidden" : "relative rounded-lg p-2 hover:bg-muted md:hidden"} aria-label={t("منو")}>
-                      <Menu className={karsara ? undefined : "size-5"} />
+                    <button type="button" onClick={() => setDrawer(true)} className={nova ? "g-nova-mob-btn relative inline-flex size-10 shrink-0 items-center justify-center rounded-xl text-foreground hover:bg-muted md:hidden" : karsara ? "kc-icon-btn relative md:hidden" : "relative rounded-lg p-2 hover:bg-muted md:hidden"} aria-label={t("منو")}>
+                      {nova ? <NovaSidebarIcon className="size-5" /> : <Menu className={karsara ? undefined : "size-5"} />}
                       {badgeText(menuBadge) ? (
                         <span className="g-badge absolute end-0.5 top-0.5 rounded-full bg-signal px-1 text-[10px] leading-4 text-signal-foreground" aria-label={t("{menuBadge} مورد منتظر شما", { menuBadge })}>{badgeText(menuBadge)}</span>
                       ) : null}
                     </button>
                     {listHidden ? (
-                      <button type="button" onClick={() => setSidebarHidden(false)} className={karsara ? "kc-icon-btn hidden md:inline-flex" : "hidden shrink-0 rounded-lg p-2 text-muted-foreground hover:bg-muted hover:text-foreground md:inline-flex"} aria-label={t("نمایش فهرست گفتگوها")} title={t("نمایش فهرست گفتگوها (Ctrl+B یا ⌘B)")}>
-                        <PanelRightOpen className={karsara ? undefined : "size-4"} />
+                      <>
+                        <button type="button" onClick={() => setSidebarHidden(false)} className={karsara ? "kc-icon-btn hidden md:inline-flex" : "hidden shrink-0 rounded-lg p-2 text-muted-foreground hover:bg-muted hover:text-foreground md:inline-flex"} aria-label={t("نمایش فهرست گفتگوها")} title={t("نمایش فهرست گفتگوها (Ctrl+B یا ⌘B)")}>
+                        <PanelRightOpen className={karsara ? "rtl-mirror" : "rtl-mirror size-4"} />
                       </button>
+                        {nova && chatId ? (
+                          <button type="button" onClick={() => newChatIn()} className="g-nova-icon hidden shrink-0 md:inline-flex" aria-label={t("گفتگوی جدید")} title={t("گفتگوی جدید")}>
+                            <NovaNewIcon />
+                          </button>
+                        ) : null}
+                      </>
                     ) : null}
                     {chat?.personId && chat.caller === "team" && !chat.parentChatId && !chat.mother ? (
                       <button
@@ -659,7 +712,11 @@ export default function App() {
                         {t("← بازگشت")}
                       </button>
                     ) : null}
-                    <h1 className="min-w-0 flex-1 truncate text-sm font-medium" dir={textDir(chat?.title || t("گفتگوی جدید"))}>{chat?.title || t("گفتگوی جدید")}</h1>
+                    {nova && chatId && chat ? (
+                      <NovaTitleMenu chat={chat} privateShare={privateShare} onDeleted={() => navigate(null)} paneViews={paneChat ? paneAvailable : []} onOpenPane={paneChat ? (id) => paneDispatch({ type: "togglePanel", id }) : null} />
+                    ) : (
+                      <h1 className="min-w-0 flex-1 truncate text-sm font-medium" dir={textDir(chat?.title || t("گفتگوی جدید"))}>{chat?.title || t("گفتگوی جدید")}</h1>
+                    )}
                     {chat?.mother && chat.personId && telegramView ? (
                       <button type="button" onClick={() => { window.location.hash = `/telegram/${chat.personId}`; }} className="press shrink-0 rounded-full border px-2 py-0.5 text-[11px] text-muted-foreground hover:bg-muted hover:text-foreground">
                         {t("گفتگوی تلگرام")}
@@ -675,7 +732,7 @@ export default function App() {
                       // «سرصفحهٔ گفتگو مثل کارسرا»: a lost connection moves to its own row on a phone (below).
                       <ConnectionNotice notice={notice} onRetry={reconnect} hideTextOnPhone={Boolean(notice.action)} className={headerCounts && notice.action ? "hidden sm:flex" : "flex"} />
                     ) : null}
-                    {usageOfChat?.total ? (
+                    {!nova && usageOfChat?.total ? (
                       <span
                         className="flex shrink-0 items-center gap-1 text-xs text-muted-foreground"
                         title={(usageOfChat.byModel || []).map((m) => `${m.model} ${formatTokens(m.tokens)}`).join(" · ")}
@@ -693,22 +750,42 @@ export default function App() {
                     ) : null}
                     {headerCounts && chat?.limitResumeAt ? <LimitResumeChip chat={chat} className="hidden sm:flex" /> : null}
                     {chatId && hasWork && !planOnButton ? <WorkPill pill={workPill} short={workShort} /> : null}
-                    {paneChat ? <PaneButton pane={pane} dispatch={paneDispatch} summary={planInfo} available={paneAvailable} counts={{ plan: planInfo.active ? `${num(planInfo.done)}/${num(planInfo.total)}` : "", side: side.sides.length ? num(side.sides.length) : "" }} /> : null}
+                    {paneChat ? <span className={nova ? "hidden sm:inline-flex" : "inline-flex"}><PaneButton pane={pane} dispatch={paneDispatch} summary={planInfo} available={paneAvailable} counts={{ plan: planInfo.active ? `${num(planInfo.done)}/${num(planInfo.total)}` : "", side: side.sides.length ? num(side.sides.length) : "" }} layout={novaLayout} setLayout={setNovaLayout} terminalOpen={novaTermOpen} onToggleTerminal={nova ? () => setNovaTermOpen((v) => !v) : null} /></span> : null}
                     {chat?.parentChatId && chat.runStatus === "running" ? (
                       <button type="button" onClick={() => stopChat(chat.id)} className="press inline-flex items-center gap-1 rounded-lg border px-2 py-1 text-xs text-bad hover:bg-bad/10">
                         <Square className="size-3.5" /> {t("توقف")}
                       </button>
                     ) : null}
                     {chatId ? <ModuleChatActions modules={moduleList} chat={chat ? { ...chat, id: chatId } : { id: chatId }} messages={timeline?.messages} /> : null}
-                    <ShareButton chatId={chatId} privateShare={privateShare} />
-                    <ThemeToggle theme={theme} onChange={setTheme} />
+                    <span className={nova ? "hidden sm:inline-flex" : "inline-flex"}><ShareButton chatId={chatId} privateShare={privateShare} /></span>
+                    {nova && chatId ? (
+                      <button type="button" onClick={() => newChatIn()} className="g-nova-mob-btn inline-flex size-9 shrink-0 items-center justify-center rounded-xl text-muted-foreground hover:bg-muted hover:text-foreground md:hidden" aria-label={t("گفتگوی جدید")} title={t("گفتگوی جدید")}>
+                        <NovaNewIcon className="size-5" />
+                      </button>
+                    ) : null}
+                    {nova ? null : <ThemeToggle theme={theme} onChange={setTheme} />}
                     <UpdateNotice place="top" />
                     </div>
-                    {headerCounts && chat?.limitResumeAt ? <LimitResumeChip chat={chat} className="mt-2 flex w-fit sm:hidden" /> : null}
-                    {headerCounts && chatId && notice?.action ? <ConnectionNotice notice={notice} onRetry={reconnect} className="mt-2 flex sm:hidden" wrap /> : null}
                     {/* One live region that stays in the page, so a screen reader hears each change once. */}
                     <span className="sr-only" role="status" aria-live="polite">{chatId && notice && notice.tone !== "muted" ? notice.text || "" : ""}</span>
                   </header>
+                  {nova ? (
+                    <div className="g-nova-notice-dock" role="region" aria-label={t("اعلان‌ها")}>
+                      <div className="g-nova-banners">
+                        <HostNotice />
+                        <SettingsNudge />
+                        <UpdateNotice />
+                        {headerCounts && chat?.limitResumeAt ? <LimitResumeChip chat={chat} className="sm:hidden" /> : null}
+                        {headerCounts && chatId && notice?.action ? <ConnectionNotice notice={notice} onRetry={reconnect} className="sm:hidden" wrap /> : null}
+                      </div>
+                    </div>
+                  ) : (
+                    <>
+                      {headerCounts && chat?.limitResumeAt ? <LimitResumeChip chat={chat} className="mx-3 mt-2 flex w-fit sm:hidden" /> : null}
+                      {headerCounts && chatId && notice?.action ? <ConnectionNotice notice={notice} onRetry={reconnect} className="mx-3 mt-2 flex sm:hidden" wrap /> : null}
+                    </>
+                  )}
+                  </>
                 }
                 runInfo={paneChat ? <PlanInChat part="waiting" plan={chatPlan} act={planAct} onRefine={refinePlan} onOpen={() => paneDispatch({ type: "tab", id: "plan" })} /> : null}
                 readOnly={chat?.caller === "task" || Boolean(chat?.parentChatId)}
@@ -755,6 +832,7 @@ export default function App() {
               </ChatChildrenContext.Provider>
             </GriffinRuntime>}
           </Suspense>
+          {nova && !page && paneChat && chatId ? <NovaBottomTerminal key={`term-${chatId}`} chatId={chatId} open={novaTermOpen} onClose={() => setNovaTermOpen(false)} onMoveToWorkspace={() => { setNovaTermOpen(false); paneDispatch({ type: "togglePanel", id: "terminal" }); }} /> : null}
           </main>
           {!page && chat?.mother ? <MotherPanel key={chat.id} chat={chat} sheet={panelSheet} onCloseSheet={() => setPanelSheet(false)} /> : null}
           {!page && chat?.global ? <GlobalPanel key={chat.id} chat={chat} sheet={panelSheet} onCloseSheet={() => setPanelSheet(false)} /> : null}
@@ -770,6 +848,11 @@ export default function App() {
               onSend={sendToChat}
               browserExists={chatBrowser.exists}
               sideProps={{ parentId: sideParent, state: side, dispatch: sideDispatch, settings, agentLabel: agentMeta(settings.agent).label, onError, seed: sideSeed, onSeedConsumed: clearSideSeed }}
+              layout={novaLayout}
+              setLayout={setNovaLayout}
+              terminalOpen={novaTermOpen}
+              onToggleTerminal={() => setNovaTermOpen((v) => !v)}
+              onDockTerminal={() => { paneDispatch({ type: "removeTab", id: "terminal" }); setNovaTermOpen(true); }}
             />
           ) : null}
           {/* «جای بخش‌ها: نوار کناری» (SectionNav.jsx): the far edge of the screen; nothing otherwise. */}
@@ -778,13 +861,203 @@ export default function App() {
       )}
       </div>
 
-      <SectionsPalette chats={chats} onNewChat={() => newChatIn(null)} />
+      {nova && page === "settings" ? (
+        <Dialog.Root open onOpenChange={(o) => { if (!o) closeNovaSettings(); }}>
+          <Dialog.Portal>
+            <Dialog.Overlay className="g-nova-settings-overlay fixed inset-0 z-50 bg-black/55 backdrop-blur-[2px]" />
+            <Dialog.Content
+              dir={isRtl ? "rtl" : "ltr"}
+              aria-describedby={undefined}
+              onOpenAutoFocus={(e) => e.preventDefault()}
+              className="g-nova-settings-modal fixed inset-0 z-50 flex h-dvh w-screen flex-col overflow-hidden outline-none sm:inset-auto sm:left-1/2 sm:top-1/2 sm:h-[min(88dvh,48.5rem)] sm:w-[min(94vw,64rem)] sm:-translate-x-1/2 sm:-translate-y-1/2 sm:rounded-2xl sm:shadow-2xl"
+            >
+              <Dialog.Title className="sr-only">{t("تنظیمات")}</Dialog.Title>
+              <Suspense fallback={<PageLoading />}>
+                <SettingsPage modal onBack={closeNovaSettings} onSection={setSettingsSection} theme={theme} onTheme={setTheme} />
+              </Suspense>
+            </Dialog.Content>
+          </Dialog.Portal>
+        </Dialog.Root>
+      ) : null}
+      <SectionsPalette chats={chats} onNewChat={() => newChatIn(null)} theme={theme} onTheme={setTheme} />
       <DialogHost />
+      <ImageLightboxHost />
+      <NovaOnboarding disabled={page === "settings"} />
       <Toaster position="top-center" theme={theme} dir={isRtl ? "rtl" : "ltr"} closeButton toastOptions={{ className: "font-sans" }} />
       <ServerDown />
       <FeedbackDialogs />
       {/* The sidebar foot has «ارسال بازخورد»; this corner one only while the list is hidden. */}
       {chatId && !page && listHidden ? <FeedbackButton /> : null}
+    </div>
+  );
+}
+
+// «نوا»: Claude desktop's clickable header title menu — inline rename, pin, archive or delete the open chat.
+const MOB_PANE_META = {
+  plan: { Icon: ListChecks, label: () => t("پلن") },
+  changes: { Icon: GitCompare, label: () => t("تغییرات") },
+  terminal: { Icon: SquareTerminal, label: () => t("ترمینال") },
+  browser: { Icon: Globe, label: () => t("مرورگر") },
+  side: { Icon: MessagesSquare, label: () => t("چت کناری") },
+};
+
+function NovaTitleMenu({ chat, privateShare = false, onDeleted, paneViews = [], onOpenPane = null }) {
+  const mobile = useIsMobile();
+  const [open, setOpen] = useState(false);
+  const [sharing, setSharing] = useState(false);
+  const [editing, setEditing] = useState(false);
+  const [draft, setDraft] = useState("");
+  const inputRef = useRef(null);
+  useEffect(() => { setEditing(false); }, [chat.id]);
+  useEffect(() => {
+    if (editing) {
+      inputRef.current?.focus();
+      inputRef.current?.select();
+    }
+  }, [editing]);
+  const patch = async (body, okMsg) => {
+    setOpen(false);
+    try {
+      await api(`/api/chats/${chat.id}`, { method: "PATCH", body });
+      if (okMsg) toast.success(okMsg);
+    } catch {
+      toast.error(t("تغییر انجام نشد؛ دوباره امتحان کنید."));
+    }
+  };
+  const startRename = () => {
+    setOpen(false);
+    setDraft(chat.title || "");
+    setEditing(true);
+  };
+  const commitRename = () => {
+    const next = draft.trim();
+    setEditing(false);
+    if (next && next !== chat.title) patch({ title: next });
+  };
+  const remove = async () => {
+    setOpen(false);
+    const ok = await askConfirm(t("این گفتگو حذف شود؟"), { confirmLabel: t("حذف"), tone: "danger" });
+    if (!ok) return;
+    try {
+      await api(`/api/chats/${chat.id}`, { method: "DELETE" });
+      onDeleted?.();
+    } catch {
+      toast.error(t("حذف انجام نشد؛ دوباره امتحان کنید."));
+    }
+  };
+  if (editing) {
+    return (
+      <div className="min-w-0 flex-1">
+        <input
+          ref={inputRef}
+          value={draft}
+          onChange={(e) => setDraft(e.target.value)}
+          onBlur={commitRename}
+          onKeyDown={(e) => {
+            if (e.key === "Enter") { e.preventDefault(); commitRename(); }
+            if (e.key === "Escape") { e.preventDefault(); setEditing(false); }
+          }}
+          aria-label={t("عنوان جدید")}
+          dir={textDir(draft || chat.title || t("گفتگو"))}
+          className="g-nova-title-input w-full max-w-md rounded-lg border bg-card px-2.5 py-1 text-sm font-medium text-foreground outline-none"
+        />
+      </div>
+    );
+  }
+  if (mobile) {
+    return (
+      <div className="flex min-w-0 flex-1 justify-center">
+        <button type="button" onClick={() => setOpen(true)} className="g-nova-title-btn inline-flex max-w-full items-center gap-1 rounded-lg px-2 py-1 text-start">
+          <h1 className="min-w-0 truncate text-sm font-medium" dir={textDir(chat.title || t("گفتگو"))}>{chat.title || t("گفتگو")}</h1>
+          <ChevronDown className="size-3.5 shrink-0 text-muted-foreground" />
+        </button>
+        <NovaSheet open={open} onOpenChange={(o) => { setOpen(o); if (!o) setSharing(false); }} title={sharing ? t("اشتراک‌گذاری") : (chat.title || t("گفتگو"))} onBack={sharing ? () => setSharing(false) : null}>
+          {sharing ? (
+            <div className="px-2 py-2">
+              <SharePanel chatId={chat.id} privateShare={privateShare} />
+            </div>
+          ) : (
+            <div className="space-y-0.5">
+              <button type="button" onClick={startRename} className="flex min-h-[48px] w-full items-center gap-3 rounded-xl px-3.5 py-2.5 text-start text-[15px] active:bg-muted">
+                <Pencil className="size-4 text-muted-foreground" /><span>{t("تغییر نام")}</span>
+              </button>
+              <button type="button" onClick={() => patch({ pinned: !chat.pinned })} className="flex min-h-[48px] w-full items-center gap-3 rounded-xl px-3.5 py-2.5 text-start text-[15px] active:bg-muted">
+                {chat.pinned ? <PinOff className="size-4 text-muted-foreground" /> : <Pin className="size-4 text-muted-foreground" />}
+                <span>{chat.pinned ? t("برداشتن سنجاق") : t("سنجاق کردن")}</span>
+              </button>
+              {onOpenPane && paneViews.length ? (
+                <div className="px-2 pb-2 pt-1">
+                  <div className="mb-1.5 px-1.5 text-xs font-medium text-muted-foreground">{t("فضای کار")}</div>
+                  <div className="grid grid-cols-2 gap-1.5">
+                    {paneViews.map((id) => {
+                      const m = MOB_PANE_META[id];
+                      if (!m) return null;
+                      const PIcon = m.Icon;
+                      return (
+                        <button
+                          key={id}
+                          type="button"
+                          onClick={() => { setOpen(false); onOpenPane(id); }}
+                          className="flex min-h-[44px] items-center gap-2 rounded-xl border border-border/60 bg-muted/35 px-3 py-2 text-start text-[13.5px] font-medium active:bg-muted"
+                        >
+                          <PIcon className="size-4 shrink-0 text-muted-foreground" />
+                          <span className="truncate">{m.label()}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              ) : null}
+              <button type="button" onClick={() => setSharing(true)} className="flex min-h-[48px] w-full items-center gap-3 rounded-xl px-3.5 py-2.5 text-start text-[15px] active:bg-muted">
+                <Share2 className="size-4 text-muted-foreground" />
+                <span className="flex-1">{t("اشتراک‌گذاری")}</span>
+                {isRtl ? <ChevronLeft className="size-4 text-muted-foreground/70" /> : <ChevronRight className="size-4 text-muted-foreground/70" />}
+              </button>
+              <button type="button" onClick={() => patch({ archived: !chat.archived }, chat.archived ? t("از آرشیو برگشت") : t("آرشیو شد"))} className="flex min-h-[48px] w-full items-center gap-3 rounded-xl px-3.5 py-2.5 text-start text-[15px] active:bg-muted">
+                <Archive className="size-4 text-muted-foreground" />
+                <span>{chat.archived ? t("خروج از آرشیو") : t("آرشیو کردن")}</span>
+              </button>
+              <div className="my-1.5 border-t border-border/60" />
+              <button type="button" onClick={remove} className="flex min-h-[48px] w-full items-center gap-3 rounded-xl px-3.5 py-2.5 text-start text-[15px] text-bad active:bg-muted">
+                <Trash2 className="size-4" /><span>{t("حذف گفتگو")}</span>
+              </button>
+            </div>
+          )}
+        </NovaSheet>
+      </div>
+    );
+  }
+  return (
+    <div className="min-w-0 flex-1">
+      <Popover.Root open={open} onOpenChange={setOpen}>
+        <Popover.Trigger asChild>
+          <button type="button" className="g-nova-title-btn inline-flex max-w-full items-center gap-1.5 rounded-lg px-2 py-1 text-start">
+            <h1 className="min-w-0 truncate text-sm font-medium" dir={textDir(chat.title || t("گفتگو"))}>{chat.title || t("گفتگو")}</h1>
+            <NovaChevronDown size={14} className="text-muted-foreground" />
+          </button>
+        </Popover.Trigger>
+        <Popover.Portal>
+          <Popover.Content side="bottom" align="start" sideOffset={6} dir={isRtl ? "rtl" : "ltr"} className="g-menu z-50 w-48 rounded-xl border bg-popover p-1.5 text-popover-foreground shadow-lg">
+            <button type="button" onClick={startRename} className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-start text-sm hover:bg-muted">
+              <NovaPencilIcon size={15} className="text-muted-foreground" />
+              <span>{t("تغییر نام")}</span>
+            </button>
+            <button type="button" onClick={() => patch({ pinned: !chat.pinned })} className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-start text-sm hover:bg-muted">
+              {chat.pinned ? <NovaPinOffIcon size={15} className="text-muted-foreground" /> : <NovaPinIcon size={15} className="text-muted-foreground" />}
+              <span>{chat.pinned ? t("برداشتن سنجاق") : t("سنجاق کردن")}</span>
+            </button>
+            <button type="button" onClick={() => patch({ archived: !chat.archived }, chat.archived ? t("از آرشیو برگشت") : t("آرشیو شد"))} className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-start text-sm hover:bg-muted">
+              <NovaArchiveIcon size={15} className="text-muted-foreground" />
+              <span>{chat.archived ? t("خروج از آرشیو") : t("آرشیو کردن")}</span>
+            </button>
+            <div className="my-1 border-t" />
+            <button type="button" onClick={remove} className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-start text-sm text-bad hover:bg-muted">
+              <NovaTrashIcon size={15} />
+              <span>{t("حذف گفتگو")}</span>
+            </button>
+          </Popover.Content>
+        </Popover.Portal>
+      </Popover.Root>
     </div>
   );
 }

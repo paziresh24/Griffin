@@ -7,7 +7,18 @@ export function askLink(args) {
 // Tools that ask the owner from inside the server (colleague-access.mjs): no ask_owner part reaches
 // the thread, so their card is this chat's open question from the inbox, the one the home page shows
 // (owner 2026-11-05: «دیالوگ این سوال فقط تو صفحه اصلی باز میشه و توی چت باز نمیشه»).
-export const ASKS_INSIDE = new Set(["request_full_access", "request_owner_chat"]);
+// The agent tools ask the owner from inside the server too (agents/settings-tools.mjs confirm) and
+// had the same gap: a delete asked in the owner's chat drew no card there, only on the home board,
+// and closed unanswered (2026-12-03).
+export const ASKS_INSIDE = new Set([
+  "request_full_access",
+  "request_owner_chat",
+  "agent_create",
+  "agent_delete",
+  "agent_settings_set",
+  "agent_tools_enable",
+  "agent_tools_disable",
+]);
 
 /** The newest open question or approval that chat `chatId` itself raised, or null. */
 export function chatAsk(items, chatId) {

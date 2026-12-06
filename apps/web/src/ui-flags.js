@@ -6,8 +6,12 @@ import { t } from "./i18n.js";
 export const LOOKS = [
   { id: "griffin", label: t("گریفین"), note: t("رنگ و لوگوی همین نصب، گوشه‌های گرد، وزیرمتن") },
   { id: "karsara", label: t("کارسرا"), note: t("پالت طراحی ساده، تخت و واضح") },
+  // A pure skin (no flag preset of its own): picking it changes only how the page looks.
+  { id: "nova", label: t("نُوا"), note: t("چیدمان خلوت، فضای کار چندپنلی و تجربهٔ روان موبایل"), skinOnly: true },
 ];
 export const LOOK_IDS = LOOKS.map((l) => l.id);
+/** The looks that are also a layout preset («نقطهٔ شروع»); a skin-only look has no flag values of its own. */
+export const LAYOUT_LOOKS = LOOKS.filter((l) => !l.skinOnly);
 
 export const NAV_ITEMS = [
   { id: "telegram", label: t("تلگرام") },
@@ -44,6 +48,7 @@ export const FLAGS = [
   { key: "updateInSettings", area: t("فهرست گفتگوها"), label: t("آپدیت فقط در تنظیمات"), hint: t("ردیف نسخهٔ تازه پایین فهرست نمی‌آید؛ یک نقطه روی تنظیمات می‌ماند و آپدیت از تنظیمات ← سلامت (کارسرا: وضعیت) اعمال می‌شود."), griffin: false, karsara: false },
   { key: "updateTopButton", area: t("فهرست گفتگوها"), label: t("دکمهٔ آپدیت بالای صفحه"), hint: t("به‌جای ردیف پایین فهرست، یک آیکون کنار عنوان گفتگو که با آمدن نسخهٔ تازه روشن می‌شود؛ زدنش ری‌استارت و اعمال را ثبت می‌کند."), griffin: false, karsara: false },
   { key: "timeAgo", area: t("فهرست گفتگوها"), label: t("زمان به‌صورت «… پیش»"), hint: t("«۵ دقیقه»، «۲ روز و ۲ ساعت پیش» به‌جای ساعت."), griffin: false, karsara: true },
+  { key: "doneSound", area: t("گفتگو"), label: t("صدای تمام شدن کار"), hint: t("در ظاهر نُوا وقتی کار یک گفتگو تمام می‌شود یک صدای کوتاه پخش می‌شود (کارِ جاب‌ها و همکاران بی‌صدا). مرورگر بعد از اولین کلیک روی صفحه اجازهٔ صدا می‌دهد."), griffin: true, karsara: false },
   { key: "homeBoard", area: t("صفحهٔ اول"), label: t("کارهای منتظر شما و در جریان"), hint: t("صفحهٔ گفتگوی جدید «منتظر شما» و کارهای در جریان را نشان می‌دهد و کادر پایین می‌ماند. خاموش: یک خط معرفی و کادر وسط صفحه."), griffin: true, karsara: false },
   { key: "onePlace", area: t("صفحهٔ اول"), label: t("هر چیز فقط یک جا"), hint: t("تأییدها و سؤال‌ها فقط در خود گفتگو جواب داده می‌شوند و این‌جا فقط یک خط با لینک دارند؛ پیام‌های تلگرام فقط در تلگرام، پیشنهادها فقط در فهرست کنار صفحه؛ «در حال کار» و «تازه تمام شد» این‌جا نمی‌آیند (فهرست کنار صفحه نشانشان می‌دهد)."), griffin: false, karsara: false },
   { key: "telegramChat", area: t("فهرست گفتگوها"), label: t("تلگرام مثل خود تلگرام"), hint: t("هر همکار یک گفتگوی کامل تلگرام با همهٔ پیام‌ها؛ کار دستیار زیر همان پیامی که جوابش است؛ دسته‌ها به‌صورت آیکون. خاموش: چت مادر مثل قبل."), griffin: false, karsara: false },
@@ -56,7 +61,7 @@ export const FLAGS = [
   { key: "scheduledPeek", area: t("کادر پیام"), label: t("یادداشت‌های زمان‌دار بالای کادر"), hint: t("پیام‌هایی که برای بعد گذاشته‌اید، بالای کادر همین گفتگو."), griffin: true, karsara: false },
   { key: "laterButton", area: t("کادر پیام"), label: t("«بعداً» روی دکمهٔ ارسال"), hint: t("راست‌کلیک (روی گوشی نگه داشتن) دکمهٔ ارسال متن را برای بعد نگه می‌دارد؛ در «یادآورها» پایین صفحهٔ اصلی می‌آید."), griffin: true, karsara: true },
   { key: "nextGhost", area: t("کادر پیام"), label: t("پیشنهاد پیام بعدی داخل کادر"), hint: t("کم‌رنگ داخل کادر خالی (با Tab). خاموش: یک ردیف بالای کادر."), griffin: false, karsara: true },
-  { key: "nonClaudeHint", area: t("کادر پیام"), label: t("هشدار موتور غیر Claude"), hint: t("«ابزارها و تصویر ممکن است کامل کار نکنند» زیر کادر، وقتی گفتگو روی موتوری جز ورود Claude است."), griffin: true, karsara: true },
+  { key: "nonClaudeHint", area: t("کادر پیام"), label: t("هشدار موتور غیر Claude"), hint: t("«ابزارها و تصویر ممکن است کامل کار نکنند» زیر کادر، وقتی گفتگو روی موتوری جز ورود Claude است."), griffin: false, karsara: false },
   { key: "fastChip", area: t("کادر پیام"), label: t("حالت سریع کنار مدل"), hint: t("خاموش: داخل منوی مدل."), griffin: false, karsara: true },
   { key: "composerStats", area: t("کادر پیام"), label: t("حلقهٔ مصرف"), hint: t("نشانگر کوچک پنجرهٔ زمینه و سهمیهٔ پلن زیر کادر."), griffin: true, karsara: true },
   { key: "effortSimple", area: t("کادر پیام"), label: t("تلاش: فهرست ساده، فقط برای Claude"), hint: t("خاموش: لغزنده برای هر موتوری که تلاش دارد."), griffin: false, karsara: true },
@@ -76,7 +81,9 @@ const NAV_PRESET = { griffin: NAV_IDS.filter((id) => id !== "peers"), karsara: [
 /** A preset: the look and every flag as that product draws it. */
 export function presetOf(look) {
   const id = LOOK_IDS.includes(look) ? look : "griffin";
-  return { look: id, flags: { ...Object.fromEntries(FLAGS.map((f) => [f.key, f[id]])), navHidden: [...NAV_PRESET[id]] } };
+  // A look without its own flag values (a pure skin such as «نوا») behaves like Griffin.
+  const flagsOf = id in NAV_PRESET ? id : "griffin";
+  return { look: id, flags: { ...Object.fromEntries(FLAGS.map((f) => [f.key, f[flagsOf]])), navHidden: [...NAV_PRESET[flagsOf]] } };
 }
 
 // The stored prefs' revision. A flag whose preset value changed is listed under the revision that
@@ -86,8 +93,9 @@ export function presetOf(look) {
 // model version names, non-Claude hint and edit links on in Griffin's preset too (owner 2026-10-20).
 // 3: «ایجنت‌های همکاران» in the menu by default (owner 2026-10-19).
 // 4: the repo chips above the box always shown in Griffin's preset (owner 2026-10-22).
-export const PREFS_REV = 4;
-const CHANGED_AT = { 1: ["laterButton"], 2: ["composerStats", "runFooterDetailed", "modelLabels", "nonClaudeHint", "editLinks"], 4: ["repoChipsAlways"] };
+// 5: nonClaudeHint off by default now that tools and images work on non-Claude engines too.
+export const PREFS_REV = 5;
+const CHANGED_AT = { 1: ["laterButton"], 2: ["composerStats", "runFooterDetailed", "modelLabels", "editLinks"], 4: ["repoChipsAlways"], 5: ["nonClaudeHint"] };
 // Rev 3 moved «ایجنت‌های همکاران» out of Griffin's hidden list. Only a copy that is exactly the old Griffin preset
 // (all five hidden: nobody changed it) follows; a list the user edited, or a snapshot of another look, stays.
 const OLD_GRIFFIN_NAV = ["telegram", "jobs", "incidents", "peers", "workbench"];

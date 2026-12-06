@@ -166,7 +166,7 @@ export const ZONES = [
   { id: "look", label: t("سبک و رنگ"), flags: [] },
   { id: "sidebar", label: t("فهرست کناری"), flags: ["oneList", "userMenu", "agentLogos", "timeAgo", "telegramChat"] },
   { id: "home", label: t("صفحهٔ اول"), flags: [] },
-  { id: "chat", label: t("گفتگو"), flags: ["runFooterDetailed", "editLinks", "headerCounts", "sideChatSimple"] },
+  { id: "chat", label: t("گفتگو"), flags: ["runFooterDetailed", "editLinks", "headerCounts", "sideChatSimple", "doneSound"] },
   { id: "composer", label: t("کادر پیام"), flags: ["modeSimple", "effortSimple", "fastChip", "modelLabels", "composerStats", "repoChipsAlways", "repoCapsule", "scheduledPeek", "laterButton", "nonClaudeHint"] },
   { id: "other", label: t("سایر"), flags: ["settingsList", "setupFlat"] },
 ];

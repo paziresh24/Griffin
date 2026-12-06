@@ -47,17 +47,18 @@ const FAMILIES = [
   { names: ["pg_query"], line: "pg_query — read-only SQL on a platform PostgreSQL." },
   { names: ["s3_list", "s3_get"], line: "s3_list/s3_get — read the platform S3 (SeaweedFS)." },
   { names: ["infisical_projects", "infisical_list", "infisical_get", "infisical_upsert", "infisical_access", "infisical_create_project", "infisical_machine_identity"], line: "infisical_* — the secret manager: the ONLY way a secret moves (upsert into THEIR project, tell them the path); access audits, projects, machine identities." },
-  { names: ["mikrotik_print", "mikrotik_exec", "mikrotik_ping", "mikrotik_address_list_add", "mikrotik_forward_add", "mikrotik_remove", "mikrotik_set_enabled"], line: "mikrotik_* — office/site routers: print, ping, exec, address lists, port forwards." },
+  { names: ["mikrotik_print", "mikrotik_exec", "mikrotik_api", "mikrotik_ping", "mikrotik_address_list_add", "mikrotik_forward_add", "mikrotik_remove", "mikrotik_set_enabled"], line: "mikrotik_* — office/site routers: print, ping, exec/api, address lists, port forwards." },
   { names: ["vcenter_inventory", "vcenter_vms", "vcenter_vm_get", "vcenter_vm_create", "vcenter_customization_specs"], line: "vcenter_* — VMware vCenter: inventory, VMs, create a VM from a template." },
   { names: ["ssh_exec"], line: "ssh_exec — one read-only shell command on any configured server over SSH (user griffin)." },
   { names: ["debug_exec"], line: "debug_exec — a real root shell (sandbox; or debug/capsule/griffin hosts): drive any API/CLI with a credential read from where it is kept (never pasted in chat) when no tool covers it. A missing tool is never the answer while you have this." },
   { names: ["dns_lookup", "http_check", "tls_check"], line: "dns_lookup · http_check (the path users take) · tls_check." },
   // CDN
-  { names: ["arvan_domains", "arvan_dns_records", "arvan_dns_create", "arvan_dns_delete", "arvan_dns_export", "arvan_dnssec", "arvan_cache_settings", "arvan_cache_purge", "arvan_purge_tags", "arvan_page_rules", "arvan_page_rule_create", "arvan_load_balancer_get", "arvan_reports", "arvan_security_rules"], line: "arvan_* — Arvan CDN: domains, DNS, cache/purge, page rules, load balancers, reports." },
+  { names: ["arvan_domains", "arvan_dns_records", "arvan_dns_create", "arvan_dns_delete", "arvan_dns_export", "arvan_dnssec", "arvan_ssl_status", "arvan_cache_settings", "arvan_cache_purge", "arvan_purge_tags", "arvan_page_rules", "arvan_page_rule_create", "arvan_load_balancer_get", "arvan_reports", "arvan_security_rules"], line: "arvan_* — Arvan CDN: domains, DNS, SSL, cache/purge, page rules, load balancers, reports." },
   { prefix: "nsin_", line: "nsin_* — NSIN CDN: domains, DNS, SSL, cache/purge, edge rules, WAF/request logs, analytics, uptime, edge IP ranges." },
   // code
   { names: ["gitlab_projects", "gitlab_search", "gitlab_file", "gitlab_commits", "gitlab_mrs", "gitlab_mr", "gitlab_mr_changes", "gitlab_pipeline", "gitlab_version", "gitlab_propose", "gitlab_project_member"], line: "gitlab_* — read any project (search, file, commits, MRs and their diff, pipelines); gitlab_propose opens an MR (small edit = find/replace); gitlab_project_member grants a role (asks the owner)." },
   { names: ["repo_list", "repo_read", "repo_search", "repo_edit", "repo_write", "repo_git", "repo_push"], line: "repo_* — this chat's own worktree: read/search/edit, commit (repo_git), push its branch (repo_push)." },
+  { names: ["Bash", "Read", "Write", "Edit", "Glob", "Grep"], line: "Bash · Read · Write · Edit · Glob · Grep — run shell commands and read/edit/search files directly in the workspace." },
   { names: ["workspace_list", "workspace_read", "workspace_search"], line: "workspace_* — read/search files in this assistant's working folder and linked `memory/*.md` notes." },
   { names: ["git_clone", "git_fetch", "git_push"], line: "git_clone (bring a GitLab project into the repos folder) · git_fetch · git_push." },
   { names: ["build_tool"], line: "build_tool — get a missing READ-ONLY capability built (owner approves once; its report comes back here)." },
@@ -66,7 +67,7 @@ const FAMILIES = [
   { names: ["incidents_list", "incident_history", "incident_update", "incident_ack", "incident_assign", "incident_suggest", "incident_sources", "incident_source_set"], line: "incident_* — the incident layer: list, history, update/ack/assign, suggest a chat for one, manage its sources." },
   // knowledge & self
   { names: ["knowledge_list", "knowledge_write", "knowledge_edit", "knowledge_delete"], line: "knowledge_* — durable notes (never a secret): read a note in full, write/fix one." },
-  { names: ["self_check", "self_fix"], line: "self_check (this app's real health: engines, stuck runs, messengers, disk) · self_fix (apply a fix it offered)." },
+  { names: ["self_check", "self_fix"], line: "self_check (this app's real health & capabilities: engines, tools/secrets/BROKER_TOOLS, MCP issues, messengers, disk) · self_fix (apply a fix it offered)." },
   { names: ["mcp_server_list", "mcp_server_add", "mcp_server_login", "mcp_server_remove"], line: "mcp_server_* — the owner's external MCP servers (add by Infisical reference, OAuth login)." },
   { prefix: "mcp__", line: "mcp__* — external tools from the owner's configured MCP servers (ready to call directly)." },
   // Telegram

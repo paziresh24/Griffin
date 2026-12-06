@@ -1,6 +1,5 @@
-import { t } from "./i18n.js";
-
-// Shaping for Settings → "Token usage" (GET /api/usage/tokens).
+import { lang, t } from "./i18n.js";
+// Shaping for Settings → «مصرف توکن» (GET /api/usage/tokens), from Karsara.
 
 export function formatTokens(n) {
   n = Number(n) || 0;
@@ -8,7 +7,7 @@ export function formatTokens(n) {
   if (n >= 1e9) return short(n / 1e9, "B");
   if (n >= 1e6) return short(n / 1e6, "M");
   if (n >= 1e3) return `${Math.round(n / 1e3)}k`;
-  return String(n);
+  return String(Math.round(n));
 }
 
 // Models by total over the window, biggest first: the stacking order of every day's bar and the
@@ -40,7 +39,124 @@ export function labelledDays(count) {
   return (index) => (count - 1 - index) % every === 0;
 }
 
-// The token count under an answer in the Karsara skin:
+// Clean Y-axis top value (e.g. 420k -> 500k, 1.3M -> 1.5M) so gridlines carry readable round ticks.
+export function niceAxisMax(max) {
+  const v = Number(max) || 0;
+  if (v <= 0) return 4;
+  const pow = 10 ** Math.floor(Math.log10(v));
+  const scaled = v / pow;
+  let nice = 10;
+  if (scaled <= 1) nice = 1;
+  else if (scaled <= 1.2) nice = 1.2;
+  else if (scaled <= 1.5) nice = 1.5;
+  else if (scaled <= 2) nice = 2;
+  else if (scaled <= 3) nice = 3;
+  else if (scaled <= 4) nice = 4;
+  else if (scaled <= 5) nice = 5;
+  else if (scaled <= 6) nice = 6;
+  else if (scaled <= 8) nice = 8;
+  const out = nice * pow;
+  return out < 4 ? 4 : Math.ceil(out);
+}
+
+export function axisTicks(max, steps = 3) {
+  const top = niceAxisMax(max);
+  const out = [];
+  for (let i = steps; i >= 0; i--) out.push(Math.round((top * i) / steps));
+  return out;
+}
+
+export function dayFresh(d) {
+  if (!d) return 0;
+  if (typeof d.fresh === "number") return d.fresh;
+  return (Number(d.input) || 0) + (Number(d.output) || 0) + (Number(d.cacheWrite) || 0);
+}
+
+export function chartBars(days = [], order = [], metric = "fresh") {
+  const valueOfDay = (d) => {
+    if (metric === "turns") return Number(d.turns) || 0;
+    if (metric === "total") return Number(d.total) || 0;
+    return dayFresh(d);
+  };
+  const mapOfDay = (d) => {
+    if (metric === "turns") return d.turnsByModel || null;
+    if (metric === "total") return d.byModel || null;
+    if (d.freshByModel) return d.freshByModel;
+    const total = Number(d.total) || 0;
+    const fresh = dayFresh(d);
+    if (!total || !fresh || !d.byModel) return null;
+    const ratio = fresh / total;
+    const scaled = {};
+    for (const [k, v] of Object.entries(d.byModel)) scaled[k] = Math.round((Number(v) || 0) * ratio);
+    return scaled;
+  };
+  const rawMax = Math.max(0, ...days.map(valueOfDay));
+  const axisMax = rawMax > 0 ? niceAxisMax(rawMax) : 0;
+  const ticks = rawMax > 0 ? axisTicks(rawMax, 3) : [0];
+  const bars = days.map((day) => {
+    const value = valueOfDay(day);
+    const total = Number(day.total) || 0;
+    const fresh = dayFresh(day);
+    const heightPct = axisMax > 0 && value > 0 ? Math.max(2, (value / axisMax) * 100) : 0;
+    const map = mapOfDay(day);
+    const segments = [];
+    if (map && value > 0) {
+      let accounted = 0;
+      for (let index = 0; index < order.length; index++) {
+        const model = order[index];
+        const v = Number(map[model]) || 0;
+        if (!v) continue;
+        accounted += v;
+        segments.push({ model, index, tokens: v, share: v / value });
+      }
+      const rest = Math.max(0, value - accounted);
+      if (rest > 0) segments.push({ model: "other", index: order.length, tokens: rest, share: rest / value });
+    } else if (value > 0) {
+      segments.push({ model: "other", index: order.length, tokens: value, share: 1 });
+    }
+    return {
+      date: day.date,
+      value,
+      total,
+      fresh,
+      input: Number(day.input) || 0,
+      output: Number(day.output) || 0,
+      cacheWrite: Number(day.cacheWrite) || 0,
+      cacheRead: Number(day.cacheRead) || 0,
+      turns: Number(day.turns) || 0,
+      cost: Number(day.cost) || 0,
+      heightPct,
+      segments,
+    };
+  });
+  return { rawMax, axisMax, ticks, bars };
+}
+
+export function formatDayCalendar(isoDate, style = "short", currentLang = lang) {
+  if (!isoDate) return "";
+  const d = new Date(`${isoDate}T12:00:00Z`);
+  if (Number.isNaN(d.getTime())) return isoDate;
+  if (currentLang === "en") {
+    return new Intl.DateTimeFormat("en-US", {
+      timeZone: "UTC",
+      weekday: style === "full" ? "short" : undefined,
+      month: "short",
+      day: "numeric",
+    }).format(d);
+  }
+  try {
+    return new Intl.DateTimeFormat("fa-IR-u-ca-persian", {
+      timeZone: "UTC",
+      weekday: style === "full" ? "long" : undefined,
+      month: "short",
+      day: "numeric",
+    }).format(d);
+  } catch {
+    return isoDate.slice(5).replace("-", "/");
+  }
+}
+
+// The token count under an answer in the Karsara skin, as Karsara writes it (its usage-format.js):
 // everything billed (the timeline's total: input, cache writes and reads, output), «۳.۶M توکن» (the
 // skin's font draws the digits Persian); the split on hover, input counting the cache writes.
 // Nothing when the run billed nothing. A usage folded before `total` existed: the sum.

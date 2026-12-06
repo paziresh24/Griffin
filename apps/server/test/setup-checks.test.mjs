@@ -53,10 +53,10 @@ function fakeFetch({ gitlab = {}, vault = {} } = {}) {
   return fn;
 }
 
-function checksFor({ fetchFn = fakeFetch(), env = gitEnv(), home = null, run, applyProxy, sttReady } = {}) {
+function checksFor({ fetchFn = fakeFetch(), env = gitEnv(), home = null, run, applyProxy, sttReady, ...rest } = {}) {
   const dataDir = tmp();
   const keyStore = secretSlots(createSecretStore({ dataDir }));
-  const checks = createSetupChecks({ keyStore, fetchFn, env, home, ...(run ? { run } : {}), ...(applyProxy ? { applyProxy } : {}), ...(sttReady ? { sttReady } : {}) });
+  const checks = createSetupChecks({ keyStore, fetchFn, env, home, ...(run ? { run } : {}), ...(applyProxy ? { applyProxy } : {}), ...(sttReady ? { sttReady } : {}), ...rest });
   return { checks, keyStore, dataDir, env };
 }
 
@@ -150,6 +150,25 @@ test("gitlab: GitLab out of reach is «unknown», never a nag", async () => {
   execFileSync("git", ["credential", "approve"], { input: `protocol=https\nhost=${GITLAB_HOST}\nusername=me\npassword=${GL_TOKEN}\n\n`, env });
   const { checks } = checksFor({ env, fetchFn: fakeFetch({ gitlab: { down: true } }) });
   assert.equal((await checks.status()).gitlab.state, "unknown");
+});
+
+test("gitlab: connectGitlab mirrors token to broker and gitlabStatus recognizes broker-backed token", async () => {
+  const env = gitEnv();
+  const synced = [];
+  const { checks } = checksFor({
+    env,
+    syncBrokerSecret: async (name, value) => { synced.push([name, value]); },
+  });
+  await checks.connectGitlab(GL_TOKEN);
+  assert.deepEqual(synced, [["gitlab__token", GL_TOKEN]]);
+
+  // Fresh env without git credential store still reports ok when broker already holds gitlab__token.
+  const emptyEnv = gitEnv();
+  const { checks: brokerBacked } = checksFor({
+    env: emptyEnv,
+    hasBrokerSecret: async (name) => name === "gitlab__token",
+  });
+  assert.deepEqual((await brokerBacked.status()).gitlab, { state: "ok", user: "", source: "broker" });
 });
 
 // ---------- Speech to text ----------

@@ -56,3 +56,23 @@ test("diff rows drop the file header", () => {
   const rows = diffRows("diff --git a b\nindex 1\n--- a\n+++ b\n@@ -1 +1 @@\n-old\n+new\n same\n");
   assert.deepEqual(rows.map((r) => r.kind), ["hunk", "del", "add", "same"]);
 });
+
+test("togglePanel opens only the requested panel when closed, stacks panels when open, and closes when empty", () => {
+  let s = emptyPane();
+  s = paneReducer(s, { type: "togglePanel", id: "changes" });
+  assert.equal(s.open, true);
+  assert.deepEqual(s.tabs, ["changes"]);
+  assert.equal(s.tab, "changes");
+  s = paneReducer(s, { type: "togglePanel", id: "browser" });
+  assert.deepEqual(s.tabs, ["changes", "browser"]);
+  s = paneReducer(s, { type: "togglePanel", id: "terminal" });
+  assert.deepEqual(s.tabs, ["changes", "browser", "terminal"]);
+  s = paneReducer(s, { type: "togglePanel", id: "browser" });
+  assert.deepEqual(s.tabs, ["changes", "terminal"]);
+  s = paneReducer(s, { type: "removeTab", id: "changes" });
+  assert.deepEqual(s.tabs, ["terminal"]);
+  assert.equal(s.open, true);
+  s = paneReducer(s, { type: "removeTab", id: "terminal" });
+  assert.deepEqual(s.tabs, []);
+  assert.equal(s.open, false);
+});

@@ -44,7 +44,7 @@ function mergeInto(from, to) {
 }
 
 const MEMORY_CAP = 20_000;
-const CLAUDE_MD_CAP = 12_000;
+const CLAUDE_MD_CAP = 60_000;
 
 function readBoundedFile(file, allowedRoot, cap) {
   let fd = null;
@@ -96,26 +96,71 @@ export function repoMemoryRules({ configDir, repoDir, kind = "repo", hasWorkspac
 }
 
 const GENERATED_CLAUDE_MD_RE = /^---\ndescription: [^\n]*\nalwaysApply: true\n---\n/;
+const CLAUDE_IMPORT_RE = /^@([^\s#]+)\s*$/;
+
+function readClaudeWithImports(file, rootDir, budget, seen = new Set()) {
+  let real;
+  try {
+    real = fs.realpathSync(file);
+  } catch {
+    return { text: "", cut: false };
+  }
+  if (seen.has(real)) return { text: "", cut: false };
+  seen.add(real);
+  const res = readBoundedFile(file, rootDir, budget);
+  if (!res.text || GENERATED_CLAUDE_MD_RE.test(res.text)) return { text: "", cut: false };
+  let cut = res.cut;
+  let remaining = Math.max(0, budget - res.text.length);
+  const lines = res.text.split("\n");
+  const out = [];
+  for (const line of lines) {
+    const m = CLAUDE_IMPORT_RE.exec(line.trim());
+    if (!m || remaining < 100) {
+      out.push(line);
+      continue;
+    }
+    const target = path.resolve(path.dirname(file), m[1]);
+    const nested = readClaudeWithImports(target, rootDir, remaining, seen);
+    if (nested.text) {
+      out.push(nested.text);
+      remaining = Math.max(0, remaining - nested.text.length);
+      if (nested.cut) cut = true;
+    } else {
+      out.push(line);
+    }
+  }
+  const joined = out.join("\n");
+  return joined.length > budget ? { text: joined.slice(0, budget), cut: true } : { text: joined, cut };
+}
 
 /**
- * The owner's own CLAUDE.md instructions (from configDir/CLAUDE.md and optionally workspaceDir/CLAUDE.md)
- * for engines that do not load Claude Code's settingSources themselves. Skips generated Cursor-style
- * Griffin rule files so rules are never duplicated.
+ * The owner's own CLAUDE.md instructions (from configDir/CLAUDE.md and optionally workspaceDir/CLAUDE.md
+ * or AGENTS.md) for engines that do not load Claude Code's settingSources themselves. Expands @file imports
+ * (e.g. @AGENTS.md) safely inside the root folder and skips generated Cursor-style Griffin rule files.
  */
 export function ownerClaudeInstructions({ configDir, workspaceDir, cap = CLAUDE_MD_CAP } = {}) {
   const sources = [];
   if (configDir) {
     const globalFile = path.join(configDir, "CLAUDE.md");
-    const res = readBoundedFile(globalFile, configDir, cap);
-    if (res.text && !GENERATED_CLAUDE_MD_RE.test(res.text)) sources.push({ file: globalFile, ...res });
+    const res = readClaudeWithImports(globalFile, configDir, cap);
+    if (res.text) sources.push({ file: globalFile, ...res });
   }
   if (workspaceDir && (!configDir || path.resolve(workspaceDir) !== path.resolve(configDir))) {
     const used = sources.reduce((sum, s) => sum + s.text.length, 0);
-    const budget = Math.max(0, cap - used);
+    let budget = Math.max(0, cap - used);
     if (budget > 200) {
-      const wsFile = path.join(workspaceDir, "CLAUDE.md");
-      const res = readBoundedFile(wsFile, workspaceDir, budget);
-      if (res.text && !GENERATED_CLAUDE_MD_RE.test(res.text)) sources.push({ file: wsFile, ...res });
+      const seen = new Set();
+      const wsClaude = path.join(workspaceDir, "CLAUDE.md");
+      const res = readClaudeWithImports(wsClaude, workspaceDir, budget, seen);
+      if (res.text) {
+        sources.push({ file: wsClaude, ...res });
+        budget = Math.max(0, budget - res.text.length);
+      }
+      if (budget > 200) {
+        const wsAgents = path.join(workspaceDir, "AGENTS.md");
+        const agentsRes = readClaudeWithImports(wsAgents, workspaceDir, budget, seen);
+        if (agentsRes.text) sources.push({ file: wsAgents, ...agentsRes });
+      }
     }
   }
   if (!sources.length) return "";

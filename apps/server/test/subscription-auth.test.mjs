@@ -261,13 +261,14 @@ const AG_BODY = {
   defaultAgentModelId: "gemini-4-neon-high",
 };
 
-test("antigravity models: offered Gemini only, no disabled or internal ones, effort variants are one model (2026-11-23)", () => {
+test("antigravity models: offered Gemini only, no disabled or internal ones, effort variants are one model, Gemini 3 tucked under more (2026-11-23)", () => {
   const c = antigravityCatalog(AG_BODY);
   assert.deepEqual(c.models, [
     { id: "gemini-4-neon", name: "Gemini 4 Neon", efforts: ["low", "high", "xhigh"] },
-    { id: "gemini-3.8-flash", name: "Gemini 3.8 Flash", efforts: ["medium", "high"] },
-    { id: "gemini-3-flash", name: "Gemini 3 Flash" },
+    { id: "gemini-3.8-flash", name: "Gemini 3.8 Flash", efforts: ["medium", "high"], more: true },
+    { id: "gemini-3-flash", name: "Gemini 3 Flash", more: true },
   ]);
+  assert.equal(antigravityCatalog({ ...AG_BODY, defaultAgentModelId: "gemini-3-flash" }).defaultId, "gemini-4-neon");
 });
 
 test("antigravity: the chat's effort picks the variant; another account's model is named plainly", () => {
