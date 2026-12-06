@@ -64,7 +64,7 @@ jobs:
             type=semver,pattern={{version}}
           labels: |
             org.opencontainers.image.source=https://github.com/paziresh24/Griffin
-            org.opencontainers.image.licenses=MIT
+            org.opencontainers.image.licenses=Elastic-2.0
       - uses: docker/build-push-action@v6
         with:
           context: .

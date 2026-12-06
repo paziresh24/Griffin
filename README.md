@@ -4,7 +4,7 @@
 
 [![GitHub stars](https://img.shields.io/github/stars/paziresh24/Griffin?style=flat&color=f0913f)](https://github.com/paziresh24/Griffin/stargazers)
 [![CI](https://github.com/paziresh24/Griffin/actions/workflows/ci.yml/badge.svg)](https://github.com/paziresh24/Griffin/actions/workflows/ci.yml)
-[![License: MIT](https://img.shields.io/badge/license-MIT-2dd4bf)](LICENSE)
+[![License: Elastic-2.0](https://img.shields.io/badge/license-Elastic--2.0-2dd4bf)](LICENSE)
 [![Release](https://img.shields.io/github/v/release/paziresh24/Griffin?color=34d399)](https://github.com/paziresh24/Griffin/releases)
 [![Website](https://img.shields.io/badge/website-griffin.paziresh24.com-f0913f)](https://griffin.paziresh24.com/)
 
@@ -14,7 +14,7 @@ the model's memory. Use it as a personal assistant on Telegram, a research or wr
 assistant your colleagues can message, an MCP backend for Claude Code, or an operations agent wired
 to your own systems — on Claude, Cursor or any OpenAI-compatible model, including local ones.
 
-`Node 24` · `Cursor, Claude Agent SDK or any OpenAI-compatible API` · `SQLite` · no SaaS control plane · MIT
+`Node 24` · `Cursor, Claude Agent SDK or any OpenAI-compatible API` · `SQLite` · no SaaS control plane · source-available (Elastic License 2.0)
 
 **Website:** [griffin.paziresh24.com](https://griffin.paziresh24.com/) · [Use cases](https://griffin.paziresh24.com/use-cases.html) · [Self-hosted AI agents](https://griffin.paziresh24.com/self-hosted-ai-agent.html) · [Telegram AI assistant](https://griffin.paziresh24.com/telegram-ai-assistant.html) · [MCP server](https://griffin.paziresh24.com/mcp-server.html) · [فارسی](https://griffin.paziresh24.com/fa/)
 
@@ -245,4 +245,6 @@ owner.
 
 ## License
 
-MIT — see [LICENSE](LICENSE).
+**Elastic License 2.0** — see [LICENSE](LICENSE). Use it, change it and run it for yourself or your own
+organization for free; what you may not do is offer Griffin to third parties as a hosted or managed
+service. (Versions released before 2026-12-06 were MIT and stay MIT for those who got them.)
