@@ -74,14 +74,16 @@ test("GRIFFIN_RECALL_MAX_TOKENS sets the budget; never below 500", (t) => {
   assert.equal(recallBudgetTokens(), 500);
 });
 
+// Same `at` on every note: the order is by file name, not by which write landed in which millisecond
+// (CI on a fast disk gave reviewed-c a newer mtime than a and b, so b came last and nothing was deferred).
 function knowledgeRoot() {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "recall-"));
   const dir = path.join(root, "agents", "griffin", "knowledge");
   fs.mkdirSync(dir, { recursive: true });
   const write = (name, front, body) => fs.writeFileSync(path.join(dir, name), `---\n${front}\n---\n${body}\n`);
-  write("reviewed-a.md", "title: A\nreviewed: true", "یادداشت بازبینی‌شدهٔ اول. ".repeat(50));
-  write("reviewed-b.md", "title: B\nreviewed: true", "یادداشت بازبینی‌شدهٔ دوم. ".repeat(300));
-  write("reviewed-c.md", "title: C\nreviewed: true", "یادداشت سوم");
+  write("reviewed-a.md", "title: A\nreviewed: true\nat: 2026-01-01T00:00:00Z", "یادداشت بازبینی‌شدهٔ اول. ".repeat(50));
+  write("reviewed-b.md", "title: B\nreviewed: true\nat: 2026-01-01T00:00:00Z", "یادداشت بازبینی‌شدهٔ دوم. ".repeat(300));
+  write("reviewed-c.md", "title: C\nreviewed: true\nat: 2026-01-01T00:00:00Z", "یادداشت سوم");
   write("untrusted.md", "title: U\nreviewed: false", "هرگز نباید بیاید");
   write("expired.md", "title: E\nreviewed: true\nexpires: 2020-01-01T00:00:00Z", "منقضی");
   return root;
