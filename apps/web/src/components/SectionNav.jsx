@@ -53,12 +53,14 @@ export function useSections() {
   const badges = useModuleBadges(hasBadge);
   const moduleItems = moduleNavItems(moduleList).map((i) => ({ ...i, icon: MODULE_ICONS[i.icon] || MODULE_ICONS.puzzle, section: `m:${i.module}:${i.page}`, badge: badges[`${i.module}:${i.page}`] || 0 }));
   // The core sections are modules too (modules/telegram, …): one that is off here is not offered.
-  const items = member ? [] : orderNav([...NAV_ITEMS.filter((item) => sectionOn(moduleList, item.id)).map((item) => ({ ...item, ...NAV_TARGETS[item.id] })), ...moduleItems], flags.navOrder);
+  // A member (centralized install) has their own jobs and nothing else of the owner's sections.
+  const items = member ? NAV_ITEMS.filter((item) => item.id === "jobs" && (moduleList || []).some((m) => m.id === "jobs")).map((item) => ({ ...item, ...NAV_TARGETS[item.id] })) : orderNav([...NAV_ITEMS.filter((item) => sectionOn(moduleList, item.id)).map((item) => ({ ...item, ...NAV_TARGETS[item.id] })), ...moduleItems], flags.navOrder);
   return {
     flags,
     items,
     ids: items.map((item) => item.id),
-    hidden: flags.navHidden || [],
+    // A member's few sections are never tucked behind «بیشتر» by the owner's preset.
+    hidden: member ? [] : flags.navHidden || [],
     moduleSection: moduleRoute ? `m:${moduleRoute.module}:${moduleRoute.page}` : null,
     reorder: (navOrder) => setUiPrefs({ flags: { navOrder } }),
   };

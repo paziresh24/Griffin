@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { Hono } from "hono";
-import { agentId, allowedOrigin, createNetwork } from "../src/network.mjs";
+import { agentId, allowedOrigin, cleanMembers, createNetwork, splitAgent } from "../src/network.mjs";
 
 const DOMAINS = ["example.com", "example.org"];
 
@@ -42,7 +42,7 @@ function install(host, net, extra = {}) {
   const box = new Map();
   const secrets = { get: (n) => box.get(n) || null, set: (n, v) => box.set(n, v), delete: (n) => box.delete(n) };
   const app = new Hono();
-  const n = createNetwork({ store, peerAuth, secrets, env: { GRIFFIN_NETWORK_DOMAINS: DOMAINS.join(","), GRIFFIN_NETWORK_SEEDS: "" }, publicUrl: () => `https://${host}`, fetchFn: (url, init) => net(url, init), log: { log() {}, error() {} }, ...(extra.runner ? { runner: extra.runner } : {}), ...(extra.presence ? { presence: extra.presence } : {}), ...(extra.admit ? { admit: () => extra.admit } : {}), pollGapMs: 1, retryMs: 1, ...(extra.inboxDir ? { inboxDir: extra.inboxDir } : {}), ...(extra.sendRoots ? { sendRoots: extra.sendRoots } : {}) });
+  const n = createNetwork({ store, peerAuth, secrets, env: { GRIFFIN_NETWORK_DOMAINS: DOMAINS.join(","), GRIFFIN_NETWORK_SEEDS: "" }, publicUrl: () => `https://${host}`, fetchFn: (url, init) => net(url, init), log: { log() {}, error() {} }, ...(extra.runner ? { runner: extra.runner } : {}), ...(extra.presence ? { presence: extra.presence } : {}), ...(extra.admit ? { admit: () => extra.admit } : {}), pollGapMs: 1, retryMs: 1, ...(extra.inboxDir ? { inboxDir: extra.inboxDir } : {}), ...(extra.sendRoots ? { sendRoots: extra.sendRoots } : {}), ...(extra.members ? { members: extra.members } : {}) });
   n.routes(app);
   // The peer MCP: a valid, unrevoked token opens tools/list; griffin_send answers at once.
   app.post("/mcp", async (c) => {
@@ -51,7 +51,7 @@ function install(host, net, extra = {}) {
     if (!cl) return c.json({ error: "no" }, 401);
     const body = await c.req.json();
     if (body.method === "tools/list") return c.json({ jsonrpc: "2.0", id: body.id, result: { tools: [] } });
-    const answer = { taskId: "t1", contextId: "c1", state: "completed", answer: `${host} got: ${body.params.arguments.message} from ${cl.user}` };
+    const answer = { taskId: "t1", contextId: "c1", state: "completed", answer: `${host} got: ${body.params.arguments.message} from ${cl.user}${body.params.arguments.member ? ` for ${body.params.arguments.member}` : ""}` };
     return c.json({ jsonrpc: "2.0", id: body.id, result: { content: [{ type: "text", text: JSON.stringify(answer) }] } });
   });
   return { host, app, n, users, clients, secrets: box, kv };
@@ -555,4 +555,37 @@ test("invalid token on /card never leaks skills and /peers requires a valid memb
   assert.equal(peersValid.status, 200);
   const body = await peersValid.json();
   assert.equal(body.agents.length, 1);
+});
+
+// A centralized install introduces its members' own assistants on its card (owner's plan 2026-12-06, step 4):
+// each is listed as "<install>/u-<name>" and a network_ask to it reaches that member's assistant.
+test("a centralized install's card lists its members' assistants; asking one names that member", async () => {
+  const hosts = {};
+  const net = (url, init = {}) => { const u = new URL(url); return hosts[u.host].app.request(u.pathname, init); };
+  const team = [{ id: "u-maryam", name: "آوا", latin: "Ava", owner: "مریم" }, { id: "bad id", name: "x" }];
+  const a = (hosts["a.example.com"] = install("a.example.com", net));
+  const b = (hosts["b.example.com"] = install("b.example.com", net, { members: () => team }));
+  const settle = () => new Promise((r) => setTimeout(r, 50));
+  const card = await (await b.app.request("/api/public/network/card")).json();
+  assert.deepEqual(card.agents, [{ id: "u-maryam", name: "آوا", latin: "Ava", owner: "مریم" }], "only well-formed members, bounded");
+  assert.equal((await (await a.app.request("/api/public/network/card")).json()).agents, undefined, "a personal install shows itself only");
+
+  await a.n.hello("https://b.example.com");
+  for (let i = 0; i < 10; i++) await settle();
+  const listed = a.n.list().find((x) => x.id === "b-example-com");
+  assert.deepEqual(listed.members.map((m) => m.id), ["b-example-com/u-maryam"]);
+
+  const tools = a.n.tools(null);
+  const toMember = await tools.network_ask.execute({ agent: "b-example-com/u-maryam", message: "سلام" });
+  assert.match(toMember.answer, /for u-maryam$/);
+  const toOwner = await tools.network_ask.execute({ agent: "b-example-com", message: "سلام" });
+  assert.doesNotMatch(toOwner.answer, /for u-/, "the install itself is still its owner's assistant");
+});
+
+test("member addresses: only u-<name> under an install, and card entries stay bounded strings", () => {
+  assert.deepEqual(splitAgent("b-example-com/u-maryam"), { id: "b-example-com", member: "u-maryam" });
+  assert.deepEqual(splitAgent("b-example-com/../x"), { id: "b-example-com", member: null });
+  assert.deepEqual(splitAgent("b-example-com"), { id: "b-example-com", member: null });
+  assert.equal(cleanMembers([{ id: "u-ab", name: "x".repeat(500) }])[0].name.length, 60);
+  assert.deepEqual(cleanMembers("nope"), []);
 });

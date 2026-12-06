@@ -108,12 +108,14 @@ export function createJobs({
     // An owner job runs like a side chat of the chat that wrote it: that chat's model, effort and
     // heavy-model confirmation; a model set on the job itself still wins.
     const inherit = runChoice(job, by);
+    // A member's job runs as that member (their assistant, notes and limits), never as the scheduler.
     const chat = store.createChat({
       title: `${job.name} — ${formatLocal(startedAt)}`,
       model: job.model || inherit?.model || null,
       mode: jobChatMode(job.mode),
       jobId: job.id,
-      caller: "scheduler",
+      caller: job.userId ? `user:${job.userId}` : "scheduler",
+      userId: job.userId || null,
       agent: resolveAgentId(job.agent),
     });
     if (inherit?.effort) store.updateChat(chat.id, { effort: inherit.effort });
@@ -267,8 +269,9 @@ export function createJobs({
     isHeld: (jobId) => held.has(jobId),
     get: (jobId) => store.getJob(jobId),
 
-    create(input) {
-      const job = store.createJob(prepare(input, null, store));
+    // userId: a member's own job (their page); none = the owner's.
+    create(input, { userId = null } = {}) {
+      const job = store.createJob({ ...prepare(input, null, store), userId });
       return schedule(job);
     },
 
@@ -284,7 +287,7 @@ export function createJobs({
     },
 
     view: (job) => view(store, job, isJobRunning, held, runsWith),
-    list: () => store.listJobs().map((job) => view(store, job, isJobRunning, held, runsWith)),
+    list: ({ userId } = {}) => store.listJobs({ userId }).map((job) => view(store, job, isJobRunning, held, runsWith)),
     runs: (jobId, limit) => store.listJobRuns(jobId, limit),
     kinds: triggerKinds,
 

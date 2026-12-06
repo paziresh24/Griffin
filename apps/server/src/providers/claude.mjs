@@ -31,6 +31,7 @@ import { fromRunWindows } from "../plan-usage.mjs";
 import { execFile } from "node:child_process";
 import { claudeBinary } from "../claude-signin.mjs";
 import { lowPriorityExecutable } from "./agent-priority.mjs";
+import { sortedToolNames } from "../tool-order.mjs";
 
 export const PROVIDER_CLAUDE = "claude";
 
@@ -1666,7 +1667,8 @@ export function alwaysLoaded(env = process.env) {
 export const withToolSearch = (builtins) => (builtins.includes("ToolSearch") ? builtins : [...builtins, "ToolSearch"]);
 
 export function buildMcpServer(customTools, isAlwaysLoaded = alwaysLoaded(), sdk = null) {
-  const names = Object.keys(customTools || {});
+  // Sorted by name so the tool list in the cached prefix does not move with the pipeline's insertion order.
+  const names = sortedToolNames(customTools);
   if (!names.length) return null;
   const makeTool = sdk?.tool || tool;
   const makeServer = sdk?.createSdkMcpServer || createSdkMcpServer;
@@ -1926,24 +1928,27 @@ export function toPrompt(message, sessionId = () => "", uuid = null) {
 
 // One question, one answer, no tools — for the change reviewers (review.mjs). The prompt quotes a
 // requester's words and an agent's tool arguments, so it goes inert (no live "@path" or "/").
-export async function claudeOneShot({ apiKey, model = "sonnet", prompt, cwd = "/tmp" }) {
+export async function claudeOneShot({ apiKey, model = "sonnet", prompt, cwd = "/tmp", effort = "" }) {
   if (!apiKey) throw new Error("Anthropic API key missing");
   let text = "";
   await loginGate(apiKey);
   try {
-    text = await oneShotText(apiKey, model, prompt, cwd);
+    text = await oneShotText(apiKey, model, prompt, cwd, effort);
   } catch (error) {
     throw error?.code ? error : oneShotError(String(error?.message || error));
   }
   return text;
 }
-async function oneShotText(apiKey, model, prompt, cwd) {
+async function oneShotText(apiKey, model, prompt, cwd, effort = "") {
   let text = "";
   for await (const msg of query({
     prompt: inertText(prompt),
     options: {
       cwd,
       model: resolveModel(model),
+      // A helper's effort (the auxiliary lane, work-lanes.mjs): sent only when one was given, so every
+      // other caller of claudeOneShot keeps the CLI's own default for the model.
+      ...(effort ? { effort } : {}),
       maxTurns: 1,
       tools: [],
       allowedTools: [],

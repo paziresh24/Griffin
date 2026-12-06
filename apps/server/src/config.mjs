@@ -9,6 +9,8 @@ export const CONFIG_SCHEMA = [
   { key: "SIGNATURE", label: "امضای زیر پیام‌هایی که دستیار می‌فرستد (پیش‌فرض: «— نام دستیار»). {name} = نام دستیار، {owner} = نام شما، {product} = نام محصول؛ مثلاً «— {name}، دستیارِ {owner} · {product}»", live: true },
   { key: "OWNER_INFISICAL_PROJECTS", label: "پروژه‌های Infisical خود شما (نام یا شناسه، با ویرگول). خواندن و نوشتن سکرت در هر پروژهٔ دیگری اول از شما تأیید می‌گیرد؛ خالی = هر پروژه یک بار در هر گفتگو تأیید می‌گیرد", live: true },
   { key: "SETUP_ACCESS", label: "برای پرامپت راه‌اندازی: دسترسی‌ها کجاست (بدون رمز). مثلاً «شل سرور و توکن owner در Infisical پروژهٔ x، prod، مسیر /setup: کلیدهای HOST/USER/PASSWORD و OWNER_TOKEN»", live: true },
+  { key: "INSTALL_MODE", label: "حالت نصب: personal = غیرمتمرکز، هر نفر گریفین خودش را دارد و همکاران از راه شبکهٔ ایجنت‌ها و پیام‌رسان به او می‌رسند (پیش‌فرض)؛ central = متمرکز، یک گریفین برای چند نفر که هر کدام دستیار خودش را دارد. هیچ‌کدام شبکهٔ ایجنت‌ها یا ابزاری را خاموش نمی‌کند", options: ["personal", "central"], live: true },
+  { key: "REQUIRE_2FA", label: "اجبار ورود دومرحله‌ای: off = اختیاری (پیش‌فرض، به همه پیشنهاد می‌شود)؛ owner = فقط مالک؛ members = همهٔ اعضا؛ all = مالک و همهٔ اعضا. تا کسی که اجباری است راه‌اندازی نکرده، صفحه‌اش فقط راه‌اندازی ورود دومرحله‌ای را باز می‌کند؛ برای عضو، پس‌کی هم کافی است", options: ["off", "owner", "members", "all"], live: true },
   { key: "PUBLIC_URL", label: "آدرس عمومی (لینک‌های نمودار/فایل در پیام‌رسان‌ها)", live: false },
   { key: "OPS_MODE", label: "اتاق عملیات هشدارها", options: ["off", "record", "critical", "shadow"], live: false },
   { key: "WORKTREE_LINK", label: "فایل‌های ignore‌شدهٔ ریپو (مثل .env یا app.db) که در worktree هر گفتگوی تازه به‌صورت لینک از پوشهٔ اصلی ریپو آورده شوند، مثل کارسرا؛ با ویرگول. ریپو هم می‌تواند فایل .worktreeinclude داشته باشد. فقط فایل‌هایی که git نادیده می‌گیرد", live: true },
@@ -96,6 +98,18 @@ export const CONFIG_SCHEMA = [
   { key: "STT_LANGUAGE", label: "تبدیل صدا به متن: زبان", live: true },
 ];
 const KEYS = new Set(CONFIG_SCHEMA.map((c) => c.key));
+
+/**
+ * How this install is used (owner's plan 2026-12-06): «personal» = غیرمتمرکز, one person's own Griffin
+ * (the default, how every install ran so far); «central» = متمرکز, one Griffin hosting several people,
+ * each with an assistant of their own. The mode only says how the install is meant to be used — it
+ * never turns the agents' network or a tool off; later steps (per-user identity, engines, messengers,
+ * the network card) read it.
+ */
+export const INSTALL_MODES = ["personal", "central"];
+export function installMode() {
+  return genv("INSTALL_MODE", "") === "central" ? "central" : "personal";
+}
 
 export function createConfig({ store }) {
   let cache = null;

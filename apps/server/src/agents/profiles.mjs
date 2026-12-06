@@ -32,7 +32,10 @@ export const NETWORK_TOOL_NAMES = ["network_agents", "network_ask", "network_rep
 // چیه اصن حذفش کن» — he approved the connection, he will not think about tools again); the approval
 // gate in guard.mjs is the control. Never: the owner's own Telegram account, peer admin, and the
 // agents' network (a colleague's chain does not fan out to other installs).
+// A team chain (team-ask.mjs) and another install's agent never ask further on this install.
+export const TEAM_TOOL_NAMES = ["team_agents", "team_ask", "team_reply"];
 export const PEER_NEVER_TOOLS = [
+  ...TEAM_TOOL_NAMES,
   "telegram_dialogs", "telegram_read", "telegram_media", "telegram_send", "telegram_edit", "telegram_delete", "telegram_create_group", "telegram_watch_list",
   "peer_invite", "peer_connection",
   ...NETWORK_TOOL_NAMES,
@@ -40,8 +43,9 @@ export const PEER_NEVER_TOOLS = [
   "incident_source_set", "incident_assign", "incident_suggest",
 ];
 
+// A member's own chat keeps team_* (asking colleagues' assistants on this install).
 const USER_NEVER_TOOLS = [
-  ...PEER_NEVER_TOOLS,
+  ...PEER_NEVER_TOOLS.filter((n) => !TEAM_TOOL_NAMES.includes(n)),
   ...MY_BROWSER_TOOL_NAMES,
   "debug_exec",
   "ssh_exec",
@@ -59,9 +63,7 @@ const USER_NEVER_TOOLS = [
   "jobs_update",
   "jobs_delete",
   "jobs_run",
-  "knowledge_write",
-  "knowledge_edit",
-  "knowledge_delete",
+  // knowledge_* stay: in a member's chat they read and write that member's own notes (member-space.mjs).
   "mcp_server_list",
   "mcp_server_add",
   "mcp_server_login",
@@ -97,6 +99,7 @@ export const APP_TOOL_NAMES = [
   "ask_agent",
   "delegate",
   "subtasks",
+  ...TEAM_TOOL_NAMES,
   "peer_invite",
   "peer_connection",
   "visualize",
@@ -288,6 +291,17 @@ export function rootCallerOf(store, chat, maxDepth = 10) {
     current = parent;
   }
   return current?.caller || "owner";
+}
+
+/** The chat at the top of that same chain (rootCallerOf's walk), or the chat itself. */
+export function rootChatOf(store, chat, maxDepth = 10) {
+  let current = chat;
+  for (let i = 0; i < maxDepth && current?.parent_chat_id; i += 1) {
+    const parent = store.getChat(current.parent_chat_id);
+    if (!parent) break;
+    current = parent;
+  }
+  return current || null;
 }
 
 export { DEFAULT_AGENT, CALLER_LABELS, filterTools };

@@ -1028,5 +1028,8 @@
   "سرور به initialize جواب درست نداد": "The server did not answer initialize correctly",
   "{badge} مورد نیاز به توجه": "{badge} need attention",
   "مجوز آنتی‌گرویتی تأیید نشد": "Antigravity license was not verified",
-  "گوگل مجوز استفادهٔ حساب {name} را تأیید نکرده است (#3501).": "Google did not verify the license for account {name} (#3501)."
+  "گوگل مجوز استفادهٔ حساب {name} را تأیید نکرده است (#3501).": "Google did not verify the license for account {name} (#3501).",
+  "دستیارهای همین نصب": "Assistants on this install",
+  "پرسش از دستیار همکار": "Ask a colleague's assistant",
+  "جواب به دستیار همکار": "Answer a colleague's assistant"
 }

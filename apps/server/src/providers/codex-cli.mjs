@@ -30,7 +30,12 @@ const SETUP_METHODS = new Set(["initialize", "thread/start", "thread/resume", "t
 // Codex holds a writer lock on a thread for as long as any app-server sharing the CODEX_HOME has it loaded.
 export const THREAD_IN_USE_MESSAGE = "این گفتگو در برنامهٔ دیگری از Codex (اپ، CLI یا افزونهٔ IDE) باز است و Codex هر بار فقط یک برنامه را اجازهٔ نوشتن می‌دهد. آن برنامه را ببندید و پیام را دوباره بفرستید.";
 export const isActiveWriterError = (e) => e?.rpc?.code === -32600 && String(e.rpc.message || "").includes("already has an active writer");
-export const isThreadNotFoundError = (e) => e?.rpc?.code === -32600 && String(e.rpc.message || "").startsWith("thread not found:");
+// «thread not found: <id>» and, after a CODEX_HOME was cleaned or an install moved, «no rollout found for thread id <id>»
+// (34 failed runs in one week, 2026-12): both mean the thread is gone and the chat should start a fresh one, not fail.
+export const isThreadNotFoundError = (e) => {
+  const message = String(e?.rpc?.message ?? e?.message ?? "");
+  return (e?.rpc?.code === -32600 && message.startsWith("thread not found:")) || /^no rollout found for thread id\b/i.test(message);
+};
 // Per-thread settings T3 sets for every thread: tool calls stop waiting on the reasoning summary, MCP servers get a grace period.
 const THREAD_CONFIG = { mcp_optional_startup_grace_ms: 10_000, "features.concurrent_reasoning_summaries": true };
 // A Griffin tool may run long (a shell, a deploy): Codex's own MCP tool timeout is raised to an hour.
@@ -311,6 +316,17 @@ const toolResult = (item) => ({
   value: { content: [{ type: "text", text: maskText(typeof item.result === "string" ? item.result : JSON.stringify(item.result?.content ?? item.result ?? item.error ?? item.aggregatedOutput ?? "")) }] },
 });
 
+// Codex's own sandbox (workspace-write / read-only) needs bubblewrap + user namespaces. The Griffin container has neither
+// («bubblewrap is missing»: every shell command of the chat failed), and the container is already the isolation boundary,
+// so a trusted engine runs without Codex's inner sandbox there. GRIFFIN_CODEX_SANDBOX forces a mode.
+export function codexSandboxMode(securityProfile, env = process.env, { hasBwrap } = {}) {
+  const forced = String(env.GRIFFIN_CODEX_SANDBOX || "").trim();
+  if (["read-only", "workspace-write", "danger-full-access"].includes(forced)) return forced;
+  if (securityProfile !== SECURITY_TRUSTED) return "read-only";
+  const bwrap = hasBwrap ?? String(env.PATH || "").split(path.delimiter).some((d) => d && fs.existsSync(path.join(d, "bwrap")));
+  return bwrap ? "workspace-write" : "danger-full-access";
+}
+
 export function createCodexCliProvider({ id, defaultModel = DEFAULT_CODEX_CLI_MODEL, binary = "", dataDir = "", egress = null, securityProfile = SECURITY_TRUSTED, spawnImpl, env = process.env, setupDeadlineMs, apiKey = "", baseUrl = "", fetchImpl = globalThis.fetch } = {}) {
   // apiKey + baseUrl: a key account — Codex (the only client such a site allows) talks to baseUrl with the key.
   const keyed = Boolean(apiKey && baseUrl);
@@ -411,7 +427,7 @@ export function createCodexCliProvider({ id, defaultModel = DEFAULT_CODEX_CLI_MO
               model,
               cwd: options.cwd || process.cwd(),
               approvalPolicy: "never",
-              sandbox: securityProfile === SECURITY_TRUSTED ? "workspace-write" : "read-only",
+              sandbox: codexSandboxMode(securityProfile, env),
               config,
               ...(rules ? { developerInstructions: rules } : {}),
             };

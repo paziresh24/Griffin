@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { ArrowLeft, ArrowRight, Bot, Check, CircleAlert, Copy, Cpu, Globe, History, Loader2, Palette, Plug, RefreshCw, Send, Shuffle, SkipForward, Sparkles, Stethoscope, Trash2, Wand2, X } from "lucide-react";
+import { ArrowLeft, ArrowRight, Bot, Building2, Check, CircleAlert, Copy, Cpu, Globe, History, Loader2, Palette, Plug, RefreshCw, Send, Shuffle, SkipForward, Sparkles, Stethoscope, Trash2, User, Users, Wand2, X } from "lucide-react";
 import { toast } from "sonner";
 import { api } from "../api.js";
 import { clockLabel, exactTime } from "../elapsed.js";
@@ -18,7 +18,8 @@ import { askConfirm } from "../dialog.jsx";
 // moving on; every step can be skipped, and the summary at the end says what is still missing.
 
 export const FLOWS = {
-  first: { title: t("راه‌اندازی"), steps: ["agent", "welcome", "proxy", "engine", "name", "import", "appearance", "telegram", "done"] },
+  first: { title: t("راه‌اندازی"), steps: ["agent", "welcome", "mode", "proxy", "engine", "name", "import", "appearance", "telegram", "done"] },
+  mode: { title: t("حالت نصب"), steps: ["mode", "done"] },
   engine: { title: t("افزودن موتور"), steps: ["engine", "done"] },
   proxy: { title: t("پراکسی خروجی"), steps: ["proxy", "done"] },
   name: { title: t("نام دستیار"), steps: ["name", "done"] },
@@ -32,6 +33,7 @@ export const FLOWS = {
 const STEPS = {
   agent: { label: t("با ایجنت خودت") },
   welcome: { label: t("خوش‌آمد") },
+  mode: { label: t("حالت نصب"), why: t("این گریفین فقط مال خودت است، یا قرار است چند نفر هر کدام دستیار خودشان را روی همین یکی داشته باشند؟ بعداً هم از تنظیمات عوض می‌شود.") },
   proxy: { label: t("پراکسی"), optional: true, why: t("اول خودش امتحان می‌کند این سرور به سرویس‌های هوش مصنوعی می‌رسد یا نه. اگر رسید، پراکسی لازم نیست و رد می‌شوی؛ اگر نه (معمولاً سرور در ایران)، این‌جا یک پراکسی HTTP می‌دهی.") },
   engine: { label: t("موتور هوش مصنوعی"), why: t("مغز دستیار: یک اشتراک یا کلید API (Claude، OpenAI، OpenRouter، Ollama، …). بدون آن دستیار جواب نمی‌دهد. کلید رمزنگاری‌شده روی همین سرور می‌ماند.") },
   name: { label: t("نام دستیار"), why: t("اسمی که همکاران با آن صدایش می‌زنند و زیر پیام‌هایش می‌آید. بعداً هم عوض می‌شود.") },
@@ -125,6 +127,22 @@ const ENGINES = [
     multiKey: true,
     proxy: false,
     extra: t("در پروفایل ایزوله اجرا می‌شود (بدون دسترسی به اسرار پروژه و با سانسور خروجی پیش از مدل)."),
+  },
+  {
+    id: "gemini-web",
+    provider: "openai",
+    preset: "gemini-web",
+    logo: "antigravity",
+    label: t("Gemini Web (با کوکی حساب گوگل)"),
+    blurb: t("چت، کانواس، ساخت تصویر، ویدیو و موسیقی با خود Gemini وب"),
+    what: t("با کوکی نشستِ gemini.google.com که خودتان وارد شده‌اید کار می‌کند؛ بدون کلید API. روی همین سرور یک نسخهٔ کوچک از gemini-web-to-api برای هر حساب بالا می‌آید."),
+    cost: t("طبق سهمیهٔ حساب گوگل خودتان (رایگان یا Gemini Advanced)."),
+    link: "https://gemini.google.com/app",
+    linkLabel: "gemini.google.com",
+    placeholder: t("کل هدر Cookie را بچسبانید (F12 ← Network ← درخواست batchexecute)"),
+    model: "gemini-auto",
+    proxy: true,
+    extra: t("کوکی باید __Secure-1PSID و __Secure-1PSIDTS داشته باشد و فقط روی همین سرور می‌ماند. ممکن است گوگل شرایط استفاده را نقض‌شده بداند؛ ریسک حساب با خودتان است."),
   },
   {
     id: "kilo-free",
@@ -316,6 +334,7 @@ export function SetupPage({ flow = "first", onClose }) {
         {AGENT_SECTIONS.includes(step) ? <AskMyAgent section={step} key={step} /> : null}
         {step === "agent" ? <AgentStep onNext={next} /> : null}
         {step === "welcome" ? <Welcome onNext={next} steps={real} onPick={(s) => setIndex(steps.indexOf(s))} /> : null}
+        {step === "mode" ? <ModeStep onNext={next} /> : null}
         {step === "engine" ? <EngineStep onNext={next} moveDefault={flow === "first"} goto={goto} /> : null}
         {step === "proxy" ? <ProxyStep onSaved={next} /> : null}
         {step === "name" ? <NameStep onNext={next} /> : null}
@@ -625,7 +644,7 @@ function AppearanceStep({ onNext }) {
 const ROUTES = [
   { id: "sub", title: t("اشتراک (Claude، ChatGPT، Google یا Qoder)"), blurb: t("اگر اشتراک Claude (Pro/Max)، ChatGPT (برای Codex)، Google Antigravity یا Qoder دارید یا کسی اشتراکش را در اختیارتان می‌گذارد. برای Claude/ChatGPT/Google فقط وارد حساب می‌شوید؛ برای Qoder یک توکن از حسابش می‌گیرید و این‌جا می‌گذارید."), tag: t("ساده‌ترین راه"), services: ["claude-sub", "codex-sub", "antigravity-sub", "qoder", "mimo-sub", "acp-kimi-code", "acp-kiro", "acp-qwen-code", "acp-gemini"], logos: ["claude", "codex", "antigravity", "qoder", "mimo"] },
   { id: "key", title: t("کلید API"), blurb: t("از Claude، OpenAI، Z.ai، Synthetic، OpenRouter یا Cursor یک کلید می‌گیرید و این‌جا می‌گذارید."), services: ["claude-api", "zai", "opencode-go", "openai", "synthetic", "openrouter", "cursor"], logos: ["claude", "openai", "zai", "synthetic", "openrouter", "cursor"] },
-  { id: "other", title: t("مدل رایگان / سرور خودم یا سرویس دیگر"), blurb: t("Google AI Studio، Kilo، NVIDIA NIM، OpenCode، MiMo، Groq، OpenRouter Free، Mistral، GitHub Models یا استخر چندکلیدی."), services: ["gemini-aistudio", "kilo-free", "nvidia-nim", "groq", "openrouter-free", "mistral-free", "github-models", "free-openai-pool", "opencode", "mimo-sub", "ollama", "custom"] },
+  { id: "other", title: t("مدل رایگان / سرور خودم یا سرویس دیگر"), blurb: t("Google AI Studio، Kilo، NVIDIA NIM، OpenCode، MiMo، Groq، OpenRouter Free، Mistral، GitHub Models یا استخر چندکلیدی."), services: ["gemini-aistudio", "gemini-web", "kilo-free", "nvidia-nim", "groq", "openrouter-free", "mistral-free", "github-models", "free-openai-pool", "opencode", "mimo-sub", "ollama", "custom"] },
 ];
 
 function EngineStep({ onNext, moveDefault, goto }) {
@@ -1320,6 +1339,54 @@ function VpnBox({ onConnected }) {
   );
 }
 
+// غیرمتمرکز or متمرکز (owner's plan 2026-12-06). Only says how this install is used: neither choice turns
+// the agents' network or a tool off; the steps that build on it read the same INSTALL_MODE setting.
+const MODES = [
+  { id: "personal", icon: User, title: t("غیرمتمرکز: گریفین خودم"), blurb: t("این نصب مال یک نفر است. هر همکار گریفین خودش را دارد و ایجنت‌ها از راه شبکه با هم حرف می‌زنند؛ همکاران از تلگرام یا بله هم به دستیارت می‌رسند."), tag: t("پیش‌فرض") },
+  { id: "central", icon: Users, title: t("متمرکز: یک گریفین برای چند نفر"), blurb: t("یک سرور برای تیم یا شرکت. هر نفر با حساب خودش وارد می‌شود و دستیار، یادداشت‌ها، ریپوها، جاب‌ها و ربات تلگرام یا بلهٔ خودش را دارد؛ مدیر نصب تعیین می‌کند هر کس در کدام ریپوها و با کدام موتورها کار کند. هر کس بخواهد، دستیارش در شبکهٔ ایجنت‌ها دیده می‌شود.") },
+];
+
+function ModeStep({ onNext }) {
+  const [mode, setMode] = useState(null);
+  const [busy, setBusy] = useState(false);
+  useEffect(() => {
+    api("/api/setup").then((r) => setMode(r.mode || "personal")).catch(() => setMode("personal"));
+  }, []);
+  const pick = async (id) => {
+    setBusy(true);
+    try {
+      await api("/api/config", { method: "PATCH", body: { INSTALL_MODE: id === "personal" ? "" : id } });
+      setMode(id);
+      onNext();
+    } catch (e) {
+      toast.error(e.message);
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <div className="space-y-4">
+      <h2 className="flex items-center gap-2 text-lg font-semibold"><Building2 className="size-5" /> {t("حالت نصب")}</h2>
+      <p className="text-sm leading-7 text-muted-foreground">{t("هر دو حالت همهٔ ابزارها و شبکهٔ ایجنت‌ها را دارند؛ فرقشان این است که این سرور برای یک نفر است یا برای چند نفر.")}</p>
+      <div className="space-y-2">
+        {MODES.map((m) => {
+          const Icon = m.icon;
+          const on = mode === m.id;
+          return (
+            <button key={m.id} type="button" disabled={busy || !mode} onClick={() => pick(m.id)} aria-pressed={on} className={`press flex w-full gap-3 g-card rounded-xl border bg-card p-3 text-start hover:border-primary/60 disabled:opacity-60 ${on ? "border-primary" : ""}`}>
+              <Icon className="mt-0.5 size-5 shrink-0 text-primary" />
+              <span className="min-w-0 flex-1">
+                <span className="flex items-center gap-2 text-sm font-medium">{m.title}{m.tag ? <span className="rounded-full bg-primary/10 px-2 py-0.5 text-[10px] text-primary">{m.tag}</span> : null}{on ? <Check className="size-4 text-ok" /> : null}</span>
+                <span className="mt-1 block text-xs leading-6 text-muted-foreground">{m.blurb}</span>
+              </span>
+            </button>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
+
 function NameStep({ onNext }) {
   const [name, setName] = useState("");
   const [latin, setLatin] = useState("");
@@ -1649,6 +1716,7 @@ function Done({ onClose, goto, first }) {
   const messenger = state?.integrations.find((i) => /telegram|bale/.test(i.kind || ""));
   const rows = state
     ? [
+        { step: "mode", ok: true, value: MODES.find((m) => m.id === (state.setup.mode || "personal"))?.title },
         { step: "engine", ok: !state.setup.needsEngine, value: state.setup.needsEngine ? t("هنوز هیچ موتوری وصل نیست — بدون آن دستیار جواب نمی‌دهد") : t("وصل است") },
         { step: "proxy", ok: Boolean(state.proxy.url || state.proxy.fromEnv), optional: true, value: state.proxy.fromEnv ? t("از متغیر محیطی") : state.proxy.url || t("تنظیم نشده (اگر موتور جواب داد لازم نیست)") },
         { step: "name", ok: Boolean(state.setup.persona?.name), value: state.setup.persona?.name || "—" },

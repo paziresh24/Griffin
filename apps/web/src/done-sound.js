@@ -40,27 +40,31 @@ if (typeof window !== "undefined") {
 }
 
 let lastAt = 0;
-/** Two soft rising notes when it finished; one low note when it failed. At most once every 1.5 s. */
+/** One minimal «پوم»: a short, deep, round drop — the screen is in an office, so it is a quiet cue for the one at
+ *  the desk, not an alert for the room (owner 2026-12-06: «یک صدای مینیمال و ساده»). A low sine falling
+ *  170→110 Hz, through a 500 Hz low-pass, peak 0.06, silent after ~0.18 s; no echo, no second note. A
+ *  failure is the same, lower (130→80 Hz). At most once every 1.5 s. */
 export function playDone(ok = true) {
   const now = Date.now();
   if (now - lastAt < 1500) return;
   lastAt = now;
   const ac = audio();
   if (!ac || ac.state !== "running") return;
-  const notes = ok ? [[880, 0], [1318.5, 0.13]] : [[392, 0]];
-  for (const [freq, at] of notes) {
-    const t0 = ac.currentTime + at;
-    const osc = ac.createOscillator();
-    const gain = ac.createGain();
-    osc.type = "sine";
-    osc.frequency.value = freq;
-    gain.gain.setValueAtTime(0.0001, t0);
-    gain.gain.exponentialRampToValueAtTime(0.16, t0 + 0.015);
-    gain.gain.exponentialRampToValueAtTime(0.0001, t0 + 0.45);
-    osc.connect(gain).connect(ac.destination);
-    osc.start(t0);
-    osc.stop(t0 + 0.5);
-  }
+  const t0 = ac.currentTime;
+  const osc = ac.createOscillator();
+  const filter = ac.createBiquadFilter();
+  const gain = ac.createGain();
+  osc.type = "sine";
+  osc.frequency.setValueAtTime(ok ? 170 : 130, t0);
+  osc.frequency.exponentialRampToValueAtTime(ok ? 110 : 80, t0 + 0.1);
+  filter.type = "lowpass";
+  filter.frequency.value = 500;
+  gain.gain.setValueAtTime(0.0001, t0);
+  gain.gain.exponentialRampToValueAtTime(0.06, t0 + 0.004);
+  gain.gain.exponentialRampToValueAtTime(0.0001, t0 + 0.18);
+  osc.connect(filter).connect(gain).connect(ac.destination);
+  osc.start(t0);
+  osc.stop(t0 + 0.2);
 }
 
 /** The finished chats' rows in the sidebar get a short ring (styles.css «NOVA MOTION»). */

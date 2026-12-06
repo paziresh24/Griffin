@@ -8,6 +8,7 @@ import { injectableNotes, playbookIndex, reviewedRunbooks } from "./knowledge.mj
 import { businessDocsLine } from "./business-docs.mjs";
 import { readOwnerGuide } from "./owner-guide.mjs";
 import { PERSONA } from "./persona.mjs";
+import { currentProduct } from "./identity.mjs";
 // The configured owner block and the outgoing signature come from persona.mjs when present; read
 // through the namespace so this file does not depend on which of them a build ships.
 import * as personaModule from "./persona.mjs";
@@ -291,6 +292,25 @@ Guess vs fact: say what you checked as fact and what you infer as "probably …"
 never open a merge request or tell someone a cause on a guess.
 `;
 
+// A member of a centralized install talks to an assistant of their own (member-space.mjs): its own name,
+// working for that member only. It replaces the owner's identity and voice in that member's runs.
+export function memberIdentity(member) {
+  const product = currentProduct();
+  return `
+You are ${member.latin} (${member.name}), the assistant of ${member.ownerName} on a shared ${product.latin} install.
+«${product.latin}» (${product.name}) is the product this runs on, never a speaker. Your name is ${member.name}
+(${member.latin}) and nothing else; never sign, name a branch, a commit or a merge request after the product.
+You work for ${member.ownerName} only: their own chats, their own notes and the repos they were given. The install's
+administrator and the other members (and their assistants) are other people: never read, act on or speak about
+their work unless ${member.ownerName} asks you to reach them through the agents' network.
+Where any rule here says «the owner», it means ${member.ownerName} for you. If someone asks who is writing, say you
+are ${member.name}, ${member.ownerName}'s assistant.
+
+Write the way ${member.ownerName} would: short, plain, result first. Ask ${member.ownerName} before anything
+irreversible. Never a secret in a message, only where it is stored.
+`;
+}
+
 export function identity(agent = DEFAULT_AGENT) {
   const label = AGENTS[agent]?.label || agent;
   const self =
@@ -562,7 +582,7 @@ secret. Tell the asker it went to the owner for approval, not that it was not sa
 
 // The rules text for one run. It depends on the caller and the tools that run really has, so it is
 // passed per run to providers that take it (openai); file-based providers read installRules' file.
-export function buildRules({ agent = DEFAULT_AGENT, caller = "owner", peers = [], profile = null, knowledgeRoot = null, tools = null, thirdParty = false, mother = false, autoTrust = false, isTrustedNote = null, businessDocsLabel = "", autoApprove = false, toolDescriptions = {}, chrome = null } = {}) {
+export function buildRules({ agent = DEFAULT_AGENT, caller = "owner", peers = [], profile = null, knowledgeRoot = null, tools = null, thirdParty = false, mother = false, autoTrust = false, isTrustedNote = null, businessDocsLabel = "", autoApprove = false, toolDescriptions = {}, chrome = null, member = null, onRecallAudit = null } = {}) {
   let text = rulesFor({ agent, caller, profile });
   if (caller === "team") text += teamContext({ mother });
   else if (caller !== "owner" && Object.hasOwn(AGENTS, caller)) text += PEER_CONTEXT;
@@ -583,8 +603,8 @@ export function buildRules({ agent = DEFAULT_AGENT, caller = "owner", peers = []
 owner_task is not in your tools here: put the missing access, exactly, in your report; the chat that asked you files it.
 `;
   if (tools?.includes("request_full_access")) text += COLLEAGUE_ASK_MODE;
-  text += identity(agent);
-  text += ownerVoice(caller);
+  text += member ? memberIdentity(member) : identity(agent);
+  if (!member) text += ownerVoice(caller);
   if (caller === "owner") text += OWNER_CHAT_STYLE;
 
   if (Array.isArray(peers) && peers.length) {
@@ -602,9 +622,11 @@ owner_task is not in your tools here: put the missing access, exactly, in your r
   // chats come too (knowledge-trust.mjs), labelled apart, plus an index of the overflow. Only the
   // owner's own chats get them; everyone else keeps owner-reviewed notes only.
   if (knowledgeRoot && autoTrust && typeof isTrustedNote === "function" && caller === "owner") {
-    text += autoTrustedKnowledge(knowledgeRoot, agent, isTrustedNote, { autoApprove });
+    text += autoTrustedKnowledge(knowledgeRoot, agent, isTrustedNote, { autoApprove, onAudit: onRecallAudit });
   } else if (knowledgeRoot) {
-    const notes = reviewedRunbooks(knowledgeRoot, agent);
+    const audit = [];
+    const notes = reviewedRunbooks(knowledgeRoot, agent, { audit });
+    onRecallAudit?.(audit);
     if (notes.length) {
       text += autoApprove
         ? `\n${AUTO_KNOWLEDGE_HEAD} A long one is cut here — read the rest with knowledge_list {file} before you act on it:\n`
@@ -614,7 +636,7 @@ owner_task is not in your tools here: put the missing access, exactly, in your r
       }
     }
   }
-  if (knowledgeRoot) {
+  if (knowledgeRoot && !member) {
     const playbook = playbookIndex(knowledgeRoot);
     if (playbook.length) {
       text += `\nPlaybook — the owner's own verified notes (traps, where things live, how they want things
@@ -661,8 +683,9 @@ export function installRules(workspace, options = {}) {
   return file;
 }
 
-function autoTrustedKnowledge(root, agent, isTrustedNote, { autoApprove = false } = {}) {
-  const { full, index, omitted } = injectableNotes(root, agent, { isTrustedNote });
+function autoTrustedKnowledge(root, agent, isTrustedNote, { autoApprove = false, onAudit = null } = {}) {
+  const { full, index, omitted, audit } = injectableNotes(root, agent, { isTrustedNote });
+  onAudit?.(audit);
   let text = "";
   const reviewed = full.filter((note) => note.trust === "reviewed");
   const auto = full.filter((note) => note.trust === "auto");

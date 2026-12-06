@@ -35,3 +35,19 @@ test("the finished chat's sidebar row gets the ring class, and loses it after", 
   assert.match(css, /\.g-chat-row\.g-just-done/);
   assert.match(css, /NOVA MOTION[\s\S]*prefers-reduced-motion: no-preference/);
 });
+
+test("the done sound is one short, quiet, filtered note — not a loud bell", async () => {
+  const made = [];
+  const param = () => ({ value: 0, peak: 0, setValueAtTime() {}, exponentialRampToValueAtTime(v) { this.peak = Math.max(this.peak, v); } });
+  const node = (kind) => { const n = { kind, connect: (next) => next, start() {}, stop() {} }; made.push(n); return n; };
+  globalThis.AudioContext = class { constructor() { this.state = "running"; this.currentTime = 0; this.destination = {}; }
+    createOscillator() { const o = node("osc"); o.frequency = param(); return o; }
+    createBiquadFilter() { const f = node("filter"); f.frequency = param(); return f; }
+    createGain() { const g = node("gain"); g.gain = param(); return g; } };
+  const { playDone } = await import("../src/done-sound.js");
+  playDone(true);
+  assert.equal(made.filter((n) => n.kind === "osc").length, 1);
+  assert.ok(made.some((n) => n.kind === "filter"));
+  assert.ok(made.find((n) => n.kind === "gain").gain.peak <= 0.06);
+  delete globalThis.AudioContext;
+});

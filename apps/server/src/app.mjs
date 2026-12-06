@@ -1,5 +1,6 @@
 import { stallMiddleware } from "./stall.mjs";
 import { canUserAccessChat, memberApiGuard, registerUserRoutes, userCaller } from "./users.mjs";
+import { memberEngines, memberRepos } from "./member-space.mjs";
 import { readBuildCommit, readChangelog } from "./build-commit.mjs";
 import { handoffDismissed } from "./handoff.mjs";
 import { startSuggestedChat } from "./suggest-start.mjs";
@@ -115,7 +116,7 @@ let live = null;
 let bootCommit;
 const runningCommit = () => (bootCommit === undefined ? (bootCommit = readBuildCommit()) : bootCommit);
 
-export function createApp({ store, runner, heldToDefaults = () => false, timelines = createTimelineCache({ store }), isValidRepo = () => false, defaultRepo = () => null, folderSwitch = null, asks, models = async () => [], usage = async () => ({ providers: [] }), contextWindowOf = () => null, extraRoutes, auth, version = "dev", uploadsDir = join(tmpdir(), `griffin-uploads-${process.pid}`), movedHosts = [], publicUrl = "", onNoteRun = null, sideChat = () => true, privateShare = () => false, guestTelegram = null, onGuestActivity = null, nextStepReturns = () => false, enterKey = () => "enter", searchMessages = () => false, iconVersion = () => "", buildCommit = runningCommit(), sessionRecheckMs = 60_000, updates = null, previews = null, mentionNote = () => "", repoDirOf = null }) {
+export function createApp({ store, runner, heldToDefaults = () => false, timelines = createTimelineCache({ store }), isValidRepo = () => false, defaultRepo = () => null, folderSwitch = null, asks, models = async () => [], usage = async () => ({ providers: [] }), contextWindowOf = () => null, extraRoutes, auth, version = "dev", uploadsDir = join(tmpdir(), `griffin-uploads-${process.pid}`), movedHosts = [], publicUrl = "", onNoteRun = null, sideChat = () => true, privateShare = () => false, guestTelegram = null, onGuestActivity = null, nextStepReturns = () => false, enterKey = () => "enter", searchMessages = () => false, iconVersion = () => "", buildCommit = runningCommit(), sessionRecheckMs = 60_000, updates = null, previews = null, mentionNote = () => "", repoDirOf = null, memberSpaces = null }) {
   const app = new Hono();
   const sendingByClientId = new Map(); // "<chatId>:<clientId>" -> the send still in flight
   const uploads = createUploads(uploadsDir);
@@ -312,7 +313,7 @@ export function createApp({ store, runner, heldToDefaults = () => false, timelin
   };
   app.use("/api/chats/:id", enforceChatOwner);
   app.use("/api/chats/:id/*", enforceChatOwner);
-  registerUserRoutes(app, { store, readJson });
+  registerUserRoutes(app, { store, readJson, memberSpaces, isValidRepo, security: auth?.memberSecurity || null, isCentral: () => genv("INSTALL_MODE", "") === "central" });
   // The running version and what changed (the web shows the news once after an update).
   let changes;
   app.get("/api/version", (c) => {
@@ -425,6 +426,19 @@ export function createApp({ store, runner, heldToDefaults = () => false, timelin
     return c.json({ ok: true });
   });
 
+  // A member runs only on the engines the owner allowed them (member-space.mjs); empty = every engine.
+  // A chat model is "<account>:<model>" (or a bare account); the owner may name either in the list.
+  const engineAllowed = (value, userId = null) => {
+    if (!userId || !value) return true;
+    const allowed = memberEngines(store.getAppUser?.(userId));
+    if (!allowed.length) return true;
+    const at = String(value).indexOf(":");
+    const split = splitModel(value) || (at > 0 ? { provider: value.slice(0, at), model: value.slice(at + 1) } : null);
+    const provider = split?.provider || value;
+    return allowed.includes(provider) || (split ? allowed.includes(`${split.provider}:${split.model}`) : false);
+  };
+  // A member works only in the repos the owner gave them (member-space.mjs); the owner in any.
+  const repoAllowed = (repo, userId = null) => isValidRepo(repo) && (!userId || memberRepos(store.getAppUser?.(userId)).includes(repo));
   // A new chat's settings as the composer sent them: { error } or what createChatWith takes.
   // Shared by POST /api/chats and a note («بعداً») that starts a new chat.
   const newChatSettings = (body, { userId = null } = {}) => {
@@ -434,8 +448,9 @@ export function createApp({ store, runner, heldToDefaults = () => false, timelin
     const sim = !userId && body.sim === true;
     // The repo is fixed before the first run makes the chat's worktree. No repo field = the default
     // repo for an owner chat; "" = none.
-    const repo = typeof body.repo === "string" ? body.repo : !sim ? defaultRepo() : null;
-    if (repo && !isValidRepo(repo)) return { error: "unknown repo" };
+    const fallback = !sim ? defaultRepo() : null;
+    const repo = typeof body.repo === "string" ? body.repo : userId ? (fallback && repoAllowed(fallback, userId) ? fallback : null) : fallback;
+    if (repo && !repoAllowed(repo, userId)) return { error: "unknown repo" };
     // «+» on a group's heading: the new chat starts in that group.
     let groupId = typeof body.groupId === "string" && body.groupId ? body.groupId : null;
     if (groupId && !store.getGroup(groupId, { userId })) return { error: "unknown group" };
@@ -446,6 +461,7 @@ export function createApp({ store, runner, heldToDefaults = () => false, timelin
     // A stronger model or a higher effort starts a chat only when the owner confirmed it by hand
     // (model-policy.mjs); otherwise the chat opens on the default, Sonnet at «medium».
     const asked = typeof body.model === "string" && body.model ? body.model : null;
+    if (asked && !engineAllowed(asked, userId)) return { error: "این موتور برای شما باز نیست" };
     const heavyOk = body.confirm === true;
     const model = asked && (heavyOk || !isHeavyModel(asked)) ? asked : isHeavyModel(profile?.model) ? null : profile?.model || null;
     const effort = effortOf(body.effort);
@@ -824,7 +840,7 @@ export function createApp({ store, runner, heldToDefaults = () => false, timelin
     // that it moves with POST /api/chats/:id/folder.
     if ("repo" in body) {
       if (chat.worktree_path) return c.json({ error: "this chat already works in its own worktree; move it with /folder" }, 409);
-      if (body.repo && !isValidRepo(body.repo)) return c.json({ error: "unknown repo" }, 400);
+      if (body.repo && !repoAllowed(body.repo, c.get?.("authUser")?.id || null)) return c.json({ error: "unknown repo" }, 400);
       patch.repo = body.repo || null;
     }
     // A stronger model or a higher effort is a second, explicit confirmation (model-policy.mjs).
@@ -832,6 +848,7 @@ export function createApp({ store, runner, heldToDefaults = () => false, timelin
       const need = needsConfirm({ model: typeof body.model === "string" ? body.model : null, effort: "effort" in body ? effortOf(body.effort) : null });
       if (need.length) return c.json({ error: "confirm_required", needs: need }, 409);
     }
+    if (typeof body.model === "string" && body.model && !engineAllowed(body.model, c.get?.("authUser")?.id || null)) return c.json({ error: "این موتور برای شما باز نیست" }, 403);
     if (typeof body.model === "string") {
       patch.model = body.model || null;
       // A model from another provider ("claude:haiku") moves the chat there; the session handle
@@ -895,7 +912,7 @@ export function createApp({ store, runner, heldToDefaults = () => false, timelin
       return { response: c.json({ error: "this chat has no folder of its own" }, 400) };
     }
     const target = typeof repo === "string" ? repo.trim() : "";
-    if (!target || !isValidRepo(target)) return { response: c.json({ error: "unknown repo" }, 400) };
+    if (!target || !repoAllowed(target, authUser?.id || null)) return { response: c.json({ error: "unknown repo" }, 400) };
     if (target === chat.repo) return { response: c.json({ error: "already on this repo" }, 400) };
     return { chat, target };
   };
@@ -1653,7 +1670,13 @@ export function createApp({ store, runner, heldToDefaults = () => false, timelin
   app.get("/api/models", async (c) => {
     const provider = c.req.query("provider") || null;
     // provider=all: every provider's models, each tagged, for the cross-provider picker.
-    const list = await models(provider === "all" ? null : provider);
+    let list = await models(provider === "all" ? null : provider);
+    // A member's picker lists only the engines the owner allowed them.
+    const member = c.get?.("authUser");
+    if (member && Array.isArray(list)) {
+      const allowed = memberEngines(store.getAppUser?.(member.id));
+      if (allowed.length) list = list.filter((m) => !m?.provider || allowed.includes(m.provider) || allowed.includes(`${m.provider}:${m.id}`));
+    }
     return c.json({ models: list, provider: provider || null, effortLevels: EFFORTS });
   });
 

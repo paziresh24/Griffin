@@ -95,7 +95,59 @@ export function createAuth({
     return state && typeof state === "object" && box.get(TOTP_SECRET) ? state : null;
   };
   const local = (c) => fromThisMachine(c, { publicHost });
-  const setupRequired = () => requireTwoStep && !twoStep();
+  // Who must set two-step sign-in up before doing anything (config REQUIRE_2FA, owner's plan
+  // 2026-12-06): "off", "owner" ("on" = the owner, as before), "members" or "all". A function, so a
+  // change in Settings applies at once.
+  const policy = () => {
+    const raw = typeof requireTwoStep === "function" ? requireTwoStep() : requireTwoStep;
+    const mode = raw === true || raw === "on" ? "owner" : typeof raw === "string" ? raw : "off";
+    return { owner: mode === "owner" || mode === "all", members: mode === "members" || mode === "all" };
+  };
+  const setupRequired = () => policy().owner && !twoStep();
+
+  // A member's own two-step sign-in (centralized install): their app secret in the secret store
+  // under their own name, their state (enabledAt, lastStep, recovery hashes) in kv, their passkeys
+  // apart from the owner's (passkeys.mjs). Nothing of one member opens another's account.
+  const memberSecretName = (id) => `auth/totp/user/${id}`;
+  const memberStateKey = (id) => `auth_2fa:user:${id}`;
+  const memberTwoStep = (id) => {
+    const state = store.getKv(memberStateKey(id));
+    return state && typeof state === "object" && box.get(memberSecretName(id)) ? state : null;
+  };
+  const memberPasskeyCount = (id) => {
+    const items = store.getKv(`auth_passkeys:user:${id}`);
+    return Array.isArray(items) ? items.length : 0;
+  };
+  // A passkey is itself two factors (the device and the face, finger or PIN), so it counts too.
+  const memberSetupRequired = (id) => policy().members && !memberTwoStep(id) && !memberPasskeyCount(id);
+  const memberMisses = new Map(); // user id -> [times of wrong codes]
+  const memberLocked = (id, now = Date.now()) => {
+    const list = (memberMisses.get(id) || []).filter((t) => now - t < FAILURE_WINDOW_MS);
+    memberMisses.set(id, list);
+    return list.length >= CODE_MISS_CAP ? Math.ceil((list[0] + FAILURE_WINDOW_MS - now) / 1000) : 0;
+  };
+  function acceptMemberCode(id, code) {
+    const state = memberTwoStep(id);
+    if (!state) return null;
+    const step = totpMatch(box.get(memberSecretName(id)), code);
+    if (step !== null && step > Number(state.lastStep || 0)) {
+      store.setKv(memberStateKey(id), { ...state, lastStep: step });
+      return "totp";
+    }
+    const hash = recoveryHash(code);
+    const left = Array.isArray(state.recovery) ? state.recovery : [];
+    if (String(code || "").replace(/[^a-z0-9]/gi, "").length === 10 && left.includes(hash)) {
+      store.setKv(memberStateKey(id), { ...state, recovery: left.filter((h) => h !== hash) });
+      return "recovery";
+    }
+    return null;
+  }
+  /** The owner's reset for a member who lost their phone: their code, recovery codes and passkeys go. */
+  function resetMemberTwoStep(id) {
+    box.delete(memberSecretName(id));
+    store.deleteKv(memberStateKey(id));
+    store.deleteKv(`auth_passkeys:user:${id}`);
+  }
   const tell = (event) => {
     try {
       onEvent?.(event);
@@ -271,6 +323,9 @@ export function createAuth({
 
   return {
     carryCode,
+    /** For the users page: whether a member has their second step on, and how many passkeys. */
+    memberSecurity: (id) => ({ twoStep: Boolean(memberTwoStep(id)), passkeys: memberPasskeyCount(id), setupRequired: memberSetupRequired(id) }),
+    resetMemberTwoStep,
     routes(app) {
       app.get("/api/auth/carry", async (c) => {
         const code = String(c.req.query("c") || "");
@@ -312,11 +367,27 @@ export function createAuth({
               recordFailure(ip);
               return c.json({ error: "این حساب غیرفعال شده است." }, 403);
             }
+            // Their own second step, when they turned it on: the token alone is not enough.
+            if (memberTwoStep(member.id)) {
+              const code = String(body.code || "").trim();
+              if (!code) return c.json({ error: "code required", needCode: true }, 401);
+              const locked = memberLocked(member.id);
+              if (locked) {
+                c.header("retry-after", String(locked));
+                return c.json({ error: "too many wrong codes", needCode: true, retryAfter: locked }, 429);
+              }
+              if (!acceptMemberCode(member.id, code)) {
+                memberMisses.set(member.id, [...(memberMisses.get(member.id) || []), Date.now()]);
+                const remaining = recordFailure(ip);
+                tell({ kind: memberLocked(member.id) ? "code-locked" : "code-miss", ip, name: member.display_name, userAgent: String(c.req.header("user-agent") || "").slice(0, 160) });
+                return c.json({ error: "invalid code", needCode: true, remaining, ...(remaining ? {} : { retryAfter: FAILURE_WINDOW_MS / 1000 }) }, 401);
+              }
+            }
             failures.delete(ip);
             const fresh = store.updateAppUser(member.id, { lastLoginAt: new Date().toISOString() }) || member;
             deleteCookie(c, KARSARA_COOKIE, { path: "/" });
             await issueUser(c, fresh);
-            return c.json({ ok: true, role: fresh.role || "member", user: publicAppUser(fresh) });
+            return c.json({ ok: true, role: fresh.role || "member", user: publicAppUser(fresh), ...(memberSetupRequired(fresh.id) ? { setupRequired: true } : {}) });
           }
           const remaining = recordFailure(ip);
           return c.json({ error: "invalid token", remaining, ...(remaining ? {} : { retryAfter: FAILURE_WINDOW_MS / 1000 }) }, 401);
@@ -359,29 +430,87 @@ export function createAuth({
         clearFailures: (ip) => failures.delete(ip),
         clientIp,
         proofOk: (body) => (twoStep() ? (acceptCode(body.code) ? true : "invalid code") : isOwnerToken(body.token) ? true : "invalid token"),
+        // A member's own passkeys: proof is their current code, or their own token while they have none.
+        userSession,
+        issueUser,
+        memberProofOk: (row, body) => (memberTwoStep(row.id) ? (acceptMemberCode(row.id, body.code) ? true : "invalid code") : hashUserToken(body.token) && hashUserToken(body.token) === row.token_hash ? true : "invalid token"),
       });
 
       // Two-step sign-in. Under /api/auth/ (public in the middleware), so each route checks the page's
       // login cookie itself: a Bearer token never turns it on or off, except from this machine (off,
       // for a lost phone: `curl -X POST -H "Authorization: Bearer $(cat data/owner.token)" http://127.0.0.1:<port>/api/auth/2fa/disable`).
+      // Whose two-step sign-in this page is changing: the owner's (his login cookie) or a member's
+      // (their own cookie). { denied } when neither. Each subject has its own secret and state.
+      async function subjectOf(c) {
+        const value = await session(c);
+        if (value) {
+          return {
+            value,
+            member: null,
+            state: () => twoStep(),
+            setState: (next) => store.setKv("auth_2fa", next),
+            secretGet: () => box.get(TOTP_SECRET),
+            secretSet: (secretValue) => box.set(TOTP_SECRET, secretValue, { note: "two-step sign-in (authenticator app)" }),
+            clear: () => {
+              box.delete(TOTP_SECRET);
+              store.deleteKv("auth_2fa");
+            },
+            accept: (code) => acceptCode(code),
+            required: () => policy().owner,
+            account: publicHost || c.req.header("host") || "server",
+            // Every other device signed out, this page kept in.
+            renew: async () => {
+              store.setKv("session_version", Number(store.getKv("session_version") || 1) + 1);
+              deleteCookie(c, KARSARA_COOKIE, { path: "/" });
+              await issue(c);
+            },
+          };
+        }
+        const us = await userSession(c);
+        if (!us) return { denied: c.json({ error: "unauthorized" }, 401) };
+        const id = us.row.id;
+        return {
+          value: us.value,
+          member: us.row,
+          state: () => memberTwoStep(id),
+          setState: (next) => store.setKv(memberStateKey(id), next),
+          secretGet: () => box.get(memberSecretName(id)),
+          secretSet: (secretValue) => box.set(memberSecretName(id), secretValue, { note: `two-step sign-in of ${us.row.username}` }),
+          clear: () => {
+            box.delete(memberSecretName(id));
+            store.deleteKv(memberStateKey(id));
+          },
+          accept: (code) => acceptMemberCode(id, code),
+          required: () => policy().members,
+          account: `${us.row.username}@${publicHost || c.req.header("host") || "server"}`,
+          renew: async () => {
+            const row = store.updateAppUser(id, { bumpSessionVersion: true });
+            await issueUser(c, row);
+          },
+        };
+      }
+
+      // Two-step sign-in. Under /api/auth/ (public in the middleware), so each route checks the page's
+      // login cookie itself: a Bearer token never turns it on or off, except from this machine (off,
+      // for a lost phone: `curl -X POST -H "Authorization: Bearer $(cat data/owner.token)" http://127.0.0.1:<port>/api/auth/2fa/disable`).
+      // A member's lost phone: the owner resets it (POST /api/users/:id/2fa/reset).
       app.get("/api/auth/2fa", async (c) => {
-        const { denied } = await requireOwnerSession(c);
-        if (denied) return denied;
-        const state = twoStep();
-        return c.json({ enabled: Boolean(state), required: requireTwoStep, enabledAt: state?.enabledAt || null, recoveryLeft: state ? (state.recovery || []).length : 0 });
+        const who = await subjectOf(c);
+        if (who.denied) return who.denied;
+        const state = who.state();
+        return c.json({ enabled: Boolean(state), required: who.required(), enabledAt: state?.enabledAt || null, recoveryLeft: state ? (state.recovery || []).length : 0 });
       });
 
       // A fresh app secret for this page to show (QR + text); it counts only once a code from it is confirmed.
       app.post("/api/auth/2fa/setup", async (c) => {
-        const { value, denied } = await requireOwnerSession(c);
-        if (denied) return denied;
-        if (twoStep()) return c.json({ error: "already on" }, 409);
+        const who = await subjectOf(c);
+        if (who.denied) return who.denied;
+        if (who.state()) return c.json({ error: "already on" }, 409);
         const now = Date.now();
         for (const [id, item] of pendingSetups) if (item.expires < now) pendingSetups.delete(id);
         const secret = newTotpSecret();
-        pendingSetups.set(sessionIdOf(value), { secret, expires: now + PENDING_SETUP_MS });
-        const host = publicHost || c.req.header("host") || "server";
-        const uri = otpauthUri(secret, { issuer, account: host });
+        pendingSetups.set(sessionIdOf(who.value), { secret, expires: now + PENDING_SETUP_MS });
+        const uri = otpauthUri(secret, { issuer, account: who.account });
         const { renderSVG } = await import("uqr");
         c.header("cache-control", "no-store");
         return c.json({ secret, uri, svg: renderSVG(uri, { border: 2 }) });
@@ -390,55 +519,78 @@ export function createAuth({
       // Turns it on with a code from the new secret; every other device is signed out (whoever held the
       // token before now holds nothing), this page stays in, and the recovery codes are shown once.
       app.post("/api/auth/2fa/enable", async (c) => {
-        const { value, denied } = await requireOwnerSession(c);
-        if (denied) return denied;
-        if (twoStep()) return c.json({ error: "already on" }, 409);
-        const pending = pendingSetups.get(sessionIdOf(value));
+        const who = await subjectOf(c);
+        if (who.denied) return who.denied;
+        if (who.state()) return c.json({ error: "already on" }, 409);
+        const pending = pendingSetups.get(sessionIdOf(who.value));
         if (!pending || pending.expires < Date.now()) return c.json({ error: "setup expired" }, 410);
         const body = await c.req.json().catch(() => ({}));
         const step = totpMatch(pending.secret, body.code);
         if (step === null) return c.json({ error: "invalid code" }, 400);
-        pendingSetups.delete(sessionIdOf(value));
+        pendingSetups.delete(sessionIdOf(who.value));
         const codes = newRecoveryCodes();
-        box.set(TOTP_SECRET, pending.secret, { note: "two-step sign-in (authenticator app)" });
-        store.setKv("auth_2fa", { enabledAt: new Date().toISOString(), lastStep: step, recovery: codes.map(recoveryHash) });
-        store.setKv("session_version", Number(store.getKv("session_version") || 1) + 1);
-        deleteCookie(c, KARSARA_COOKIE, { path: "/" });
-        await issue(c);
-        tell({ kind: "2fa-on", ip: clientIp(c) });
+        who.secretSet(pending.secret);
+        who.setState({ enabledAt: new Date().toISOString(), lastStep: step, recovery: codes.map(recoveryHash) });
+        await who.renew();
+        tell({ kind: "2fa-on", ip: clientIp(c), ...(who.member ? { name: who.member.display_name } : {}) });
         c.header("cache-control", "no-store");
         return c.json({ ok: true, recoveryCodes: codes });
       });
 
       // New recovery codes (the old ones stop working); needs a current code.
       app.post("/api/auth/2fa/recovery", async (c) => {
-        const { denied } = await requireOwnerSession(c);
-        if (denied) return denied;
-        if (!twoStep()) return c.json({ error: "not on" }, 409);
+        const who = await subjectOf(c);
+        if (who.denied) return who.denied;
+        if (!who.state()) return c.json({ error: "not on" }, 409);
         const body = await c.req.json().catch(() => ({}));
-        if (!acceptCode(body.code)) return c.json({ error: "invalid code" }, 400);
+        if (!who.accept(body.code)) return c.json({ error: "invalid code" }, 400);
         const codes = newRecoveryCodes();
-        store.setKv("auth_2fa", { ...twoStep(), recovery: codes.map(recoveryHash) });
+        who.setState({ ...who.state(), recovery: codes.map(recoveryHash) });
         c.header("cache-control", "no-store");
         return c.json({ ok: true, recoveryCodes: codes });
       });
 
       // Off: the page's cookie and a current code — or the owner token from this machine itself.
       app.post("/api/auth/2fa/disable", async (c) => {
-        if (!twoStep()) return c.json({ ok: true });
         const header = c.req.header("authorization") || "";
         const fromShell = local(c) && header.startsWith("Bearer ") && isOwnerToken(header.slice(7).trim());
-        if (!fromShell) {
-          const { denied } = await requireOwnerSession(c);
-          if (denied) return denied;
-          // Required on this install: only the server's shell turns it off (a lost phone), and the next sign-in sets it up again.
-          if (requireTwoStep) return c.json({ error: "two-step sign-in is required on this install" }, 409);
-          const body = await c.req.json().catch(() => ({}));
-          if (!acceptCode(body.code)) return c.json({ error: "invalid code" }, 400);
+        if (fromShell) {
+          if (!twoStep()) return c.json({ ok: true });
+          box.delete(TOTP_SECRET);
+          store.deleteKv("auth_2fa");
+          tell({ kind: "2fa-off", ip: clientIp(c), via: "local" });
+          return c.json({ ok: true });
         }
-        box.delete(TOTP_SECRET);
-        store.deleteKv("auth_2fa");
-        tell({ kind: "2fa-off", ip: clientIp(c), via: fromShell ? "local" : "code" });
+        const who = await subjectOf(c);
+        if (who.denied) return who.denied;
+        if (!who.state()) return c.json({ ok: true });
+        // Required on this install: only the server's shell (owner) or the owner's reset (a member)
+        // turns it off, and the next sign-in sets it up again.
+        if (who.required()) return c.json({ error: "two-step sign-in is required on this install" }, 409);
+        const body = await c.req.json().catch(() => ({}));
+        if (!who.accept(body.code)) return c.json({ error: "invalid code" }, 400);
+        who.clear();
+        tell({ kind: "2fa-off", ip: clientIp(c), via: "code", ...(who.member ? { name: who.member.display_name } : {}) });
+        return c.json({ ok: true });
+      });
+
+      // The owner, for one member: sign them out of every device, or reset their second step (a lost
+      // phone) so their next sign-in sets it up again. Only the owner's own login cookie.
+      app.post("/api/users/:id/sign-out", async (c) => {
+        const { denied } = await requireOwnerSession(c);
+        if (denied) return denied;
+        const row = store.getAppUser?.(c.req.param("id"));
+        if (!row) return c.json({ error: "کاربر پیدا نشد." }, 404);
+        store.updateAppUser(row.id, { bumpSessionVersion: true });
+        return c.json({ ok: true });
+      });
+      app.post("/api/users/:id/2fa/reset", async (c) => {
+        const { denied } = await requireOwnerSession(c);
+        if (denied) return denied;
+        const row = store.getAppUser?.(c.req.param("id"));
+        if (!row) return c.json({ error: "کاربر پیدا نشد." }, 404);
+        resetMemberTwoStep(row.id);
+        store.updateAppUser(row.id, { bumpSessionVersion: true });
         return c.json({ ok: true });
       });
 
@@ -463,8 +615,14 @@ export function createAuth({
         return c.json({ ok: true, token });
       });
 
-      // Ends every session on every device.
+      // Ends every session on every device (a member: every session of theirs, nobody else's).
       app.post("/api/auth/revoke-all", async (c) => {
+        const us = await userSession(c);
+        if (us && !(await session(c))) {
+          store.updateAppUser(us.row.id, { bumpSessionVersion: true });
+          deleteCookie(c, COOKIE, { path: "/" });
+          return c.json({ ok: true });
+        }
         const { denied } = await requireOwnerSession(c);
         if (denied) return denied;
         store.setKv("session_version", Number(store.getKv("session_version") || 1) + 1);
@@ -491,7 +649,7 @@ export function createAuth({
         const value = await session(c);
         if (value) return c.json({ authenticated: true, ...(setupRequired() ? { setupRequired: true } : {}) });
         const us = await userSession(c);
-        if (us) return c.json({ authenticated: true, role: us.user.role, user: us.user });
+        if (us) return c.json({ authenticated: true, role: us.user.role, user: us.user, ...(memberSetupRequired(us.row.id) ? { setupRequired: true } : {}) });
         return c.json({ authenticated: false });
       });
     },
@@ -534,6 +692,8 @@ export function createAuth({
       // only from this machine: from the network the token alone is not enough any more.
       const us = await userSession(c);
       if (us) {
+        // Required for members and not set up yet: their page may only set it up (/api/auth/ above).
+        if (memberSetupRequired(us.row.id)) return c.json({ error: "two-step sign-in must be set up first", setupRequired: true }, 403);
         c.set?.("userSession", us.value);
         c.set?.("authUser", us.user);
         return next();
@@ -549,6 +709,8 @@ export function createAuth({
         const hash = hashUserToken(bearer);
         const member = hash && store.findAppUserByTokenHash ? store.findAppUserByTokenHash(hash) : null;
         if (member && member.enabled) {
+          // With their two-step sign-in on (or required), their token alone works only from this machine.
+          if ((memberTwoStep(member.id) || memberSetupRequired(member.id)) && !local(c)) return c.json({ error: "two-step sign-in is on: this token works only from the server itself" }, 401);
           c.set?.("authUser", publicAppUser(member));
           return next();
         }

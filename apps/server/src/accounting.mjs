@@ -27,6 +27,7 @@ import { genv } from "./env.mjs";
 
 export const REPORT_DAYS = 14;
 const ACCOUNT_MODELS = 12;
+const REPORT_HOUR_DAYS = 8;
 const MAX_SLOTS = 40;
 const DAY = 86_400_000;
 const PUSH_MS = 15 * 60_000;
@@ -36,6 +37,7 @@ const SAME_RESET_MS = 5 * 60_000;
 const KV_REPORT = (host) => `accounting:report:${host}`;
 const KV_INSTALLS = "accounting:installs";
 const KV_LABELS = "accounting:labels";
+const KV_NAMES = "accounting:names"; // { install: «نام و نام خانوادگی» } the owner gave on the hub: what every message and page calls that install's person
 const KV_ALERTED = "accounting:alerted";
 const KV_HISTORY = "accounting:alerts";
 const KV_ROSTER = "accounting:roster";
@@ -145,6 +147,62 @@ const hostOf = (url) => {
   }
 };
 
+// The provider type of a reported slot: its plan or endpoint name, else its kind (claude, openai…).
+export const slotTypeOf = (a) => a.plan || a.endpoint || (a.id === "qoder" ? "qoder" : a.kind) || "claude";
+
+/**
+ * Hour and day buckets of usage rows, per account slot: the raw material of the hub's permanent history
+ * (usage-history.mjs). hours: one bucket per UTC hour from `hoursFrom`; modelDays: per model, one per UTC day from
+ * `daysFrom` (a slot's biggest `ACCOUNT_MODELS` models by price). Rows from `to` on are left out.
+ * → { account: { hours: [{h, input…total, turns, usd}], modelDays: { model: [{date, …, usd}] } } }
+ */
+export function historyBuckets(rows, { hoursFrom = 0, daysFrom = 0, to = Infinity } = {}) {
+  const by = new Map();
+  for (const row of rows) {
+    const at = Date.parse(row.at);
+    if (Number.isNaN(at) || at >= to) continue;
+    const p = usageParts(row.usage);
+    if (!p.total) continue;
+    const account = str(row.provider || "unknown", 40);
+    const model = str(row.model || "unknown", 60);
+    const usd = costOf(p, row.model);
+    const iso = new Date(at).toISOString();
+    const acc = by.get(account) || { hours: new Map(), models: new Map() };
+    by.set(account, acc);
+    if (at >= hoursFrom) {
+      const h = iso.slice(0, 13);
+      const b = acc.hours.get(h) || { h, ...empty(), usd: 0 };
+      addParts(b, p);
+      b.usd += usd;
+      acc.hours.set(h, b);
+    }
+    if (at >= daysFrom) {
+      const m = acc.models.get(model) || { usd: 0, days: new Map() };
+      acc.models.set(model, m);
+      const date = iso.slice(0, 10);
+      const d = m.days.get(date) || { date, ...empty(), usd: 0 };
+      addParts(d, p);
+      d.usd += usd;
+      m.days.set(date, d);
+      m.usd += usd;
+    }
+  }
+  return Object.fromEntries(
+    [...by.entries()].map(([account, acc]) => [
+      account,
+      {
+        hours: [...acc.hours.values()].sort((x, y) => x.h.localeCompare(y.h)),
+        modelDays: Object.fromEntries(
+          [...acc.models.entries()]
+            .sort((x, y) => y[1].usd - x[1].usd)
+            .slice(0, ACCOUNT_MODELS)
+            .map(([model, m]) => [model, [...m.days.values()].sort((x, y) => x.date.localeCompare(y.date))]),
+        ),
+      },
+    ]),
+  );
+}
+
 /**
  * The report of this install. rows: [{ at, provider, model, usage }] (store.usageRows);
  * accounts: [{ id, kind, label, enabled, fingerprint, email, windows, windowsAt, limit }].
@@ -216,6 +274,9 @@ export function buildReport({ rows = [], accounts = [], install = "", owner = ""
     acc.models = Object.fromEntries(Object.entries(acc.models).sort((x, y) => y[1].cost.last7d - x[1].cost.last7d || fresh(y[1].last7d) - fresh(x[1].last7d)).slice(0, ACCOUNT_MODELS));
     acc.days = [...acc.days.values()].sort((x, y) => x.date.localeCompare(y.date));
   }
+  // The hub keeps these for good (usage-history.mjs): hours of the last 8 days («since the weekly reset»), models by day.
+  const buckets = historyBuckets(rows.filter((r) => Date.parse(r.at) <= t + 60_000), { hoursFrom: t - REPORT_HOUR_DAYS * DAY, daysFrom: t - REPORT_DAYS * DAY });
+  for (const [account, v] of Object.entries(buckets)) if (byAccount[account]) Object.assign(byAccount[account], v);
   return {
     v: 1,
     at: now.toISOString(),
@@ -298,6 +359,12 @@ export function cleanReport(raw, now = new Date()) {
           ...pair(v),
           models: map(v?.models, ACCOUNT_MODELS),
           days: (Array.isArray(v?.days) ? v.days : []).slice(-REPORT_DAYS).map((d) => ({ date: str(d?.date, 10), ...cleanParts(d), usd: usd(d?.usd) })),
+          hours: (Array.isArray(v?.hours) ? v.hours : []).slice(-REPORT_HOUR_DAYS * 24).map((b) => ({ h: str(b?.h, 13), ...cleanParts(b), usd: usd(b?.usd) })),
+          modelDays: Object.fromEntries(
+            Object.entries(v?.modelDays && typeof v.modelDays === "object" ? v.modelDays : {})
+              .slice(0, ACCOUNT_MODELS)
+              .map(([model, list]) => [str(model, 60), (Array.isArray(list) ? list : []).slice(-REPORT_DAYS).map((d) => ({ date: str(d?.date, 10), ...cleanParts(d), usd: usd(d?.usd) }))]),
+          ),
         },
       ]),
     );
@@ -383,7 +450,7 @@ export function aggregateFleet(reports, { labels = {}, pulls = {}, now = new Dat
   const current = reports.filter((r) => t - Date.parse(r.at) <= DAY);
   const isCurrent = new Set(current);
   // Logins seen anywhere (Claude and other active providers), each a node to group within its own provider type.
-  const accountType = (a) => a.plan || a.endpoint || (a.id === "qoder" ? "qoder" : a.kind) || "claude";
+  const accountType = slotTypeOf;
   const logins = [];
   const hasUse = (v) => num(v?.last7d?.total) > 0 || num(v?.last24h?.total) > 0;
   for (const r of reports) {
@@ -1091,12 +1158,198 @@ export function formatHourlyDigest(fleet, { now = new Date(), topN = 5 } = {}) {
   return lines.join("\n");
 }
 
+const DIGEST_PEOPLE = 6;
+/** «claude-opus-4-5-20251101» → «Opus 4.5»: the model as people say it; anything unknown stays as it is. */
+export function modelShort(name) {
+  const m = String(name || "");
+  const f = m.match(/(opus|sonnet|haiku|fable)[-_ ]?(\d+)(?:[-_.](\d))?/i) || null;
+  if (f) return `${f[1][0].toUpperCase()}${f[1].slice(1).toLowerCase()} ${f[2]}${f[3] ? `.${f[3]}` : ""}`;
+  const g = m.match(/(\d+)(?:[-_.](\d))?[-_ ](opus|sonnet|haiku|fable)/i);
+  if (g) return `${g[3][0].toUpperCase()}${g[3].slice(1).toLowerCase()} ${g[1]}${g[2] ? `.${g[2]}` : ""}`;
+  return /^(opus|sonnet|haiku|fable)$/i.test(m) ? m[0].toUpperCase() + m.slice(1).toLowerCase() : m.replace(/^claude[-_ ]?/i, "").slice(0, 24) || "؟";
+}
+/** One person's models by share of their fresh tokens: «Opus 4.5 ۷۰٪ · Sonnet 4.5 ۳۰٪»; one model alone has no percent. */
+function modelShares(rows, top = 3, digits = (v) => v) {
+  const by = new Map();
+  for (const r of rows || []) by.set(modelShort(r.model), (by.get(modelShort(r.model)) || 0) + num(r.total) - num(r.cacheRead));
+  const list = [...by].filter(([, v]) => v > 0).sort((x, y) => y[1] - x[1]);
+  if (!list.length) return "";
+  if (list.length === 1) return list[0][0];
+  const sum = list.reduce((t, [, v]) => t + v, 0);
+  const head = list.slice(0, top).map(([k, v]) => `${k} ${digits(Math.round((v / sum) * 100))}٪`);
+  return `${head.join(" · ")}${list.length > top ? " · …" : ""}`;
+}
+
+/** The company's paid Claude accounts: named or with an email, no endpoint, not a stray slot, heard from lately. */
+export const companyAccountsOf = (fleet) =>
+  (fleet?.accounts || []).filter((a) => !a.orphan && !a.staleOnly && (!a.type || a.type === "claude") && !a.endpoint && (a.name || a.email));
+
+/**
+ * The short hourly message (owner 2026-12-06: «این همه متن پشت سرهم رو هیچ کس نمیخونه»): per account one header line, one line
+ * per person with his share and EVERY model he used (a small Opus or Fable share is the very thing the owner looks for:
+ * «دلیل تموم شدن اکانت Fable بود ولی اینجا نیست»). Shares are by cost, not by tokens: a Fable token weighs more on
+ * the plan than a Sonnet one, and token counts hid exactly those. An account that is nearly full gets a 🔥 line naming
+ * who spent its last five hours and on what. Tokens, dollars and reset times stay out; formatCompanyDigest has them.
+ */
+export function formatCompanyCompact(fleet, history, { now = new Date(), people = 6 } = {}) {
+  const RLM = "\u200F";
+  const faD = (v) => String(v).replace(/\d/g, (d) => "۰۱۲۳۴۵۶۷۸۹"[d]);
+  const pc = (x) => `${faD(Math.round(x))}٪`;
+  const freshOf = (r) => num(r.total) - num(r.cacheRead);
+  // The weight of a row: dollars when the rows carry any (they do for every priced model), tokens otherwise.
+  const weigher = (rows) => (rows.some((r) => num(r.usd) > 0) ? (r) => num(r.usd) : freshOf);
+  const sumBy = (rows, w) => rows.reduce((t, r) => t + w(r), 0);
+  const owners = new Map((fleet?.installs || []).map((i) => [i.install, i.owner || i.install]));
+  const rank = (a) => {
+    const f = a.windows?.five_hour?.percent ?? 0;
+    const w = a.windows?.seven_day?.percent ?? 0;
+    return (a.limited?.length || 0) > 0 || f >= 95 || w >= 95 ? 0 : f >= 75 || w >= 75 || (a.broken?.length || 0) > 0 ? 1 : 2;
+  };
+  // The full ones first: they are what the owner opens the message for.
+  const accounts = companyAccountsOf(fleet).sort((x, y) => rank(x) - rank(y) || fresh(y.last7d) - fresh(x.last7d));
+  const lines = [`📊 مصرف اکانت‌ها · ${faD(localClock(now).hhmm)}`];
+  if (!accounts.length) lines.push("", "▫️ اکانت شرکتی ثبت نشده است.");
+  const mix = (rows) => {
+    const list = rows || [];
+    const w = weigher(list);
+    const by = new Map();
+    for (const m of list) by.set(modelShort(m.model), (by.get(modelShort(m.model)) || 0) + w(m));
+    const sum = [...by.values()].reduce((t, v) => t + v, 0);
+    const parts = [...by].filter(([, v]) => v > 0 && (v / (sum || 1)) * 100 >= 1).sort((x, y) => y[1] - x[1]); // under 1% is noise
+    if (!parts.length) return "";
+    if (parts.length === 1) return parts[0][0];
+    return parts.map(([k, v]) => `${k} ${pc((v / sum) * 100)}`).join(" · ");
+  };
+  for (const a of accounts) {
+    const five = a.windows?.five_hour;
+    const week = a.windows?.seven_day;
+    const weekLive = week?.resetsAt && Date.parse(week.resetsAt) > now.getTime();
+    const level = rank(a);
+    const head = [`${level === 0 ? "🔴" : level === 1 ? "🟡" : "🟢"} ${a.email?.split("@")[0] || a.name}`];
+    if (week?.percent != null) head.push(`هفتگی ${pc(week.percent)}`);
+    if ((five?.percent ?? 0) >= 75) head.push(`پنج‌ساعته ${pc(five.percent)}`);
+    lines.push("", head.join(" · "));
+    const sinceMs = weekLive ? Date.parse(week.resetsAt) - 7 * DAY : now.getTime() - 7 * DAY;
+    const match = { emails: a.email ? [a.email] : [], fingerprints: a.fingerprints || [] };
+    const used = (history?.sinceByInstall(match, new Date(sinceMs).toISOString()) || []).filter((r) => freshOf(r) > 0 || num(r.usd) > 0);
+    if (!used.length) {
+      lines.push("▫️ مصرفی ثبت نشده");
+      continue;
+    }
+    const w = weigher(used);
+    const sum = sumBy(used, w) || 1;
+    const modelRows = history?.modelsSince?.(match, new Date(sinceMs).toISOString().slice(0, 10)) || [];
+    const byInstall = new Map();
+    for (const m of modelRows) {
+      if (!byInstall.has(m.install)) byInstall.set(m.install, []);
+      byInstall.get(m.install).push(m);
+    }
+    const shown = used.slice(0, people);
+    for (const r of shown) {
+      const ms = mix(byInstall.get(r.install));
+      lines.push(`👤 ${owners.get(r.install) || r.install} ${pc((w(r) / sum) * 100)}${ms ? ` · ${ms}` : ""}`);
+    }
+    if (used.length > shown.length) lines.push(`👥 ${faD(used.length - shown.length)} نفر دیگر ${pc((sumBy(used.slice(shown.length), w) / sum) * 100)}`);
+    // Nearly full: who spent the current five hours (hourly rows), and on which models today (models are kept per day).
+    if (level < 2 && (five?.percent ?? 0) >= 75 && five?.resetsAt) {
+      const fromMs = Date.parse(five.resetsAt) - 5 * 3600_000;
+      const recent = (history?.sinceByInstall(match, new Date(fromMs).toISOString()) || []).filter((r) => freshOf(r) > 0 || num(r.usd) > 0);
+      if (recent.length) {
+        const rw = weigher(recent);
+        const rsum = sumBy(recent, rw) || 1;
+        const top = recent[0];
+        const today = modelRows.filter((m) => m.install === top.install && m.day === now.toISOString().slice(0, 10));
+        const todayMix = mix(today.length ? today : byInstall.get(top.install));
+        lines.push(`🔥 پنج ساعت اخیر: ${owners.get(top.install) || top.install} ${pc((rw(top) / rsum) * 100)}${todayMix ? ` · ${todayMix}` : ""}`);
+      }
+    }
+  }
+  return lines.map((l) => (l ? RLM + l : l)).join("\n");
+}
+/**
+ * The hourly message (owner 2026-12-06: «هر یک ساعت مصرف اکانت‌های شرکت… در هر اکانت پرمصرف‌ترین از اول ریست هفتگی»):
+ * each company account with its plan windows, what it spent since its weekly window began and who spent the most of it.
+ * Hours come from the hub's history (usage-history.mjs); an account whose window is unknown is read over 7 days.
+ */
+export function formatCompanyDigest(fleet, history, { now = new Date(), topN = 5, detail = false } = {}) {
+  // Telegram reads a line by its first strong letter: Persian, Latin names and digits in one line shuffle.
+  // So every line begins with an RLM, numbers are Persian, units are words, and a line carries one thing.
+  const RLM = "\u200F";
+  const faD = (v) => String(v).replace(/\d/g, (d) => "۰۱۲۳۴۵۶۷۸۹"[d]).replace(/(?<=[۰-۹])\.(?=[۰-۹])/g, "٫");
+  const tok = (n) => {
+    const v = num(n);
+    return v >= 1e9 ? `${faD((v / 1e9).toFixed(1))} میلیارد` : v >= 1e6 ? `${faD((v / 1e6).toFixed(1))} میلیون` : v >= 1e3 ? `${faD(Math.round(v / 1e3))} هزار` : faD(Math.round(v));
+  };
+  const dollars = (v) => `${faD(Math.round(num(v)))} دلار`;
+  const pc = (x) => `${faD(Math.round(x))}٪`;
+  const clock = localClock(now);
+  const lines = [`📊 مصرف اکانت‌های شرکت · ساعت ${faD(clock.hhmm)}`];
+  const owners = new Map((fleet?.installs || []).map((i) => [i.install, i.owner || i.install]));
+  const accounts = companyAccountsOf(fleet).sort((x, y) => fresh(y.last7d) - fresh(x.last7d));
+  if (!accounts.length) lines.push("", "▫️ اکانت شرکتی ثبت نشده است.");
+  for (const a of accounts) {
+    const five = a.windows?.five_hour;
+    const week = a.windows?.seven_day;
+    const weekLive = week?.resetsAt && Date.parse(week.resetsAt) > now.getTime();
+    const hit = (a.limited?.length || 0) > 0 || (five?.percent ?? 0) >= 95 || (week?.percent ?? 0) >= 95;
+    const warn = !hit && ((five?.percent ?? 0) >= 75 || (week?.percent ?? 0) >= 75 || (a.broken?.length || 0) > 0);
+    lines.push("", `${hit ? "🔴" : warn ? "🟡" : "🟢"} ${a.email?.split("@")[0] || a.name}`);
+    const parts = [];
+    if (five?.percent != null) parts.push(`پنج‌ساعته ${pc(five.percent)}${five.resetsAt && Date.parse(five.resetsAt) > now.getTime() ? ` (ریست تا ${faD(shortResetFa(five.resetsAt, now))} دیگر)` : ""}`);
+    if (week?.percent != null) parts.push(`هفتگی ${pc(week.percent)}${weekLive ? ` (ریست ${whenFa(week.resetsAt, now)})` : ""}`);
+    else if ((a.limited?.length || 0) > 0) parts.push("محدود");
+    lines.push(...parts);
+    const sinceMs = weekLive ? Date.parse(week.resetsAt) - 7 * DAY : now.getTime() - 7 * DAY;
+    const match = { emails: a.email ? [a.email] : [], fingerprints: a.fingerprints || [] };
+    const since = history?.sinceByInstall(match, new Date(sinceMs).toISOString()) || [];
+    const used = since.filter((r) => num(r.total) - num(r.cacheRead) > 0 || num(r.usd) > 0);
+    const label = weekLive ? "از ریست هفتگی" : "هفت روز اخیر";
+    if (!used.length) {
+      lines.push(`${label}: مصرفی ثبت نشده`);
+      continue;
+    }
+    const freshOf = (r) => num(r.total) - num(r.cacheRead);
+    const sumFresh = used.reduce((s, r) => s + freshOf(r), 0);
+    const sumUsd = used.reduce((s, r) => s + num(r.usd), 0);
+    lines.push(`${label}: ${tok(sumFresh)} توکن${sumUsd > 0 ? ` · ${dollars(sumUsd)}` : ""}`);
+    // Each person's share of the account, and the models they spent it on (models are kept per day: from the reset's UTC day).
+    const byInstall = new Map();
+    for (const m of history?.modelsSince?.(match, new Date(sinceMs).toISOString().slice(0, 10)) || []) {
+      if (freshOf(m) <= 0) continue;
+      if (!byInstall.has(m.install)) byInstall.set(m.install, []);
+      byInstall.get(m.install).push(m);
+    }
+    const shown = used.slice(0, DIGEST_PEOPLE);
+    for (const r of shown) {
+      const share = sumFresh > 0 ? freshOf(r) / sumFresh : 0;
+      const points = weekLive && week?.percent != null ? ` (${pc(share * week.percent)} از هفتگی)` : "";
+      const own = detail ? ` · ${tok(freshOf(r))} توکن${num(r.usd) > 0 ? ` · ${dollars(r.usd)}` : ""}` : "";
+      const ms = modelShares(byInstall.get(r.install), 3, faD);
+      lines.push(`👤 ${owners.get(r.install) || r.install} · ${pc(share * 100)}${points}${own}`);
+      if (ms) lines.push(`      ${ms}`);
+    }
+    if (used.length > shown.length) {
+      const rest = used.slice(shown.length).reduce((s, r) => s + freshOf(r), 0);
+      lines.push(`👥 ${faD(used.length - shown.length)} نفر دیگر · ${pc(sumFresh > 0 ? (rest / sumFresh) * 100 : 0)}`);
+    }
+  }
+
+  lines.push("", "🏆 بیشترین مصرف از اول صبح تا الان");
+  const topUsers = (fleet?.installs || []).filter((i) => fresh(i.today) > 0 || num(i.cost?.today) > 0).sort((x, y) => fresh(y.today) - fresh(x.today)).slice(0, topN);
+  if (!topUsers.length) lines.push("▫️ هنوز مصرفی ثبت نشده است.");
+  const medals = ["🥇", "🥈", "🥉"];
+  topUsers.forEach((u, idx) => lines.push(`${medals[idx] || "▫️"} ${u.owner || u.install} · ${tok(fresh(u.today))} توکن${num(u.cost?.today) > 0 ? ` · ${dollars(u.cost.today)}` : ""}`));
+  const totalFresh = fresh(fleet?.totals?.today);
+  if (totalFresh > 0) lines.push("", `💰 جمع کل از صبح: ${tok(totalFresh)} توکن${num(fleet?.totals?.cost?.today) > 0 ? ` · ${dollars(fleet.totals.cost.today)}` : ""}`);
+  return lines.map((l) => (l ? RLM + l : l)).join("\n");
+}
+
 /**
  * The accounting service. collect(): this install's report (built by index.mjs from its store);
  * network: createNetwork's { list, post }; isHub(): this is the maintainer's install;
  * notify(text): the owner's Telegram (hub only).
  */
-export function createAccounting({ store, network = null, supportHost = () => "", selfHost = () => "", collect, notify = null, thresholds = () => ({}), log = console, now = () => new Date() }) {
+export function createAccounting({ store, usageHistory = null, usageRows = null, firstUsageAt = () => null, network = null, supportHost = () => "", selfHost = () => "", collect, notify = null, notifyPremium = null, thresholds = () => ({}), log = console, now = () => new Date() }) {
   const isHub = () => {
     const hub = String(supportHost() || "").toLowerCase();
     return Boolean(hub) && hub === String(selfHost() || "").toLowerCase();
@@ -1110,14 +1363,29 @@ export function createAccounting({ store, network = null, supportHost = () => ""
   function keep(report, from = null) {
     const r = { ...report, receivedAt: now().toISOString(), ...(from ? { from: str(from, 120) } : {}) };
     store.setKv(KV_REPORT(r.install), r);
+    if (usageHistory) {
+      // The permanent record: this report's hour and day buckets, with the identity each slot has now.
+      try {
+        const slot = (id) => (r.accounts || []).find((a) => a.id === id);
+        usageHistory.ingest(r.install, r.usage?.byAccount, (id) => {
+          const a = slot(id);
+          return a ? { type: slotTypeOf(a), email: a.email, org: a.org, fp: a.fingerprint, label: a.label } : { type: guessType(id) };
+        }, now());
+      } catch (error) {
+        log.error?.(`[accounting] history: ${error.message}`);
+      }
+    }
     const list = kv(KV_INSTALLS, []);
     if (!list.includes(r.install)) store.setKv(KV_INSTALLS, [...list, r.install].slice(-200));
   }
   // A report older than a week is an install gone (or renamed): off the page.
-  const reports = () =>
-    kv(KV_INSTALLS, [])
+  const reports = () => {
+    const names = kv(KV_NAMES, {});
+    return kv(KV_INSTALLS, [])
       .map((host) => kv(KV_REPORT(host), null))
-      .filter((r) => r?.install && r.usage && now().getTime() - Date.parse(r.at) <= 7 * DAY);
+      .filter((r) => r?.install && r.usage && now().getTime() - Date.parse(r.at) <= 7 * DAY)
+      .map((r) => (names[r.install] ? { ...r, owner: names[r.install] } : r));
+  };
   const labels = () => kv(KV_LABELS, {});
   const pulls = () => kv(KV_PULL, {});
   const fleet = () => aggregateFleet(reports(), { labels: labels(), pulls: pulls(), now: now() });
@@ -1172,7 +1440,7 @@ export function createAccounting({ store, network = null, supportHost = () => ""
     keep(report, `pull ${agent.id}`);
   }
   // An answer that is a page or a 404: that install is of a version without the route (it still pushes).
-  const oldVersion = (e) => /http (404|405)\b|Unexpected token|not valid JSON|no report in the answer/i.test(String(e?.message || ""));
+  const oldVersion = (e) => /http (404|405)\b|Unexpected token|not valid JSON|no report in the answer|no history in the answer/i.test(String(e?.message || ""));
   let pulling = null;
   /** Read every connected install now → { ok, total, pulled, failed: [{ install, owner, error, old }] }. Calls made together share one round. */
   function pullAll() {
@@ -1207,6 +1475,77 @@ export function createAccounting({ store, network = null, supportHost = () => ""
     });
     return pulling;
   }
+  // ---- the past (backfill): each install gives the hub older usage a window at a time ----
+  const KV_BACKFILL = "accounting:backfill";
+  const dayStr = (ms) => new Date(ms).toISOString().slice(0, 10);
+  let backfilling = null;
+  const identityFor = (install) => {
+    const r = reports().find((x) => x.install === install);
+    return (id) => {
+      const a = (r?.accounts || []).find((x) => x.id === id);
+      return a ? { type: slotTypeOf(a), email: a.email, org: a.org, fp: a.fingerprint, label: a.label } : { type: guessType(id) };
+    };
+  };
+  /** Read each connected install's usage between two UTC days into the permanent record (an install gives a week at a time). */
+  function backfill({ from = "2026-09-01", to = null, install = null } = {}) {
+    if (!isHub() || !usageHistory) return Promise.resolve({ ok: false, reason: usageHistory ? "not hub" : "no history here" });
+    if (backfilling) return backfilling;
+    const end = to || dayStr(now().getTime() + DAY); // up to and including today
+    const status = { state: "running", from, to: end, startedAt: now().toISOString(), installs: {} };
+    store.setKv(KV_BACKFILL, status);
+    backfilling = (async () => {
+      const self = String(selfHost() || "").toLowerCase();
+      const members = (network?.list?.() || []).filter((a) => a.connected && a.product && hostName(a) && hostName(a) !== self && (!install || hostName(a) === install));
+      for (const a of members) {
+        const host = hostName(a);
+        const st = (status.installs[host] = { rows: 0, first: null, from: null, state: "running" });
+        store.setKv(KV_BACKFILL, status);
+        try {
+          let cursor = Date.parse(`${from}T00:00:00Z`);
+          const stop = Date.parse(`${end}T00:00:00Z`);
+          // A busy install can take longer than the call allows to read a week: the window halves (down to a day) and the
+          // same window is asked again (the install keeps what it worked out, so the next try is quicker).
+          let span = 7 * DAY;
+          let slow = 0;
+          while (cursor < stop) {
+            const next = Math.min(cursor + span, stop);
+            let r;
+            try {
+              r = await network.post(a.id, "/api/public/network/usage-pull", { backfill: { from: dayStr(cursor), to: dayStr(next) } });
+            } catch (e) {
+              if (/timeout|aborted/i.test(String(e?.message || "")) && (slow += 1) <= 8) {
+                span = Math.max(DAY, Math.floor(span / 2 / DAY) * DAY || DAY);
+                continue;
+              }
+              throw e;
+            }
+            if (!r?.ok || !r.history) throw new Error("no history in the answer");
+            if (r.first && !st.first) st.first = String(r.first).slice(0, 10);
+            st.rows += usageHistory.ingest(host, r.history, identityFor(host), now());
+            // nothing before the install's first record: jump to it instead of walking empty weeks
+            const firstMs = r.first ? Date.parse(String(r.first).slice(0, 10) + "T00:00:00Z") : NaN;
+            cursor = Number.isFinite(firstMs) && firstMs > next ? firstMs : next;
+            if (!st.from && r.rows) st.from = dayStr(Math.max(Date.parse(`${from}T00:00:00Z`), Number.isFinite(firstMs) ? firstMs : 0));
+            if (span < 7 * DAY) span = Math.min(7 * DAY, span * 2);
+          }
+          st.state = "done";
+        } catch (e) {
+          st.state = "failed";
+          st.error = str(e?.message, 120);
+          st.old = oldVersion(e);
+        }
+        store.setKv(KV_BACKFILL, status);
+      }
+      status.state = "done";
+      status.endedAt = now().toISOString();
+      store.setKv(KV_BACKFILL, status);
+      return status;
+    })().finally(() => {
+      backfilling = null;
+    });
+    return backfilling;
+  }
+
   // A member's cached report: the hub's pull and its own push do not each read 14 days of events.
   let cached = null;
   async function collectOnce() {
@@ -1236,12 +1575,25 @@ export function createAccounting({ store, network = null, supportHost = () => ""
       if (clock.hour < 8 && !hasActivity) return { ok: false, skipped: "quiet_hours" };
       if (!hasActivity && !hasActiveAcc) return { ok: false, skipped: "empty" };
     }
-    const text = formatHourlyDigest(f, { now: tNow });
-    if (!notify) return { ok: false, reason: "notify not configured", text };
+    const text = formatCompanyCompact(f, usageHistory, { now: tNow });
+    if (!notify && !notifyPremium) return { ok: false, reason: "notify not configured", text };
     try {
-      await notify(text);
+      // The owner's own account (Saved Messages, Premium emoji) first; the bot when that is not possible.
+      let via = null;
+      if (notifyPremium) {
+        try {
+          via = (await notifyPremium(text)) ? "premium" : null;
+        } catch (error) {
+          log.error?.(`[accounting] premium send failed, falling back to the bot: ${error.message}`);
+        }
+      }
+      if (!via) {
+        if (!notify) return { ok: false, reason: "no way to send", text };
+        await notify(text);
+        via = "bot";
+      }
       store.setKv(KV_HOURLY, { ...state, lastHourKey: clock.hourKey, lastAt: tNow.toISOString(), lastText: text });
-      return { ok: true, text, hourKey: clock.hourKey };
+      return { ok: true, text, hourKey: clock.hourKey, via };
     } catch (error) {
       log.error?.(`[accounting] hourly digest not sent: ${error.message}`);
       return { ok: false, reason: error.message, text };
@@ -1279,7 +1631,7 @@ export function createAccounting({ store, network = null, supportHost = () => ""
       const who = peerAuth.authenticate(c.req.header("authorization"));
       if (who.error) return c.json({ error: who.error }, who.status);
       if (!String(who.userId).startsWith("net-")) return c.json({ error: "network members only" }, 403);
-      if (Number(c.req.header("content-length") || 0) > 512 * 1024) return c.json({ error: "too large" }, 413);
+      if (Number(c.req.header("content-length") || 0) > 2 * 1024 * 1024) return c.json({ error: "too large" }, 413);
       const body = await c.req.json().catch(() => ({}));
       const report = cleanReport(body?.report, now());
       if (!report) return c.json({ error: "bad report" }, 400);
@@ -1302,6 +1654,15 @@ export function createAccounting({ store, network = null, supportHost = () => ""
       const fromHub = hub && (network?.memberIs ? await network.memberIs(who.userId, hub) : `net-${agentId(hub)}`.slice(0, 41) === who.userId);
       if (!fromHub) return c.json({ error: "only the hub pulls" }, 403);
       const body = await c.req.json().catch(() => ({}));
+      // The past, a window at a time (hub's backfill): the buckets of [from, to) from this install's own database.
+      if (body?.backfill) {
+        const day = (v) => (/^\d{4}-\d\d-\d\d$/.test(String(v || "")) ? Date.parse(`${v}T00:00:00Z`) : NaN);
+        const from = day(body.backfill.from);
+        const to = day(body.backfill.to);
+        if (!usageRows || !Number.isFinite(from) || !Number.isFinite(to) || to <= from || to - from > 15 * DAY) return c.json({ error: "bad backfill window (days, at most 15)" }, 400);
+        const rows = usageRows(new Date(from).toISOString(), new Date(to).toISOString());
+        return c.json({ ok: true, install: hostOf(`https://${String(selfHost() || "")}`), first: firstUsageAt(), rows: rows.length, history: historyBuckets(rows, { hoursFrom: from, daysFrom: from, to }) });
+      }
       const report = await collectOnce();
       if (!report?.install) return c.json({ error: "this install has no public address" }, 503);
       if (body?.company && Array.isArray(body.company.accounts)) store.setKv(KV_COMPANY, body.company);
@@ -1356,10 +1717,37 @@ export function createAccounting({ store, network = null, supportHost = () => ""
             enabled: hs.enabled !== false,
             lastAt: hs.lastAt || null,
             lastHourKey: hs.lastHourKey || null,
-            preview: formatHourlyDigest(f, { now: now() }),
+            preview: formatCompanyCompact(f, usageHistory, { now: now() }),
           },
         });
       }),
+    );
+    // The permanent record (usage-history.mjs): per day, install and account, and per model; ?from=&to= (UTC days), ?install=.
+    api.get(
+      "/api/accounting/history",
+      hubOnly(async (c) => {
+        if (!usageHistory) return c.json({ error: "history is not kept on this install" }, 404);
+        const day = (v) => (/^\d{4}-\d\d-\d\d$/.test(String(v || "")) ? String(v) : undefined);
+        const q = { from: day(c.req.query("from")), to: day(c.req.query("to")), install: c.req.query("install") || undefined };
+        return c.json({ coverage: usageHistory.coverage(), daily: usageHistory.daily(q), models: c.req.query("models") === "0" ? [] : usageHistory.models(q) });
+      }),
+    );
+    // The past: POST starts reading every install's older usage into the record (in the background, one install at a time);
+    // GET says where it is. body: { from: "YYYY-MM-DD", to?: "YYYY-MM-DD", install?: host }.
+    api.post(
+      "/api/accounting/backfill",
+      hubOnly(async (c) => {
+        const body = await c.req.json().catch(() => ({}));
+        const day = (v) => (/^\d{4}-\d\d-\d\d$/.test(String(v || "")) ? String(v) : undefined);
+        if (!usageHistory) return c.json({ error: "history is not kept on this install" }, 404);
+        if (backfilling) return c.json({ started: false, running: true, status: kv(KV_BACKFILL, {}) });
+        backfill({ from: day(body.from), to: day(body.to), install: typeof body.install === "string" ? body.install.toLowerCase() : null }).catch((e) => log.error?.(`[accounting] backfill: ${e.message}`));
+        return c.json({ started: true, status: kv(KV_BACKFILL, {}) });
+      }),
+    );
+    api.get(
+      "/api/accounting/backfill",
+      hubOnly(async (c) => c.json({ running: Boolean(backfilling), status: kv(KV_BACKFILL, {}), coverage: usageHistory ? usageHistory.coverage() : null })),
     );
     api.post(
       "/api/accounting/hourly",
@@ -1375,7 +1763,7 @@ export function createAccounting({ store, network = null, supportHost = () => ""
           store.setKv(KV_HOURLY, { ...hs, enabled });
           return c.json({ ok: true, enabled });
         }
-        return c.json({ ok: true, preview: formatHourlyDigest(fleet(), { now: now() }) });
+        return c.json({ ok: true, preview: formatCompanyCompact(fleet(), usageHistory, { now: now() }) });
       }),
     );
     api.post(
@@ -1385,6 +1773,25 @@ export function createAccounting({ store, network = null, supportHost = () => ""
         // The button now reads every install, not only this one (it used to refresh the hub's own report).
         const pulled = await pullAll().catch((e) => ({ ok: false, reason: str(e?.message, 120), failed: [] }));
         return c.json({ ok: true, ...pulled });
+      }),
+    );
+    api.get("/api/accounting/names", hubOnly((c) => c.json({ names: kv(KV_NAMES, {}) })));
+    api.put(
+      "/api/accounting/names",
+      hubOnly(async (c) => {
+        const body = await c.req.json().catch(() => ({}));
+        // { install, name } sets one (empty name clears it); { names: { install: name } } sets many.
+        const given = body.names && typeof body.names === "object" ? body.names : body.install ? { [body.install]: body.name } : {};
+        const all = kv(KV_NAMES, {});
+        for (const [install, raw] of Object.entries(given)) {
+          const host = str(install, 120).toLowerCase();
+          if (!/^[a-z0-9.-]+$/.test(host)) continue;
+          const name = str(raw, 80).trim();
+          if (name) all[host] = name;
+          else delete all[host];
+        }
+        store.setKv(KV_NAMES, all);
+        return c.json({ names: all });
       }),
     );
     api.put(
@@ -1465,5 +1872,5 @@ export function createAccounting({ store, network = null, supportHost = () => ""
     setInterval(() => sendHourly().catch(() => {}), 60_000).unref?.();
   }
 
-  return { isHub, pushOnce, pullAll, check, sendHourly, fleet, reports, keep, routes: (app, peerAuth) => { routes(app, peerAuth); announceRoutes(app, peerAuth); pullRoutes(app, peerAuth); }, ownerRoutes, start, announcement };
+  return { isHub, pushOnce, pullAll, backfill, check, sendHourly, fleet, reports, keep, routes: (app, peerAuth) => { routes(app, peerAuth); announceRoutes(app, peerAuth); pullRoutes(app, peerAuth); }, ownerRoutes, start, announcement };
 }

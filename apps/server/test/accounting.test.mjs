@@ -2,8 +2,10 @@ import "./tz-pin.mjs";
 import { DEFAULT_TZ } from "../src/jobs/cron.mjs";
 import test from "node:test";
 import assert from "node:assert/strict";
-import { aggregateFleet, buildReport, cleanReport, companyRoster, coverageAlerts, createAccounting, fleetAlerts, fleetCoverage, formatHourlyDigest, installCoverage, keyFingerprint, KV_COMPANY, rosterCandidates } from "../src/accounting.mjs";
+import { aggregateFleet, buildReport, cleanReport, companyRoster, coverageAlerts, createAccounting, fleetAlerts, fleetCoverage, formatCompanyCompact, formatCompanyDigest, formatHourlyDigest, historyBuckets, installCoverage, keyFingerprint, KV_COMPANY, modelShort, rosterCandidates } from "../src/accounting.mjs";
 import { companyChecks } from "../src/doctor.mjs";
+import { createUsageHistory } from "../src/usage-history.mjs";
+import { DatabaseSync } from "node:sqlite";
 
 const NOW = new Date("2026-10-19T12:00:00Z");
 const ago = (h) => new Date(NOW.getTime() - h * 3600_000).toISOString();
@@ -581,6 +583,23 @@ test("buildReport splits Tehran-today usage and formatHourlyDigest ranks top use
   assert.equal(first.ok, true);
   assert.equal(second.skipped, "already_sent");
   assert.equal(sent.length, 1);
+
+  // The owner's own account (Premium emoji) goes first: the bot is not used when it sent; it is the fallback when it did not.
+  const viaPremium = [];
+  const bot = [];
+  const mk = (premium) => {
+    const k = new Map();
+    const a = createAccounting({ store: { getKv: (key) => k.get(key), setKv: (key, v) => k.set(key, v) }, supportHost: () => "hub.example.com", selfHost: () => "hub.example.com", collect: async () => rA, notify: async (txt) => bot.push(txt), notifyPremium: premium, log: { error() {} }, now: () => tNow });
+    a.keep(rA);
+    return a;
+  };
+  const ok = await mk(async (txt) => (viaPremium.push(txt), true)).sendHourly();
+  assert.equal(ok.via, "premium");
+  assert.equal(viaPremium.length, 1);
+  assert.equal(bot.length, 0, "nothing to the bot when the account sent it");
+  assert.equal((await mk(async () => { throw new Error("PREMIUM_ACCOUNT_REQUIRED"); }).sendHourly()).via, "bot");
+  assert.equal((await mk(async () => false).sendHourly()).via, "bot");
+  assert.equal(bot.length, 2);
 });
 
 test("aggregateFleet keeps Team seats with different emails separate and includes Antigravity/ZCode in hourly digest", () => {
@@ -735,4 +754,270 @@ test("pull: only the hub may pull a member; the hub itself is not pulled", async
   assert.equal((await call(mk("a.example.com", { userId: "net-b-example-com" }))).status, 403, "another member is not the hub");
   assert.equal((await call(mk("a.example.com", { error: "invalid token", status: 401 }))).status, 401);
   assert.equal((await call(mk("iris.example.com", { userId: "net-iris-example-com" }))).status, 404);
+});
+
+// ---- permanent history + the company's hourly message (2026-12-06) ----
+const memHistory = () => createUsageHistory(new DatabaseSync(":memory:"));
+
+test("historyBuckets: hours and per-model days per slot; a bucket only grows when a shorter copy comes later", () => {
+  const rows = [turn(1, "claude", 100, 10), turn(1.2, "claude", 50), { ...turn(30, "claude", 7), model: "sonnet" }, turn(400, "claude", 999)];
+  const b = historyBuckets(rows, { hoursFrom: NOW.getTime() - 8 * 86_400_000, daysFrom: NOW.getTime() - 14 * 86_400_000 });
+  assert.equal(b.claude.hours.reduce((s, x) => s + x.total, 0), 167, "400 hours old is outside the 8 days");
+  assert.ok(b.claude.hours.every((x) => /^\d{4}-\d\d-\d\dT\d\d$/.test(x.h)));
+  assert.deepEqual(Object.keys(b.claude.modelDays).sort(), ["opus", "sonnet"]);
+  const h = memHistory();
+  h.ingest("a.example.com", b, () => ({ type: "claude", email: "x@y.z", fp: "aaaaaaaaaaaa" }), NOW);
+  const rowsBefore = h.daily({ install: "a.example.com" }).reduce((s, r) => s + r.total, 0);
+  // the same hour, cut short by a later report's window: must not shrink the record
+  const shorter = JSON.parse(JSON.stringify(b));
+  shorter.claude.hours[shorter.claude.hours.length - 1].total = 1;
+  h.ingest("a.example.com", shorter, () => ({ type: "claude", email: "x@y.z" }), NOW);
+  assert.equal(h.daily({ install: "a.example.com" }).reduce((s, r) => s + r.total, 0), rowsBefore);
+  assert.equal(h.coverage().hourRows, b.claude.hours.length);
+  assert.ok(h.models({ install: "a.example.com" }).length >= 2);
+});
+
+test("the hub keeps every report's buckets for good, and the history API answers from them", async () => {
+  const hist = memHistory();
+  const hub = createAccounting({ store: memStore(), usageHistory: hist, supportHost: () => "iris.example.com", selfHost: () => "iris.example.com", collect: async () => null, now: () => NOW });
+  const app = fakeApp();
+  hub.ownerRoutes(app);
+  const rep = (rows) => cleanReport(buildReport({ rows, accounts: [{ id: "claude", kind: "claude", enabled: true, fingerprint: "aaaaaaaaaaaa", email: "One@X.com" }], install: "a.example.com", owner: "الف", now: NOW }), NOW);
+  hub.keep(rep([turn(2, "claude", 1000), turn(3, "claude", 500)]));
+  // a month later the first rows are out of every report; the record keeps them
+  const later = new Date(NOW.getTime() + 20 * 86_400_000);
+  const r2 = cleanReport(buildReport({ rows: [{ ...turn(1, "claude", 40), at: new Date(later.getTime() - 3600_000).toISOString() }], accounts: [{ id: "claude", kind: "claude", enabled: true, fingerprint: "aaaaaaaaaaaa", email: "one@x.com" }], install: "a.example.com", owner: "الف", now: later }), later);
+  hub.keep(r2);
+  const g = ctx();
+  g.req.query = (k) => ({ models: "1" })[k];
+  await app.routes["GET /api/accounting/history"](g);
+  assert.equal(g.out.status, 200);
+  assert.equal(g.out.b.daily.reduce((s, r) => s + r.total, 0), 1540, "all three turns, 20 days apart");
+  assert.equal(new Set(g.out.b.daily.map((r) => r.day)).size, 2);
+  assert.equal(g.out.b.daily[0].email, "one@x.com", "the identity the slot had is kept, lower-cased");
+  assert.ok(g.out.b.coverage.first < g.out.b.coverage.last);
+  // not on a member: the page is not there
+  const member = createAccounting({ store: memStore(), usageHistory: hist, supportHost: () => "iris.example.com", selfHost: () => "b.example.com", collect: async () => null, now: () => NOW });
+  const mapp = fakeApp();
+  member.ownerRoutes(mapp);
+  const m = ctx();
+  await mapp.routes["GET /api/accounting/history"](m);
+  assert.equal(m.out.status, 404);
+});
+
+test("the hourly message: each company account, what it spent since its weekly reset and who spent the most", () => {
+  const reset = "2026-10-22T08:00:00.000Z"; // the window began 2026-10-15T08:00Z
+  const mk = (install, owner, rows, email = "dara@x.tech", fp = "aaaaaaaaaaaa") =>
+    cleanReport(
+      buildReport({
+        rows,
+        accounts: [{ id: "claude", kind: "claude", enabled: true, fingerprint: fp, email, windows: [{ label: "هفتگی", percentage: 19, resetAt: Date.parse(reset) }, { label: "۵ ساعته", percentage: 34, resetAt: Date.parse("2026-10-19T14:00:00Z") }], windowsAt: ago(0.2) }],
+        install,
+        owner,
+        now: NOW,
+      }),
+      NOW,
+    );
+  const day = (d, h) => new Date(Date.parse("2026-10-15T00:00:00Z") + d * 86_400_000 + h * 3600_000).toISOString();
+  const rows = (install, list) => list.map(([d, h, input]) => ({ at: day(d, h), provider: "claude", model: "opus", usage: { input_tokens: input } }));
+  const reports = [
+    mk("a.example.com", "قانع", [...rows("a", [[0, 9, 7e6], [1, 3, 5e6], [4, 5, 11e6], [3, 20, 1e6]]), turn(1, "claude", 2e6)]),
+    mk("b.example.com", "حمیدی", rows("b", [[2, 4, 3e6], [4, 22, 1e6]])),
+    mk("c.example.com", "جدا", [turn(2, "claude", 9e6)], "other@x.tech", "bbbbbbbbbbbb"),
+  ];
+  const hist = memHistory();
+  const hub = createAccounting({ store: memStore(), usageHistory: hist, supportHost: () => "iris.example.com", selfHost: () => "iris.example.com", collect: async () => null, now: () => NOW });
+  for (const r of reports) hub.keep(r);
+  // an install whose rows are older than the window start: not in «since the reset»
+  hist.ingest("a.example.com", { claude: { hours: [{ h: "2026-10-10T05", input: 5e7, output: 0, cacheWrite: 0, cacheRead: 0, total: 5e7, turns: 1, usd: 99 }], modelDays: {} } }, () => ({ type: "claude", email: "dara@x.tech" }), NOW);
+  const text = formatCompanyDigest(aggregateFleet(reports, { now: NOW }), hist, { now: NOW });
+  assert.match(text, /مصرف اکانت‌های شرکت/);
+  assert.match(text, /dara/);
+  assert.match(text, /هفتگی ۱۹٪/);
+  // a: 7+5+1+11+2 = 26M, b: 3M (its 22:00 turn is in the future); the 50M hour before the window start is left out
+  assert.match(text, /از ریست هفتگی: ۲۹٫۰ میلیون توکن/);
+  // each person's share of the account, the share of the weekly 19% it makes, and the model
+  assert.match(text, /👤 قانع · ۹۰٪ \(۱۷٪ از هفتگی\)\n\u200F\s+Opus/);
+  assert.match(text, /👤 حمیدی · ۱۰٪ \(۲٪ از هفتگی\)\n\u200F\s+Opus/);
+  assert.ok(!/(^|[^\d.])(5\d|79)\.\dM/.test(text), "the hour before the window is not counted");
+  // the other seat is its own account line, with its own top user
+  assert.match(text, /other/);
+  assert.match(text, /👤 جدا · ۱۰۰٪/);
+  assert.ok(!/پرمصرف:/.test(text));
+  // detail adds tokens per person
+  const detailed = formatCompanyDigest(aggregateFleet(reports, { now: NOW }), hist, { now: NOW, detail: true });
+  assert.match(detailed, /👤 قانع · ۹۰٪ \(۱۷٪ از هفتگی\) · ۲۶٫۰ میلیون توکن/);
+  assert.ok(!/\d{4}-\d\d-\d\dT/.test(text), "no UTC timestamps");
+  // the short message the hub really sends: one line per account, one per person, nothing else
+  const short = formatCompanyCompact(aggregateFleet(reports, { now: NOW }), hist, { now: NOW });
+  assert.match(short, /🟢 dara · هفتگی ۱۹٪/);
+  assert.match(short, /👤 قانع ۹۰٪ · Opus/);
+  assert.match(short, /👤 حمیدی ۱۰٪ · Opus/);
+  assert.ok(!/میلیون|دلار|ریست|پنج‌ساعته/.test(short), "no tokens, dollars, resets, or a 5-hour line while it is far from full");
+  assert.ok(short.split("\n").length <= 14, "short");
+  // no history yet (or no window): it says so, never a made-up number
+  const empty = formatCompanyDigest(aggregateFleet(reports, { now: NOW }), memHistory(), { now: NOW });
+  assert.match(empty, /از ریست هفتگی: مصرفی ثبت نشده/);
+});
+
+test("modelShort and the per-person model split", () => {
+  assert.equal(modelShort("claude-opus-4-5-20251101"), "Opus 4.5");
+  assert.equal(modelShort("claude-sonnet-4-5"), "Sonnet 4.5");
+  assert.equal(modelShort("claude-3-5-haiku-latest"), "Haiku 3.5");
+  assert.equal(modelShort("opus"), "Opus");
+  const hist = memHistory();
+  const day = (d) => `2026-10-${String(d).padStart(2, "0")}`;
+  hist.ingest(
+    "a.example.com",
+    { claude: { hours: [], modelDays: { "claude-opus-4-5": [{ date: day(20), input: 700, output: 0, cacheWrite: 0, cacheRead: 5000, total: 5700, turns: 3, usd: 1 }], "claude-sonnet-4-5": [{ date: day(20), input: 300, output: 0, cacheWrite: 0, cacheRead: 0, total: 300, turns: 1, usd: 0.1 }, { date: day(5), input: 9e6, output: 0, cacheWrite: 0, cacheRead: 0, total: 9e6, turns: 9, usd: 9 }] } } },
+    () => ({ type: "claude", email: "x@y.z" }),
+    NOW,
+  );
+  const rows = hist.modelsSince({ emails: ["x@y.z"] }, day(15));
+  assert.deepEqual(rows.map((r) => r.model).sort(), ["claude-opus-4-5", "claude-sonnet-4-5"]);
+  assert.equal(rows.find((r) => r.model === "claude-sonnet-4-5").total, 300, "the day before the reset is left out");
+});
+
+test("backfill: the hub reads an install's older usage a week at a time into the permanent record, skipping the empty weeks", async () => {
+  // This install's own database: usage on three days in October, long before any report window.
+  const own = [
+    { at: "2026-10-03T10:15:00.000Z", provider: "claude", model: "opus", usage: { input_tokens: 1000 } },
+    { at: "2026-10-03T10:45:00.000Z", provider: "claude", model: "opus", usage: { input_tokens: 500 } },
+    { at: "2026-10-12T23:59:00.000Z", provider: "claude-2", model: "sonnet", usage: { input_tokens: 70 } },
+    { at: "2026-10-13T00:01:00.000Z", provider: "claude-2", model: "sonnet", usage: { input_tokens: 30 } },
+  ];
+  const asked = [];
+  const memberStore = memStore();
+  const member = createAccounting({
+    store: memberStore,
+    supportHost: () => "iris.example.com",
+    selfHost: () => "a.example.com",
+    collect: async () => null,
+    usageRows: (from, to) => (asked.push([from.slice(0, 10), to.slice(0, 10)]), own.filter((r) => r.at >= from && r.at < to)),
+    firstUsageAt: () => own[0].at,
+    network: { memberIs: async (u, h) => u === "net-iris-example-com" && h === "iris.example.com" },
+    now: () => NOW,
+  });
+  const mapp = fakeApp();
+  member.routes(mapp, { authenticate: () => ({ userId: "net-iris-example-com" }) });
+  const call = async (body) => {
+    const c = ctx(body);
+    await mapp.routes["POST /api/public/network/usage-pull"](c);
+    return c.out;
+  };
+  assert.equal((await call({ backfill: { from: "2026-10-05", to: "2026-10-01" } })).status, 400, "an upside-down window");
+  assert.equal((await call({ backfill: { from: "2026-01-01", to: "2026-10-01" } })).status, 400, "more than 15 days at once");
+  assert.equal((await call({ backfill: { from: "nope", to: "2026-10-01" } })).status, 400);
+  const probe = await call({ backfill: { from: "2026-10-01", to: "2026-10-08" } });
+  assert.equal(probe.status, 200);
+  assert.equal(probe.b.rows, 2);
+  assert.equal(probe.b.history.claude.hours.length, 1, "two turns in one hour are one bucket");
+  assert.equal(probe.b.history.claude.hours[0].total, 1500);
+  asked.length = 0;
+
+  const hist = memHistory();
+  const hubStore = memStore();
+  const hub = createAccounting({
+    store: hubStore,
+    usageHistory: hist,
+    supportHost: () => "iris.example.com",
+    selfHost: () => "iris.example.com",
+    collect: async () => null,
+    network: {
+      list: () => [{ id: "a-example-com", url: "https://a.example.com", product: "Griffin", owner: "الف", connected: true }, { id: "old-example-com", url: "https://old.example.com", product: "Griffin", connected: true }],
+      post: async (id, path, body) => {
+        if (id.startsWith("old-")) throw new Error("http 404");
+        const x = ctx(body);
+        await mapp.routes["POST /api/public/network/usage-pull"](x);
+        if (x.out.status !== 200) throw new Error(`http ${x.out.status}`);
+        return x.out.b;
+      },
+    },
+    now: () => NOW,
+  });
+  // The hub already knows who the slots are, from this install's last report.
+  hub.keep(cleanReport(buildReport({ rows: [], accounts: [{ id: "claude", kind: "claude", enabled: true, fingerprint: "aaaaaaaaaaaa", email: "dara@x.tech" }, { id: "claude-2", kind: "claude", enabled: true, fingerprint: "bbbbbbbbbbbb", email: "two@x.tech" }], install: "a.example.com", owner: "الف", now: NOW }), NOW));
+  const status = await hub.backfill({ from: "2026-08-01", to: "2026-10-20" });
+  assert.equal(status.state, "done");
+  assert.equal(status.installs["a.example.com"].state, "done");
+  assert.equal(status.installs["a.example.com"].first, "2026-10-03");
+  assert.equal(status.installs["old.example.com"].state, "failed");
+  assert.equal(status.installs["old.example.com"].old, true, "an install of an older version is named as such");
+  // August and September are empty: after the first answer the hub jumped to the first record instead of walking nine empty weeks
+  assert.ok(asked.length <= 6, `asked ${asked.length} windows: ${JSON.stringify(asked)}`);
+  const days = hist.daily({ install: "a.example.com" });
+  assert.deepEqual(days.map((d) => [d.day, d.account, d.total]), [["2026-10-03", "claude", 1500], ["2026-10-12", "claude-2", 70], ["2026-10-13", "claude-2", 30]]);
+  assert.equal(days[0].email, "dara@x.tech", "each slot's identity comes from the install's report");
+  assert.equal(hist.models({ install: "a.example.com" }).length, 3);
+  // Reading it again changes nothing (buckets are replaced, not added)
+  await hub.backfill({ from: "2026-08-01", to: "2026-10-20" });
+  assert.equal(hist.daily({ install: "a.example.com" }).reduce((s, d) => s + d.total, 0), 1600);
+  // the owner's routes: start and status
+  const app = fakeApp();
+  hub.ownerRoutes(app);
+  const g = ctx();
+  await app.routes["GET /api/accounting/backfill"](g);
+  assert.equal(g.out.b.status.state, "done");
+  assert.equal(g.out.b.coverage.first, "2026-10-03");
+});
+
+test("backfill: an install that answers with a report only is an older version; a slow install is asked again with narrower windows", async () => {
+  const hist = memHistory();
+  const asks = [];
+  let slowLeft = 2;
+  const day = { hours: [{ h: "2026-10-03T10", input: 5, output: 0, cacheWrite: 0, cacheRead: 0, total: 5, turns: 1, usd: 0 }] };
+  const hub = createAccounting({
+    store: memStore(),
+    usageHistory: hist,
+    supportHost: () => "iris.example.com",
+    selfHost: () => "iris.example.com",
+    collect: async () => null,
+    network: {
+      list: () => [
+        { id: "mid-example-com", url: "https://mid.example.com", product: "Griffin", connected: true },
+        { id: "slow-example-com", url: "https://slow.example.com", product: "Griffin", connected: true },
+        { id: "dead-example-com", url: "https://dead.example.com", product: "Griffin", connected: true },
+      ],
+      post: async (id, path, body) => {
+        if (id.startsWith("mid-")) return { ok: true, report: { install: "mid.example.com" } }; // pull without backfill
+        if (id.startsWith("dead-")) throw new Error("The operation was aborted due to timeout");
+        asks.push([body.backfill.from, body.backfill.to]);
+        if (slowLeft > 0) {
+          slowLeft -= 1;
+          throw new Error("The operation was aborted due to timeout");
+        }
+        return { ok: true, first: "2026-10-03T10:00:00.000Z", rows: 1, history: { claude: day } };
+      },
+    },
+    now: () => NOW,
+  });
+  const status = await hub.backfill({ from: "2026-10-01", to: "2026-10-15" });
+  assert.equal(status.installs["mid.example.com"].state, "failed");
+  assert.equal(status.installs["mid.example.com"].old, true, "a report with no history is an older version, not a fault");
+  assert.equal(status.installs["slow.example.com"].state, "done", "two timeouts, then it answered");
+  assert.ok(asks.length >= 3 && asks[0][0] === asks[1][0] && asks[2][1] > asks[2][0]);
+  const widths = asks.map(([a, b]) => (Date.parse(b) - Date.parse(a)) / 86400000);
+  assert.ok(widths[1] < widths[0] && widths[2] <= widths[1], `windows narrow after a timeout: ${widths}`);
+  assert.equal(status.installs["dead.example.com"].state, "failed", "an install that never answers fails after a bounded number of tries");
+  assert.equal(status.state, "done");
+});
+
+test("the real store: usageRows reads a window of the past, firstUsageAt says when the record starts", async (t) => {
+  const fs = await import("node:fs");
+  const os = await import("node:os");
+  const path = await import("node:path");
+  const { openStore } = await import("../src/db.mjs");
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "griffin-usage-window-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const store = openStore(path.join(dir, "griffin.sqlite"));
+  const chat = store.createChat({ title: "x" });
+  assert.equal(store.firstUsageAt(), null, "nothing recorded yet");
+  const add = (at, tokens) => store.db.prepare("INSERT INTO events (chat_id, run_id, type, data, at) VALUES (?, NULL, 'usage', ?, ?)").run(chat.id, JSON.stringify({ input_tokens: tokens }), at);
+  add("2026-10-03T10:00:00.000Z", 1);
+  add("2026-10-10T10:00:00.000Z", 20);
+  add("2026-10-20T10:00:00.000Z", 300);
+  assert.equal(store.firstUsageAt(), "2026-10-03T10:00:00.000Z");
+  assert.deepEqual(store.usageRows("2026-10-01T00:00:00.000Z").map((r) => r.usage.input_tokens), [1, 20, 300], "no upper bound: as before");
+  assert.deepEqual(store.usageRows("2026-10-05T00:00:00.000Z", "2026-10-15T00:00:00.000Z").map((r) => r.usage.input_tokens), [20], "a window: the end is exclusive");
+  assert.deepEqual(store.usageRows("2026-10-10T10:00:00.000Z", "2026-10-20T10:00:00.000Z").map((r) => r.usage.input_tokens), [20]);
 });

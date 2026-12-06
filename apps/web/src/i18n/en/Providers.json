@@ -277,7 +277,6 @@
   "ورود با حساب ایجنت": "Sign in with the agent's account",
   "صفحهٔ ورود ایجنت را باز کنید": "Open the agent's sign-in page",
   "وارد حساب خودتان شوید؛ در پایان کد یا آدرس صفحه را کپی کنید": "Sign in to your account; at the end copy the code or the page address",
-  "این ایجنت از رجیستری رسمی ACP می‌آید و با برنامهٔ خودش وارد می‌شود. شرایط استفادهٔ فروشنده دربارهٔ استفادهٔ خودکار را پیش از اتصال حساب بخوانید؛ ایجنت در پروفایل ایزوله و بدون دسترسی به اسرار پروژه اجرا می‌شود.": "This agent comes from the official ACP registry and signs in with its own program. Read the vendor's terms on automated use before connecting an account; the agent runs in the isolated profile, without access to project secrets.",
   "منتظر تأیید در صفحهٔ ورود": "Waiting for approval on the sign-in page",
   "وصل شد": "Connected",
   "بعد از وارد شدن در صفحهٔ ورود، خودش وصل می‌شود؛ نیازی به کپی کردن لینک نیست.": "It connects by itself once you have signed in on the page; no need to copy a link.",
@@ -288,5 +287,11 @@
   "ورود با برنامهٔ رسمی Antigravity انجام می‌شود.": "Sign in through the official Antigravity CLI.",
   "کد تأیید را از صفحهٔ Google کپی کنید و این‌جا بگذارید": "Copy the authorization code from Google and paste it here",
   "کد تأیید Google": "Google authorization code",
-  "مجوز آنتی‌گرویتی تأیید نشد": "Antigravity license was not verified"
+  "مجوز آنتی‌گرویتی تأیید نشد": "Antigravity license was not verified",
+  "ایزوله": "Isolated",
+  "معتمد": "Trusted",
+  "ایزوله: بدون ترمینال و فایل‌های سرور، بدون دسترسی به اسرار پروژه. برای معتمد کردن بزنید.": "Isolated: no terminal or server files, no access to project secrets. Click to make it trusted.",
+  "معتمد: ترمینال و فایل‌های سرور را مثل کدکس دارد. برای ایزوله کردن بزنید.": "Trusted: has the terminal and server files, like Codex. Click to isolate it.",
+  "«{name}» ترمینال و فایل‌های سرور را مثل کدکس داشته باشد؟": "Give “{name}” the terminal and server files, like Codex?",
+  "این ایجنت از رجیستری رسمی ACP می‌آید و با برنامهٔ خودش وارد می‌شود. شرایط استفادهٔ فروشنده دربارهٔ استفادهٔ خودکار را پیش از اتصال حساب بخوانید؛ ایجنت به‌طور پیش‌فرض معتمد است (ترمینال و فایل‌های سرور را دارد)؛ با نشان «معتمد» روی کارتش می‌توانید ایزوله‌اش کنید.": "This agent comes from the official ACP registry and signs in with its own program. Read the vendor's terms about automated use before connecting an account; the agent is trusted by default (terminal and server files); use the «Trusted» badge on its card to isolate it."
 }

@@ -20,6 +20,7 @@ import { PERSONA } from "../persona.mjs";
 import { ensureGlobal, ensureMother, isGlobalChat, joinThread, motherChatId, migrateTelegramV2, migrateWatchEnables, motherInfo, syncMotherNames, watching } from "./mother.mjs";
 import { createDesk } from "./desk.mjs";
 import { isWatched } from "../viewers.mjs";
+import { userCaller } from "../users.mjs";
 
 // Bridges messenger channels (Telegram/Bale bots; Telegram account) to Griffin chats: incoming
 // messages become runs, finished runs and ask_owner questions go back to the linked messenger chat.
@@ -54,6 +55,17 @@ export function createIntegrations({ store, runner, timelines = null, asks, netw
   // chat (a positive id is a person, not a group) on an install with no Telegram account to prove it
   // by — pairing took the code from his settings. Only the proven one leaves a chat it moves onto
   // unmarked (db.mjs linkChat); the other marks it as a Telegram chat, as before.
+  // A member's own bot (owner's plan 2026-12-06, step 3): the member it belongs to, while that member
+  // exists and is enabled; null for the owner's bots. Its chats are that member's and nothing of the
+  // owner's (his questions, notices, chats) ever goes through it.
+  function memberOf(integ) {
+    const userId = integ?.owner_user_id || null;
+    if (!userId) return null;
+    const row = store.getAppUser?.(userId);
+    return row && row.enabled !== false && row.enabled !== 0 ? row : { id: userId, gone: true };
+  }
+  const ownersOnly = (list) => (list || []).filter((i) => !i?.owner_user_id);
+
   function ownBotChat(id, externalChat) {
     if (ownMessengerChat(store, id, externalChat)) return true;
     const integ = store.getIntegration(id);
@@ -269,7 +281,7 @@ export function createIntegrations({ store, runner, timelines = null, asks, netw
   // The owner's own Telegram user id, as his connected account reports it (settings.me) — the
   // only proof of who he is on Telegram. Null without a connected account.
   function accountOwnerId() {
-    for (const integ of store.listIntegrations?.() || []) {
+    for (const integ of ownersOnly(store.listIntegrations?.())) {
       const id = integ?.settings?.me?.id;
       if (integ.kind === "telegram_account" && id) return String(id);
     }
@@ -286,7 +298,8 @@ export function createIntegrations({ store, runner, timelines = null, asks, netw
       if (own) return own;
     }
     // This bot's own paired chats first, then other bots of the same messenger (same id space).
-    const sameKind = (store.listIntegrations?.() || []).filter((i) => i.kind === bot.integ.kind && i.id !== bot.integ.id);
+    if (bot.integ.owner_user_id) return null;
+    const sameKind = ownersOnly(store.listIntegrations?.()).filter((i) => i.kind === bot.integ.kind && i.id !== bot.integ.id);
     for (const integ of [bot.integ, ...sameKind]) {
       for (const chat of integ.settings?.pairedChats || []) {
         if (/^\d+$/.test(String(chat))) return String(chat);
@@ -343,7 +356,7 @@ export function createIntegrations({ store, runner, timelines = null, asks, netw
     const bots = [];
     for (const [id, channel] of channels) {
       const integ = store.getIntegration(id);
-      if (!integ || !BOT_KINDS[integ.kind]) continue;
+      if (!integ || !BOT_KINDS[integ.kind] || integ.owner_user_id) continue;
       bots.push({ id, channel, integ });
     }
     // Prefer a bot that carries the product name, so the owner recognises who is asking.
@@ -400,11 +413,39 @@ export function createIntegrations({ store, runner, timelines = null, asks, netw
   // user id. Not a paired chat by itself (a colleague or a group can be paired), not a Bale bot (its
   // user ids are another namespace), not without a connected account to prove the id.
   function ownerWroteIt(integration, externalChat, senderId) {
-    if (!integration) return false;
+    if (!integration || integration.owner_user_id) return false;
     if (integration.kind === "telegram_account") return externalChat === "me";
     if (integration.kind !== "telegram_bot") return false;
     const owner = accountOwnerId();
     return Boolean(owner) && senderId != null && String(senderId) === owner && String(externalChat) === owner;
+  }
+
+  // A message on a member's own bot: their own chat (caller user:<id>), run as their assistant with
+  // their engines and repos, never with the owner's trust. Their own private chat with the bot is
+  // their own words; anything else (a group member, a forward) is marked as someone else's.
+  async function receiveForMember(id, externalChat, member, { text, images = [], title = null, senderId = null, forwarded = false }) {
+    if (member.gone) {
+      log.info?.(`[integrations] ${id}: its member is gone or disabled — not answering`);
+      return null;
+    }
+    const caller = userCaller(member.id);
+    let chatId = store.linkedChat(id, externalChat);
+    const existing = chatId ? store.getChat(chatId) : null;
+    if (!existing || existing.caller !== caller) {
+      const integration = store.getIntegration(id);
+      const chat = store.createChat({ title: title || autoTitle(text), mode: "agent", model: integration.settings.model || null, caller, userId: member.id });
+      chatId = chat.id;
+      store.linkChat(id, externalChat, chatId);
+      markMessengerOrigin(store, chatId, id, externalChat, { forwarded, senderId });
+    }
+    const own = !forwarded && senderId != null && String(senderId) === String(externalChat);
+    const from = own ? null : { kind: "telegram", name: forwarded ? "پیام بازارسال‌شده" : title || "تلگرام" };
+    try {
+      return await runner.send(chatId, { text, images, intent: runner.isActive(chatId) ? "queue" : "send", ownerText: false, ...(from ? { from } : {}) });
+    } catch (error) {
+      await channels.get(id)?.deliver(externalChat, { text: `خطا: ${error.message}` });
+      return null;
+    }
   }
 
   // A held long message that will not be completed (receivePeerAgent): answered with what arrived,
@@ -481,8 +522,11 @@ export function createIntegrations({ store, runner, timelines = null, asks, netw
     chatMenu(id, externalChat, { page = 0, query = "" } = {}) {
       if (!ownBotChat(id, externalChat)) return { text: "فهرست گفتگوها فقط در گفتگوی خصوصی خودتان با ربات باز می‌شود." };
       const q = String(query || "").trim().toLowerCase();
-      const all = store.listChatsBySource({ archived: false })
-        .filter((c) => c.source === "manual" && (c.caller || "owner") === "owner" && !isGlobalChat(store, c.id))
+      const member = memberOf(store.getIntegration(id));
+      if (member?.gone) return { text: "این ربات دیگر به حسابی وصل نیست." };
+      const whose = member ? userCaller(member.id) : "owner";
+      const all = store.listChatsBySource({ archived: false, userId: member?.id || null })
+        .filter((c) => c.source === "manual" && (c.caller || "owner") === whose && !isGlobalChat(store, c.id))
         .filter((c) => !q || String(c.title || "").toLowerCase().includes(q));
       if (!all.length) return { text: q ? `گفتگویی با «${query}» پیدا نشد.` : "گفتگویی نیست؛ همین‌جا بنویسید تا یکی شروع شود." };
       const size = CHAT_MENU_SIZE;
@@ -514,6 +558,8 @@ export function createIntegrations({ store, runner, timelines = null, asks, netw
       const chatId = menu.ids[Number(index)];
       const chat = chatId ? store.getChat(chatId) : null;
       if (!chat || chat.archived) return null;
+      const member = memberOf(store.getIntegration(id));
+      if ((chat.caller || "owner") !== (member ? userCaller(member.id) : "owner")) return null;
       store.linkChat(id, externalChat, chat.id);
       let last = "";
       try {
@@ -627,6 +673,8 @@ export function createIntegrations({ store, runner, timelines = null, asks, netw
     // senderId: who wrote it (a bot update's message.from.id); forwarded: it is someone else's
     // message passed on. Only the owner's own words reach the agent live (ownerWroteIt).
     async receive(id, externalChat, { text, images = [], title = null, person = null, senderId = null, forwarded = false } = {}) {
+      const member = memberOf(store.getIntegration(id));
+      if (member) return receiveForMember(id, externalChat, member, { text, images, title, senderId, forwarded });
       let chatId = store.linkedChat(id, externalChat);
       const existing = chatId ? store.getChat(chatId) : null;
       const profile = person ? store.upsertPerson({ externalId: externalChat, ...person, data: { platform: "telegram", source: "account" } }) : personByExternal(externalChat);
@@ -1190,6 +1238,7 @@ export function createIntegrations({ store, runner, timelines = null, asks, netw
       paired: pairedChats.map((c) => ({ id: c, name: pairedNames[c] || c })),
       status: channel ? { ...channel.status } : { state: integration.enabled ? "stopped" : "disabled" },
       secretHint: integration.kind in BOT_KINDS && integration.secret ? `…${String(integration.secret).slice(-4)}` : null,
+      ownerUserId: integration.owner_user_id || null,
       settings: rest,
     };
   }
@@ -1222,12 +1271,15 @@ export function createIntegrations({ store, runner, timelines = null, asks, netw
 
     sweepStaleAsks,
 
-    list: () => store.listIntegrations().map(view),
+    // userId: that member's own only; null: the owner's only; undefined: all (the owner's page).
+    list: (filter = {}) => store.listIntegrations(filter).map(view),
 
-    async addBot({ kind, name, token }) {
+    async addBot({ kind, name, token, ownerUserId = null }) {
       if (!BOT_KINDS[kind]) throw new Error("unknown kind");
+      // One bot answers one assistant: the same token twice would split its updates between two.
+      if (store.listIntegrations().some((i) => i.secret === token)) throw new Error("این ربات همین حالا به یک دستیار وصل است");
       const me = await createBotApi({ kind, token, fetchImpl, apiBase: telegramBotApi }).getMe(); // rejects a wrong token before saving
-      const integration = store.createIntegration({ kind, name: name || me.first_name || BOT_KINDS[kind].label, secret: token, settings: { username: me.username || null, pairingCode: pairingCode(), pairedChats: [] } });
+      const integration = store.createIntegration({ kind, name: name || me.first_name || BOT_KINDS[kind].label, secret: token, ownerUserId, settings: { username: me.username || null, pairingCode: pairingCode(), pairedChats: [] } });
       startChannel(integration);
       return view(store.getIntegration(integration.id));
     },
@@ -1291,8 +1343,9 @@ export function createIntegrations({ store, runner, timelines = null, asks, netw
     },
 
     // Messenger chats a job can be delivered to: every paired chat of every connected integration.
-    targets() {
-      return store.listIntegrations().flatMap((integration) => {
+    // userId: a member's own bots only; otherwise the owner's only (a member's bot is not his to post to).
+    targets({ userId = null } = {}) {
+      return store.listIntegrations({ userId: userId || null }).flatMap((integration) => {
         const { pairedChats = [], pairedNames = {} } = integration.settings;
         return pairedChats.map((chat) => ({
           integrationId: integration.id,
@@ -1308,7 +1361,9 @@ export function createIntegrations({ store, runner, timelines = null, asks, netw
     // Delivery for something other than an incoming message (jobs). Targets are explicit, so a job
     // never hijacks the link a messenger chat already has with a normal conversation.
     deliverChat(chatId, targets, { job = null, status = null } = {}) {
-      const links = (targets || []).map((t) => ({ integration_id: t.integrationId, external_chat: t.chat }));
+      // Only to the job's own side: a member's job to that member's bots, the owner's to his.
+      const own = new Set(store.listIntegrations({ userId: job?.userId || null }).map((i) => i.id));
+      const links = (targets || []).filter((t) => own.has(t.integrationId)).map((t) => ({ integration_id: t.integrationId, external_chat: t.chat }));
       const heading = job ? `🕒 ${job.name}${status && status !== "finished" ? " (ناتمام)" : ""}` : "";
       return deliverRun(chatId, links, { heading });
     },
@@ -1385,6 +1440,41 @@ export function integrationRoutes(app, integrations, { fillNames = null } = {}) 
     return c.json({ ok: result.ok }, result.status);
   });
   app.get("/api/integrations", (c) => c.json({ integrations: integrations.list(), kinds: integrations.kinds }));
+  // A member's own messenger bots (owner's plan 2026-12-06, step 3): a Telegram or Bale bot of their
+  // own, paired to their own assistant. They see and change only theirs; the owner's never appear.
+  const memberOf = (c) => c.get?.("authUser") || null;
+  const ownBot = (c) => {
+    const member = memberOf(c);
+    const integ = member ? integrations.find(c.req.param("id")) : null;
+    return integ && integ.owner_user_id === member.id ? integ : null;
+  };
+  app.get("/api/me/messengers", (c) => {
+    const member = memberOf(c);
+    if (!member) return c.json({ error: "only a member has messengers of their own here" }, 400);
+    return c.json({ integrations: integrations.list({ userId: member.id }), kinds: Object.fromEntries(Object.entries(BOT_KINDS).map(([k, v]) => [k, v.label])) });
+  });
+  app.post("/api/me/messengers", async (c) => {
+    const member = memberOf(c);
+    if (!member) return c.json({ error: "only a member has messengers of their own here" }, 400);
+    const body = await c.req.json().catch(() => ({}));
+    if (!BOT_KINDS[body.kind]) return c.json({ error: "kind must be telegram_bot or bale_bot" }, 400);
+    const token = String(body.token || "").trim();
+    if (!/^\d+:[A-Za-z0-9_-]{20,}$/.test(token)) return c.json({ error: "توکن ربات معتبر نیست (مثل 123456:ABC…)" }, 400);
+    if (integrations.list({ userId: member.id }).length >= 3) return c.json({ error: "حداکثر سه ربات برای هر نفر" }, 400);
+    try {
+      return c.json({ integration: await integrations.addBot({ kind: body.kind, name: body.name, token, ownerUserId: member.id }) }, 201);
+    } catch (error) {
+      return c.json({ error: `ربات وصل نشد: ${error.message}` }, 400);
+    }
+  });
+  app.patch("/api/me/messengers/:id", async (c) => {
+    if (!ownBot(c)) return c.json({ error: "not found" }, 404);
+    const body = await c.req.json().catch(() => ({}));
+    const patch = {};
+    for (const key of ["name", "enabled", "newPairingCode", "unpair"]) if (key in body) patch[key] = body[key];
+    return c.json({ integration: integrations.update(c.req.param("id"), patch) });
+  });
+  app.delete("/api/me/messengers/:id", (c) => (ownBot(c) && integrations.remove(c.req.param("id")) ? c.json({ ok: true }) : c.json({ error: "not found" }, 404)));
   // The list carries no message history: with it the response was ~8MB for 70 people and the
   // Telegram page came up empty behind the CDN (2026-09-24). History has its own endpoint.
   app.get("/api/telegram/persons", (c) => c.json({

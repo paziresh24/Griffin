@@ -327,6 +327,27 @@ describe("scenario matrix: provider context management", () => {
     assertSessionWellFormed(after.messages, "pressure");
   });
 
+  it("a compacted session starts its summary with the deterministic checkpoint (ids and open asks survive)", async () => {
+    const cwd = tempWorkspace();
+    mock.play([
+      { type: "tool", name: "echo", args: { text: "MR !681 روی iris/f83a7b67 و /srv/app/index.mjs" } },
+      { type: "text", text: "پاسخ ۱" },
+      { type: "tool", name: "echo", args: { text: "پرسش دو" } },
+      { type: "text", text: "پاسخ ۲", promptTokens: 200 },
+      { type: "text", text: "پاسخ ۳" },
+    ]);
+    const agent = provider(baseUrl, { compactAtTokens: 120, compactKeepRecent: 3 }).create({ cwd, customTools: APPS });
+    await send(agent, "کار یک");
+    await send(agent, "کار دو");
+    await send(agent, "کار سه");
+    const after = sessionOnDisk(cwd, agent.agentId).messages;
+    const summary = after.find((m) => m.role === "user" && /خلاصهٔ فشردهٔ بخش میانی/.test(String(m.content)));
+    assert.ok(summary, "a compaction summary message exists");
+    assert.match(String(summary.content), /نقطهٔ بازیابی قطعی/);
+    assert.match(String(summary.content), /!681/);
+    assert.match(String(summary.content), /iris\/f83a7b67/);
+  });
+
   it("exact usage numbers (prompt_tokens) drive the pressure trigger on the next send", async () => {
     const cwd = tempWorkspace();
     mock.play([

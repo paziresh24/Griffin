@@ -75,14 +75,18 @@ export function AgentGlyph({ id, className = "size-8" }) {
 // The mode under the box: a small framed button with an arrow, so it reads as changeable (owner,
 // 2026-10-12). In a chat it is the mode's icon; on the new-chat page (`named`) its name too. The
 // menu lists both modes with what each does.
-export function ModeToggle({ mode, onChange, named = false }) {
+export function ModeToggle({ mode, onChange, named = false, chatId = null }) {
   const [open, setOpen] = useState(false);
+  // Effective access of this chat's next run (GET /api/chats/:id/access): the menu is the one place
+  // that shows it, with every automatic reason the chat runs below what its mode says.
+  const access = usePolling(chatId ? `/api/chats/${chatId}/access` : null, 30_000);
+  const warned = (access?.notes || []).some((n) => n.level === "warn");
   const nova = useLook() === "nova";
   const mobile = useIsMobile();
   // «حالت اجرا: فقط Bypass و Plan» (ui-prefs.js): Karsara's two modes, in its words.
   const member = isMember();
   const simple = useFlag("modeSimple");
-  if (simple) return <ModeMenu mode={mode} onChange={onChange} />;
+  if (simple) return <ModeMenu mode={mode} onChange={onChange} access={access} />;
   const list = member ? MODES.filter((m) => m.value !== "agent") : MODES;
   const current = list.find((m) => m.value === mode) || list.find((m) => m.value === "auto");
   const tone = (value) => (value === "plan" ? "text-amber-600 dark:text-amber-400" : "text-primary");
@@ -117,6 +121,7 @@ export function ModeToggle({ mode, onChange, named = false }) {
                 {mode === m.value ? <Check className="mt-1 size-4 shrink-0 text-primary" /> : null}
               </button>
             ))}
+            <AccessPanel access={access} />
           </div>
         </NovaSheet>
       </>
@@ -132,6 +137,7 @@ export function ModeToggle({ mode, onChange, named = false }) {
           className="group press flex h-7 shrink-0 items-center gap-1 rounded-lg border px-1.5 text-xs text-muted-foreground transition-colors hover:bg-muted hover:text-foreground data-[state=open]:bg-muted data-[state=open]:text-foreground"
         >
           <Icon className={`size-4 shrink-0 ${tone(current.value)}`} />
+          {warned ? <span className="size-1.5 shrink-0 rounded-full bg-amber-500" role="img" aria-label={t("دسترسی این چت خودکار محدود شده")} /> : null}
           {named ? <SwapText text={current.label} className="text-foreground" /> : null}
           <ChevronDown className="size-3 shrink-0 opacity-70 transition-transform duration-200 group-data-[state=open]:rotate-180" />
         </button>
@@ -156,9 +162,28 @@ export function ModeToggle({ mode, onChange, named = false }) {
               {mode === m.value ? <Check className="mt-0.5 size-3.5 shrink-0 text-primary" /> : null}
             </button>
           ))}
+          <AccessPanel access={access} />
         </Popover.Content>
       </Popover.Portal>
     </Popover.Root>
+  );
+}
+
+// What this chat can really do right now, under the modes: the engine and its tier, and each
+// automatic limit with its reason (isolated engine, shell closed by someone else's words, reroute).
+function AccessPanel({ access }) {
+  if (!access) return null;
+  const tier = { full: t("دسترسی کامل"), held: t("شل بسته"), isolated: t("ایزوله") }[access.tier] || access.tier;
+  return (
+    <div className="mt-1 space-y-1 border-t px-2.5 py-2 text-xs">
+      <div className="flex items-center justify-between gap-2">
+        <span className="truncate text-muted-foreground">{access.engine.label}{access.engine.model ? ` · ${access.engine.model}` : ""}</span>
+        <span className={`shrink-0 rounded-md px-1.5 py-0.5 ${access.tier === "full" ? "bg-primary/10 text-primary" : "bg-amber-500/15 text-amber-700 dark:text-amber-400"}`}>{tier}</span>
+      </div>
+      {access.notes.map((n) => (
+        <p key={n.key} className={`leading-5 ${n.level === "warn" ? "text-amber-700 dark:text-amber-400" : "text-muted-foreground"}`}>{n.text}</p>
+      ))}
+    </div>
   );
 }
 
@@ -168,7 +193,7 @@ const KARSARA_MODES = [
   { value: "agent", label: "Bypass permissions", short: "Bypass", hint: t("اجرای مستقیم؛ ابزارها بدون پرسشِ اجازه کار می‌کنند") },
   { value: "plan", label: "Plan", short: "Plan", hint: t("اول نقشه را می‌نویسد و منتظر تأیید شما می‌ماند") },
 ];
-function ModeMenu({ mode, onChange }) {
+function ModeMenu({ mode, onChange, access = null }) {
   const [open, setOpen] = useState(false);
   const current = KARSARA_MODES.find((m) => m.value === mode) || KARSARA_MODES[0];
   return (
@@ -198,6 +223,7 @@ function ModeMenu({ mode, onChange }) {
               {mode === m.value ? <Check className="mt-0.5 size-3.5 shrink-0 text-primary" /> : null}
             </button>
           ))}
+          <AccessPanel access={access} />
         </Popover.Content>
       </Popover.Portal>
     </Popover.Root>

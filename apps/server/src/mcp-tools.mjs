@@ -20,6 +20,7 @@ export const MCP_TOOLS = [
         message: { type: "string", description: "What you need, with all the context Griffin needs." },
         contextId: { type: "string", description: "Continue an earlier conversation (its previous task must be finished)." },
         agent: { type: "string", description: "Optional specialist: griffin (default), platform, arvan-ban, nsin-ban." },
+        member: { type: "string", description: "Optional: one of this install's members' own assistants, from its network card's agents (\"u-<name>\"). That member's assistant answers instead of the owner's." },
         model: { type: "string", description: "Optional model (\"account:model\") for a new conversation or to switch one; must be one of your allowedModels from griffin_limits. Default: the owner's choice for you." },
         messageId: { type: "string", description: "Idempotency key: resending the same messageId returns the same task." },
         fresh: { type: "boolean", description: "Start a new conversation even if the message looks like a follow-up of a recent request." },

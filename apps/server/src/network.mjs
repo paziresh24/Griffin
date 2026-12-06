@@ -95,7 +95,22 @@ function cleanSkills(sk) {
   return { ...(sk.role ? { role: str(sk.role) } : {}), ...(sk.summary ? { summary: str(sk.summary) } : {}), repos: arr(sk.repos, 40), knows: arr(sk.knows, 80) };
 }
 
-export function createNetwork({ store, peerAuth, secrets, runner = null, env = {}, publicUrl = () => "", brandColor = () => null, skills = () => null, enabled = () => true, admit = () => "auto", presence = () => ({}), fetchFn = globalThis.fetch, log = console, now = () => Date.now(), pollGapMs = 5_000, retryMs = 30_000, relinkMs = 20_000, probeMs = PROBE_MS, inboxDir = null, sendRoots = [] }) {
+// The member assistants a card introduces, as we keep them (another install's words: bounded strings).
+export function cleanMembers(list) {
+  if (!Array.isArray(list)) return [];
+  const str = (v, n) => String(v || "").replace(/[\u0000-\u001f]/g, " ").trim().slice(0, n);
+  return list
+    .filter((m) => m && /^u-[a-z0-9][a-z0-9._-]{1,39}$/.test(String(m.id || "")))
+    .slice(0, 50)
+    .map((m) => ({ id: String(m.id), name: str(m.name, 60), latin: str(m.latin, 40), owner: str(m.owner, 60) }));
+}
+/** "install/u-name" → { id: "install", member: "u-name" }; a plain id has no member. */
+export const splitAgent = (raw) => {
+  const [id, member = null] = String(raw || "").split("/");
+  return { id, member: member && /^u-[a-z0-9][a-z0-9._-]{1,39}$/.test(member) ? member : null };
+};
+
+export function createNetwork({ store, peerAuth, secrets, runner = null, env = {}, publicUrl = () => "", brandColor = () => null, skills = () => null, enabled = () => true, admit = () => "auto", presence = () => ({}), members = () => [], fetchFn = globalThis.fetch, log = console, now = () => Date.now(), pollGapMs = 5_000, retryMs = 30_000, relinkMs = 20_000, probeMs = PROBE_MS, inboxDir = null, sendRoots = [] }) {
   const domains = String(env.GRIFFIN_NETWORK_DOMAINS || "").split(",").map((d) => d.trim().toLowerCase()).filter(Boolean);
   const seeds = String(env.GRIFFIN_NETWORK_SEEDS ?? "").split(",").map((s) => s.trim()).filter(Boolean);
   // Off (config NETWORK=off, e.g. a trial install beside the live one of the same owner): no card,
@@ -122,7 +137,12 @@ export function createNetwork({ store, peerAuth, secrets, runner = null, env = {
     // The logo is not in the card: it is read from the install's own /icon.svg (syncCard).
     let sk = null;
     if (withSkills) try { sk = skills(); } catch {}
-    return { url: self(), name: PERSONA.name, latin: PERSONA.latin, owner: OWNER.fullNameFa || OWNER.nameFa || OWNER.fullName, product: p.latin, presence: selfPresence(), ...(isColor(color) ? { color } : {}), ...(sk ? { skills: sk } : {}) };
+    // A centralized install also introduces its members' own assistants (only those who chose to be
+    // seen): each reached at "<this install's id>/<its id>" (network_ask), answered by that member's
+    // assistant with its own knowledge, under the same peer quota.
+    let team = [];
+    try { team = cleanMembers(members()); } catch {}
+    return { url: self(), name: PERSONA.name, latin: PERSONA.latin, owner: OWNER.fullNameFa || OWNER.nameFa || OWNER.fullName, product: p.latin, presence: selfPresence(), ...(isColor(color) ? { color } : {}), ...(sk ? { skills: sk } : {}), ...(team.length ? { agents: team } : {}) };
   }
 
   // What a member shows of itself (name, owner, colour, logo) is read again from its own card: a
@@ -150,7 +170,7 @@ export function createNetwork({ store, peerAuth, secrets, runner = null, env = {
     const theirs = await getJson(`${origin}/api/public/network/card`, token ? { headers: { authorization: `Bearer ${token}` } } : {});
     if (allowedOrigin(theirs?.url, domains) !== origin) throw new Error("card address mismatch");
     followLabel(id, theirs);
-    saveAgent(id, { name: theirs.name || a.name, latin: theirs.latin || a.latin, owner: theirs.owner || a.owner, product: theirs.product || a.product, color: safeColor(theirs.color), skills: cleanSkills(theirs.skills), lastSeen: new Date(now()).toISOString(), lastError: null });
+    saveAgent(id, { name: theirs.name || a.name, latin: theirs.latin || a.latin, owner: theirs.owner || a.owner, product: theirs.product || a.product, color: safeColor(theirs.color), skills: cleanSkills(theirs.skills), members: cleanMembers(theirs.agents), lastSeen: new Date(now()).toISOString(), lastError: null });
     try {
       const svg = await readIcon(origin);
       if (svg) store.setKv(iconKey(id), { svg, v: createHash("sha1").update(svg).digest("hex").slice(0, 8) });
@@ -505,7 +525,7 @@ export function createNetwork({ store, peerAuth, secrets, runner = null, env = {
   };
 
   // Follow a task until it ends, needs an answer, or maxMs passes (then the taskId comes back).
-  async function follow(id, first, maxMs) {
+  async function follow(id, first, maxMs, ctx = id) {
     let r = first;
     const end = now() + maxMs;
     while (["submitted", "working"].includes(r.state) && now() < end) {
@@ -518,7 +538,7 @@ export function createNetwork({ store, peerAuth, secrets, runner = null, env = {
         throw error;
       }
     }
-    if (r.contextId) store.setKv(ctxKey(id), r.contextId);
+    if (r.contextId) store.setKv(ctxKey(ctx), r.contextId);
     return r;
   }
   const brief = (r) => ({
@@ -638,9 +658,11 @@ export function createNetwork({ store, peerAuth, secrets, runner = null, env = {
 
   // The send itself. An error with .unsent set means the message did not reach the member (so it
   // may be queued); anything later is about a task the member already has.
-  async function askNow(id, message, { fresh = false, maxMs = 4 * 60_000, chatId = null } = {}) {
-    const contextId = fresh ? null : store.getKv(ctxKey(id));
-    const send = (withContext) => call(id, "griffin_send", { message: String(message), ...(withContext ? { contextId } : {}), waitSec: 12 });
+  async function askNow(id, message, { fresh = false, maxMs = 4 * 60_000, chatId = null, member = null } = {}) {
+    // A member's assistant on that install has a conversation of its own (ctxKey per address).
+    const ctxId = member ? `${id}/${member}` : id;
+    const contextId = fresh ? null : store.getKv(ctxKey(ctxId));
+    const send = (withContext) => call(id, "griffin_send", { message: String(message), ...(member ? { member } : {}), ...(withContext ? { contextId } : {}), waitSec: 12 });
     let r;
     try {
       r = await send(Boolean(contextId));
@@ -653,7 +675,7 @@ export function createNetwork({ store, peerAuth, secrets, runner = null, env = {
         throw Object.assign(second, { unsent: true });
       }
     }
-    const out = await follow(id, r, maxMs);
+    const out = await follow(id, r, maxMs, ctxId);
     return chatId ? handed(chatId, id, out) : brief(out);
   }
 
@@ -667,10 +689,10 @@ export function createNetwork({ store, peerAuth, secrets, runner = null, env = {
       "Your message is queued and goes by itself the moment it is back; its answer then wakes THIS chat as «[گزارش خودکار زیرکارها — شبکهٔ ایجنت‌ها …]». " +
       "Tell the asker it is queued (and why) and end your turn. Do NOT switch to Telegram for an agent — Telegram is for a human; an update is not a reason.",
   });
-  function enqueue(chatId, agent, message, fresh) {
+  function enqueue(chatId, agent, message, fresh, member = null) {
     const list = outbox();
     if (list.length >= OUTBOX_MAX) throw new Error("the network outbox is full");
-    list.push({ id: randomUUID(), agent, message: String(message), fresh: Boolean(fresh), chatId, since: stamp() });
+    list.push({ id: randomUUID(), agent, message: String(message), fresh: Boolean(fresh), chatId, since: stamp(), ...(member ? { member } : {}) });
     store.setKv(OUTBOX, list);
   }
   const dropFromOutbox = (entryId) => store.setKv(OUTBOX, outbox().filter((e) => e.id !== entryId));
@@ -685,7 +707,7 @@ export function createNetwork({ store, peerAuth, secrets, runner = null, env = {
     }
     if (!usable(st)) {
       if (!chatId) throw new Error(`${nameOf(id)} is ${st.state === "updating" ? "updating (restarting)" : st.state}; try again in a few minutes`);
-      enqueue(chatId, id, message, opts.fresh);
+      enqueue(chatId, id, message, opts.fresh, opts.member || null);
       return queuedBrief(id, st);
     }
     // No engine set up at all (its owner never finished setup) is not a late answer: the message would
@@ -699,7 +721,7 @@ export function createNetwork({ store, peerAuth, secrets, runner = null, env = {
     } catch (error) {
       if (!chatId || !error?.unsent || !isDownError(error)) throw error;
       setStatus(id, { state: "unreachable", failures: (statuses()[id]?.failures || 0) + 1, lastError: String(error.message).slice(0, 80) });
-      enqueue(chatId, id, message, opts.fresh);
+      enqueue(chatId, id, message, opts.fresh, opts.member || null);
       return queuedBrief(id, statusOf(id));
     }
   }
@@ -726,7 +748,7 @@ export function createNetwork({ store, peerAuth, secrets, runner = null, env = {
         }
         if (!usable(statusOf(e.agent))) continue;
         try {
-          const r = await askNow(e.agent, e.message, { fresh: e.fresh, maxMs: 20_000 });
+          const r = await askNow(e.agent, e.message, { fresh: e.fresh, maxMs: 20_000, member: e.member || null });
           dropFromOutbox(e.id);
           if (!runner) continue;
           if (OPEN.has(r.state) && r.taskId) track(e.chatId, e.agent, r, { queued: true });
@@ -741,9 +763,11 @@ export function createNetwork({ store, peerAuth, secrets, runner = null, env = {
       flushing = false;
     }
   }
-  async function reply(id, taskId, answer, { maxMs = 4 * 60_000, chatId = null } = {}) {
+  async function reply(raw, taskId, answer, { maxMs = 4 * 60_000, chatId = null } = {}) {
+    // A member's assistant ("install/u-name") answers on its install; its conversation is kept apart.
+    const { id, member } = splitAgent(raw);
     const r = answer ? await call(id, "griffin_reply", { taskId, answer: String(answer), waitSec: 12 }) : await call(id, "griffin_wait", { taskId, waitSec: 12 });
-    const out = await follow(id, r, maxMs);
+    const out = await follow(id, r, maxMs, member ? `${id}/${member}` : id);
     return chatId ? handed(chatId, id, out) : brief(out);
   }
 
@@ -755,7 +779,7 @@ export function createNetwork({ store, peerAuth, secrets, runner = null, env = {
   function list() {
     return Object.values(agents())
       .filter((a) => a.url)
-      .map((a) => ({ id: a.id, url: a.url, name: a.name || a.id, latin: a.latin || "", owner: a.owner || "", product: a.product || "", color: a.color || null, icon: iconOf(a.id), connected: Boolean(secrets.get(secretName(a.id))), status: publicStatus(a.id), queued: outbox().filter((e) => e.agent === a.id).length, ...(a.skills ? { skills: a.skills } : {}), lastSeen: a.lastSeen || null, ...(a.lastError ? { lastError: a.lastError } : {}) }));
+      .map((a) => ({ id: a.id, url: a.url, name: a.name || a.id, latin: a.latin || "", owner: a.owner || "", product: a.product || "", color: a.color || null, icon: iconOf(a.id), connected: Boolean(secrets.get(secretName(a.id))), status: publicStatus(a.id), queued: outbox().filter((e) => e.agent === a.id).length, ...(a.skills ? { skills: a.skills } : {}), ...(a.members?.length ? { members: a.members.map((m) => ({ ...m, id: `${a.id}/${m.id}` })) } : {}), lastSeen: a.lastSeen || null, ...(a.lastError ? { lastError: a.lastError } : {}) }));
   }
 
   async function refresh() {
@@ -921,12 +945,13 @@ export function createNetwork({ store, peerAuth, secrets, runner = null, env = {
           "If that agent is updating or offline the result is state \"queued\": the message goes by itself when it is back and the answer wakes this chat — say so to the asker; do not use Telegram.",
         inputSchema: {
           type: "object",
-          properties: { agent: { type: "string" }, message: { type: "string" }, fresh: { type: "boolean" } },
+          properties: { agent: { type: "string", description: "An id from network_agents: an install, or one of its members' assistants (\"<install>/u-<name>\")." }, message: { type: "string" }, fresh: { type: "boolean" } },
           required: ["agent", "message"],
           additionalProperties: false,
         },
         async execute({ agent, message, fresh }) {
-          return ask(String(agent), String(message), { fresh: Boolean(fresh), chatId });
+          const { id, member } = splitAgent(agent);
+          return ask(id, String(message), { fresh: Boolean(fresh), chatId, member });
         },
       },
       network_reply: {

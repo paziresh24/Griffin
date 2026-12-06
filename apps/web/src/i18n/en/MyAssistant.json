@@ -1,0 +1,13 @@
+{
+  "این دستیار فقط مال شماست: اسم و لوگوی خودش را دارد، یادداشت‌هایش جداست و فقط در ریپوهایی کار می‌کند که مدیر نصب به شما داده.": "This assistant is yours alone: it has its own name and logo, its notes are kept apart, and it works only in the repos the install's admin gave you.",
+  "برداشتن لوگو": "Remove logo",
+  "دستیار من": "My assistant",
+  "فقط تصویر PNG، JPEG، WebP یا SVG": "PNG, JPEG, WebP or SVG images only",
+  "لوگو باید کمتر از ۲۰۰ کیلوبایت باشد": "The logo must be under 200 KB",
+  "لوگوی دستیار": "Assistant logo",
+  "نام لاتین دستیار": "Assistant's Latin name",
+  "هنوز یادداشتی نیست. دستیار هر چیزی را که ارزش ماندن دارد خودش این‌جا نگه می‌دارد.": "No notes yet. The assistant keeps here whatever is worth remembering.",
+  "یادداشت‌های دستیار من": "My assistant's notes",
+  "در شبکهٔ ایجنت‌ها دیده شود": "Visible on the agents' network",
+  "ایجنت‌های همکاران روی نصب‌های دیگر می‌توانند مستقیم از این دستیار بپرسند. یادداشت‌هایش را فقط می‌خوانند و در آن چیزی نمی‌نویسند.": "Colleagues' agents on other installs can ask this assistant directly. They only read its notes and never write to them."
+}

@@ -12,6 +12,10 @@ import { SIGNATURE_RE } from "../persona.mjs";
 import { planModeRefusal } from "./plan-mode-guard.mjs";
 import { PLAN_TRANSPORTS } from "./plan-transports.mjs";
 import { createAdaptiveLimiter, sleepAbortable } from "./adaptive-limiter.mjs";
+import { sortedToolEntries } from "../tool-order.mjs";
+import { estimateFamily, estimateTextTokens } from "../token-estimate.mjs";
+import { buildCheckpoint } from "../checkpoint.mjs";
+import { laneEffort } from "../work-lanes.mjs";
 
 export { PROVIDER_OPENAI };
 
@@ -394,25 +398,31 @@ export function createOpenAIProvider({
     return changed ? out : messages;
   }
 
-  function estimateTokens(messages) {
-    let chars = 0;
+  // Script-aware (token-estimate.mjs): Latin text keeps the old chars/3, Persian counts more per letter.
+  // Only used until the endpoint reports real usage (session.promptTokens).
+  function estimateTokens(messages, family = "default") {
+    let tokens = 0;
+    let flat = 0; // characters at the flat rate: framing, images, files
     for (const message of messages) {
-      chars += 8;
-      if (typeof message?.content === "string") chars += message.content.length;
+      flat += 8;
+      if (typeof message?.content === "string") tokens += estimateTextTokens(message.content, family);
       else if (Array.isArray(message?.content)) {
         for (const p of message.content) {
-          if (p?.type === "text") chars += (p.text || "").length;
-          else if (p?.type === "image_url") chars += 1_200;
-          else if (p?.type === "file") chars += 3_600;
+          if (p?.type === "text") tokens += estimateTextTokens(p.text || "", family);
+          else if (p?.type === "image_url") flat += 1_200;
+          else if (p?.type === "file") flat += 3_600;
         }
       }
-      for (const call of message?.tool_calls || []) chars += (call?.function?.arguments || "").length + 16;
+      for (const call of message?.tool_calls || []) {
+        tokens += estimateTextTokens(call?.function?.arguments || "", family);
+        flat += 16;
+      }
     }
-    return Math.ceil(chars / 3);
+    return Math.ceil(tokens + flat / 3);
   }
 
-  function contextTokens(session) {
-    return session.promptTokens > 0 ? session.promptTokens : estimateTokens(session.messages);
+  function contextTokens(session, modelId = "") {
+    return session.promptTokens > 0 ? session.promptTokens : estimateTokens(session.messages, estimateFamily(modelId));
   }
 
   // Returns how many results were stubbed. Only fires when enough stale results piled up, so the
@@ -502,17 +512,24 @@ export function createOpenAIProvider({
 
   async function summarizeMiddle(middle, modelId) {
     const body = renderForSummary(middle);
+    // The checkpoint (checkpoint.mjs) is built by code and goes first, with or without a model summary:
+    // ids, paths, MR numbers and unanswered questions to a person survive whatever the summarizer drops.
+    const lead = buildCheckpoint(middle).text;
+    const prefix = lead ? `${lead}\n\n` : "";
+    // The summary is the auxiliary lane (work-lanes.mjs): low effort, and only where this engine
+    // already sends an effort at all (an engine that ignores reasoning_effort is not given one).
+    const effort = reasoningEffort ? laneEffort("auxiliary", { effort: reasoningEffort }) : "";
     try {
       const completion = await requestCompletion(
-        { model: modelId, messages: [{ role: "system", content: SUMMARY_RULES }, { role: "user", content: body }] },
+        { model: modelId, messages: [{ role: "system", content: SUMMARY_RULES }, { role: "user", content: body }], ...(effort ? { reasoning_effort: effort } : {}) },
         { signal: null, emit: async () => {} },
       );
-      if (completion?.text && completion.text.trim()) return completion.text.trim();
+      if (completion?.text && completion.text.trim()) return `${prefix}${completion.text.trim()}`;
     } catch (error) {
       log.error?.(`[openai] compaction summarize failed (${error?.message || error}) — keeping a raw digest`);
     }
     // Never block compaction on a failed summary: a clipped digest still shrinks the session.
-    return `${body.slice(0, 4_000)}\n…[خلاصهٔ خودکار در دسترس نبود؛ گزیدهٔ خام]`;
+    return `${prefix}${body.slice(0, 4_000)}\n…[خلاصهٔ خودکار در دسترس نبود؛ گزیدهٔ خام]`;
   }
 
   // dsh-style replace: the first user message (the original task) stays verbatim, the middle
@@ -1042,7 +1059,7 @@ export function createOpenAIProvider({
 
             for (let round = 0; ; round += 1) {
               if (round >= runawayRounds) throw new Error(`runaway: ${runawayRounds} tool rounds in one send — looks like a loop`);
-              if (contextTokens(session) > effectiveClearAt) {
+              if (contextTokens(session, modelId) > effectiveClearAt) {
                 const cleared = clearStaleResults(session);
                 if (cleared) {
                   log.error?.(`[openai] cleared ${cleared} stale tool results (context over ${effectiveClearAt} tokens)`);
@@ -1050,7 +1067,7 @@ export function createOpenAIProvider({
                 }
               }
               // Pressure trigger: compact before the endpoint ever has to refuse us.
-              if (!pressureCompacted && contextTokens(session) > effectiveCompactAt) {
+              if (!pressureCompacted && contextTokens(session, modelId) > effectiveCompactAt) {
                 pressureCompacted = true;
                 await emit({ type: "summary-started" });
                 const done0 = await compactSession(session, { modelId, keep: compactKeepRecent, reason: "فشار کانتکست" });
@@ -1601,7 +1618,9 @@ function fromCompleteResponse(json) {
 
 function toOpenAITools(customTools, log) {
   const out = [];
-  for (const [name, def] of Object.entries(customTools || {})) {
+  // Sorted by name: the tool list is part of the cached prefix, and the object's insertion order moves
+  // when an MCP server connects late (tool-order.mjs).
+  for (const [name, def] of sortedToolEntries(customTools)) {
     if (!/^[A-Za-z0-9_-]{1,64}$/.test(name)) {
       log.warn?.(`[openai] tool name not expressible, skipped: ${name}`);
       continue;

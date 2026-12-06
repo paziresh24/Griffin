@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { AlertTriangle, Archive, Check, Cpu, Globe, History, Loader2, Palette, Plug, RefreshCw, Send, UserRound, Wrench, XCircle } from "lucide-react";
+import { AlertTriangle, Archive, Building2, Check, Cpu, Globe, History, Loader2, Palette, Plug, RefreshCw, Send, UserRound, Wrench, XCircle } from "lucide-react";
 import { toast } from "sonner";
 import { api } from "../api.js";
 import { Group, Item } from "./SettingsParts.jsx";
@@ -9,6 +9,7 @@ import { locale, num, t } from "../i18n.js";
 const ICON = { ok: Check, warn: AlertTriangle, error: XCircle };
 const TINT = { ok: "bg-ok/12 text-ok", warn: "bg-amber-500/12 text-amber-600", error: "bg-bad/12 text-bad" };
 const WIZARDS = [
+  { flow: "mode", label: t("حالت نصب"), icon: Building2 },
   { flow: "engine", label: t("موتور هوش مصنوعی"), icon: Cpu },
   { flow: "proxy", label: t("پراکسی خروجی"), icon: Globe },
   { flow: "name", label: t("نام دستیار"), icon: UserRound },
