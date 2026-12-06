@@ -50,7 +50,7 @@ const FACTORY = {
   // a.transport "cli": the vendor's own binary does the sign-in and the calls — `codex app-server` (codex-cli.mjs), `agy acp` (agy-acp.mjs).
   [PROVIDER_OPENAI]: (a, _builtinTools, ctx) =>
     a.acpAgent
-      ? createAcpRegistryProvider({ id: a.id, agentId: a.acpAgent, defaultModel: a.model || "", dataDir: ctx?.dataDir || "", egress: a.egress || null, extraEnv: a.acpEnv || {}, securityProfile: a.securityProfile || SECURITY_ISOLATED })
+      ? createAcpRegistryProvider({ id: a.id, agentId: a.acpAgent, defaultModel: a.model || "", dataDir: ctx?.dataDir || "", egress: a.egress || null, extraEnv: a.acpEnv || {}, securityProfile: a.securityProfile || SECURITY_TRUSTED })
       : a.plan === "antigravity"
       ? createAgyAcpProvider({ id: a.id, defaultModel: a.model || undefined, dataDir: ctx?.dataDir || "", egress: a.egress || null, securityProfile: a.securityProfile || SECURITY_TRUSTED })
       : a.codexCli

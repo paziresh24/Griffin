@@ -541,6 +541,11 @@ function EngineCard({ p, groupSiblings = 0, presets, claudeEndpoints, editing, o
   };
 
   const toggle = (enabled) => run(() => api(`/api/providers/${p.id}`, { method: "PATCH", body: { enabled } }))();
+  const setProfile = run(async () => {
+    const next = p.securityProfile === "isolated" ? "trusted" : "isolated";
+    if (next === "trusted" && !window.confirm(t("«{name}» ترمینال و فایل‌های سرور را مثل کدکس داشته باشد؟", { name: accountLabel(p) }))) return;
+    await api(`/api/providers/${p.id}`, { method: "PATCH", body: { securityProfile: next } });
+  });
   const clearLimit = run(() => api(`/api/providers/${p.id}`, { method: "PATCH", body: { clearLimit: true } }));
   const remove = run(async () => {
     if (!window.confirm(t("حساب «{name}» و کلیدش حذف شود؟", { name: accountLabel(p) }))) return;
@@ -599,7 +604,17 @@ function EngineCard({ p, groupSiblings = 0, presets, claudeEndpoints, editing, o
                 {kindBadgeLabel(p)}
               </span>
 
-              {p.securityProfile === "isolated" ? (
+              {p.kind === "openai" ? (
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={setProfile}
+                  className={`rounded-full px-2 py-0.5 text-[11px] font-medium transition-colors ${p.securityProfile === "isolated" ? "bg-amber-500/12 text-amber-600 hover:bg-amber-500/20 dark:text-amber-400" : "bg-emerald-500/12 text-emerald-600 hover:bg-emerald-500/20 dark:text-emerald-400"}`}
+                  title={p.securityProfile === "isolated" ? t("ایزوله: بدون ترمینال و فایل‌های سرور، بدون دسترسی به اسرار پروژه. برای معتمد کردن بزنید.") : t("معتمد: ترمینال و فایل‌های سرور را مثل کدکس دارد. برای ایزوله کردن بزنید.")}
+                >
+                  {p.securityProfile === "isolated" ? t("ایزوله") : t("معتمد")}
+                </button>
+              ) : p.securityProfile === "isolated" ? (
                 <span className="rounded-full bg-amber-500/12 px-2 py-0.5 text-[11px] font-medium text-amber-600 dark:text-amber-400" title={t("بدون دسترسی به اسرار پروژه و با سانسور خروجی پیش از مدل")}>
                   Isolated
                 </span>
@@ -1450,7 +1465,7 @@ const PLAN_COPY = {
     button: t("ورود با حساب ایجنت"),
     open: t("صفحهٔ ورود ایجنت را باز کنید"),
     enter: t("در صفحهٔ باز شده وارد حساب خودتان شوید و تأیید کنید؛ خودش وصل می‌شود"),
-    hint: t("این ایجنت از رجیستری رسمی ACP می‌آید و با برنامهٔ خودش وارد می‌شود. شرایط استفادهٔ فروشنده دربارهٔ استفادهٔ خودکار را پیش از اتصال حساب بخوانید؛ ایجنت در پروفایل ایزوله و بدون دسترسی به اسرار پروژه اجرا می‌شود."),
+    hint: t("این ایجنت از رجیستری رسمی ACP می‌آید و با برنامهٔ خودش وارد می‌شود. شرایط استفادهٔ فروشنده دربارهٔ استفادهٔ خودکار را پیش از اتصال حساب بخوانید؛ ایجنت به‌طور پیش‌فرض معتمد است (ترمینال و فایل‌های سرور را دارد)؛ با نشان «معتمد» روی کارتش می‌توانید ایزوله‌اش کنید."),
   },
   antigravity: {
     button: t("ورود با حساب Google"),

@@ -287,7 +287,10 @@ export function promptUsage(u) {
  * `<program> acp --login`-style sign-in: the program prints a link, the person signs in elsewhere and
  * pastes the code (or the page address) back, the program exits 0. flavor.login = { linkRe, name?, hint? }.
  */
-export function createAcpAuth(flavor, { dataDir = "", binary = "", egressOf = () => null, spawnImpl = nodeSpawn, env = process.env, now = () => Date.now(), onConnected = () => {} } = {}) {
+export function createAcpAuth(flavor, { dataDir = "", binary = "", egressOf = () => null, spawnImpl = nodeSpawn, env = process.env, now = () => Date.now(), onConnected = () => {}, memory = null } = {}) {
+  // memory = { get(id) -> truthy|null, set(id, signedIn: boolean) }: the last answer survives a restart. Without it
+  // every restart (installs restart this server several times a day) began «not signed in» until the first probe
+  // finished ~10 s later, and a chat pinned on Kimi Code was sent to another engine meanwhile («Kimi Code کلید ندارد»).
   const flows = new Map(); // id -> { status, url, error, proc, expiresAt }
   const runEnv = { ...env, ...(dataDir ? { GRIFFIN_DATA: dataDir } : {}) };
   const signedIn = new Map(); // id -> { value, at }
@@ -311,8 +314,14 @@ export function createAcpAuth(flavor, { dataDir = "", binary = "", egressOf = ()
         }
       }
       signedIn.set(id, { value: { email: null, plan: null, method: flavor.mode }, at: now() });
-    } catch {
-      signedIn.set(id, { value: null, at: now() });
+      memory?.set(id, true);
+    } catch (error) {
+      // Only a refusal to sign in is a sign-out. A timeout or a failed start of the agent says nothing about the
+      // login: keep what was known, and ask again at the next check.
+      const refused = error?.rpc?.code === -32000 || /authentication required|not (logged|signed) in|log ?in|unauthor/i.test(String(error?.message || ""));
+      const before = signedIn.get(id)?.value || null;
+      signedIn.set(id, { value: refused ? null : before, at: now() });
+      if (refused) memory?.set(id, false);
     }
     return signedIn.get(id).value;
   }
@@ -414,6 +423,7 @@ export function createAcpAuth(flavor, { dataDir = "", binary = "", egressOf = ()
       return { plan: flavor.plan, status: flow.status, ...(flow.url ? { url: flow.url } : {}), ...(flow.output && !flow.url ? { output: flow.output } : {}), ...(flow.error ? { error: flow.error } : {}), expiresAt: flow.expiresAt };
     },
     identity(id) {
+      if (!signedIn.has(id) && memory?.get(id)) signedIn.set(id, { value: { email: null, plan: null, method: flavor.mode }, at: 0 });
       const cur = signedIn.get(id);
       if (!cur || now() - cur.at > (cur.value ? 10 * 60_000 : 60_000)) {
         signedIn.set(id, { value: cur?.value || null, at: now() });
@@ -430,6 +440,7 @@ export function createAcpAuth(flavor, { dataDir = "", binary = "", egressOf = ()
     async logout(id) {
       await connectionFor(flavor, id, { bin: bin(), egress: egressOf(id), spawnImpl, env: runEnv }).request("logout", {}).catch(() => {});
       signedIn.delete(id);
+      memory?.set(id, false);
     },
   };
 }

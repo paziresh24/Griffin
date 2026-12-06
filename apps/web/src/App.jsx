@@ -815,7 +815,8 @@ export default function App() {
                 onModelChange={(model) => updateSettings({ model })}
                 onEffortChange={(effort) => updateSettings({ effort })}
                 composerTop={
-                  (member && !draftGroup) || (chat && ((chat.caller || "owner") !== "owner" || chat.global)) ? null : (
+                  // A member picks among the repos the owner gave them (RepoChips draws nothing when there are none).
+                  chat && (chat.global || (!member && (chat.caller || "owner") !== "owner")) ? null : (
                     <RepoChips
                       chatId={chat?.id || null}
                       repo={settings.repo}

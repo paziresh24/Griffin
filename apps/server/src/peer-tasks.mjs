@@ -113,7 +113,10 @@ export function peerRequestMessage({ label, userId, text, kit = selfServeKit(use
 
 // classify: a short one-shot model call (prompt → text) that dispatches follow-ups; without it every
 // message without contextId opens a new chat.
-export function createPeerTasks({ store, runner, asks, cancelChildren = async () => {}, pendingWork = () => 0, childChats = () => [], classify = null, now = () => Date.now() }) {
+// memberFor(id): a member's assistant this install shows on the network ("u-<name>", network.mjs card), or
+// null — a request naming it opens a chat of that member (user_id), answered by their own assistant
+// with their own knowledge, still under the asking peer's quota (caller stays the peer).
+export function createPeerTasks({ store, runner, asks, cancelChildren = async () => {}, pendingWork = () => 0, childChats = () => [], classify = null, memberFor = () => null, now = () => Date.now() }) {
   function ownChat(peer, contextId) {
     const chat = store.getChat(contextId);
     return chat && chat.caller === peer.caller ? chat : null;
@@ -382,6 +385,9 @@ export function createPeerTasks({ store, runner, asks, cancelChildren = async ()
 
     async send(peer, args = {}) {
       const { contextId = null, agent = "griffin", model = null, messageId = null, waitSec = 10 } = args;
+      const memberAsked = typeof args.member === "string" && args.member ? args.member : null;
+      const member = memberAsked ? memberFor(memberAsked) : null;
+      if (memberAsked && !member) return { error: `unknown member assistant: ${memberAsked}` };
       // Clients that build the call by hand often name the field something else; take it, and
       // when there is nothing to take say what arrived instead of a bare "message is required".
       const field = MESSAGE_FIELDS.find((k) => typeof args[k] === "string" && args[k].trim());
@@ -402,7 +408,7 @@ export function createPeerTasks({ store, runner, asks, cancelChildren = async ()
       let chat;
       let settings;
       // No contextId: a follow-up of a recent request joins it instead of opening a chat of its own.
-      const routed = !contextId && !args.fresh && !args.background && !wanted ? await followUpOf(peer, agent, text).catch(() => null) : null;
+      const routed = !contextId && !args.fresh && !args.background && !wanted && !member ? await followUpOf(peer, agent, text).catch(() => null) : null;
       if (routed?.open) {
         const joined = await joinOpen(peer, routed, text, waitSec);
         if (joined) return joined;
@@ -411,6 +417,8 @@ export function createPeerTasks({ store, runner, asks, cancelChildren = async ()
       if (context) {
         chat = ownChat(peer, context);
         if (!chat) return { error: "unknown contextId" };
+        // A conversation keeps whose assistant it is: a member's context is not continued as another's.
+        if ((chat.user_id || null) !== (member?.id || null) && (memberAsked || chat.user_id)) return { error: "unknown contextId" };
         settings = settingsFor(peer.caller, agentOf(chat));
         if (!settings) return { error: `agent not available to you: ${agentOf(chat)}` };
         const open = store.listTasks(peer.userId, { chatId: chat.id, limit: 1 })[0];
@@ -444,6 +452,7 @@ export function createPeerTasks({ store, runner, asks, cancelChildren = async ()
           agent,
           caller: peer.caller,
           provider: normalizeProvider(splitModel(pin)?.provider || profile.provider),
+          ...(member ? { userId: member.id } : {}),
         });
       }
       // Only a chat this request opens; a continued context keeps how it was started.

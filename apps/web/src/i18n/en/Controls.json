@@ -97,5 +97,9 @@
   "تا {time}": "until {time}",
   "در دسترس نیست": "Unavailable",
   "حساب: {name}": "Account: {name}",
-  "سقف پر تا {time}": "Limit reached until {time}"
+  "سقف پر تا {time}": "Limit reached until {time}",
+  "دسترسی این چت خودکار محدود شده": "This chat's access was limited automatically",
+  "دسترسی کامل": "Full access",
+  "شل بسته": "Shell closed",
+  "ایزوله": "Isolated"
 }

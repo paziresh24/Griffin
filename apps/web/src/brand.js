@@ -110,6 +110,14 @@ function applyInfo({ name, latin, product, productLatin, productId, iconV, model
   if (productId) BRAND.productId = productId;
 }
 
+/** A member of a centralized install talks to an assistant of their own (GET /api/brand → assistant). */
+export function applyAssistant(assistant) {
+  if (!assistant?.name) return;
+  BRAND.name = AGENT_META.griffin.label = AGENT_META.griffin.short = assistant.name;
+  if (assistant.latin) BRAND.nameEn = assistant.latin;
+  if (assistant.logo) AGENT_META.griffin.icon = assistant.logo;
+}
+
 // The last visit's brand: the page draws at once with it and the server's answer follows, instead of a
 // black page for two round trips (owner 2026-11-05: «لودینگ ندارن»). False on a first visit.
 const BRAND_CACHE = "griffin.brand.v1";
@@ -121,6 +129,7 @@ export function applyCachedBrand(storage = globalThis.localStorage) {
     setInstallLook(saved.info.skin || "griffin");
     if (typeof saved.blurb === "string") AGENT_META.griffin.blurb = saved.blurb;
     if (saved.brand) applyAgentColor(saved.brand);
+    if (saved.assistant) applyAssistant(saved.assistant);
     if (BRAND.productId === "karsara") AGENT_META.griffin.blurb = KARSARA_BLURB;
     return true;
   } catch {
@@ -143,11 +152,15 @@ export async function loadBrand({ fetchImpl = fetch, onSkin = setInstallLook, st
     // Signed in only: the line under the assistant's name names its owner.
     const res = await fetchImpl("/api/brand", { signal: AbortSignal.timeout(3000) });
     if (res.ok) {
-      const { blurb, brand } = await res.json();
+      const { blurb, brand, assistant } = await res.json();
       saved.blurb = blurb;
       saved.brand = brand;
       if (typeof blurb === "string") AGENT_META.griffin.blurb = blurb;
       applyAgentColor(brand);
+      if (assistant) {
+        saved.assistant = assistant;
+        applyAssistant(assistant);
+      }
     }
   } catch {
     // signed out or offline: no line

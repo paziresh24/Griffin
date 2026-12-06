@@ -55,12 +55,13 @@ function CopyChip({ icon, value, label, title }) {
 export function RepoChips({ chatId = null, repo: chosen = null, locked = false, branch = null, worktreePath = null, onRepoChange, group = null }) {
   // A new chat with no choice yet starts on the server's default repo (GRIFFIN_DEFAULT_REPO, if set).
   const member = isMember();
-  const repos = usePolling(member ? null : "/api/repos", 5 * 60_000);
+  // A member gets only the repos the owner gave them (the server filters the list).
+  const repos = usePolling("/api/repos", 5 * 60_000);
   const repo = chosen ?? (locked ? "" : repos?.default || "");
   const karsara = useFlag("repoCapsule"); // the "capsule" chip (ui-prefs.js)
   // The very first visit, before the list ever arrived: the chip's place, not «بدون ریپو» that then changes.
   const waiting = !member && !repos && chosen == null && !locked;
-  if (member) {
+  if (member && !(repos?.repos || []).length) {
     if (!group) return null;
     return (
       <div className="mb-1.5 flex flex-wrap items-center gap-1.5 px-1">
@@ -85,11 +86,11 @@ export function RepoChips({ chatId = null, repo: chosen = null, locked = false, 
       {waiting ? (
         <span className={`${chip} w-28 animate-pulse`} aria-hidden />
       ) : locked && chatId && repo ? (
-        <RepoPicker repo={repo} moving onChange={(next) => next && next !== repo && switchFolder(chatId, next)} />
+        <RepoPicker repo={repo} moving canClone={!member} onChange={(next) => next && next !== repo && switchFolder(chatId, next)} />
       ) : locked || !onRepoChange ? (
         repo ? <CopyChip icon={<Folder />} value={repo} label={repo} title={t("ریپوی این گفتگو: {repo} (کپی)", { repo })} /> : null
       ) : (
-        <RepoPicker repo={repo} onChange={onRepoChange} />
+        <RepoPicker repo={repo} canClone={!member} onChange={onRepoChange} />
       )}
       {repo && branch ? <CopyChip icon={<GitBranch />} value={branch} label={branch} title={t("کپی نام شاخه: {branch}", { branch })} /> : null}
       {repo ? (
@@ -113,7 +114,7 @@ export function RepoChips({ chatId = null, repo: chosen = null, locked = false, 
   );
 }
 
-function RepoPicker({ repo, onChange, moving = false }) {
+function RepoPicker({ repo, onChange, moving = false, canClone = true }) {
   const [refresh, setRefresh] = useState(0);
   const known = usePolling("/api/repos", 5 * 60_000);
   const fresh = usePolling(refresh ? `/api/repos?r=${refresh}` : null, 5 * 60_000);
@@ -137,8 +138,8 @@ function RepoPicker({ repo, onChange, moving = false }) {
   // A git URL typed or pasted in the search box is cloned by the app (GitHub or any host); a GitLab
   // "group/name" goes to the install's GitLab.
   const typed = query.trim();
-  const url = /^(https:\/\/|ssh:\/\/|[\w.-]+@[\w.-]+:)\S+$/.test(typed) ? typed : null;
-  const project = !url && /^[\w.-]+(\/[\w.-]+)+$/.test(typed) ? typed : null;
+  const url = canClone && /^(https:\/\/|ssh:\/\/|[\w.-]+@[\w.-]+:)\S+$/.test(typed) ? typed : null;
+  const project = canClone && !url && /^[\w.-]+(\/[\w.-]+)+$/.test(typed) ? typed : null;
   // «پیش‌فرض کن»: the repo every new chat starts on (Settings → «ریپوی پیش‌فرض» is the same setting).
   const makeDefault = async (name) => {
     try {

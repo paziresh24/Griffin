@@ -5,6 +5,7 @@
 # Base images: Docker Hub by default; a build can pass mirrors (--build-arg NODE_SLIM=...).
 ARG NODE_SLIM=node:24-bookworm-slim
 ARG NODE_ALPINE=node:24-alpine
+ARG GOLANG_IMAGE=golang:1.25-bookworm
 
 # The Cursor SDK ships glibc native modules, so the app side uses Debian.
 FROM ${NODE_SLIM} AS deps
@@ -70,6 +71,22 @@ COPY apps/server/scripts/fetch-agy.mjs /fetch-agy.mjs
 ENV NODE_USE_ENV_PROXY=1
 RUN : "$AGY_RETRY" && mkdir /out && node /fetch-agy.mjs /out
 
+# Gemini Web engine (apps/server/src/gemini-web.mjs): github.com/ntthanh2603/gemini-web-to-api (MIT), a Go server
+# that exposes the signed-in gemini.google.com as OpenAI-shaped chat/image/video/music endpoints. Pinned to one
+# commit, built here, best effort like the programs above: a failed build leaves /out empty and the Gemini Web
+# engine says the program is missing. Retry one with --build-arg GEMINI_WEB_RETRY=<anything new>.
+FROM ${GOLANG_IMAGE} AS geminiweb
+ARG GEMINI_WEB_RETRY=
+ARG GEMINI_WEB_COMMIT=0b172b2152399f26c40c0297fd1d08c2711896b1
+ARG EGRESS_PROXY=""
+RUN : "$GEMINI_WEB_RETRY" && mkdir -p /out/opt/gemini-web-to-api \
+  && { export HTTPS_PROXY="$EGRESS_PROXY" HTTP_PROXY="$EGRESS_PROXY"; \
+       git clone https://github.com/ntthanh2603/gemini-web-to-api.git /src \
+       && cd /src && git checkout "$GEMINI_WEB_COMMIT" \
+       && CGO_ENABLED=0 go build -trimpath -ldflags "-s -w" -o /out/opt/gemini-web-to-api/gemini-web-to-api ./cmd/server \
+       && cp LICENSE /out/opt/gemini-web-to-api/LICENSE; } \
+  || { echo "WARNING: gemini-web-to-api was not built; the Gemini Web engine will be unavailable"; rm -rf /out/opt/gemini-web-to-api; }
+
 FROM ${NODE_SLIM} AS app
 # git: per-chat worktrees and the repo_* file/git tools (apps/server/src/worktrees.mjs, repo-tools.mjs).
 # openssh-client: config CLAUDE_HOST runs the owner's Claude Code on the host (providers/host-spawn.mjs).
@@ -94,6 +111,7 @@ COPY --from=rtk /out/ /usr/local/
 COPY --from=opencode /out/ /usr/local/
 COPY --from=codex /out/ /usr/local/
 COPY --from=agy /out/ /usr/local/
+COPY --from=geminiweb /out/ /
 WORKDIR /app
 COPY --from=prod-deps /src/package.json /src/package-lock.json ./
 COPY --from=prod-deps /src/node_modules node_modules

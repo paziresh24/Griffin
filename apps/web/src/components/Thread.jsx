@@ -1835,7 +1835,7 @@ function Composer({ agentLabel, variant = "dock", mode = "agent", model = "", ag
                   <NovaNewIcon size={17} />
                 </ComposerPrimitive.AddAttachment>
                 <span className="g-nova-bar-sep hidden sm:inline-block" aria-hidden="true" />
-                {onModeChange ? <span className="g-nova-bar-mode inline-flex items-center"><ModeToggle mode={mode} onChange={onModeChange} named /></span> : null}
+                {onModeChange ? <span className="g-nova-bar-mode inline-flex items-center"><ModeToggle mode={mode} chatId={chatId} onChange={onModeChange} named /></span> : null}
 
                 {top || (!hero && barEnd) || onEffortChange ? (
                   <button
@@ -1955,7 +1955,7 @@ function Composer({ agentLabel, variant = "dock", mode = "agent", model = "", ag
           <ComposerPrimitive.AddAttachment className="g-icon-btn flex size-8 shrink-0 items-center justify-center rounded-lg text-muted-foreground hover:bg-muted" title={t("افزودن فایل یا تصویر")} aria-label={t("افزودن فایل یا تصویر")}>
             <Plus className="size-4" />
           </ComposerPrimitive.AddAttachment>
-          {onModeChange ? <ModeToggle mode={mode} onChange={onModeChange} /> : null}
+          {onModeChange ? <ModeToggle mode={mode} chatId={chatId} onChange={onModeChange} /> : null}
           <span className="flex-1" />
           {onModelChange ? <ModelPicker model={model} agent={agent} onChange={onModelChange} compact footer={fastInMenu} route={route} /> : null}
           {onEffortChange ? <EffortPicker effort={effort} model={model} agent={agent} onChange={onEffortChange} /> : null}
@@ -2024,7 +2024,7 @@ function Composer({ agentLabel, variant = "dock", mode = "agent", model = "", ag
         <Plus className="size-4" />
       </ComposerPrimitive.AddAttachment>
       <DictateButton value={composerText} setText={setText} focus={focusInput} size="size-4" className="" />
-      {onModeChange ? <ModeToggle mode={mode} onChange={onModeChange} named={hero} /> : null}
+      {onModeChange ? <ModeToggle mode={mode} chatId={chatId} onChange={onModeChange} named={hero} /> : null}
       <span className="flex-1" />
       {onModelChange ? <ModelPicker model={model} agent={agent} onChange={onModelChange} compact footer={fastInMenu} route={route} /> : null}
       {onEffortChange ? <EffortPicker effort={effort} model={model} agent={agent} onChange={onEffortChange} /> : null}

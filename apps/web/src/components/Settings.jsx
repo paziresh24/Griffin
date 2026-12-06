@@ -39,6 +39,7 @@ import { UpdateNotice } from "./UpdateNotice.jsx";
 import { SettingsSuggestions, useSettingsAsk } from "./SettingsSuggest.jsx";
 import { TwoStepSection } from "./TwoStep.jsx";
 import { UsersSection } from "./UsersSection.jsx";
+import { MyAssistantSection } from "./MyAssistant.jsx";
 import { useAuthMe } from "../auth-me.js";
 import { lang, locale, setLang, t } from "../i18n.js";
 import { askConfirm } from "../dialog.jsx";
@@ -402,8 +403,10 @@ export function SettingsPage({ onBack, onSection, theme, onTheme, modal = false 
               <ModulesSection />
             ) : (
               <div className="space-y-6">
+                {member ? <MyAssistantSection /> : null}
+                {member ? <MyMessengersSection /> : null}
                 <ProfileSection member={member} username={me?.user?.username} />
-                {member ? null : <TwoStepSection />}
+                <TwoStepSection />
                 <AccountSection member={member} />
               </div>
             )}
@@ -670,6 +673,41 @@ function ConnectionsSection({ page, meta, onTab }) {
   );
 }
 
+// A member's own Telegram or Bale bot (owner's plan 2026-12-06, step 3): paired to their own assistant,
+// its chats are theirs; the owner's connections never show here.
+const MEMBER_BASE = "/api/me/messengers";
+function MyMessengersSection() {
+  const [list, setList] = useState(null);
+  const [adding, setAdding] = useState(false);
+  const load = useCallback(() => api(MEMBER_BASE).then((r) => setList(r.integrations || []), () => setList([])), []);
+  useEffect(() => {
+    load();
+  }, [load]);
+  return (
+    <section>
+      <div className="mb-2 flex items-center px-1">
+        <h3 className="text-xs font-medium text-muted-foreground">{t("پیام‌رسان‌های من")}</h3>
+        <button type="button" onClick={() => setAdding(true)} className="press ms-auto flex items-center gap-1 rounded-full px-2.5 py-1 text-xs text-primary hover:bg-primary/10">
+          <Plus className="size-3.5" /> {t("ربات تازه")}
+        </button>
+      </div>
+      {list === null ? (
+        <div className="flex justify-center py-6"><Loader2 className="size-4 animate-spin text-muted-foreground" /></div>
+      ) : list.length === 0 ? (
+        <button type="button" onClick={() => setAdding(true)} className="press flex w-full flex-col items-center gap-2 rounded-2xl border border-dashed py-8 text-sm text-muted-foreground hover:border-primary/60 hover:text-foreground">
+          <Send className="size-5" />
+          {t("ربات تلگرام یا بلهٔ خودتان را وصل کنید تا از آن‌جا با دستیارتان حرف بزنید")}
+        </button>
+      ) : (
+        <Group>
+          {list.map((integration) => <IntegrationRow key={integration.id} integration={integration} onChange={load} base={MEMBER_BASE} />)}
+        </Group>
+      )}
+      <AddDialog open={adding} onOpenChange={setAdding} onAdded={load} base={MEMBER_BASE} kinds={["telegram_bot", "bale_bot"]} />
+    </section>
+  );
+}
+
 const STATUS = {
   polling: ["ok", t("وصل")],
   starting: ["warn", t("در حال اتصال")],
@@ -679,14 +717,14 @@ const STATUS = {
   disabled: ["none", t("غیرفعال")],
 };
 
-function IntegrationRow({ integration, onChange }) {
+function IntegrationRow({ integration, onChange, base = "/api/integrations" }) {
   const meta = KIND_META[integration.kind] || { label: integration.kind, icon: Bot, tint: "bg-muted" };
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const patch = async (body) => {
     setBusy(true);
     try {
-      await api(`/api/integrations/${integration.id}`, { method: "PATCH", body });
+      await api(`${base}/${integration.id}`, { method: "PATCH", body });
       await onChange();
     } catch (error) {
       toast.error(error.message);
@@ -696,7 +734,7 @@ function IntegrationRow({ integration, onChange }) {
   };
   const remove = async () => {
     if (!(await askConfirm(t("«{name}» حذف شود؟ گفتگوهای ساخته‌شده در گریفین می‌مانند.", { name: integration.name }), { danger: true, yes: t("حذف") }))) return;
-    await api(`/api/integrations/${integration.id}`, { method: "DELETE" }).catch((e) => toast.error(e.message));
+    await api(`${base}/${integration.id}`, { method: "DELETE" }).catch((e) => toast.error(e.message));
     onChange();
   };
   const [tone, statusLabel] = STATUS[!integration.enabled ? "disabled" : integration.status?.state] || STATUS.stopped;
@@ -708,6 +746,7 @@ function IntegrationRow({ integration, onChange }) {
       {meta.label}
       {integration.username ? <> · <bdi dir="ltr">@{integration.username}</bdi></> : null}
       {isBot ? t(" · {toLocaleString} گفتگو", { toLocaleString: integration.paired.length.toLocaleString(locale) }) : null}
+      {integration.ownerUserId && base === "/api/integrations" ? t(" · ربات یکی از اعضا") : null}
     </>
   );
 
@@ -1087,7 +1126,7 @@ export function AccountLogin({ onDone }) {
   );
 }
 
-function AddDialog({ open, onOpenChange, onAdded }) {
+function AddDialog({ open, onOpenChange, onAdded, base = "/api/integrations", kinds = ["telegram_bot", "bale_bot", "telegram_account"] }) {
   const [kind, setKind] = useState("telegram_bot");
   const [token, setToken] = useState("");
   const [name, setName] = useState("");
@@ -1097,7 +1136,7 @@ function AddDialog({ open, onOpenChange, onAdded }) {
     event.preventDefault();
     setBusy(true);
     try {
-      await api("/api/integrations", { method: "POST", body: { kind, token: token.trim(), name: name.trim() } });
+      await api(base, { method: "POST", body: { kind, token: token.trim(), name: name.trim() } });
       toast.success(t("ربات اضافه شد؛ حالا با کد اتصال وصلش کن"));
       setToken("");
       setName("");
@@ -1120,8 +1159,8 @@ function AddDialog({ open, onOpenChange, onAdded }) {
             <Dialog.Close className="press ms-auto rounded-full p-1.5 hover:bg-muted" aria-label={t("بستن")}><X className="size-4" /></Dialog.Close>
           </div>
           <div className="space-y-4">
-            <div className="grid grid-cols-3 gap-2">
-              {["telegram_bot", "bale_bot", "telegram_account"].map((k) => {
+            <div className={`grid gap-2 ${kinds.length === 3 ? "grid-cols-3" : "grid-cols-2"}`}>
+              {kinds.map((k) => {
                 const meta = KIND_META[k];
                 const Icon = meta.icon;
                 return (

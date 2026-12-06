@@ -2,7 +2,11 @@
 // invited team members sign in with their own personal access token, see only their own chats,
 // folders and «بعداً» notes, and share the install's configured AI engines.
 import crypto from "node:crypto";
+import fs from "node:fs";
+import path from "node:path";
 import { nameOf } from "./profile.mjs";
+import { assistantPatch, enginesFrom, memberEngines, memberPersona, memberRepos } from "./member-space.mjs";
+import { deleteNote, listAgentNotes } from "./knowledge.mjs";
 
 export const USER_CALLER_PREFIX = "user:";
 const USERNAME_RE = /^[a-z0-9][a-z0-9._-]{1,39}$/;
@@ -42,6 +46,10 @@ export function publicAppUser(row) {
     role: row.role || "member",
     enabled: Boolean(row.enabled),
     chatCount: Number(row.chat_count || 0),
+    assistant: (({ name, latin, logo }) => ({ name, latin, logo, custom: Boolean(row.assistant_name) }))(memberPersona(row)),
+    repos: memberRepos(row),
+    allowedEngines: memberEngines(row),
+    networkVisible: Boolean(row.network_visible),
     lastLoginAt: row.last_login_at || null,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
@@ -84,12 +92,23 @@ function sanitizeProvidersPayload(data) {
   };
 }
 
+// Module sections a member has of their own on a centralized install (owner's plan 2026-12-06).
+const MEMBER_MODULES = ["jobs"];
+
 // Routes a signed-in member (`role: "member"`) is allowed to call. Everything else under `/api/*`
 // is denied by default so new administrative endpoints stay owner-only without extra wiring.
 function isMemberAllowedRoute(method, path) {
   if (path === "/api/auth/me" && method === "GET") return true;
   if (path === "/api/auth/logout" && method === "POST") return true;
   if (path === "/api/auth/my-token" && method === "POST") return true;
+  // The member's own assistant (name, Latin name, logo): read and change their own, nobody else's.
+  if (path === "/api/me/assistant" && (method === "GET" || method === "PUT")) return true;
+  // Their own messenger bots (integrations/manager.mjs): list, add, change, remove only theirs.
+  if (path === "/api/me/messengers" && (method === "GET" || method === "POST")) return true;
+  if (/^\/api\/me\/messengers\/[^/]+$/.test(path) && (method === "PATCH" || method === "DELETE")) return true;
+  // Their assistant's notes: read and delete their own.
+  if (path === "/api/me/knowledge" && method === "GET") return true;
+  if (/^\/api\/me\/knowledge\/[^/]+$/.test(path) && method === "DELETE") return true;
   if (method === "GET" && (
     path === "/api/health" ||
     path === "/api/version" ||
@@ -118,6 +137,11 @@ function isMemberAllowedRoute(method, path) {
   if (/^\/api\/groups\/[^/]+$/.test(path) && (method === "PATCH" || method === "DELETE")) return true;
   if (path === "/api/notes" && (method === "GET" || method === "POST")) return true;
   if (/^\/api\/notes\/[^/]+(\/run)?$/.test(path) && ["GET", "PATCH", "DELETE", "POST"].includes(method)) return true;
+  // Their own jobs (jobs/routes.mjs scopes every one of these to the member).
+  if (path === "/api/jobs" && (method === "GET" || method === "POST")) return true;
+  if (/^\/api\/jobs\/[^/]+$/.test(path) && (method === "PATCH" || method === "DELETE")) return true;
+  if (/^\/api\/jobs\/[^/]+\/runs$/.test(path) && method === "GET") return true;
+  if (/^\/api\/jobs\/[^/]+\/run$/.test(path) && method === "POST") return true;
   if (path === "/api/chats" && (method === "GET" || method === "POST")) return true;
   if (path === "/api/chats/search" && method === "GET") return true;
   if (path === "/api/chats/delete-archived" && method === "POST") return true;
@@ -144,7 +168,18 @@ export function memberApiGuard() {
 
     // Shell polls that belong to the owner's install: return harmless empty views for members.
     if (method === "GET") {
-      if (path === "/api/modules") return c.json({ modules: [] });
+      // Only the sections a member has of their own (their jobs); the rest are the owner's.
+      if (path === "/api/modules") {
+        await next();
+        try {
+          const body = await c.res.clone().json();
+          const modules = (Array.isArray(body.modules) ? body.modules : []).filter((m) => MEMBER_MODULES.includes(m?.id));
+          c.res = c.json({ modules });
+        } catch {
+          c.res = c.json({ modules: [] });
+        }
+        return;
+      }
       if (path === "/api/modules/badges") return c.json({ badges: {} });
       if (path === "/api/inbox") return c.json({ items: [], counts: {} });
       if (path === "/api/inbox/status") return c.json({ mode: "off", count: 0 });
@@ -175,14 +210,63 @@ export function memberApiGuard() {
   };
 }
 
-/** Owner-only CRUD routes for managing team users (`/api/users*`). */
-export function registerUserRoutes(app, { store, readJson }) {
+/** Owner-only CRUD routes for managing team users (`/api/users*`), and a member's own `/api/me/assistant`. */
+export function registerUserRoutes(app, { store, readJson, memberSpaces = null, isValidRepo = () => true, security = null, isCentral = () => false }) {
+  // Each member's sign-in security on the owner's list: second step on, passkeys, still to set up.
+  const withSecurity = (user) => (user && security ? { ...user, security: security(user.id) } : user);
   const ownerOnly = (c) => (c.get("authUser") ? c.json({ error: "owner access required" }, 403) : null);
+  // The repos the owner gives a member: names that exist under the repos folder, no duplicates.
+  const reposFrom = (list) => {
+    if (!Array.isArray(list)) return { error: "فهرست ریپوها باید آرایه باشد." };
+    const names = [...new Set(list.map((r) => String(r || "").trim()).filter(Boolean))];
+    const bad = names.filter((r) => !isValidRepo(r));
+    return bad.length ? { error: `این ریپوها روی این نصب نیستند: ${bad.join("، ")}` } : { repos: names };
+  };
+
+  app.get("/api/me/assistant", (c) => {
+    const user = c.get("authUser");
+    if (!user) return c.json({ error: "only a member has an assistant of their own here" }, 400);
+    const row = store.getAppUser(user.id);
+    return c.json({ assistant: publicAppUser(row)?.assistant || null, networkVisible: Boolean(row?.network_visible), central: Boolean(isCentral()) });
+  });
+  // The member's own notes (their assistant's knowledge, member-space.mjs); the owner's are never here.
+  app.get("/api/me/knowledge", (c) => {
+    const user = c.get("authUser");
+    if (!user || !memberSpaces) return c.json({ error: "only a member has notes of their own here" }, 400);
+    const { root } = memberSpaces.knowledgeOf(user.id);
+    let agents = [];
+    try {
+      agents = fs.readdirSync(path.join(root, "agents"), { withFileTypes: true }).filter((e) => e.isDirectory()).map((e) => e.name);
+    } catch {
+      agents = [];
+    }
+    return c.json({ notes: agents.flatMap((agent) => listAgentNotes(root, agent).map((n) => ({ ...n, agent }))) });
+  });
+  app.delete("/api/me/knowledge/:file", (c) => {
+    const user = c.get("authUser");
+    if (!user || !memberSpaces) return c.json({ error: "only a member has notes of their own here" }, 400);
+    const { root } = memberSpaces.knowledgeOf(user.id);
+    const agent = String(c.req.query("agent") || "griffin");
+    if (!/^[a-z0-9][a-z0-9-]{0,40}$/.test(agent)) return c.json({ error: "bad agent" }, 400);
+    const result = deleteNote(root, agent, c.req.param("file"), { by: { kind: "member", user: user.id } });
+    return result?.error ? c.json({ error: result.error }, 400) : c.json({ ok: true });
+  });
+  app.put("/api/me/assistant", async (c) => {
+    const user = c.get("authUser");
+    if (!user) return c.json({ error: "only a member has an assistant of their own here" }, 400);
+    const body = await readJson(c);
+    const checked = assistantPatch(body);
+    if (checked.error) return c.json({ error: checked.error }, 400);
+    // «Seen on the network»: the member's own choice (network.mjs card); off by default.
+    const patch = typeof body?.networkVisible === "boolean" ? { ...checked.patch, networkVisible: body.networkVisible } : checked.patch;
+    const updated = store.updateAppUser(user.id, patch);
+    return c.json({ assistant: publicAppUser(updated)?.assistant || null, networkVisible: Boolean(updated?.network_visible) });
+  });
 
   app.get("/api/users", (c) => {
     const denied = ownerOnly(c);
     if (denied) return denied;
-    return c.json({ users: store.listAppUsers().map(publicAppUser) });
+    return c.json({ users: store.listAppUsers().map(publicAppUser).map(withSecurity) });
   });
 
   app.post("/api/users", async (c) => {
@@ -201,14 +285,23 @@ export function registerUserRoutes(app, { store, readJson }) {
     } else if (store.getAppUserByUsername(username)) {
       return c.json({ error: "این نام کاربری قبلاً ثبت شده است." }, 409);
     }
+    const checked = assistantPatch(body || {});
+    if (checked.error) return c.json({ error: checked.error }, 400);
+    const given = body?.repos === undefined ? { repos: [] } : reposFrom(body.repos);
+    if (given.error) return c.json({ error: given.error }, 400);
     const token = mintUserToken();
     const created = store.createAppUser({
       username,
       displayName,
       tokenHash: hashUserToken(token),
       role: "member",
+      assistantName: checked.patch.assistantName,
+      assistantLatin: checked.patch.assistantLatin,
     });
-    return c.json({ user: publicAppUser(created), token }, 201);
+    const engines = body?.allowedEngines === undefined ? { engines: [] } : enginesFrom(body.allowedEngines);
+    if (engines.error) return c.json({ error: engines.error }, 400);
+    const extra = { repos: given.repos, allowedEngines: engines.engines, ...(checked.patch.assistantLogo ? { assistantLogo: checked.patch.assistantLogo } : {}) };
+    return c.json({ user: publicAppUser(store.updateAppUser(created.id, extra)), token }, 201);
   });
 
   app.patch("/api/users/:id", async (c) => {
@@ -229,6 +322,19 @@ export function registerUserRoutes(app, { store, readJson }) {
       const conflict = store.getAppUserByUsername(username);
       if (conflict && conflict.id !== existing.id) return c.json({ error: "این نام کاربری قبلاً ثبت شده است." }, 409);
       patch.username = username;
+    }
+    const checked = assistantPatch(body);
+    if (checked.error) return c.json({ error: checked.error }, 400);
+    Object.assign(patch, checked.patch);
+    if ("repos" in body) {
+      const given = reposFrom(body.repos);
+      if (given.error) return c.json({ error: given.error }, 400);
+      patch.repos = given.repos;
+    }
+    if ("allowedEngines" in body) {
+      const engines = enginesFrom(body.allowedEngines);
+      if (engines.error) return c.json({ error: engines.error }, 400);
+      patch.allowedEngines = engines.engines;
     }
     if (typeof body.enabled === "boolean") {
       patch.enabled = body.enabled;
@@ -258,6 +364,8 @@ export function registerUserRoutes(app, { store, readJson }) {
     if (!existing) return c.json({ error: "کاربر پیدا نشد." }, 404);
     const deleteChats = c.req.query("deleteChats") === "1" || c.req.query("deleteChats") === "true";
     store.deleteAppUser(existing.id, { deleteChats });
+    // Their knowledge goes with the chats; kept (with the chats) when the owner keeps the chats.
+    if (deleteChats) memberSpaces?.remove(existing.id);
     return c.json({ ok: true });
   });
 }

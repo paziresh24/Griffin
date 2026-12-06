@@ -4,6 +4,7 @@ import { spawnSync } from "node:child_process";
 import { AGENTS, DEFAULT_AGENT } from "./agents/registry.mjs";
 import { agentSlug } from "./persona.mjs";
 import { genv } from "./env.mjs";
+import { recallBudgetTokens, takeWithinBudget } from "./recall-budget.mjs";
 
 // Local knowledge tree under the workspace. Authoritative on this server; GitLab push is
 // best-effort and out of scope here. Nothing unreviewed is injected into the prompt —
@@ -381,7 +382,7 @@ function commit(root, enabled, message) {
 // Reviewed, unexpired notes for an agent — the ONLY knowledge injected into prompts. The owner
 // flips `reviewed: true` (reviewedRunbookSet); the agent can only write reviewed:false, so a note
 // the model invented never becomes trusted on its own (guards against knowledge poisoning).
-export function reviewedRunbooks(root, agentId, { max = 24, maxChars = 24000, now = Date.now() } = {}) {
+export function reviewedRunbooks(root, agentId, { max = 24, maxChars = 24000, maxRecallTokens = recallBudgetTokens(), audit = null, now = Date.now() } = {}) {
   const dir = path.join(root, "agents", agentId, "knowledge");
   let names;
   try {
@@ -389,8 +390,8 @@ export function reviewedRunbooks(root, agentId, { max = 24, maxChars = 24000, no
   } catch {
     return [];
   }
-  const out = [];
-  let budget = maxChars;
+  const candidates = [];
+  const refuse = (file, why) => audit?.push({ file, trust: null, reason: "refused", tokens: 0, why });
   for (const name of names.sort()) {
     let text;
     try {
@@ -399,19 +400,28 @@ export function reviewedRunbooks(root, agentId, { max = 24, maxChars = 24000, no
       continue;
     }
     const front = frontmatter(text);
-    if (front.get("reviewed") !== "true") continue;
+    if (front.get("reviewed") !== "true") {
+      refuse(name, "untrusted");
+      continue;
+    }
     const expires = front.get("expires");
-    if (expires && Date.parse(expires) <= now) continue;
+    if (expires && Date.parse(expires) <= now) {
+      refuse(name, "expired");
+      continue;
+    }
     const title = noteTitle(front, name);
     const body = noteBody(text);
-    if (!body) continue;
-    const chunk = body.slice(0, Math.max(0, budget));
-    if (!chunk) break;
-    out.push({ file: name, title: String(title).trim(), body: chunk });
-    budget -= chunk.length + title.length;
-    if (out.length >= max || budget <= 0) break;
+    if (!body) {
+      refuse(name, "empty");
+      continue;
+    }
+    candidates.push({ file: name, title: String(title).trim(), body, trust: "reviewed" });
   }
-  return out;
+  // Characters and estimated tokens both cap it (recall-budget.mjs); a note over the budget is
+  // deferred — not injected, but still readable with knowledge_list {file} — and audited.
+  const taken = takeWithinBudget(candidates, { maxTokens: maxRecallTokens, maxChars, max });
+  audit?.push(...taken.audit);
+  return taken.full.map(({ file, title, body }) => ({ file, title, body }));
 }
 
 // The playbook: the owner's own verified notes, dropped as Markdown files with a `description:`
@@ -709,15 +719,17 @@ export function purgeNote(root, agentId, trashId, { by = { kind: "owner" }, git 
 // to then). Trust is decided at read time. Returns
 // { full, index, omitted }: `full` — reviewed first, then auto-trusted, each newest first, up to
 // `max` bodies / `maxChars`; `index` — every other injectable note as { title, file, trust }.
-export function injectableNotes(root, agentId, { isTrustedNote = () => false, max = 24, maxChars = 24000, indexChars = 2500, now = Date.now() } = {}) {
+export function injectableNotes(root, agentId, { isTrustedNote = () => false, max = 24, maxChars = 24000, maxRecallTokens = recallBudgetTokens(), indexChars = 2500, now = Date.now() } = {}) {
   const dir = path.join(root, "agents", agentId, "knowledge");
   let names;
   try {
     names = fs.readdirSync(dir).filter((n) => n.endsWith(".md"));
   } catch {
-    return { full: [], index: [], omitted: 0 };
+    return { full: [], index: [], omitted: 0, audit: [] };
   }
   const notes = [];
+  const refused = [];
+  const refuse = (file, why) => refused.push({ file, trust: null, reason: "refused", tokens: 0, why });
   for (const name of names) {
     const full = path.join(dir, name);
     let text;
@@ -728,11 +740,20 @@ export function injectableNotes(root, agentId, { isTrustedNote = () => false, ma
     }
     const front = frontmatter(text);
     const expires = front.get("expires");
-    if (expires && Date.parse(expires) <= now) continue;
+    if (expires && Date.parse(expires) <= now) {
+      refuse(name, "expired");
+      continue;
+    }
     const trust = front.get("reviewed") === "true" ? "reviewed" : isTrustedNote(agentId, name, text) ? "auto" : null;
-    if (!trust) continue;
+    if (!trust) {
+      refuse(name, "untrusted");
+      continue;
+    }
     const body = noteBody(text);
-    if (!body) continue;
+    if (!body) {
+      refuse(name, "empty");
+      continue;
+    }
     let at = Date.parse(front.get("at") || "");
     if (!Number.isFinite(at)) {
       try {
@@ -744,18 +765,19 @@ export function injectableNotes(root, agentId, { isTrustedNote = () => false, ma
     notes.push({ file: name, title: noteTitle(front, name), body, trust, at });
   }
   notes.sort((a, b) => (a.trust === b.trust ? b.at - a.at || a.file.localeCompare(b.file) : a.trust === "reviewed" ? -1 : 1));
-  const full = [];
+  // Both caps apply, characters and estimated tokens (recall-budget.mjs); what does not fit is
+  // deferred to the index, and every note — refused ones too — leaves an audit entry with its reason.
+  const taken = takeWithinBudget(notes, {
+    maxTokens: maxRecallTokens,
+    maxChars,
+    max,
+    cutMark: (note) => `\n… (cut here; the rest: knowledge_list {file: "${note.file}"})`,
+  });
+  const full = taken.full.map(({ file, title, body, trust }) => ({ file, title, body, trust }));
   const index = [];
-  let budget = maxChars;
   let indexBudget = indexChars;
   let omitted = 0;
-  for (const note of notes) {
-    if (full.length < max && budget > 0) {
-      const chunk = note.body.length > budget ? `${note.body.slice(0, budget)}\n… (cut here; the rest: knowledge_list {file: "${note.file}"})` : note.body;
-      full.push({ file: note.file, title: note.title, body: chunk, trust: note.trust });
-      budget -= chunk.length + note.title.length;
-      continue;
-    }
+  for (const note of taken.deferred) {
     const cost = note.title.length + note.file.length + 6;
     if (cost > indexBudget) {
       omitted += 1;
@@ -764,7 +786,7 @@ export function injectableNotes(root, agentId, { isTrustedNote = () => false, ma
     index.push({ title: note.title, file: note.file, trust: note.trust });
     indexBudget -= cost;
   }
-  return { full, index, omitted };
+  return { full, index, omitted, audit: [...refused, ...taken.audit] };
 }
 
 export function findSecrets(text) {

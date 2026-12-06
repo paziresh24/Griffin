@@ -143,3 +143,20 @@ describe("codex-cli key account (a site that allows only Codex)", () => {
     assert.match(h.error, /401/);
   });
 });
+
+it("codexSandboxMode: trusted without bubblewrap runs without the inner sandbox", async () => {
+  const { codexSandboxMode } = await import("../src/providers/codex-cli.mjs");
+  const { SECURITY_TRUSTED } = await import("../src/providers/ids.mjs");
+  assert.equal(codexSandboxMode(SECURITY_TRUSTED, { PATH: "/nonexistent" }), "danger-full-access");
+  assert.equal(codexSandboxMode(SECURITY_TRUSTED, { PATH: "/nonexistent" }, { hasBwrap: true }), "workspace-write");
+  assert.equal(codexSandboxMode("isolated", { PATH: "/nonexistent" }), "read-only");
+  assert.equal(codexSandboxMode(SECURITY_TRUSTED, { GRIFFIN_CODEX_SANDBOX: "read-only" }), "read-only");
+});
+
+it("isThreadNotFoundError: a missing rollout also starts a fresh thread", async () => {
+  const { isThreadNotFoundError } = await import("../src/providers/codex-cli.mjs");
+  assert.equal(isThreadNotFoundError({ rpc: { code: -32600, message: "thread not found: abc" } }), true);
+  assert.equal(isThreadNotFoundError({ rpc: { code: -32603, message: "no rollout found for thread id 5b18c0f5" } }), true);
+  assert.equal(isThreadNotFoundError(new Error("no rollout found for thread id x")), true);
+  assert.equal(isThreadNotFoundError({ rpc: { code: -32600, message: "invalid params" } }), false);
+});

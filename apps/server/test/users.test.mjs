@@ -264,7 +264,9 @@ test("member run permissions: guardMode is refuse, asOwner is false, and sensiti
   assert.ok(allowed.includes("web_search"));
   assert.ok(allowed.includes("browser_open"));
   assert.ok(allowed.includes("knowledge_list"));
-  for (const forbidden of ["knowledge_write", "debug_exec", "ssh_exec", "kube_secret", "infisical_get", "telegram_send", "engine_manage", "app_settings_set", "agent_tools_enable"]) {
+  // A member writes notes too — into their own store, never the owner's (member-space.mjs).
+  assert.ok(allowed.includes("knowledge_write"));
+  for (const forbidden of ["debug_exec", "ssh_exec", "kube_secret", "infisical_get", "telegram_send", "engine_manage", "app_settings_set", "agent_tools_enable"]) {
     assert.equal(allowed.includes(forbidden), false, `${forbidden} must not be exposed to member users`);
   }
 });

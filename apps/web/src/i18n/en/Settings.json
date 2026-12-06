@@ -146,5 +146,9 @@
   "سقف نرم روزانهٔ اکانت تازه": "Soft daily cap for a new account",
   "درصد سهمی که اکانت تازه در روزهای اول می‌تواند مصرف کند.": "Percentage of the share a new account may spend in its first days.",
   "چند روز اکانت تازه بماند": "How long an account counts as new",
-  "چند روز اول یک اکانت تازه حساب شود.": "How many first days an account counts as new."
+  "چند روز اول یک اکانت تازه حساب شود.": "How many first days an account counts as new.",
+  "پیام‌رسان‌های من": "My messengers",
+  "ربات تازه": "New bot",
+  "ربات تلگرام یا بلهٔ خودتان را وصل کنید تا از آن‌جا با دستیارتان حرف بزنید": "Connect your own Telegram or Bale bot to talk to your assistant there",
+  " · ربات یکی از اعضا": " · a member's bot"
 }

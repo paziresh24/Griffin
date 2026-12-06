@@ -25,6 +25,7 @@ import { brokerPaths, claudeCodeOptions, createOwnerJobs, jobWriterOf, migrateJo
 import { createVisualizer, VISUALIZE_TOOL } from "./charts.mjs";
 import { createShowMedia, SHOW_MEDIA_TOOL } from "./media.mjs";
 import { createEngineIcon } from "./engine-icon.mjs";
+import { createGeminiWebSidecars, findBinary as findGeminiWebBinary, portOfBaseUrl as geminiWebPort, nextPort as geminiWebNextPort, geminiWebBaseUrl, cookieProblem as geminiWebCookieProblem, authUserOf as geminiWebAuthUser, GEMINI_WEB_PRESET } from "./gemini-web.mjs";
 import { createPreviews, localExec, previewIdleMs, previewRunsLocal } from "./previews.mjs";
 import { createBrowser } from "./browser.mjs";
 import { createLiveBrowser } from "./live-browser.mjs";
@@ -41,6 +42,8 @@ import { BYPASS_NOTE, buildRules, installRules } from "./prompt.mjs";
 import { subagentBrief } from "./capability-map.mjs";
 import { buildManifest, recordManifest } from "./manifest.mjs";
 import { simulateTools } from "./sim.mjs";
+import { createSpillover, spillEnabled } from "./tool-spillover.mjs";
+import { auditSummary } from "./recall-budget.mjs";
 import { createRunner, keptList, ownerTyped } from "./runner.mjs";
 import { pickAccountHop, pickFallback, pickRoute, planFallbackMode, resetFromText, scopeSwitch, isClaudePlanLimit } from "./plan-fallback.mjs";
 import { AGY_LICENSE_TEXT, engineState, isCreditError, isFinalAuthError, probeVerdict, rankByState } from "./engine-state.mjs";
@@ -60,6 +63,7 @@ import { createJobs } from "./jobs/index.mjs";
 import { jobRoutes } from "./jobs/routes.mjs";
 import { createJobTools } from "./jobs/tools.mjs";
 import { accountHistory, createAccountTools, parseProxy } from "./integrations/telegram-account.mjs";
+import { createPremiumSender } from "./premium-emoji.mjs";
 import { COVERAGE_CALLER, END_AGENT_TOOL, coverageOwnerNote, createEndAgentTool, guardTeamTools } from "./integrations/coverage.mjs";
 import { watchHandoffs } from "./handoff.mjs";
 import { colleagueCaller, FULL_ACCESS_TOOL, fullAccess, fullAccessNote, fullAccessTool, OWNER_CHAT_TOOL, ownerChatTool, SHELL_HELD_NOTE, SHELL_TOOL, shellTool } from "./colleague-access.mjs";
@@ -73,6 +77,8 @@ import { linkSharedMemory, ownerClaudeInstructions, projectSlug, repoMemoryRules
 import { createWorkspaceTools } from "./workspace-tools.mjs";
 import { createLocalTools } from "./providers/local-tools.mjs";
 import { userIdFromCaller } from "./users.mjs";
+import { createTeamAsk } from "./team-ask.mjs";
+import { createMemberSpaces, memberEngines, memberPersona, memberRepos, networkMemberFor, networkMembers } from "./member-space.mjs";
 import { createMcpClientManager } from "./mcp-client-tools.mjs";
 import { buildSkills } from "./skills-map.mjs";
 import { RELATED_TOOL, channelOf, createPeerChatTools, createRelatedTool, lastHop, openWorkFor, relatedRules, thirdPartyKey } from "./related.mjs";
@@ -83,6 +89,7 @@ import { createUpdates } from "./update.mjs";
 import { createUpdateCheck } from "./update-check.mjs";
 import { cloneUrl, isGitUrl } from "./repo-clone.mjs";
 import { readBuildCommit } from "./build-commit.mjs";
+import { initSentry, installSentryHandlers } from "./sentry.mjs";
 import { BUILD_TOOL, createToolBuilder, guardGriffinMerge } from "./tool-builder.mjs";
 import { OWNER_CHAT_TOOLS_CONFIG, createOwnerChatToolkit, isOwnerChat, offersOwnerChatTools } from "./owner-chat-tools.mjs";
 import { TELEGRAM_LEDGER_CONFIG, ledgerRecorder, ledgerTools } from "./telegram-ledger.mjs";
@@ -100,6 +107,7 @@ const modelHold = () => modelHoldOn(genv("MODEL_HOLD", "off"));
 import { configuredWindow, modelContextWindow, parseContextWindows } from "./model-window.mjs";
 import { CLAUDE_ENDPOINTS, endpointChatBase, endpointOf, endpointSettings, isEndpointPlanLimit } from "./providers/claude-endpoint.mjs";
 import { HELPER_MODELS, helperAttempts, reviewerPlan } from "./helper-engine.mjs";
+import { laneOf } from "./work-lanes.mjs";
 import { createVerifier } from "./verify.mjs";
 import { allowsModel, peerSettings } from "./peer-limits.mjs";
 import { businessDocsConfig, businessDocsFeature } from "./business-docs.mjs";
@@ -112,7 +120,7 @@ import { griffinStatePaths } from "./providers/state-guard.mjs";
 import { hostTarget, runsOnHost } from "./providers/host-spawn.mjs";
 import { instructionPathsFor } from "./chat-origin.mjs";
 import { createModuleHost } from "./modules/host.mjs";
-import { filterToolsByProfile, publicProfile, rootCallerOf, APP_TOOL_NAMES, CALLER_LABELS, SELF_MGMT_TOOLS, unique as uniqueTools } from "./agents/profiles.mjs";
+import { filterToolsByProfile, publicProfile, rootCallerOf, rootChatOf, APP_TOOL_NAMES, CALLER_LABELS, SELF_MGMT_TOOLS, unique as uniqueTools } from "./agents/profiles.mjs";
 import { createIncidentStore, createIntake, incidentBucket, incidentView, isTeamReport, vaultAlerts } from "./incidents/index.mjs";
 import { createIncidentTools, createOpsRoom, formatChange } from "./incidents/opsroom.mjs";
 import { ADDABLE_KINDS, createCollector, createSourceStore, parseAlertText, SOURCE_KINDS, sourceView, testSource, webhookItems } from "./incidents/sources.mjs";
@@ -157,7 +165,7 @@ import { createMcpServerTools } from "./mcp-server-tools.mjs";
 import { createAppSettingsTools } from "./app-settings-tools.mjs";
 import { callbackUrl, createMcpOauth, registerMcpOauthCallback } from "./mcp-oauth.mjs";
 import { checkMcpServer } from "./mcp-health.mjs";
-import { createConfig } from "./config.mjs";
+import { createConfig, installMode } from "./config.mjs";
 import { createClaudeSignin } from "./claude-signin.mjs";
 import { createAcpRegistryAuth } from "./providers/acp-agents.mjs";
 import { loadRegistry as loadAcpRegistry, pickDistribution as pickAcpDistribution } from "./providers/acp-registry.mjs";
@@ -191,6 +199,7 @@ import { buildCapabilities } from "./capabilities.mjs";
 import { createMentionNote } from "./mentions.mjs";
 import { decideSend } from "./network-first.mjs";
 import { accountOrg, buildReport, createAccounting, keyFingerprint, ORG, REPORT_DAYS } from "./accounting.mjs";
+import { createUsageHistory } from "./usage-history.mjs";
 
 const env = process.env;
 // Must run before the SDK opens any connection.
@@ -347,6 +356,7 @@ const integrationsHolder = { current: null };
 // The Telegram inbox (telegram-inbox.mjs) needs the runner, which needs to know the inbox chat.
 const inboxHolder = { current: null };
 const tasksHolder = { current: null };
+const teamAskHolder = { current: null };
 const verifyHolder = { current: null };
 const asks = createAsks({
   store,
@@ -390,6 +400,8 @@ const knowledge = createKnowledge({
   trust: chatTrust,
 });
 const KNOWLEDGE_ROOT = path.join(WORKSPACE, "knowledge");
+// Each member's own knowledge, apart from the owner's (member-space.mjs).
+const memberSpaces = createMemberSpaces({ store, dataDir: DATA, git: genv("DEMO") !== "1" });
 // Knowledge on auto-approve (KNOWLEDGE_AUTO_APPROVE=on): approve whatever still waits, on boot and
 // before each run / the knowledge page, so switching it on needs no restart.
 const approvePendingKnowledge = () => {
@@ -504,7 +516,8 @@ function helperEngineOf(id) {
   const key = providerKey(id);
   if (!key) return null;
   if (plainClaude(id)) {
-    return { id, family: "claude", label: "Claude", call: (prompt, model) => claudeOneShot({ apiKey: key, model: model || "sonnet", prompt }) };
+    // The third argument is the helper's effort ("low", the auxiliary lane — helperText sends it; it used to be dropped here).
+    return { id, family: "claude", label: "Claude", call: (prompt, model, effort = "low") => claudeOneShot({ apiKey: key, model: model || "sonnet", prompt, effort }) };
   }
   const endpoint = claudeEndpoint(id);
   if (endpoint) {
@@ -691,6 +704,17 @@ const OPENAI_PRESETS = [
   // agents on two conditions (opencode.ai/docs/go): an own User-Agent, and a stable x-opencode-session per chat.
   { id: "opencode-go", label: "OpenCode Go", baseUrl: "https://opencode.ai/inference/go/v1", keyFile: "opencode-go.api-key", defaultModel: "kimi-k3.1-pro", headers: { "user-agent": "griffin/1.0" }, sessionHeader: "x-opencode-session" },
   { id: "opencode", label: "OpenCode Zen", baseUrl: "https://opencode.ai/zen/v1", keyFile: "opencode.api-key", securityProfile: SECURITY_ISOLATED, defaultModel: "big-pickle" },
+  // Gemini Web (the signed-in gemini.google.com through a local copy of gemini-web-to-api, gemini-web.mjs): the
+  // account's secret is the Cookie header of a Gemini Web tab, its baseUrl a port on this machine. Chat, Canvas,
+  // image, video and music; the model list comes from the account itself.
+  {
+    id: GEMINI_WEB_PRESET,
+    label: "Gemini Web (کوکی)",
+    baseUrl: geminiWebBaseUrl(4990),
+    securityProfile: SECURITY_ISOLATED,
+    defaultModel: "gemini-auto",
+    models: ["gemini-auto"],
+  },
   {
     id: "gemini-aistudio",
     label: "Google AI Studio (ایزوله)",
@@ -905,6 +929,7 @@ const agyCli = createAgyAuth({
 const acpCli = createAcpRegistryAuth({
   agentOf: (id) => providerConfig(id).acpAgent,
   dataDir: DATA,
+  memory: { get: (id) => store.getKv(`acp-signed-in:${id}`) === true, set: (id, signedIn) => store.setKv(`acp-signed-in:${id}`, Boolean(signedIn)) },
   egressOf: (id) => ({ proxyUrl: providerConfig(id).proxyUrl || "", timezone: providerConfig(id).timezone || "" }),
   onConnected: (id) => {
     if (accounts().some((a) => a.id === id && !a.enabled)) saveAccounts(accounts().map((a) => (a.id === id ? { ...a, enabled: true } : a)));
@@ -1018,6 +1043,30 @@ function addAccount(kind, { slug = "", label = "", endpoint = null, config = nul
 // Mutated in place on reconfigure: the runner looks providers up per run, so the next run uses the
 // new settings while a run already in flight finishes on the old object.
 const providers = buildProviders();
+// One local copy of gemini-web-to-api per Gemini Web account (gemini-web.mjs); sync() runs after every account change.
+const geminiWeb = createGeminiWebSidecars({
+  accounts: () =>
+    accounts()
+      .map((a) => ({ id: a.id, cfg: providerConfig(a.id) }))
+      .filter(({ cfg }) => cfg.preset === GEMINI_WEB_PRESET)
+      .map(({ id, cfg }) => ({ id, port: geminiWebPort(cfg.baseUrl), cookie: secrets.get(`engine/${id}`) || "", authUser: cfg.authUser || "" })),
+  bin: findGeminiWebBinary({ dataDir: DATA }),
+  dataDir: DATA,
+  log: console,
+});
+try {
+  geminiWeb.sync();
+} catch (error) {
+  console.warn(`[gemini-web] ${error.message}`);
+}
+// A copy that died (a bad cookie, a crash) is started again; sync is a no-op when all is running.
+setInterval(() => {
+  try {
+    geminiWeb.sync();
+  } catch {
+    /* next tick */
+  }
+}, 30_000).unref();
 const probeCache = new Map(); // testEngine below: a changed key or setting is tested afresh
 const slowProbes = new Map(); // "<kind>:<id>" -> { at, value, job }: the Engines page probes (buildProvidersPayload)
 let modelWarmTimer = null;
@@ -1044,6 +1093,11 @@ function reconfigureProviders() {
   for (const a of accounts()) cliSignin(a.id)?.identity(a.id); // warm the sign-in check so a cli account is not «no key» for its first second
   warmModels();
   vpn.setHosts(engineHosts());
+  try {
+    geminiWeb.sync();
+  } catch {
+    /* during boot, before the sidecar helper exists: the boot call does it */
+  }
   try {
     rehomeProfiles();
   } catch {
@@ -1170,7 +1224,8 @@ function rawModelCandidates(chat) {
     // `inherited`: the candidate named no model of its own — it stands for "this account, its default",
     // and takes whatever the account's default is now. dropMissingModels re-points such a candidate
     // when the vendor retired that default; a model chosen by name is dropped instead.
-    const push = (id, m) => list.push({ provider: id, model: m || providers[id]?.defaultModel || "auto", effort: effort || extraEffort || null, ...(m ? {} : { inherited: true }) });
+    const { lane } = laneOf(chat);
+    const push = (id, m) => list.push({ provider: id, model: m || providers[id]?.defaultModel || "auto", effort: effort || extraEffort || null, ...(lane !== "standard" ? { lane } : {}), ...(m ? {} : { inherited: true }) });
     if (active) push(active, model);
     push(provider, model);
     // Every Claude account runs the same Claude models: the same model on each of the others
@@ -1204,7 +1259,14 @@ function rawModelCandidates(chat) {
   // A colleague's chain (peer:*) runs only on the models the owner allowed it on this agent
   // (Peers page): the allowed entries are candidates themselves, and nothing else is.
   const rootCaller = chat?.parent_chat_id ? rootCallerOf(store, chat) : chat?.caller;
-  const allowed = isPeerCaller(rootCaller) ? peerSettings(profile, rootCaller)?.models || [] : [];
+  // A member of a centralized install runs only on the engines the owner allowed them (member-space.mjs):
+  // the same path, so the automatic switch never leaves their list either.
+  const memberId = userIdFromCaller(rootCaller);
+  // A peer asking a member's assistant (network card / team_ask): that member's own engines when the
+  // owner narrowed them, else the peer's allowed list.
+  const askedMember = isPeerCaller(rootCaller) ? rootChatOf(store, chat)?.user_id || null : null;
+  const askedEngines = askedMember ? memberEngines(store.getAppUser(askedMember)) : [];
+  const allowed = isPeerCaller(rootCaller) ? (askedEngines.length ? askedEngines : peerSettings(profile, rootCaller)?.models || []) : memberId ? memberEngines(store.getAppUser(memberId)) : [];
   const finalizeList = (candidates, { allowedModels = null } = {}) => {
     for (let i = candidates.length - 1; i > 0; i -= 1) if (modelSwitchedOff(candidates[i].provider, candidates[i].model)) candidates.splice(i, 1);
     const pin = candidates.length ? candidates[0] : null;
@@ -1495,6 +1557,33 @@ function chatRoute(chat) {
     run: run ? { provider: run.provider, model: runModelId, effort: run.effort || null } : null,
     same,
     why,
+  };
+}
+// The chat's access in one place (GET /api/chats/:id/access), shown in the mode menu: the engine
+// the next run really uses, what that engine may do and every automatic reason the chat is below
+// what its mode says (isolated engine, shell closed by someone else's words, rerouted pin).
+// Each note: { key, level: "info"|"warn", text }. (owner 2026-12-06: access is managed in one menu.)
+function chatAccess(chat) {
+  const route = chatRoute(chat);
+  const provider = route.run?.provider || DEFAULT_PROVIDER;
+  const kind = kindOf(provider);
+  const profile = securityProfileOf({ id: provider, kind, config: providerConfig(provider) });
+  const isolated = profile === SECURITY_ISOLATED;
+  const claude = kind === PROVIDER_CLAUDE;
+  const mode = chat.mode || "agent";
+  const held = chatTrust.heldReason(chat.id);
+  const notes = [];
+  if (route.why) notes.push({ key: "rerouted", level: "warn", text: `${route.why}؛ الان روی ${accountName(provider)}${route.run?.model ? ` · ${route.run.model}` : ""} کار می‌کند` });
+  if (isolated) notes.push({ key: "isolated", level: "warn", text: "موتور ایزوله است: شل، فایل‌های بیرون چت و ابزارهای زیرساخت (کوبرنتیس، تلگرام، گیت‌لب، رمزها) بسته است" });
+  if (held) notes.push({ key: "shell_held", level: "warn", text: `شل بسته است چون ${held}` });
+  if (held && (mode === "agent" || mode === "auto")) notes.push({ key: "bypass_held", level: "warn", text: "«بدون پرسیدن» فقط برای حرف خود شماست؛ این چت مثل «دستی» با گارد و بازبین کار می‌کند" });
+  if (!claude && ["ask", "edits"].includes(mode)) notes.push({ key: "asks_claude_only", level: "info", text: "حالت‌های پرسشی فقط روی Claude کار می‌کنند؛ روی این موتور مثل «بدون پرسیدن» اجرا می‌شود" });
+  return {
+    mode,
+    engine: { id: provider, label: accountName(provider), model: route.run?.model || null, kind, profile },
+    tier: isolated ? "isolated" : held ? "held" : "full",
+    shell: !isolated && !held,
+    notes,
   };
 }
 const runModel = routeModel;
@@ -1857,8 +1946,26 @@ function updateEngineAccount(id, body) {
   if (kind === PROVIDER_OPENAI && typeof body.preset === "string") {
     const preset = OPENAI_PRESETS.find((p) => p.id === body.preset);
     if (!preset) return { status: 400, error: "unknown preset" };
+    const keepPort = preset.id === GEMINI_WEB_PRESET && geminiWebPort(next.baseUrl);
     next.preset = preset.id;
-    next.baseUrl = preset.baseUrl;
+    next.baseUrl = keepPort ? geminiWebBaseUrl(keepPort) : preset.baseUrl;
+    if (preset.id === GEMINI_WEB_PRESET) {
+      // An account switched to Gemini Web (not made as one) takes its own port too.
+      if (!keepPort) {
+        const port = geminiWebNextPort(accounts().filter((a) => a.id !== id).map((a) => geminiWebPort(providerConfig(a.id).baseUrl)).filter(Boolean));
+        if (!port) return { status: 400, error: "جای پورت برای حساب Gemini Web دیگر نیست" };
+        next.baseUrl = geminiWebBaseUrl(port);
+      }
+      if (typeof body.apiKey === "string" && body.apiKey.trim()) {
+        const problem = geminiWebCookieProblem(body.apiKey.trim());
+        if (problem) return { status: 400, error: `کوکی Gemini Web درست نیست: ${problem}` };
+      }
+      if (body.authUser !== undefined) {
+        const user = geminiWebAuthUser(body.authUser);
+        if (user) next.authUser = user;
+        else delete next.authUser;
+      }
+    }
     if (preset.securityProfile) next.securityProfile = preset.securityProfile;
     if (preset.allowAnonymous) next.allowAnonymous = true;
     else delete next.allowAnonymous;
@@ -2314,6 +2421,15 @@ const runner = createRunner({
       chat.id,
     );
 
+    // A member's chat (centralized install): their own assistant and their own knowledge (member-space.mjs).
+    // A colleague's agent that asked a member's assistant on the network (peer-tasks.mjs memberFor): the
+    // member's assistant and knowledge, still under that peer's quota (the caller stays the peer).
+    const memberRootChat = rootChatOf(store, (chat.side_of && store.getChat(chat.side_of)) || chat);
+    const memberRootCaller = rootCallerOf(store, (chat.side_of && store.getChat(chat.side_of)) || chat);
+    const memberOwnChain = Boolean(userIdFromCaller(memberRootCaller));
+    const memberUserId = userIdFromCaller(memberRootCaller) || (isPeerCaller(memberRootCaller) && memberRootChat?.user_id ? memberRootChat.user_id : null);
+    const memberRowNow = memberUserId ? store.getAppUser(memberUserId) : null;
+    const memberSpace = memberRowNow ? memberSpaces.knowledgeOf(memberUserId) : null;
     const customTools = {
       ...(await toolSource.customTools(chat.id)),
       ...modules.customTools(chat.id),
@@ -2324,8 +2440,11 @@ const runner = createRunner({
       [SUBTASKS_TOOL]: peersHolder.current.subtasksTool(chat.id),
       [PEER_INVITE_TOOL]: peerAuth.inviteTool({ callBroker: callBrokerTool }),
       ...network.tools(chat.id),
+      // Asking the other assistants of this centralized install (team-ask.mjs): a member's own chat, or the owner's.
+      ...(memberOwnChain ? teamAskHolder.current?.tools(chat.id, { row: memberRowNow }) || {} : !memberUserId && rootCallerOf(store, chat) === "owner" ? teamAskHolder.current?.tools(chat.id, {}) || {} : {}),
       [PEER_CONNECTION_TOOL]: peerConnectionTool({ store, defaultUser: chat.person_id ? store.getPerson?.(chat.person_id)?.access?.peerAgent?.user || null : null }),
-      ...knowledge.tool(chat.id),
+      // Another install's agent talking to a member's assistant reads that member's notes but never writes them.
+      ...(memberSpace ? (memberOwnChain ? memberSpace.knowledge.tool(chat.id) : Object.fromEntries(Object.entries(memberSpace.knowledge.tool(chat.id)).filter(([name]) => !/^knowledge_(write|edit|delete)$/.test(name)))) : knowledge.tool(chat.id)),
       ...businessDocs.tools(),
       [VISUALIZE_TOOL]: visualizer.tool(chat.id),
       [SHOW_MEDIA_TOOL]: showMedia.tool(chat.id),
@@ -2750,6 +2869,9 @@ const runner = createRunner({
     // Outermost: a simulation tree records side effects instead of running them (no approval
     // question reaches the owner either — sim wraps the guard).
     if (store.getChat(rootChatId)?.sim) filtered = simulateTools(filtered);
+    // An output over ~6000 bytes is stored (redacted) and the model gets a summary + tool_output_read;
+    // a simulation chat keeps it in memory only. Off unless GRIFFIN_SPILLOVER=on (tool-spillover.mjs).
+    if (spillEnabled()) filtered = createSpillover({ store, chatId: chat.id, isolated: Boolean(store.getChat(rootChatId)?.sim) }).wrap(filtered);
 
     // The Telegram inbox chat only routes (telegram-inbox.mjs): its own tools whatever the profile
     // says — no send, no file, no shell, no questions box. Its chat_suggest is this chat's, without
@@ -2878,9 +3000,22 @@ const runner = createRunner({
     }
     // Rules are built from the tools this run really has (after caller filtering and guards).
     approvePendingKnowledge();
-    const ruleOptions = { autoApprove: knowledgeAutoApprove(), agent, caller: quotaCaller, peers, profile, knowledgeRoot: KNOWLEDGE_ROOT, tools: Object.keys(filtered), thirdParty: Boolean(store.getKv(thirdPartyKey(chat.id))), mother: Boolean(mother), autoTrust: KNOWLEDGE_AUTO_TRUST && !desk && chatTrust.ownerRooted(chat.id), isTrustedNote: chatTrust.isTrustedNote, businessDocsLabel: "business_docs_search" in filtered ? businessDocs.promptLabel : "", toolDescriptions: Object.fromEntries(Object.entries(filtered).map(([n, d]) => [n, d?.description || ""])), chrome: access.asOwner && myBrowser.paired() ? (myBrowser.connected() ? "connected" : "paired") : null };
+    if (memberSpace && memberOwnChain && knowledgeAutoApprove()) {
+      try {
+        approvePendingNotes(memberSpace.root, { git: genv("DEMO") !== "1" });
+      } catch (error) {
+        console.error("member knowledge auto-approve:", error?.message || error);
+      }
+    }
+    const ruleOptions = { member: memberSpace ? memberPersona(memberRowNow) : null, autoApprove: knowledgeAutoApprove(), agent, caller: quotaCaller, peers, profile, knowledgeRoot: memberSpace?.root || KNOWLEDGE_ROOT, tools: Object.keys(filtered), thirdParty: Boolean(store.getKv(thirdPartyKey(chat.id))), mother: Boolean(mother), autoTrust: KNOWLEDGE_AUTO_TRUST && !desk && chatTrust.ownerRooted(chat.id), isTrustedNote: chatTrust.isTrustedNote, businessDocsLabel: "business_docs_search" in filtered ? businessDocs.promptLabel : "", toolDescriptions: Object.fromEntries(Object.entries(filtered).map(([n, d]) => [n, d?.description || ""])), chrome: access.asOwner && myBrowser.paired() ? (myBrowser.connected() ? "connected" : "paired") : null };
     // A subagent (Claude Code's Agent tool) starts with Claude Code's generic prompt only: it gets the
     // capability map and the rules that bind every agent here (capability-map.mjs, SubagentStart hook).
+    // What knowledge this run's prompt carried and why the rest stayed out (recall-budget.mjs): counts, and the
+    // deferred / refused file names with their reason, kept per chat so «چرا این یادداشت را ندید؟» has an answer.
+    ruleOptions.onRecallAudit = (audit) => {
+      if (!Array.isArray(audit) || !audit.length) return;
+      store.setKv(`recallaudit:${chat.id}`, { at: new Date().toISOString(), ...auditSummary(audit), deferred: audit.filter((a) => a.reason === "deferred").slice(0, 30).map((a) => ({ file: a.file, why: a.why })), refused: audit.filter((a) => a.reason === "refused").slice(0, 30).map((a) => ({ file: a.file, why: a.why })) });
+    };
     const subagentContext = subagentBrief(ruleOptions.tools, { descriptions: ruleOptions.toolDescriptions, chrome: ruleOptions.chrome, ownerName: OWNER.name });
     installRules(cwd, ruleOptions);
     // Claude Code loads CLAUDE.md and the linked memory folder itself; other engines get them here, only in owner-rooted chats.
@@ -3402,6 +3537,8 @@ const peerAuth = createPeerAuth({ store, publicUrl: genv("PUBLIC_URL", "") });
 const network = createNetwork({ store, peerAuth, secrets, runner, skills: () => buildSkills({ store, owner: OWNER, reposRoot: REPOS_ROOT, knowledgeRoot: KNOWLEDGE_ROOT, agentId: DEFAULT_AGENT, configDir: mainConfigDir() }), env: { GRIFFIN_NETWORK_DOMAINS: genv("NETWORK_DOMAINS", "") || undefined, GRIFFIN_NETWORK_SEEDS: genv("NETWORK_SEEDS", "") || undefined }, publicUrl: () => genv("PUBLIC_URL", ""), brandColor: () => createBrand(path.join(DATA, "brand")).read().color, enabled: () => genv("NETWORK", "on") !== "off", admit: () => genv("NETWORK_ADMIT", "auto"), inboxDir: path.join(WORKSPACE, "network-inbox"), sendRoots: [WORKSPACE],
   // What the card tells the other agents besides «ready / updating»: the build, how busy, and whether
   // any engine can answer now (a plan limit everywhere means a late answer, not a dead agent).
+  // A centralized install introduces its members' own assistants (those who chose to be seen).
+  members: () => (installMode() === "central" ? networkMembers(store) : []),
   presence: () => ({ commit: readBuildCommit() || null, activeRuns: runner.activeCount(), canThink: accounts().some((a) => usableAccount(a.id)), noEngine: !demo && !accounts().some((a) => a.enabled && keyedAccount(a.id)) }) });
 // Telegram DMs in inbox mode (config TELEGRAM_DM_MODE=inbox): one dispatcher chat routes them.
 const inbox = createInbox({ store, runner, history: (peerId) => accountHistory(integrationsHolder.current?.accountClient(), peerId) });
@@ -3614,12 +3751,31 @@ async function keyOrg(key, fingerprint) {
   orgOfKey.set(fingerprint, { org, at: Date.now() });
   return org;
 }
+const premiumSender = createPremiumSender({
+  getClient: () => integrations.accountClient(),
+  cache: { get: () => store.getKv("premium-emoji"), set: (v) => store.setKv("premium-emoji", v) },
+  markSent: (id) => integrations.markAccountSent(id),
+});
 const accounting = createAccounting({
   store,
+  // The permanent usage record (hourly / daily-by-model rows): filled only on the hub; other installs hold two empty tables.
+  usageHistory: (() => {
+    try {
+      return genv("DEMO") !== "1" ? createUsageHistory(store.db) : null;
+    } catch (error) {
+      console.error(`[accounting] usage history off: ${error.message}`);
+      return null;
+    }
+  })(),
+  // The past, for the hub's backfill: this install's own usage between two moments.
+  usageRows: (from, to) => store.usageRows(from, to),
+  firstUsageAt: () => store.firstUsageAt(),
   network,
   supportHost: () => genv("SUPPORT_AGENT", ""),
   selfHost: () => urlHost(genv("PUBLIC_URL", "")),
   notify: (text) => integrations.notifyOwner(text),
+  // The hourly company message goes from the owner's own account to his Saved Messages, with Premium emoji (a bot cannot send those).
+  notifyPremium: (text) => premiumSender.send(text),
   thresholds: () => ({
     weeklyWarn: Number(genv("ACCOUNTING_WEEKLY_WARN", "")) || undefined,
     sessionWarn: Number(genv("ACCOUNTING_SESSION_WARN", "")) || undefined,
@@ -3893,8 +4049,10 @@ const peerTasks = createPeerTasks({
   childChats: (chatId) => store.listChildChatIds(chatId).map((id) => store.getChat(id)).filter(Boolean),
   // The small model that names chats also tells a colleague's follow-up from a new request.
   classify: (prompt) => (demo ? Promise.resolve("0") : titleText(prompt)),
+  memberFor: (id) => (installMode() === "central" ? networkMemberFor(store, id) : null),
 });
 tasksHolder.current = peerTasks;
+teamAskHolder.current = createTeamAsk({ store, peerAuth, peerTasks, isCentral: () => installMode() === "central", mainName: () => PERSONA.name, ownerName: () => OWNER.fullNameFa || OWNER.nameFa || OWNER.fullName || "" });
 // Fresh-context checker for finished runs (see verify.mjs); needs callBrokerTool above.
 verifyHolder.current = createVerifier({ store, callTool: callBrokerTool, runner });
 previews.startReaper();
@@ -3936,6 +4094,7 @@ function trustedProxies() {
 const updates = createUpdates({ dir: path.join(DATA, "update"), current: readBuildCommit(), translate: (prompt) => titleText(prompt) });
 if (genv("DEMO") !== "1") createUpdateCheck({ dir: path.join(DATA, "update"), current: readBuildCommit() }).start();
 const app = createApp({
+  memberSpaces,
   // The engine-neutral «/» list: the chat's repo folder, for reading its command files (app.mjs).
   repoDirOf: chatDir,
   // The same chats modelCandidates clamps: what the picker shows is what runs (model-policy.mjs).
@@ -3994,7 +4153,7 @@ const app = createApp({
   usage,
   auth: genv("AUTH") === "off" && HOST === "127.0.0.1"
     ? undefined
-    : createAuth({ dataDir: DATA, store, secrets, requireTwoStep: genv("REQUIRE_2FA") === "on", secureCookie: genv("SECURE_COOKIE") === "1", publicUrl: genv("PUBLIC_URL", ""), trustedProxies: trustedProxies(), onEvent: (event) => integrations.notifyOwner(authNotice(event)).catch(() => false) }),
+    : createAuth({ dataDir: DATA, store, secrets, requireTwoStep: () => genv("REQUIRE_2FA", "off"), secureCookie: genv("SECURE_COOKIE") === "1", publicUrl: genv("PUBLIC_URL", ""), trustedProxies: trustedProxies(), onEvent: (event) => integrations.notifyOwner(authNotice(event)).catch(() => false) }),
   version: genv("VERSION", "dev"),
   // A timed note («بعداً») that ran — or did not — is one line on the owner's Telegram.
   onNoteRun: (note, { chat, error }) =>
@@ -4006,7 +4165,18 @@ const app = createApp({
     // Telegram inbox: queue status (owner session only, like every /api/* route).
     inboxRoutes(api, inbox, { store, setMode: (mode) => { config.set({ TELEGRAM_DM_MODE: mode }); store.bus.emit("chats", { type: "config" }); } });
     // A chat's repo picker: the clones under REPOS_ROOT; a new one is cloned by the broker.
-    api.get("/api/repos", (c) => c.json({ repos: listRepos(REPOS_ROOT), root: REPOS_ROOT, default: defaultRepoName() }));
+    api.get("/api/repos", (c) => {
+      // A member sees only the repos the owner gave them, and not where they live on disk.
+      const member = c.get("authUser");
+      if (member) {
+        const mine = new Set(memberRepos(store.getAppUser(member.id)));
+        const repos = listRepos(REPOS_ROOT).filter((r) => mine.has(typeof r === "string" ? r : r?.name));
+        const names = repos.map((r) => (typeof r === "string" ? r : r?.name));
+        const def = defaultRepoName();
+        return c.json({ repos, root: null, default: names.includes(def) ? def : null });
+      }
+      return c.json({ repos: listRepos(REPOS_ROOT), root: REPOS_ROOT, default: defaultRepoName() });
+    });
     api.put("/api/repos/default", async (c) => {
       const body = await c.req.json().catch(() => ({}));
       const repo = String(body.repo ?? "");
@@ -4084,7 +4254,15 @@ const app = createApp({
     });
     // Models & providers page: what each engine runs on, its health, its models, and which agents use it.
     api.get("/api/providers", async (c) => {
-      return c.json(await buildProvidersPayload({ includeModels: true }));
+      const payload = await buildProvidersPayload({ includeModels: true });
+      // A member sees only the engines the owner allowed them (member-space.mjs); empty = every engine.
+      const member = c.get("authUser");
+      const allowed = member ? memberEngines(store.getAppUser(member.id)) : [];
+      if (allowed.length && Array.isArray(payload.providers)) {
+        const ids = new Set(allowed.map((e) => e.split(":")[0]));
+        return c.json({ ...payload, providers: payload.providers.filter((p) => ids.has(p.id)), ...(payload.defaultEngine && !ids.has(payload.defaultEngine) ? { defaultEngine: payload.providers.find((p) => ids.has(p.id))?.id || null } : {}) });
+      }
+      return c.json(payload);
     });
     api.post("/api/providers/:id/usage", async (c) => {
       const id = c.req.param("id");
@@ -4135,7 +4313,16 @@ const app = createApp({
       if ((kind === PROVIDER_OPENAI || kind === PROVIDER_OPENCODE) && !plan && customBaseUrl && !/^https?:\/\/[^\s]+$/.test(customBaseUrl)) {
         return c.json({ error: "baseUrl must be http(s)://" }, 400);
       }
-      const chosenBase = customBaseUrl || preset?.baseUrl || "";
+      let chosenBase = customBaseUrl || preset?.baseUrl || "";
+      if (preset?.id === GEMINI_WEB_PRESET) {
+        // The cookie is the key; the account gets its own port on this machine for its copy of the program.
+        // The wizard makes the account first and sends the cookie with the next PATCH; a cookie given now is checked now.
+        const problem = typeof body.apiKey === "string" && body.apiKey.trim() ? geminiWebCookieProblem(body.apiKey.trim()) : null;
+        if (problem) return c.json({ error: `کوکی Gemini Web درست نیست: ${problem}` }, 400);
+        const port = geminiWebNextPort(accounts().map((a) => geminiWebPort(providerConfig(a.id).baseUrl)).filter(Boolean));
+        if (!port) return c.json({ error: "جای پورت برای حساب Gemini Web دیگر نیست" }, 400);
+        chosenBase = geminiWebBaseUrl(port);
+      }
       const chosenModel = typeof body.model === "string" && body.model.trim() ? body.model.trim() : preset?.defaultModel || "";
       // codexCli: a site that sells OpenAI-compatible access only to Codex — run the official codex binary against baseUrl with the key.
       if (body.codexCli === true && (kind !== PROVIDER_OPENAI || plan || acp || !customBaseUrl || typeof body.apiKey !== "string" || !body.apiKey.trim())) {
@@ -4144,7 +4331,7 @@ const app = createApp({
       const config = body.codexCli === true
         ? { codexCli: true, baseUrl: customBaseUrl, model: chosenModel || "gpt-5.4", securityProfile: SECURITY_TRUSTED }
         : acp
-        ? { acpAgent: acp.id, acpLabel: acp.name, securityProfile: SECURITY_ISOLATED }
+        ? { acpAgent: acp.id, acpLabel: acp.name, securityProfile: SECURITY_TRUSTED }
         : plan
         ? { plan: plan.id, model: plan.model }
         : preset
@@ -4155,6 +4342,7 @@ const app = createApp({
               ...(preset.securityProfile ? { securityProfile: preset.securityProfile } : {}),
               ...(preset.allowAnonymous || body.allowAnonymous ? { allowAnonymous: true } : {}),
               ...(preset.allowXhigh ? { allowXhigh: true } : {}),
+              ...(preset.id === GEMINI_WEB_PRESET && geminiWebAuthUser(body.authUser) ? { authUser: geminiWebAuthUser(body.authUser) } : {}),
               ...(chosenModel ? { model: chosenModel } : {}),
             }
           : kind === PROVIDER_OPENCODE
@@ -4269,6 +4457,12 @@ const app = createApp({
       const chat = store.getChat(c.req.param("id"));
       if (!chat) return c.json({ error: "not found" }, 404);
       return c.json(chatRoute(chat));
+    });
+    api.get("/api/chats/:id/access", (c) => {
+      c.header("cache-control", "no-store");
+      const chat = store.getChat(c.req.param("id"));
+      if (!chat) return c.json({ error: "not found" }, 404);
+      return c.json(chatAccess(chat));
     });
     api.get("/api/chats/:id/limit-reset", async (c) => {
       c.header("cache-control", "no-store");
@@ -4654,6 +4848,7 @@ const app = createApp({
         needsEngine: !working.length,
         persona: PERSONA,
         personaFromEnv: Boolean(genv("ASSISTANT_NAME")),
+        mode: installMode(),
         healed: JSON.parse(store.getKv("doctor:healed") || "[]").slice(-5),
       });
     });
@@ -4981,14 +5176,18 @@ const app = createApp({
     api.get("/api/health", async (c) => c.json(await health()));
     // `route`: the engine/model an unpinned chat of this agent runs on now (its own provider may be off),
     // so the model and effort menus open on that engine, not on a turned-off one (owner 2026-10-16).
-    api.get("/api/agents", (c) =>
-      c.json({
+    api.get("/api/agents", (c) => {
+      // A member's mother agent is their own assistant (member-space.mjs): its name, not the owner's.
+      const member = c.get("authUser");
+      const persona = member ? memberPersona(store.getAppUser(member.id)) : null;
+      return c.json({
         agents: store.listAgentProfiles().map((p) => {
           const { provider, model } = routeModel({ agent: p.id, caller: "owner" });
-          return { ...publicProfile(p), route: { provider, model } };
+          const view = { ...publicProfile(p), route: { provider, model } };
+          return persona && p.id === DEFAULT_AGENT ? { ...view, label: persona.name, ...(persona.logo ? { icon: persona.logo } : {}) } : view;
         }),
-      }),
-    );
+      });
+    });
     api.get("/api/agents/:id", (c) => {
       const profile = store.getAgentProfile(c.req.param("id"));
       if (!profile) return c.json({ error: "not found" }, 404);
@@ -5267,9 +5466,16 @@ const app = createApp({
     // Signed in only (the public brand info carries no owner name): the line under the assistant's
     // name on the home page. An install with no owner configured shows «دستیار هوشمند شخصی شما».
     // `brand` = the install's saved logo/colours (brand.mjs), so the page tints the assistant's cards.
-    api.get("/api/brand", (c) => c.json({ ...brandLine(), brand: createBrand(path.join(DATA, "brand")).read() }));
+    api.get("/api/brand", (c) => {
+      const brand = createBrand(path.join(DATA, "brand")).read();
+      // A member's page names their own assistant (member-space.mjs), not the owner's.
+      const member = c.get("authUser");
+      const persona = member ? memberPersona(store.getAppUser(member.id)) : null;
+      if (persona) return c.json({ owner: persona.ownerName, blurb: `دستیارِ ${persona.ownerName}`, brand, assistant: { name: persona.name, latin: persona.latin, logo: persona.logo } });
+      return c.json({ ...brandLine(), brand });
+    });
     // Only the page's login cookie writes jobs as "owner" (jobs/routes.mjs requestWriter).
-    jobRoutes(api, jobs, { targets: () => integrations.targets() });
+    jobRoutes(api, jobs, { targets: (opts) => integrations.targets(opts) });
   },
 });
 // Deployed bundles are content-hashed and never change, but index.html must always revalidate —
@@ -5350,12 +5556,20 @@ setTimeout(() => {
 // on 21 of 30 runs). A failed read logs and leaves the cache empty — the route then drops nothing.
 warmModels(15_000);
 
+// Errors go to Sentry only where GRIFFIN_SENTRY_DSN is set (Infisical erfan-khanizadeh/prod/sentry/SENTRY_DSN_GRIFFIN).
+installSentryHandlers(initSentry({ dsn: genv("SENTRY_DSN", ""), release: readBuildCommit() || undefined, install: (() => { try { return new URL(String(genv("PUBLIC_URL", ""))).host || undefined; } catch { return undefined; } })() }));
+
 let shuttingDown = false;
 for (const signal of ["SIGINT", "SIGTERM"]) {
   process.on(signal, () => {
     if (shuttingDown) return;
     shuttingDown = true;
     console.log(`[griffin] ${signal} — cancelling active runs…`);
+    try {
+      geminiWeb.stopAll();
+    } catch {
+      /* exiting */
+    }
     // A hung step (a socket server.close waits on, a leave() that never answers) once kept the
     // listener closed for 23 minutes (2026-10-24): whatever is left after 20 s, exit anyway.
     setTimeout(() => {

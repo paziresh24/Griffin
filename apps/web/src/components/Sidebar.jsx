@@ -1192,7 +1192,8 @@ function SidebarNav({ section, go, k: karsara = false, flags, nova = false }) {
     go("/settings/market");
   };
   // Always in sight, so a module that is off (tickets, MR list …) can be found without knowing «بیشتر» exists.
-  const storeLink = icons ? (
+  // Not for a member: the market is the owner's.
+  const storeLink = isMember() ? null : icons ? (
     <button type="button" data-tip={t("بازارچه · بخش‌های بیشتر")} aria-label={t("بازارچه: بخش‌های بیشتر")} onClick={openSettings} className="g-icon-btn g-sn-tip g-sn-tip-below flex size-9 items-center justify-center rounded-lg text-muted-foreground opacity-60 hover:bg-muted hover:text-foreground hover:opacity-100">
       <Store className="size-4" />
     </button>

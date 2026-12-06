@@ -137,13 +137,13 @@ export function createAcpRegistryProvider({
  * back), through the same core as Antigravity. agentOf(id) is the account's agent; the agent is installed on
  * the first call that needs it.
  */
-export function createAcpRegistryAuth({ agentOf, dataDir = "", prefer = "auto", egressOf = () => null, spawnImpl, env = process.env, onConnected, loadRegistryImpl, installImpl, fetchImpl } = {}) {
+export function createAcpRegistryAuth({ agentOf, dataDir = "", prefer = "auto", egressOf = () => null, spawnImpl, env = process.env, onConnected, memory, loadRegistryImpl, installImpl, fetchImpl } = {}) {
   const auths = new Map(); // agent id -> auth built on its flavor
   const forAgent = async (agentId) => {
     let a = auths.get(agentId);
     if (!a) {
       const { flavor } = await prepareFlavor(agentId, { dataDir, prefer, env, loadRegistryImpl, installImpl, fetchImpl });
-      a = createAcpAuth(flavor, { dataDir, binary: "", egressOf, spawnImpl, env, onConnected });
+      a = createAcpAuth(flavor, { dataDir, binary: "", egressOf, spawnImpl, env, onConnected, memory });
       auths.set(agentId, a);
     }
     return a;
@@ -158,7 +158,8 @@ export function createAcpRegistryAuth({ agentOf, dataDir = "", prefer = "auto", 
       const a = known(id);
       if (a) return a.identity(id);
       forAgent(agentOf(id)).catch(() => {}); // warm: the next listing has the answer
-      return null;
+      // Until the agent is prepared, the last known answer (a restart is not a sign-out).
+      return memory?.get(id) ? { email: null, plan: null, method: "acp" } : null;
     },
     async probe(id) {
       return (await forAgent(agentOf(id))).probe(id);

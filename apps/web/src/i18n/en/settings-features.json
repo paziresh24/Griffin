@@ -184,5 +184,15 @@
   "rtk روی خود سرور": "rtk on the server itself",
   "وقتی Claude Code روی خود سرور اجرا می‌شود، دستورها آنجا هم با rtk فشرده شوند. اول باید فایل rtk روی سرور گذاشته شود (راهنما در deploy/capsule/host-claude)؛ بدون آن دستور فشرده‌شده روی سرور پیدا نمی‌شود.": "When Claude Code runs on the server itself, its commands are shortened with rtk there too. The rtk file must be put on the server first (guide in deploy/capsule/host-claude); without it the shortened command is not found on the server.",
   "سقف مدل برای صرفه‌جویی": "Hold the model to save quota",
-  "روشن: هر گفتگو روی Sonnet با تلاش متوسط شروع می‌شود و مدل قوی‌تر (Opus، Fable) یا تلاش بیشتر فقط با تأیید دوم در همان گفتگو. خاموش: همان مدلی که روی موتور یا گفتگو گذاشته‌اید اجرا می‌شود.": "On: every chat starts on Sonnet at medium effort, and a stronger model (Opus, Fable) or more effort needs a second confirmation in that chat. Off: the model you set on the engine or the chat runs."
+  "روشن: هر گفتگو روی Sonnet با تلاش متوسط شروع می‌شود و مدل قوی‌تر (Opus، Fable) یا تلاش بیشتر فقط با تأیید دوم در همان گفتگو. خاموش: همان مدلی که روی موتور یا گفتگو گذاشته‌اید اجرا می‌شود.": "On: every chat starts on Sonnet at medium effort, and a stronger model (Opus, Fable) or more effort needs a second confirmation in that chat. Off: the model you set on the engine or the chat runs.",
+  "حالت نصب": "Install mode",
+  "غیرمتمرکز: هر نفر گریفین خودش را دارد و همکاران از راه شبکهٔ ایجنت‌ها، تلگرام یا بله به او می‌رسند. متمرکز: یک گریفین برای چند نفر، که هر کدام دستیار خودش را دارد. هیچ‌کدام شبکهٔ ایجنت‌ها یا ابزاری را خاموش نمی‌کند؛ هر وقت بخواهید عوضش کنید.": "Decentralized: everyone runs their own Griffin and colleagues reach them over the agents' network, Telegram or Bale. Centralized: one Griffin for several people, each with their own assistant. Neither turns the agents' network or any tool off; change it whenever you like.",
+  "غیرمتمرکز": "Decentralized",
+  "متمرکز": "Centralized",
+  "اجبار ورود دومرحله‌ای": "Require two-step sign-in",
+  "اختیاری: به همه پیشنهاد می‌شود. فقط مالک، همهٔ اعضا، یا همه: هر کس اجباری باشد و هنوز راه‌اندازی نکرده، بعد از ورود فقط صفحهٔ راه‌اندازی ورود دومرحله‌ای را می‌بیند. برای اعضا پس‌کی هم کافی است. گوشی گم‌شدهٔ یک عضو را مالک از فهرست کاربران ریست می‌کند.": "Optional: offered to everyone. Owner only, all members, or everyone: whoever it is required for and has not set it up sees only the two-step setup page after signing in. For members a passkey is enough too. The owner resets a member's lost phone from the users list.",
+  "اختیاری": "Optional",
+  "فقط مالک": "Owner only",
+  "همهٔ اعضا": "All members",
+  "مالک و اعضا": "Owner and members"
 }

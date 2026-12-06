@@ -10,11 +10,34 @@ export function jobRoutes(app, jobs, { targets = () => [] } = {}) {
   const fromPage = (c, input) => (requestWriter(c) === "owner" ? input : { ...input, promptChatId: "unknown" });
   const fail = (c, error) => (error instanceof TriggerError ? c.json({ error: error.message }, 400) : Promise.reject(error));
 
-  app.get("/api/jobs", (c) => c.json({ jobs: jobs.list(), kinds: jobs.kinds(), targets: targets() }));
+  // A signed-in member (centralized install) sees and runs only their own jobs, and delivers only to
+  // their own messenger bots (targets({ userId })); the owner's Telegram and Bale chats are not theirs.
+  const memberOf = (c) => c.get?.("authUser") || null;
+  const keyOf = (t) => `${t?.integrationId}\u0000${t?.chat}`;
+  const mine = (c, id) => {
+    const job = jobs.get(id);
+    if (!job) return null;
+    const member = memberOf(c);
+    return !member || job.userId === member.id ? job : null;
+  };
+  const memberInput = (input, member) => {
+    const own = new Set(targets({ userId: member.id }).map(keyOf));
+    const asked = Array.isArray(input.delivery?.targets) ? input.delivery.targets : [];
+    return { ...input, delivery: { ...(input.delivery || {}), targets: asked.filter((t) => own.has(keyOf(t))) }, promptChatId: "unknown" };
+  };
+
+  app.get("/api/jobs", (c) => {
+    const member = memberOf(c);
+    if (member) return c.json({ jobs: jobs.list({ userId: member.id }), kinds: jobs.kinds(), targets: targets({ userId: member.id }) });
+    return c.json({ jobs: jobs.list(), kinds: jobs.kinds(), targets: targets() });
+  });
 
   app.post("/api/jobs", async (c) => {
     try {
-      return c.json({ job: jobs.view(jobs.create(fromPage(c, await body(c)))) }, 201);
+      const member = memberOf(c);
+      const input = await body(c);
+      const job = member ? jobs.create(memberInput(input, member), { userId: member.id }) : jobs.create(fromPage(c, input));
+      return c.json({ job: jobs.view(job) }, 201);
     } catch (error) {
       return fail(c, error);
     }
@@ -22,16 +45,18 @@ export function jobRoutes(app, jobs, { targets = () => [] } = {}) {
 
   app.patch("/api/jobs/:id", async (c) => {
     try {
-      const job = jobs.update(c.req.param("id"), fromPage(c, await body(c)));
+      if (!mine(c, c.req.param("id"))) return c.json({ error: "not found" }, 404);
+      const input = await body(c);
+      const job = jobs.update(c.req.param("id"), memberOf(c) ? memberInput(input, memberOf(c)) : fromPage(c, input));
       return job ? c.json({ job: jobs.view(job) }) : c.json({ error: "not found" }, 404);
     } catch (error) {
       return fail(c, error);
     }
   });
 
-  app.delete("/api/jobs/:id", (c) => (jobs.remove(c.req.param("id")) ? c.json({ ok: true }) : c.json({ error: "not found" }, 404)));
+  app.delete("/api/jobs/:id", (c) => (mine(c, c.req.param("id")) && jobs.remove(c.req.param("id")) ? c.json({ ok: true }) : c.json({ error: "not found" }, 404)));
 
-  app.get("/api/jobs/:id/runs", (c) => c.json({ runs: jobs.runs(c.req.param("id"), 20) }));
+  app.get("/api/jobs/:id/runs", (c) => (mine(c, c.req.param("id")) ? c.json({ runs: jobs.runs(c.req.param("id"), 20) }) : c.json({ error: "not found" }, 404)));
 
   // Event jobs: the URL token is the credential, so this lives under /api/public/. Answers at once
   // (202); the run happens in the background. Only the job's listed fields reach the agent.
@@ -53,7 +78,7 @@ export function jobRoutes(app, jobs, { targets = () => [] } = {}) {
   // Fire now, without waiting for the answer: the UI follows the run in the job's history.
   app.post("/api/jobs/:id/run", (c) => {
     const id = c.req.param("id");
-    if (!jobs.get(id)) return c.json({ error: "not found" }, 404);
+    if (!mine(c, id)) return c.json({ error: "not found" }, 404);
     if (jobs.isRunning(id)) return c.json({ error: "این جاب همین حالا در حال اجراست" }, 409);
     jobs.run(id, "manual", { by: requestWriter(c) }).catch(() => {});
     return c.json({ started: true }, 202);

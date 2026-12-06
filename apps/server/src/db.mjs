@@ -1,4 +1,5 @@
 // Built-in node:sqlite: no native module to build or download on the capsule.
+import { reportRunError } from "./sentry.mjs";
 import { DatabaseSync } from "node:sqlite";
 import { EventEmitter } from "node:events";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
@@ -306,9 +307,11 @@ export function ownMessengerChat(store, integrationId, externalChat) {
   const integ = store.getIntegration?.(integrationId);
   if (!integ) return false;
   const ext = String(externalChat);
+  // A member's bot is never the owner's own chat, even when the owner's Telegram id talks to it.
+  if (integ.owner_user_id) return false;
   if (integ.kind === "telegram_account") return ext === "me";
   if (integ.kind !== "telegram_bot") return false;
-  const account = (store.listIntegrations?.() || []).find((i) => i?.kind === "telegram_account" && i?.settings?.me?.id);
+  const account = (store.listIntegrations?.() || []).find((i) => i?.kind === "telegram_account" && !i.owner_user_id && i?.settings?.me?.id);
   return Boolean(account) && ext === String(account.settings.me.id);
 }
 // The owner's proven private chat with a Telegram bot — the one link (db linkChat, foreignLinksForChat)
@@ -655,6 +658,18 @@ export function openStore(file, { seedProvider, coalesceMs = Number(process.env.
     at TEXT NOT NULL
   )`);
   db.exec("CREATE INDEX IF NOT EXISTS telegram_sends_peer ON telegram_sends (peer_id, id)");
+  // Oversized tool outputs (tool-spillover.mjs): the redacted whole of a result the model only saw a
+  // summary of, scoped to its chat. Bounded: newest 40 per chat, nothing older than a week.
+  db.exec(`CREATE TABLE IF NOT EXISTS tool_spill (
+    chat_id TEXT NOT NULL,
+    id TEXT NOT NULL,
+    tool TEXT NOT NULL,
+    run_id TEXT,
+    bytes INTEGER NOT NULL,
+    content TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    PRIMARY KEY (chat_id, id)
+  )`);
   // Telegram inbox items (telegram-inbox.mjs, config TELEGRAM_DM_MODE=inbox):
   // pending -> delivered (its run is in flight) -> done | failed. Same shape as Karsara's table.
   db.exec(`CREATE TABLE IF NOT EXISTS inbox_items (
@@ -710,6 +725,20 @@ export function openStore(file, { seedProvider, coalesceMs = Number(process.env.
     );
     CREATE INDEX IF NOT EXISTS app_users_token ON app_users(token_hash);
   `);
+  // Each member's own assistant on a centralized install (owner's plan 2026-12-06): its name (Persian
+  // and Latin), its logo (a small data URL), and the repos the owner gave this member (JSON array).
+  const userCols = new Set(db.prepare("PRAGMA table_info(app_users)").all().map((c) => c.name));
+  for (const [name, type] of [["assistant_name", "TEXT"], ["assistant_latin", "TEXT"], ["assistant_logo", "TEXT"], ["repos", "TEXT"], ["allowed_engines", "TEXT"], ["network_visible", "INTEGER NOT NULL DEFAULT 0"]]) {
+    if (!userCols.has(name)) db.exec(`ALTER TABLE app_users ADD COLUMN ${name} ${type}`);
+  }
+  // A member's own messenger bot (owner's plan 2026-12-06, step 3): null = the owner's.
+  if (!db.prepare("PRAGMA table_info(integrations)").all().some((c) => c.name === "owner_user_id")) {
+    db.exec("ALTER TABLE integrations ADD COLUMN owner_user_id TEXT");
+  }
+  // A member's own jobs: listed and run as that member, never the owner's (member-space.mjs).
+  if (!db.prepare("PRAGMA table_info(jobs)").all().some((c) => c.name === "user_id")) {
+    db.exec("ALTER TABLE jobs ADD COLUMN user_id TEXT");
+  }
 
   const q = {
     insertChat: db.prepare(
@@ -1444,6 +1473,7 @@ export function openStore(file, { seedProvider, coalesceMs = Number(process.env.
     finishRun(chatId, runId, status, error = null) {
       const at = now();
       q.finishRun.run(status, error, at, runId);
+      if (status === "error" && error) reportRunError(error);
       q.touchChat.run(at, chatId);
       bus.emit("chats", { type: "run", chatId, status });
     },
@@ -1610,18 +1640,24 @@ export function openStore(file, { seedProvider, coalesceMs = Number(process.env.
       return { requests: Number(row.requests), input: Number(row.input), output: Number(row.output), cached: Number(row.cached) };
     },
 
+    /** When the first usage record of this install was written (null: none). */
+    firstUsageAt() {
+      return db.prepare("SELECT MIN(at) AS at FROM events INDEXED BY events_usage_at WHERE type = 'usage'").get()?.at || null;
+    },
+
     // Every recorded turn since `sinceIso` with its chat and the model its run used — the rows behind
     // the token-usage page. The model sits on the run's run.started event: found by walking back from
     // the run's first usage row along events_chat, at most 5 000 rows, once per run (memo).
     // INDEXED BY: with ORDER BY id the planner otherwise scans all of events (~10 s on .46).
-    usageRows(sinceIso) {
+    // untilIso (optional, exclusive): a window of the past — the accounting hub's backfill reads one week at a time.
+    usageRows(sinceIso, untilIso = null) {
       const rows = db
         .prepare(
           `SELECT e.id, e.at, e.chat_id AS chatId, e.run_id AS runId, c.title, e.data
            FROM events e INDEXED BY events_usage_at JOIN chats c ON c.id = e.chat_id
-           WHERE e.type = 'usage' AND e.at >= ? ORDER BY e.id`,
+           WHERE e.type = 'usage' AND e.at >= ? ${untilIso ? "AND e.at < ?" : ""} ORDER BY e.id`,
         )
-        .all(String(sinceIso));
+        .all(String(sinceIso), ...(untilIso ? [String(untilIso)] : []));
       const startOf = db.prepare(
         `SELECT json_extract(data, '$.model') AS model, json_extract(data, '$.provider') AS provider FROM
            (SELECT type, run_id, data FROM events WHERE chat_id = ? AND id < ? ORDER BY id DESC LIMIT 5000)
@@ -1859,11 +1895,11 @@ export function openStore(file, { seedProvider, coalesceMs = Number(process.env.
       const row = db.prepare("SELECT * FROM app_users WHERE token_hash = ?").get(String(tokenHash));
       return row ? { ...row } : null;
     },
-    createAppUser({ id = randomUUID(), username, displayName, tokenHash, role = "member" }) {
+    createAppUser({ id = randomUUID(), username, displayName, tokenHash, role = "member", assistantName = null, assistantLatin = null }) {
       const at = now();
       db.prepare(
-        "INSERT INTO app_users (id, username, display_name, token_hash, role, enabled, session_version, created_at, updated_at) VALUES (?, ?, ?, ?, ?, 1, 1, ?, ?)",
-      ).run(id, String(username).trim().toLowerCase(), String(displayName).trim(), String(tokenHash), String(role || "member"), at, at);
+        "INSERT INTO app_users (id, username, display_name, token_hash, role, enabled, session_version, created_at, updated_at, assistant_name, assistant_latin) VALUES (?, ?, ?, ?, ?, 1, 1, ?, ?, ?, ?)",
+      ).run(id, String(username).trim().toLowerCase(), String(displayName).trim(), String(tokenHash), String(role || "member"), at, at, assistantName ? String(assistantName).trim() : null, assistantLatin ? String(assistantLatin).trim() : null);
       return store.getAppUser(id);
     },
     updateAppUser(id, patch = {}) {
@@ -1876,6 +1912,12 @@ export function openStore(file, { seedProvider, coalesceMs = Number(process.env.
       if ("tokenHash" in patch && patch.tokenHash) { sets.push("token_hash = ?"); vals.push(String(patch.tokenHash)); }
       if ("enabled" in patch) { sets.push("enabled = ?"); vals.push(patch.enabled ? 1 : 0); }
       if ("lastLoginAt" in patch) { sets.push("last_login_at = ?"); vals.push(patch.lastLoginAt || null); }
+      for (const [key, column] of [["assistantName", "assistant_name"], ["assistantLatin", "assistant_latin"], ["assistantLogo", "assistant_logo"]]) {
+        if (key in patch) { sets.push(`${column} = ?`); vals.push(patch[key] ? String(patch[key]).trim() : null); }
+      }
+      if ("repos" in patch) { sets.push("repos = ?"); vals.push(JSON.stringify(Array.isArray(patch.repos) ? patch.repos : [])); }
+      if ("allowedEngines" in patch) { sets.push("allowed_engines = ?"); vals.push(JSON.stringify(Array.isArray(patch.allowedEngines) ? patch.allowedEngines : [])); }
+      if ("networkVisible" in patch) { sets.push("network_visible = ?"); vals.push(patch.networkVisible ? 1 : 0); }
       if (patch.bumpSessionVersion) sets.push("session_version = session_version + 1");
       if (!sets.length) return current;
       sets.push("updated_at = ?");
@@ -1892,6 +1934,8 @@ export function openStore(file, { seedProvider, coalesceMs = Number(process.env.
         db.prepare("DELETE FROM chat_groups WHERE user_id = ?").run(String(id));
         db.prepare("DELETE FROM notes WHERE user_id = ?").run(String(id));
       }
+      // Their own messenger bots go with them: nothing of theirs keeps answering under this install.
+      for (const row of db.prepare("SELECT id FROM integrations WHERE owner_user_id = ?").all(String(id))) store.deleteIntegration(row.id);
       db.prepare("DELETE FROM app_users WHERE id = ?").run(String(id));
       return true;
     },
@@ -1958,6 +2002,17 @@ export function openStore(file, { seedProvider, coalesceMs = Number(process.env.
 
     getBlob(hash) {
       return db.prepare("SELECT content FROM blobs WHERE hash = ?").get(String(hash || ""))?.content ?? null;
+    },
+
+    // tool-spillover.mjs: an oversized tool output, by chat and id (the same output again is the same row).
+    putSpill({ chatId, id, tool, runId = null, bytes, content }) {
+      db.prepare("INSERT OR REPLACE INTO tool_spill (chat_id, id, tool, run_id, bytes, content, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)").run(String(chatId), String(id), String(tool), runId, Number(bytes) || 0, String(content), now());
+      db.prepare("DELETE FROM tool_spill WHERE created_at < ?").run(new Date(Date.now() - 7 * 86_400_000).toISOString());
+      db.prepare("DELETE FROM tool_spill WHERE chat_id = ? AND rowid NOT IN (SELECT rowid FROM tool_spill WHERE chat_id = ? ORDER BY created_at DESC, rowid DESC LIMIT 40)").run(String(chatId), String(chatId));
+    },
+
+    getSpill(chatId, id) {
+      return db.prepare("SELECT content FROM tool_spill WHERE chat_id = ? AND id = ?").get(String(chatId), String(id))?.content ?? null;
     },
 
     getRun(runId) {
@@ -2100,10 +2155,11 @@ export function openStore(file, { seedProvider, coalesceMs = Number(process.env.
 
     // Integrations (Telegram/Bale bots, Telegram account). `secret` (bot token / session) never leaves the
     // server; `settings` holds non-secret state such as paired chats and the pairing code.
-    createIntegration({ kind, name, secret, settings = {} }) {
+    // ownerUserId: a member's own bot (its chats are that member's, never the owner's); null = the owner's.
+    createIntegration({ kind, name, secret, settings = {}, ownerUserId = null }) {
       const id = randomUUID();
-      db.prepare("INSERT INTO integrations (id, kind, name, secret, settings, created_at) VALUES (?, ?, ?, ?, ?, ?)")
-        .run(id, kind, name, secret, JSON.stringify(settings), now());
+      db.prepare("INSERT INTO integrations (id, kind, name, secret, settings, created_at, owner_user_id) VALUES (?, ?, ?, ?, ?, ?, ?)")
+        .run(id, kind, name, secret, JSON.stringify(settings), now(), ownerUserId || null);
       return store.getIntegration(id);
     },
 
@@ -2112,8 +2168,10 @@ export function openStore(file, { seedProvider, coalesceMs = Number(process.env.
       return row ? { ...row, enabled: Boolean(row.enabled), settings: JSON.parse(row.settings) } : null;
     },
 
-    listIntegrations() {
-      return db.prepare("SELECT id FROM integrations ORDER BY created_at").all().map((r) => store.getIntegration(r.id));
+    // userId: only that member's own; null: only the owner's; undefined: all.
+    listIntegrations({ userId } = {}) {
+      const all = db.prepare("SELECT id FROM integrations ORDER BY created_at").all().map((r) => store.getIntegration(r.id));
+      return userId === undefined ? all : all.filter((i) => (i.owner_user_id || null) === (userId || null));
     },
 
     updateIntegration(id, patch) {
@@ -2292,12 +2350,12 @@ export function openStore(file, { seedProvider, coalesceMs = Number(process.env.
     },
 
     // Jobs: a saved prompt plus a trigger (schedule today, more later) and where to deliver the answer.
-    createJob({ name, prompt, model = null, mode = "agent", agent = "platform", triggerType, trigger = {}, delivery = {}, options = {}, enabled = true, nextAt = null }) {
+    createJob({ name, prompt, model = null, mode = "agent", agent = "platform", triggerType, trigger = {}, delivery = {}, options = {}, enabled = true, nextAt = null, userId = null }) {
       const id = randomUUID();
       const at = now();
-      db.prepare(`INSERT INTO jobs (id, name, prompt, model, mode, agent, trigger_type, trigger, delivery, options, enabled, next_at, created_at, updated_at)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
-        .run(id, name, prompt, model, mode, agent || "platform", triggerType, JSON.stringify(trigger), JSON.stringify(delivery), JSON.stringify(options), Number(enabled), nextAt, at, at);
+      db.prepare(`INSERT INTO jobs (id, name, prompt, model, mode, agent, trigger_type, trigger, delivery, options, enabled, next_at, created_at, updated_at, user_id)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+        .run(id, name, prompt, model, mode, agent || "platform", triggerType, JSON.stringify(trigger), JSON.stringify(delivery), JSON.stringify(options), Number(enabled), nextAt, at, at, userId || null);
       bus.emit("jobs", { type: "created", jobId: id });
       return store.getJob(id);
     },
@@ -2307,7 +2365,9 @@ export function openStore(file, { seedProvider, coalesceMs = Number(process.env.
       return row ? jobFromRow(row) : null;
     },
 
-    listJobs() {
+    // userId: one member's jobs only; undefined = every job (the owner and the scheduler).
+    listJobs({ userId } = {}) {
+      if (userId !== undefined) return db.prepare("SELECT * FROM jobs WHERE user_id = ? ORDER BY created_at").all(String(userId)).map(jobFromRow);
       return db.prepare("SELECT * FROM jobs ORDER BY created_at").all().map(jobFromRow);
     },
 
@@ -2671,6 +2731,7 @@ function jobFromRow(row) {
     nextAt: row.next_at,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
+    userId: row.user_id || null,
   };
 }
 

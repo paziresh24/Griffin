@@ -163,5 +163,19 @@
   "طبق پلن خود سرویس؛ شرایط استفادهٔ آن سرویس با خود توست.": "Per the service's own plan; its terms of use are between you and that service.",
   "اشتراک ماهانهٔ مدل‌های متن‌باز با کلید API": "Monthly subscription to open models, with an API key",
   "اشتراک OpenCode Go (Kimi، GLM، Qwen، DeepSeek و …) از راه API رسمی خودش؛ برنامهٔ OpenCode لازم نیست.": "An OpenCode Go subscription (Kimi, GLM, Qwen, DeepSeek and more) through its own official API; the OpenCode app is not needed.",
-  "ماهانه ۱۰ دلار (Go) یا ۴۰ دلار (Go Plus)؛ با سقف ۵ ساعته، هفتگی و ماهانه.": "$10 a month (Go) or $40 (Go Plus); with 5-hour, weekly and monthly limits."
+  "ماهانه ۱۰ دلار (Go) یا ۴۰ دلار (Go Plus)؛ با سقف ۵ ساعته، هفتگی و ماهانه.": "$10 a month (Go) or $40 (Go Plus); with 5-hour, weekly and monthly limits.",
+  "حالت نصب": "Install mode",
+  "این گریفین فقط مال خودت است، یا قرار است چند نفر هر کدام دستیار خودشان را روی همین یکی داشته باشند؟ بعداً هم از تنظیمات عوض می‌شود.": "Is this Griffin just yours, or will several people each have their own assistant on this one? You can change it later in Settings.",
+  "غیرمتمرکز: گریفین خودم": "Decentralized: my own Griffin",
+  "این نصب مال یک نفر است. هر همکار گریفین خودش را دارد و ایجنت‌ها از راه شبکه با هم حرف می‌زنند؛ همکاران از تلگرام یا بله هم به دستیارت می‌رسند.": "This install belongs to one person. Each colleague runs their own Griffin and the agents talk over the network; colleagues can also reach your assistant on Telegram or Bale.",
+  "پیش‌فرض": "Default",
+  "متمرکز: یک گریفین برای چند نفر": "Centralized: one Griffin for several people",
+  "هر دو حالت همهٔ ابزارها و شبکهٔ ایجنت‌ها را دارند؛ فرقشان این است که این سرور برای یک نفر است یا برای چند نفر.": "Both modes have every tool and the agents' network; the only difference is whether this server is for one person or for several.",
+  "یک سرور برای تیم یا شرکت. هر نفر با حساب خودش وارد می‌شود و دستیار، یادداشت‌ها، ریپوها، جاب‌ها و ربات تلگرام یا بلهٔ خودش را دارد؛ مدیر نصب تعیین می‌کند هر کس در کدام ریپوها و با کدام موتورها کار کند. هر کس بخواهد، دستیارش در شبکهٔ ایجنت‌ها دیده می‌شود.": "One server for a team or company. Everyone signs in with their own account and has their own assistant, notes, repos, jobs and Telegram or Bale bot; the install's admin decides which repos and engines each person may use. Anyone who wants can make their assistant visible on the agents' network.",
+  "Gemini Web (با کوکی حساب گوگل)": "Gemini Web (with your Google account cookie)",
+  "چت، کانواس، ساخت تصویر، ویدیو و موسیقی با خود Gemini وب": "Chat, Canvas, image, video and music generation with Gemini Web itself",
+  "با کوکی نشستِ gemini.google.com که خودتان وارد شده‌اید کار می‌کند؛ بدون کلید API. روی همین سرور یک نسخهٔ کوچک از gemini-web-to-api برای هر حساب بالا می‌آید.": "Works with the cookie of a gemini.google.com session you signed in to; no API key. A small copy of gemini-web-to-api runs on this server for each account.",
+  "طبق سهمیهٔ حساب گوگل خودتان (رایگان یا Gemini Advanced).": "Follows your own Google account's quota (free or Gemini Advanced).",
+  "کل هدر Cookie را بچسبانید (F12 ← Network ← درخواست batchexecute)": "Paste the whole Cookie header (F12 → Network → a batchexecute request)",
+  "کوکی باید __Secure-1PSID و __Secure-1PSIDTS داشته باشد و فقط روی همین سرور می‌ماند. ممکن است گوگل شرایط استفاده را نقض‌شده بداند؛ ریسک حساب با خودتان است.": "The cookie must carry __Secure-1PSID and __Secure-1PSIDTS and stays on this server only. Google may consider this a breach of its terms; the account risk is yours."
 }

@@ -302,7 +302,7 @@ export function createRunner({
     const label = runLabel(chat);
     // The account of the process this turn runs in, which the chat may have been routed off already.
     entry.provider = runAccount.get(chatId) || label.provider;
-    emit("run.started", { model: label.model, mode: chat.mode, provider: entry.provider, ...(label.effort ? { effort: label.effort } : {}), wake: true });
+    emit("run.started", { model: label.model, mode: chat.mode, provider: entry.provider, ...(label.effort ? { effort: label.effort } : {}), ...(label.lane && label.lane !== "standard" ? { lane: label.lane } : {}), wake: true });
     return {
       onDelta: ({ update }) => {
         for (const event of eventsFromUpdate(update)) {

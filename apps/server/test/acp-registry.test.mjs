@@ -206,6 +206,42 @@ describe("registry-backed engine", () => {
     assert.ok(await inn.probe("openai-reg6"));
   });
 
+  it("a restart is not a sign-out: the remembered sign-in answers until the agent itself refuses", async () => {
+    const agentRow = parseRegistry(registry)[0];
+    const kv = new Map([["openai-reg7", true]]);
+    const memory = { get: (id) => kv.get(id) === true, set: (id, v) => kv.set(id, Boolean(v)) };
+    const make = (extra) =>
+      createAcpRegistryAuth({
+        agentOf: () => "kimi-code",
+        dataDir: tmp,
+        env: { ...process.env, GRIFFIN_DATA: tmp, FAKE_TERMINAL_AUTH: "1", FAKE_NEW_NEEDS_AUTH: "1", ...extra },
+        spawnImpl: (_bin, args, opts) => spawn(process.execPath, [fake, ...args], opts),
+        loadRegistryImpl: async () => ({ agents: [agentRow] }),
+        installImpl: async () => ({ command: "kimi", args: ["acp"], env: {} }),
+        memory,
+      });
+    ids.push(["acp-kimi-code", "openai-reg7"]);
+    // a fresh process: nothing is prepared yet, yet the engine is not «no key»
+    const auth = make({});
+    assert.ok(auth.identity("openai-reg7"));
+    // the agent really refuses (Authentication required): now it is signed out and remembered so
+    for (let i = 0; i < 100 && kv.get("openai-reg7") === true; i++) {
+      await auth.probe("openai-reg7").catch(() => {});
+      await new Promise((r) => setTimeout(r, 30));
+    }
+    assert.equal(kv.get("openai-reg7"), false);
+    assert.equal(auth.identity("openai-reg7"), null);
+  });
+
+  it("an ACP registry account without its own profile is trusted like Codex and Antigravity (isolated made every shell step of Kimi Code refuse)", async () => {
+    const { createProviders, PROVIDER_OPENAI, SECURITY_TRUSTED, SECURITY_ISOLATED, setAccounts } = await import("../src/providers/index.mjs");
+    setAccounts([{ id: "openai-2" }]);
+    const make = (extra) => createProviders({ accounts: [{ id: "openai-2", acpAgent: "kimi-code", ...extra }], dataDir: tmp })["openai-2"];
+    assert.equal(make({}).securityProfile, SECURITY_TRUSTED);
+    assert.equal(make({ securityProfile: SECURITY_ISOLATED }).securityProfile, SECURITY_ISOLATED);
+    assert.ok(PROVIDER_OPENAI);
+  });
+
   it("flavorFromInstall names the agent and keeps its own state folder", () => {
     const f = flavorFromInstall({ id: "kimi-code", name: "Kimi Code", version: "2.8.1" }, { command: "/x/kimi", args: ["acp"], env: { A: "1" } });
     assert.equal(f.key, "acp-kimi-code");

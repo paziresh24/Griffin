@@ -479,3 +479,23 @@ test("background:true archives the chat once the task ends; a normal request sta
   assert.equal(plain.state, "completed");
   assert.equal(store.getChat(plain.contextId).archived, 0);
 });
+
+// Another install's agent asking one of this install's members' assistants (network card "u-<name>"):
+// the chat is that member's (user_id), the caller stays the peer, and an unknown address is refused.
+test("a request naming a member's assistant opens that member's chat under the peer's caller", async () => {
+  const holder = {};
+  const scoped = setup(async (_id, emit) => { emit("text", { text: "از دستیار مریم" }); }, { memberFor: (id) => (id === "u-maryam" ? holder.row : null) });
+  holder.row = scoped.store.createAppUser({ username: "maryam", displayName: "مریم", tokenHash: "h", role: "member" });
+  const r = await scoped.tasks.send(scoped.peer, { message: "سلام", member: "u-maryam", waitSec: 2 });
+  assert.equal(r.state, "completed", JSON.stringify(r));
+  const chat = scoped.store.getChat(r.contextId);
+  assert.equal(chat.user_id, holder.row.id);
+  assert.equal(chat.caller, "peer:ali-ahmadi");
+  assert.match(String((await scoped.tasks.send(scoped.peer, { message: "x", member: "u-nobody" })).error), /unknown member/);
+  // Its conversation is not continued as the owner's assistant, nor the owner's as hers.
+  assert.match(String((await scoped.tasks.send(scoped.peer, { message: "ادامه", contextId: r.contextId })).error), /unknown contextId/);
+  const own = await scoped.tasks.send(scoped.peer, { message: "سلام صاحب", fresh: true, waitSec: 2 });
+  assert.match(String((await scoped.tasks.send(scoped.peer, { message: "ادامه", contextId: own.contextId, member: "u-maryam" })).error), /unknown contextId/);
+  const again = await scoped.tasks.send(scoped.peer, { message: "ادامه", contextId: r.contextId, member: "u-maryam", waitSec: 2 });
+  assert.equal(again.state, "completed");
+});
