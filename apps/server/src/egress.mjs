@@ -17,10 +17,12 @@ export function isAgentHost(host) {
   return isCursorHost(host);
 }
 
-// A Duplex that is usable immediately: writes are buffered until the proxy answers CONNECT,
-// so tls.connect can start its handshake synchronously on top of it.
+// A Duplex that is usable immediately: writes are buffered until the proxy answers CONNECT
+// (HTTP CONNECT or SOCKS5 RFC 1928/1929), so tls.connect / http.request can start immediately on top of it.
 export function connectTunnel(proxy, host, port) {
-  const raw = net.connect(Number(proxy.port), proxy.hostname);
+  const isSocks5 = /^socks5h?:$/i.test(String(proxy.protocol || ""));
+  const defaultPort = isSocks5 ? 1080 : proxy.protocol === "https:" ? 443 : 80;
+  const raw = net.connect(Number(proxy.port) || defaultPort, proxy.hostname);
   let ready = false;
   let pending = [];
   let head = Buffer.alloc(0);
@@ -45,22 +47,10 @@ export function connectTunnel(proxy, host, port) {
     },
   });
 
-  const onHead = (chunk) => {
-    head = Buffer.concat([head, chunk]);
-    const end = head.indexOf("\r\n\r\n");
-    if (end < 0) {
-      if (head.length > 16_384) duplex.destroy(new Error("proxy CONNECT response too large"));
-      return;
-    }
-    raw.off("data", onHead);
-    const status = head.subarray(0, head.indexOf("\r\n")).toString("latin1");
-    if (!/^HTTP\/1\.[01] 200\b/.test(status)) {
-      duplex.destroy(new Error(`proxy CONNECT ${host}:${port} failed: ${status}`));
-      return;
-    }
+  const finishReady = (rest) => {
     ready = true;
-    const rest = head.subarray(end + 4);
-    if (rest.length) duplex.push(rest);
+    raw.off("data", onHead);
+    if (rest?.length) duplex.push(rest);
     raw.on("data", (data) => {
       if (!duplex.push(data)) raw.pause();
     });
@@ -68,7 +58,100 @@ export function connectTunnel(proxy, host, port) {
     pending = [];
   };
 
+  let socksStage = isSocks5 ? "greeting" : "http";
+  const socksSendConnect = () => {
+    const hBuf = Buffer.from(String(host || ""), "utf8");
+    if (!hBuf.length || hBuf.length > 255) {
+      duplex.destroy(new Error(`invalid SOCKS5 target host: ${host}`));
+      return;
+    }
+    const pNum = Number(port) || 443;
+    raw.write(Buffer.concat([Buffer.from([0x05, 0x01, 0x00, 0x03, hBuf.length]), hBuf, Buffer.from([(pNum >> 8) & 0xff, pNum & 0xff])]));
+    socksStage = "connect";
+  };
+
+  const onHead = (chunk) => {
+    head = Buffer.concat([head, chunk]);
+    if (!isSocks5) {
+      const end = head.indexOf("\r\n\r\n");
+      if (end < 0) {
+        if (head.length > 16_384) duplex.destroy(new Error("proxy CONNECT response too large"));
+        return;
+      }
+      const status = head.subarray(0, head.indexOf("\r\n")).toString("latin1");
+      if (!/^HTTP\/1\.[01] 200\b/.test(status)) {
+        duplex.destroy(new Error(`proxy CONNECT ${host}:${port} failed: ${status}`));
+        return;
+      }
+      finishReady(head.subarray(end + 4));
+      return;
+    }
+
+    // Consume SOCKS5 handshake state machine synchronously across arbitrarily split chunks.
+    while (true) {
+      if (socksStage === "greeting") {
+        if (head.length < 2) return;
+        const ver = head[0];
+        const method = head[1];
+        head = head.subarray(2);
+        if (ver !== 0x05 || method === 0xff) {
+          duplex.destroy(new Error(`SOCKS5 greeting rejected (${ver}:${method})`));
+          return;
+        }
+        if (method === 0x02) {
+          const u = Buffer.from(decodeURIComponent(proxy.username || ""), "utf8").subarray(0, 255);
+          const p = Buffer.from(decodeURIComponent(proxy.password || ""), "utf8").subarray(0, 255);
+          raw.write(Buffer.concat([Buffer.from([0x01, u.length]), u, Buffer.from([p.length]), p]));
+          socksStage = "auth";
+          continue;
+        }
+        if (method === 0x00) {
+          socksSendConnect();
+          continue;
+        }
+        duplex.destroy(new Error(`SOCKS5 unsupported auth method: ${method}`));
+        return;
+      }
+      if (socksStage === "auth") {
+        if (head.length < 2) return;
+        const status = head[1];
+        head = head.subarray(2);
+        if (status !== 0x00) {
+          duplex.destroy(new Error(`SOCKS5 auth failed (${status})`));
+          return;
+        }
+        socksSendConnect();
+        continue;
+      }
+      if (socksStage === "connect") {
+        if (head.length < 4) return;
+        const rep = head[1];
+        const atyp = head[3];
+        const addrLen = atyp === 1 ? 4 : atyp === 4 ? 16 : atyp === 3 ? (head.length >= 5 ? 1 + head[4] : -1) : -2;
+        if (addrLen === -2) {
+          duplex.destroy(new Error(`SOCKS5 invalid address type: ${atyp}`));
+          return;
+        }
+        if (addrLen < 0 || head.length < 4 + addrLen + 2) return;
+        const rest = head.subarray(4 + addrLen + 2);
+        head = Buffer.alloc(0);
+        if (rep !== 0x00) {
+          duplex.destroy(new Error(`SOCKS5 CONNECT ${host}:${port} failed (rep=${rep})`));
+          return;
+        }
+        finishReady(rest);
+        return;
+      }
+      return;
+    }
+  };
+
   raw.on("connect", () => {
+    if (isSocks5) {
+      const methods = proxy.username ? Buffer.from([0x05, 0x02, 0x00, 0x02]) : Buffer.from([0x05, 0x01, 0x00]);
+      raw.write(methods);
+      return;
+    }
     // http://user:pass@host:port: the same credentials fetch sends (setGlobalProxyFromEnv).
     const auth = proxy.username
       ? `Proxy-Authorization: Basic ${Buffer.from(`${decodeURIComponent(proxy.username)}:${decodeURIComponent(proxy.password)}`).toString("base64")}\r\n`

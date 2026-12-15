@@ -69,3 +69,21 @@ test("GET /api/usage/tokens: rows from the usage index, each with its run's mode
   assert.deepEqual(body.byChat.map((c) => [c.title, c.models]), [["سؤال دیسک", ["glm-5.3-flash", "sonnet"]]]);
   assert.equal((await (await app.request("/api/usage/tokens?days=999")).json()).range, 90, "capped at 90 days");
 });
+
+test("per-chat day breakdown is gated by GRIFFIN_DAY_BREAKDOWN (trial: one install only)", async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "griffin-tokens-gate-"));
+  const store = openStore(path.join(dir, "db.sqlite"));
+  const app = createApp({ store, runner: { activeCount: () => 0 } });
+  const prev = process.env.GRIFFIN_DAY_BREAKDOWN;
+  try {
+    process.env.GRIFFIN_DAY_BREAKDOWN = "off";
+    assert.equal((await app.request("/api/usage/tokens?date=2026-12-10")).status, 404);
+    assert.equal((await (await app.request("/api/usage/tokens?days=7")).json()).dayBreakdown, false);
+    process.env.GRIFFIN_DAY_BREAKDOWN = "on";
+    assert.equal((await app.request("/api/usage/tokens?date=2026-12-10")).status, 200);
+    assert.equal((await (await app.request("/api/usage/tokens?days=7")).json()).dayBreakdown, true);
+  } finally {
+    if (prev === undefined) delete process.env.GRIFFIN_DAY_BREAKDOWN;
+    else process.env.GRIFFIN_DAY_BREAKDOWN = prev;
+  }
+});

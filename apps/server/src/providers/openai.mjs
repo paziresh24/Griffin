@@ -16,6 +16,8 @@ import { sortedToolEntries } from "../tool-order.mjs";
 import { estimateFamily, estimateTextTokens } from "../token-estimate.mjs";
 import { buildCheckpoint } from "../checkpoint.mjs";
 import { laneEffort } from "../work-lanes.mjs";
+import { createEgressFetch } from "../account-egress.mjs";
+import { AGY_ACCESS_BLOCKED, AGY_VERIFY_TEXT } from "../engine-state.mjs";
 
 export { PROVIDER_OPENAI };
 
@@ -194,7 +196,8 @@ export function createOpenAIProvider({
   curatedModels = [],
   freeOnlyModels = false,
   fallbackPool = [],
-  fetchImpl = globalThis.fetch.bind(globalThis),
+  egress = null,
+  fetchImpl = null,
   idleMs = 90_000,
   runawayRounds = RUNAWAY_ROUNDS,
   compactAtTokens = COMPACT_AT_TOKENS,
@@ -221,6 +224,7 @@ export function createOpenAIProvider({
   contextWindows = null,
   log = console,
 } = {}) {
+  const fetchFn = fetchImpl || createEgressFetch(egress);
   const root = String(baseUrl || "").replace(/\/+$/, "");
   const transport = plan ? PLAN_TRANSPORTS[plan] || null : null;
   const limiter = rateLimiter || createAdaptiveLimiter();
@@ -611,6 +615,12 @@ export function createOpenAIProvider({
           }
         }
         const text = String(error?.message);
+        if ((AGY_ACCESS_BLOCKED.test(text) || AGY_VERIFY_TEXT.test(text)) && !error?.partialText) {
+          error.code = "auth_failed";
+          error.autoFallback = true;
+          done();
+          throw error;
+        }
         const hasResetHint = error?.status === 429 && /(?:resets?\s+in|reset\s+after)\s+\d+/i.test(text);
         const hasQuotaText =
           hasResetHint ||
@@ -720,7 +730,7 @@ export function createOpenAIProvider({
   let catalogCache = null;
   async function planCatalog(grant, { fresh = false } = {}) {
     if (!fresh && catalogCache && Date.now() - catalogCache.at < 10 * 60_000) return catalogCache.value;
-    const value = await transport.catalog(grant, { baseUrl: root, fetchImpl });
+    const value = await transport.catalog(grant, { baseUrl: root, fetchImpl: fetchFn });
     catalogCache = { at: Date.now(), value };
     return value;
   }
@@ -729,13 +739,14 @@ export function createOpenAIProvider({
   async function planResponse(payload, { signal, sessionId }) {
     for (let attempt = 0; ; attempt += 1) {
       const grant = await credentials({ force: attempt > 0 });
+      let nextPayload = payload;
       if (transport.resolve) {
         const catalog = await planCatalog(grant).catch(() => null);
-        payload = { ...payload, model: transport.resolve(payload.model, payload.reasoning_effort, catalog) };
+        nextPayload = { ...payload, model: transport.resolve(payload.model, payload.reasoning_effort, catalog) };
       }
-      const req = transport.request(payload, grant, { baseUrl: root, sessionId });
-      const response = await fetchImpl(req.url, { method: "POST", headers: req.headers, body: JSON.stringify(req.body), signal });
-      if (response.status !== 401 || attempt > 0) return response;
+      const req = transport.request(nextPayload, grant, { baseUrl: root, sessionId });
+      const response = await fetchFn(req.url, { method: "POST", headers: req.headers, body: JSON.stringify(req.body), signal });
+      if (response.status !== 401 || attempt > 0) return { response, grant, payload: nextPayload };
       await response.body?.cancel?.().catch(() => {});
     }
   }
@@ -748,7 +759,7 @@ export function createOpenAIProvider({
 
   async function requestStream(payload, { signal, emit, poke, state, sessionId }) {
     if (transport) {
-      const response = await planResponse(payload, { signal, sessionId });
+      const { response, grant, payload: sentPayload } = await planResponse(payload, { signal, sessionId });
       if (!response.ok) {
         const text = await response.text().catch(() => "");
         let parsed = null;
@@ -764,7 +775,7 @@ export function createOpenAIProvider({
           retryAfterMs: Number.isFinite(retryAfter) && retryAfter > 0 ? retryAfter * 1000 : null,
         });
       }
-      if (transport.consume) return withLiveFlags(await transport.consume(response.body, emit, { poke, state }), true);
+      if (transport.consume) return withLiveFlags(await transport.consume(response.body, emit, { poke, state, payload: sentPayload, grant, fetchImpl: fetchFn }), true);
       const contentType = response.headers.get("content-type") || "";
       if (!contentType.includes("event-stream")) {
         const json = await response.json();
@@ -782,7 +793,7 @@ export function createOpenAIProvider({
       const bodyPayload = slot.modelOverride ? { ...payload, model: slot.modelOverride, stream: true } : { ...payload, stream: true };
       let response;
       try {
-        response = await fetchImpl(`${slot.baseUrl}/chat/completions`, {
+        response = await fetchFn(`${slot.baseUrl}/chat/completions`, {
           method: "POST",
           headers: authHeaders(slot.key, sessionId),
           body: JSON.stringify({ ...bodyPayload, model: wireModel(bodyPayload.model, slot.baseUrl) }),
@@ -1311,7 +1322,7 @@ export function createOpenAIProvider({
               status: abort.signal.aborted ? "cancelled" : "error",
               error: {
                 message: String(error?.message || error),
-                ...(error?.code === "plan_limit" || error?.code === "engine_unavailable" || error?.code === "no_answer" || error?.code === "bogus_answer"
+                ...(error?.code === "plan_limit" || error?.code === "engine_unavailable" || error?.code === "auth_failed" || error?.code === "no_answer" || error?.code === "bogus_answer"
                   ? {
                       code: error.code,
                       ...(typeof error.autoFallback === "boolean" ? { autoFallback: error.autoFallback } : {}),
@@ -1381,7 +1392,7 @@ export function createOpenAIProvider({
       if (transport) {
         const grant = await credentials();
         if (transport.catalog) return (await planCatalog(grant, { fresh: true })).models.map((m) => ({ ...m, provider: PROVIDER_OPENAI }));
-        return (await transport.models(grant, { baseUrl: root, fetchImpl })).map((m) => ({ ...m, provider: PROVIDER_OPENAI }));
+        return (await transport.models(grant, { baseUrl: root, fetchImpl: fetchFn })).map((m) => ({ ...m, provider: PROVIDER_OPENAI }));
       }
       const curated = (Array.isArray(curatedModels) ? curatedModels : []).map((m) =>
         typeof m === "string" ? { id: m, name: m, provider: PROVIDER_OPENAI } : { id: String(m.id), name: String(m.name || m.id), provider: PROVIDER_OPENAI },
@@ -1407,7 +1418,7 @@ export function createOpenAIProvider({
       let lastStatus = 0;
       for (const k of tryKeys) {
         try {
-          const response = await fetchImpl(`${root}/models`, {
+          const response = await fetchFn(`${root}/models`, {
             method: "GET",
             headers: authHeaders(k),
             signal: AbortSignal.timeout(20_000),
@@ -1448,7 +1459,7 @@ export function createOpenAIProvider({
       if (transport) {
         try {
           const grant = await credentials();
-          const list = await transport.models(grant, { baseUrl: root, fetchImpl });
+          const list = await transport.models(grant, { baseUrl: root, fetchImpl: fetchFn });
           return { ok: true, status: 200, ms: Date.now() - started, models: list.length };
         } catch (error) {
           return { ok: false, status: error?.status ?? null, error: error?.code === "auth" ? "http_401" : error?.status ? `http_${error.status}` : String(error?.cause?.code || error?.message || error), ms: Date.now() - started };
@@ -1458,7 +1469,7 @@ export function createOpenAIProvider({
       let lastRes = { ok: false, status: null, error: "unreachable" };
       for (const slot of slots) {
         try {
-          const response = await fetchImpl(`${slot.baseUrl}/models`, {
+          const response = await fetchFn(`${slot.baseUrl}/models`, {
             method: "GET",
             headers: authHeaders(slot.key),
             signal: AbortSignal.timeout(8_000),
@@ -1532,7 +1543,7 @@ export function createOpenAIProvider({
       if (transport?.usage) {
         try {
           const grant = await credentials();
-          return { provider: PROVIDER_OPENAI, windows: await transport.usage(grant, { baseUrl: root, fetchImpl }) };
+          return { provider: PROVIDER_OPENAI, windows: await transport.usage(grant, { baseUrl: root, fetchImpl: fetchFn }) };
         } catch (error) {
           return { error: error?.status ? `http ${error.status}` : String(error?.message || error) };
         }
@@ -1540,7 +1551,7 @@ export function createOpenAIProvider({
       // Synthetic: one weekly window that regenerates 2% every 202 minutes (no fixed reset time).
       if (apiKey && needsHfPrefix) {
         try {
-          const quota = parseSyntheticQuota(await syntheticQuotaFetch({ key: apiKey, fetchImpl }));
+          const quota = parseSyntheticQuota(await syntheticQuotaFetch({ key: apiKey, fetchImpl: fetchFn }));
           if (!quota.available) return { error: quota.reason };
           return {
             provider: PROVIDER_OPENAI,
@@ -1551,9 +1562,9 @@ export function createOpenAIProvider({
         }
       }
       // OpenCode Go: its own rolling / weekly / monthly windows (percent used), read with the same key + client headers.
-      if (apiKey && sessionHeader === "x-opencode-session") {
+      if (apiKey && sessionHeader === "x-opencode-session" && /\/inference\/go(?:\/|$)/.test(root)) {
         try {
-          const parsed = parseGoUsage(await goUsageFetch({ baseUrl: root, key: keys[0] || apiKey, headers: authHeaders("", "") }));
+          const parsed = parseGoUsage(await goUsageFetch({ baseUrl: root, key: keys[0] || apiKey, headers: authHeaders("", ""), fetchImpl: fetchFn }));
           if (!parsed) return { error: "no usage" };
           return {
             provider: PROVIDER_OPENAI,
@@ -1566,7 +1577,7 @@ export function createOpenAIProvider({
       if (!apiKey || !/\bz\.ai\b/.test(root)) return null;
       const origin = root.replace(/\/api\/.*$/, "");
       try {
-        const response = await fetchImpl(`${origin}/api/monitor/usage/quota/limit`, {
+        const response = await fetchFn(`${origin}/api/monitor/usage/quota/limit`, {
           method: "GET",
           headers: authHeaders(),
           signal: AbortSignal.timeout(10_000),

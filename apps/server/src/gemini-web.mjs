@@ -11,6 +11,11 @@ import path from "node:path";
 import crypto from "node:crypto";
 
 export const GEMINI_WEB_PRESET = "gemini-web";
+// The second program (github.com/Sophomoresty/gemini-web2api, MIT, one Python file): chat and tools through
+// gemini.google.com with NO cookie needed (anonymous), or with one for the account's own models. It has no
+// cookie rotation of its own, which is what ended every cookie session of the first program within the hour.
+export const GEMINI_WEB2API_PRESET = "gemini-web2api";
+export const isGeminiWebPreset = (id) => id === GEMINI_WEB_PRESET || id === GEMINI_WEB2API_PRESET;
 export const GEMINI_WEB_FIRST_PORT = 4990;
 const PORT_RANGE = 40;
 const BIN_NAME = "gemini-web-to-api";
@@ -50,7 +55,13 @@ export function nextPort(taken) {
   return null;
 }
 
-export const geminiWebBaseUrl = (port) => `http://127.0.0.1:${port}/openai/v1`;
+export const geminiWebBaseUrl = (port, preset = GEMINI_WEB_PRESET) => `http://127.0.0.1:${port}${preset === GEMINI_WEB2API_PRESET ? "/v1" : "/openai/v1"}`;
+
+/** Where the Python program is: GEMINI_WEB2API_DIR, the image's /opt copy, or <data>/gemini-web2api. Null when none exists. */
+export function findWeb2apiDir({ dataDir, env = process.env } = {}) {
+  const candidates = [env.GEMINI_WEB2API_DIR, "/opt/gemini-web2api", dataDir ? path.join(dataDir, "gemini-web2api") : null].filter(Boolean);
+  return candidates.find((d) => fs.existsSync(path.join(d, "gemini_web2api.py"))) || null;
+}
 
 /** Where the program is: GEMINI_WEB_BIN, the image's /opt copy, or <data>/bin. Null when none exists. */
 export function findBinary({ dataDir, env = process.env } = {}) {
@@ -65,13 +76,74 @@ export function findBinary({ dataDir, env = process.env } = {}) {
   }) || null;
 }
 
-const fingerprint = (cookie, user) => crypto.createHash("sha256").update(`${user}\n${cookie}`).digest("hex").slice(0, 16);
+/**
+ * One request at a time with a random 1.5–4 s gap: the program's own README suggests exactly this for a session
+ * Gemini Web starts treating as bot traffic, and an agent that loops over tools sends bursts (every session of
+ * 2026-12-06/07 ended not long after image attempts). GRIFFIN_GEMINI_WEB_MAX_CONCURRENT, _MIN_GAP_MS and
+ * _MAX_GAP_MS change it; 0 turns a limit off.
+ */
+export function pacingEnv(env = process.env) {
+  const num = (name, fallback) => {
+    const n = Number(env[name]);
+    return Number.isFinite(n) && n >= 0 ? Math.floor(n) : fallback;
+  };
+  const min = num("GRIFFIN_GEMINI_WEB_MIN_GAP_MS", 1500);
+  return {
+    GEMINI_MAX_CONCURRENT: String(num("GRIFFIN_GEMINI_WEB_MAX_CONCURRENT", 1)),
+    GEMINI_MIN_GAP_MS: String(min),
+    GEMINI_MAX_GAP_MS: String(Math.max(min, num("GRIFFIN_GEMINI_WEB_MAX_GAP_MS", 4000))),
+  };
+}
 
 /**
- * accounts(): [{ id, port, cookie, authUser }] — the accounts that should have a copy running.
+ * Minutes between the program's own cookie rotations. Its default is 24 h; a session that was never rotated
+ * stopped being accepted for a NEW start within about three hours (2026-12-06: the header pasted at 14:10 worked
+ * for three starts until 14:26 and was refused at 17:10, even with the session the program had saved), so the
+ * default here is 60. GRIFFIN_GEMINI_WEB_REFRESH_MIN changes it (never below 10: the program's own floor).
+ */
+export function refreshMinutes(env = process.env) {
+  const n = Number(env.GRIFFIN_GEMINI_WEB_REFRESH_MIN);
+  return Number.isFinite(n) && n > 0 ? Math.max(10, Math.floor(n)) : 60;
+}
+
+/**
+ * A proxy only for this account's copy of the program ("" = none set: the copy inherits the machine's own
+ * HTTPS_PROXY, as before; "direct" = no proxy at all). The program is a separate process, so the proxy reaches
+ * nothing else: Claude and the rest of the app keep the machine's exit (owner 2026-12-07).
+ */
+export function proxyProblem(value) {
+  const v = String(value ?? "").trim();
+  if (!v || v === "direct") return null;
+  try {
+    const u = new URL(v);
+    if (!["http:", "https:", "socks5:", "socks5h:"].includes(u.protocol)) return "پراکسی باید http، https یا socks5 باشد";
+    if (!u.hostname) return "آدرس پراکسی میزبان ندارد";
+    return null;
+  } catch {
+    return "آدرس پراکسی درست نیست";
+  }
+}
+
+/** The proxy URL with its password hidden, safe to show or log. */
+export function proxyLabel(value) {
+  const v = String(value ?? "").trim();
+  if (!v) return "";
+  if (v === "direct") return "direct";
+  try {
+    const u = new URL(v);
+    return `${u.protocol}//${u.username ? "***@" : ""}${u.host}`;
+  } catch {
+    return "";
+  }
+}
+
+const fingerprint = (cookie, user, proxy = "") => crypto.createHash("sha256").update(`${user}\n${proxy}\n${cookie}`).digest("hex").slice(0, 16);
+
+/**
+ * accounts(): [{ id, port, cookie, authUser, proxy }] — the accounts that should have a copy running.
  * spawnImpl is for tests. The returned object's sync() is cheap and safe to call after every account change.
  */
-export function createGeminiWebSidecars({ accounts, bin, dataDir, log = console, spawnImpl = spawn, env = process.env } = {}) {
+export function createGeminiWebSidecars({ accounts, bin, web2apiDir = null, dataDir, log = console, spawnImpl = spawn, env = process.env } = {}) {
   const running = new Map(); // id -> { child, port, fp, stopping }
 
   function stop(id) {
@@ -86,29 +158,69 @@ export function createGeminiWebSidecars({ accounts, bin, dataDir, log = console,
     }
   }
 
-  function start({ id, port, cookie, authUser }) {
+  function start({ id, port, cookie, authUser, proxy, impl }) {
     const home = path.join(dataDir, "gemini-web", id);
     fs.mkdirSync(path.join(home, ".cookies"), { recursive: true, mode: 0o700 });
-    const child = spawnImpl(bin, [], {
+    // The program's own log (it never prints a cookie) goes to a file next to its session so a refused rotation
+    // or a lost session can be read afterwards; cut at 2 MB on each start.
+    const logPath = path.join(home, "gemini-web.log");
+    try {
+      if (fs.statSync(logPath).size > 2_000_000) fs.truncateSync(logPath, 0);
+    } catch {
+      /* no log yet */
+    }
+    let logFd = null;
+    try {
+      logFd = fs.openSync(logPath, "a", 0o600);
+    } catch {
+      /* the pipes below still keep the last lines */
+    }
+    const py = impl === "py";
+    let command = bin;
+    let args = [];
+    if (py) {
+      // The Python program reads a JSON config and (for the account's own models) a cookie file: both live in the
+      // account's own folder, 0600; the cookie file is removed when the account has no cookie.
+      const cookieFile = path.join(home, "cookie.txt");
+      if (cookie) fs.writeFileSync(cookieFile, `${cookie}\n`, { mode: 0o600 });
+      else fs.rmSync(cookieFile, { force: true });
+      const configPath = path.join(home, "config.json");
+      fs.writeFileSync(
+        configPath,
+        JSON.stringify({ port, host: "127.0.0.1", api_keys: [], cookie_file: cookie ? cookieFile : null, auth_user: authUser || null, proxy: proxy && proxy !== "direct" ? proxy : null, temporary_chats: true, log_requests: false }),
+        { mode: 0o600 },
+      );
+      command = "python3";
+      args = [path.join(web2apiDir, "gemini_web2api.py"), "--config", configPath];
+    }
+    const child = spawnImpl(command, args, {
       cwd: home,
-      stdio: ["ignore", "pipe", "pipe"],
+      stdio: ["ignore", logFd ?? "pipe", logFd ?? "pipe"],
       env: {
         PATH: env.PATH || "/usr/bin:/bin",
         HOME: home,
         // Only what the program needs; the rest of this process's secrets stay out.
-        ...(env.HTTPS_PROXY ? { HTTPS_PROXY: env.HTTPS_PROXY } : {}),
-        ...(env.HTTP_PROXY ? { HTTP_PROXY: env.HTTP_PROXY } : {}),
+        ...(proxy === "direct"
+          ? {}
+          : proxy
+            ? { HTTPS_PROXY: proxy, HTTP_PROXY: proxy }
+            : { ...(env.HTTPS_PROXY ? { HTTPS_PROXY: env.HTTPS_PROXY } : {}), ...(env.HTTP_PROXY ? { HTTP_PROXY: env.HTTP_PROXY } : {}) }),
         NO_PROXY: "127.0.0.1,localhost",
         PORT: String(port),
         APP_ENV: "production",
-        GEMINI_COOKIES: cookie,
-        GEMINI_AUTH_USER: authUser || "",
-        GEMINI_REFRESH_INTERVAL: "1440",
-        GEMINI_MAX_RETRIES: "3",
-        RATE_LIMIT_ENABLED: "false",
+        ...(py
+          ? {}
+          : {
+              GEMINI_COOKIES: cookie,
+              GEMINI_AUTH_USER: authUser || "",
+              GEMINI_REFRESH_INTERVAL: String(refreshMinutes(env)),
+              GEMINI_MAX_RETRIES: "3",
+              ...pacingEnv(env),
+              RATE_LIMIT_ENABLED: "false",
+            }),
       },
     });
-    const entry = { child, port, fp: fingerprint(cookie, authUser), stopping: false };
+    const entry = { child, port, fp: fingerprint(cookie, authUser, `${proxy}\n${impl || ""}`), stopping: false };
     running.set(id, entry);
     const tail = [];
     const keep = (buf) => {
@@ -118,8 +230,24 @@ export function createGeminiWebSidecars({ accounts, bin, dataDir, log = console,
     child.stdout?.on("data", keep);
     child.stderr?.on("data", keep);
     child.on("exit", (code, signal) => {
+      if (logFd !== null) {
+        try {
+          fs.closeSync(logFd);
+        } catch {
+          /* closed */
+        }
+      }
       if (running.get(id) === entry) running.delete(id);
-      if (!entry.stopping) log.warn?.(`[gemini-web] ${id} exited (${signal || code}); last: ${tail.slice(-3).join(" | ").replace(/__Secure-\w+=[^;\s]+/g, "[cookie]")}`);
+      if (!entry.stopping) {
+        if (!tail.length) {
+          try {
+            tail.push(...fs.readFileSync(logPath, "utf8").trim().split("\n").slice(-3).map((l) => l.slice(0, 300)));
+          } catch {
+            /* no file */
+          }
+        }
+        log.warn?.(`[gemini-web] ${id} exited (${signal || code}); last: ${tail.slice(-3).join(" | ").replace(/__Secure-\w+=[^;\s]+/g, "[cookie]")}`);
+      }
     });
     child.on("error", (error) => log.warn?.(`[gemini-web] ${id}: ${error.message}`));
   }
@@ -128,21 +256,26 @@ export function createGeminiWebSidecars({ accounts, bin, dataDir, log = console,
     /** Bring the running copies in line with accounts(). Returns { started, stopped, missingBinary }. */
     sync() {
       const wanted = new Map();
-      for (const a of accounts() || []) if (a?.id && a.port && !cookieProblem(a.cookie)) wanted.set(a.id, a);
+      for (const a of accounts() || []) {
+        if (!a?.id || !a.port || proxyProblem(a.proxy)) continue;
+        // The Python program also runs without a cookie (anonymous); the Go one cannot.
+        if (a.impl === "py" ? a.cookie && cookieProblem(a.cookie) : cookieProblem(a.cookie)) continue;
+        wanted.set(a.id, a);
+      }
       const result = { started: [], stopped: [], missingBinary: false };
       for (const id of [...running.keys()]) {
         const w = wanted.get(id);
-        if (!w || running.get(id).port !== w.port || running.get(id).fp !== fingerprint(w.cookie, w.authUser)) {
+        if (!w || running.get(id).port !== w.port || running.get(id).fp !== fingerprint(w.cookie, w.authUser, `${w.proxy}\n${w.impl || ""}`)) {
           stop(id);
           result.stopped.push(id);
         }
       }
-      if (wanted.size && !bin) {
-        result.missingBinary = true;
-        return result;
-      }
       for (const [id, a] of wanted) {
         if (running.has(id)) continue;
+        if (a.impl === "py" ? !web2apiDir : !bin) {
+          result.missingBinary = true;
+          continue;
+        }
         start(a);
         result.started.push(id);
       }

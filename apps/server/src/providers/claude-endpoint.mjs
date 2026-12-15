@@ -67,6 +67,52 @@ export const CLAUDE_ENDPOINTS = [
       { id: "hf:openai/gpt-oss-120b", name: "GPT-OSS-120B", contextWindow: 128_000 },
     ],
   },
+  // BigModel (Zhipu CN) Coding Plan Anthropic-compatible endpoint (paired with zcode-bigmodel OAuth or API key).
+  {
+    id: "bigmodel",
+    label: "GLM (BigModel CN)",
+    baseUrl: "https://open.bigmodel.cn/api/anthropic",
+    chatBaseUrl: "https://open.bigmodel.cn/api/coding/paas/v4",
+    keyFile: "bigmodel.api-key",
+    defaultModel: "glm-5.4[1m]",
+    smallModel: "glm-5.3-flash[1m]",
+    models: [
+      { id: "glm-5.4[1m]", name: "GLM-5.4", contextWindow: 1_000_000, defaultEffort: "max", efforts: ["low", "high", "max"] },
+      { id: "glm-5.3[1m]", name: "GLM-5.3", contextWindow: 1_000_000, defaultEffort: "max", efforts: ["low", "high", "max"] },
+      { id: "glm-5.3-flash[1m]", name: "GLM-5.3-Flash", contextWindow: 1_000_000, defaultEffort: "high", efforts: ["low", "high", "max"] },
+    ],
+  },
+  // StepFun StepCode CN & Global Anthropic-compatible endpoints (omc-stepcode-oauth).
+  {
+    id: "stepcode",
+    label: "StepCode (StepFun CN)",
+    baseUrl: "https://api.stepfun.com/step_plan",
+    chatBaseUrl: "https://api.stepfun.com/step_plan/v1",
+    defaultModel: "step-3.5-flash",
+    smallModel: "step-3.5-flash",
+    models: [
+      { id: "step-3.5-flash", name: "Step 3.5 Flash", contextWindow: 256_000 },
+      { id: "step-3.7-flash", name: "Step 3.7 Flash", contextWindow: 256_000 },
+      { id: "step-5", name: "Step 5", contextWindow: 256_000 },
+      { id: "step-5-preview", name: "Step 5 Preview", contextWindow: 256_000 },
+      { id: "step-router-v1", name: "Step Router v1", contextWindow: 256_000 },
+    ],
+  },
+  {
+    id: "stepcode-oversea",
+    label: "StepCode Global (StepFun AI)",
+    baseUrl: "https://api.stepfun.ai/step_plan",
+    chatBaseUrl: "https://api.stepfun.ai/step_plan/v1",
+    defaultModel: "step-3.5-flash",
+    smallModel: "step-3.5-flash",
+    models: [
+      { id: "step-3.5-flash", name: "Step 3.5 Flash", contextWindow: 256_000 },
+      { id: "step-3.7-flash", name: "Step 3.7 Flash", contextWindow: 256_000 },
+      { id: "step-5", name: "Step 5", contextWindow: 256_000 },
+      { id: "step-5-preview", name: "Step 5 Preview", contextWindow: 256_000 },
+      { id: "step-router-v1", name: "Step Router v1", contextWindow: 256_000 },
+    ],
+  },
   // Any Anthropic-compatible endpoint: base URL, model, small model and window come from the
   // account's own settings (kv "provider:<id>" baseUrl/model/smallModel/contextWindow).
   { id: "custom", label: "Custom endpoint", baseUrl: "", defaultModel: "", models: [] },
@@ -149,7 +195,7 @@ export function endpointEnv(endpoint, key, model, base = process.env) {
     // - CLAUDE_CODE_MAX_OUTPUT_TOKENS: an unrecognized model is asked for 32000 output tokens, a model
     //   the CLI knows for 128000. GLM-5.x answers with up to 128K; Z.ai takes max_tokens up to 131072.
     // - Nonessential traffic and telemetry off.
-    ...(endpoint.id === "zai"
+    ...(["zai", "bigmodel"].includes(endpoint.id)
       ? {
           API_TIMEOUT_MS: "3000000",
           CLAUDE_CODE_SIMPLE_SYSTEM_PROMPT: "0",

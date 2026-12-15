@@ -29,6 +29,7 @@ import { readProfileCache } from "../profile.js";
 import { NovaMascot } from "./NovaMascot.jsx";
 import { NovaSheet } from "./NovaSheet.jsx";
 import { openImageLightbox } from "./ImageLightbox.jsx";
+import { ATTACH_EVENT } from "../annotate.js";
 import { NovaCheckIcon, NovaCopyIcon, NovaNewIcon, NovaSendIcon } from "./NovaIcons.jsx";
 import { statusLabel, statusTone, systemNote } from "../system-note.js";
 import { SelectionActions } from "./SelectionActions.jsx";
@@ -41,6 +42,8 @@ import { loadDraft, saveDraft } from "../draft.js";
 import { ASK_EVENT, joinAskLink, takeAskLink } from "../ask-link.js";
 import { MAX_RECORD_MS, joinDictation, pickAudioMime, recordClock, toWav } from "../dictation.js";
 import { holdReload } from "../new-version.js";
+import { askConfirm } from "../dialog.jsx";
+import { isHeavyModel } from "../model-policy.js";
 import { HomeNotes, ScheduledPeek, SendLater } from "./Notes.jsx";
 import { QueuePeek } from "./QueuePeek.jsx";
 import { TasksPeek } from "./TasksPeek.jsx";
@@ -334,6 +337,28 @@ function ThreadBody({ runInfo, readOnly, agentLabel, agent, fresh, recentTitles,
   );
 }
 
+// Nova (owner 2026-12-07): when the open chat's run ends, the mascot pops up on the box once —
+// rises, one happy hop with its wings, a few sparks — then sits there quietly until the next
+// message starts a run. Opening a chat that is already done shows nothing.
+function NovaDoneBuddy({ title }) {
+  const { chatId } = useContext(ChatContext);
+  const running = useAuiState((s) => s.thread.isRunning);
+  const seen = useRef({ chatId, running });
+  const [cheer, setCheer] = useState(0);
+  useEffect(() => {
+    const prev = seen.current;
+    seen.current = { chatId, running };
+    if (prev.chatId !== chatId || running) setCheer(0);
+    else if (prev.running) setCheer((n) => n + 1);
+  }, [chatId, running]);
+  if (!cheer) return null;
+  return (
+    <div key={cheer} className="g-nova-done-buddy pointer-events-none absolute -top-[18px] end-7 z-10">
+      <NovaMascot size={38} mood="peek" celebrate />
+    </div>
+  );
+}
+
 // docked: the composer is in the page's footer (ThreadBody), so the hero leaves its slot empty.
 function WelcomeHero({ agent, agentLabel, recentTitles, onSuggestion, mode, model, onModeChange, onModelChange, effort, onEffortChange, top, compact, board, docked = false }) {
   const meta = agentMeta(agent);
@@ -415,8 +440,8 @@ function WelcomeHero({ agent, agentLabel, recentTitles, onSuggestion, mode, mode
           ) : null}
           {composer ? (
             <div className="relative order-2 w-full sm:order-2">
-              <div className="g-nova-composer-buddy pointer-events-auto absolute -top-[18px] end-7 z-10 hidden sm:block">
-                <NovaMascot size={38} mood="peek" interactive title={meta.label} />
+              <div className="g-nova-composer-buddy pointer-events-none absolute -top-[18px] end-7 z-10 hidden sm:block">
+                <NovaMascot size={38} mood="peek" />
               </div>
               {composer}
             </div>
@@ -689,8 +714,9 @@ function subscribeClock(onChange) {
   };
 }
 
-// When, as a clock («۱۴:۰۳», «دیروز ۱۴:۰۳»; owner: «۳ دقیقه پیش کلا خوب نیست»), while the pointer
-// rests on the message; the exact date and time (weekday, seconds) as its tooltip. The Karsara skin
+// When, as a clock («۱۴:۰۳», «دیروز ۱۴:۰۳»; owner: «۳ دقیقه پیش کلا خوب نیست»), always shown under
+// the message (owner 2026-12-08: «همیشه نشون بده، الان باید موس رو بیارم»); the exact date and time
+// (weekday, seconds) as its tooltip. The Karsara skin
 // keeps Karsara's elapsed time («۲ روز و ۲ ساعت پیش»), as its owner reads it today.
 const MessageTime = memo(function MessageTime({ at }) {
   useSyncExternalStore(subscribeClock, () => tickClock.tick, () => 0);
@@ -698,7 +724,7 @@ const MessageTime = memo(function MessageTime({ at }) {
   const text = useFlag("timeAgo") ? fullAgo(at) : clockLabel(at);
   if (!text) return null;
   return (
-    <span className="text-xs text-muted-foreground opacity-0 transition-opacity group-hover:opacity-100 group-focus-within:opacity-100 pointer-coarse:opacity-80" title={exact}>
+    <span className="g-msg-time text-xs text-muted-foreground" title={exact}>
       {text}
     </span>
   );
@@ -1079,6 +1105,7 @@ function KeptActions() {
   const bar = keptBar({ chatId, record, kept, lastFailed: Boolean(custom?.last) && custom?.run?.status === "error" });
   if (!bar) return null;
   const { id, closable } = bar;
+  const chat = record && record.id === id ? record : null;
   const act = async (fn, done) => {
     setBusy(true);
     try {
@@ -1092,6 +1119,24 @@ function KeptActions() {
   };
   // custom.onRetry already reports its own error to the chat (runtime.jsx onError).
   const retry = () => act(kept ? custom.onRetry : () => api(`/api/chats/${id}/retry`, { method: "POST" }));
+  // «دوباره با…»: the engine that failed is not tried again — the chat moves to the engine picked here
+  // (its session handle goes with the provider change, the next run reseeds from the text) and the
+  // failed message / last turn goes on at once (owner 2026-12-12).
+  const retryOn = (model) =>
+    act(async () => {
+      if (!chat || !model || model === (chat.model || "")) return retry_();
+      const heavy = isHeavyModel(model);
+      if (heavy && !(await askConfirm(t("{what} از سهمیهٔ پلن بیشتر مصرف می‌کند. مطمئنی؟", { what: model }), { danger: true, yes: t("بله، اجرا شود") }))) return;
+      await api(`/api/chats/${id}`, { method: "PATCH", body: { model, ...(heavy ? { confirm: true } : {}) } });
+      await retry_();
+    }, t("روی موتور تازه دوباره اجرا شد"));
+  const retry_ = () => (kept ? custom.onRetry() : api(`/api/chats/${id}/retry`, { method: "POST" }));
+  const picker = chat ? (
+    <span className="inline-flex items-center gap-1">
+      <span>{t("دوباره با")}</span>
+      <ModelPicker compact model={chat.model || ""} agent={chat.agent || "griffin"} onChange={retryOn} />
+    </span>
+  ) : null;
   const resolve = () => act(() => api(`/api/chats/${id}/resolve`, { method: "POST" }), t("حل شد"));
   const close = () =>
     act(async () => {
@@ -1106,6 +1151,7 @@ function KeptActions() {
         <button type="button" disabled={busy} onClick={retry} className="g-btn inline-flex min-h-11 min-w-28 items-center justify-center gap-1.5 rounded-lg border px-3 hover:bg-muted disabled:opacity-50">
           <RotateCcw className="size-4" /> {t("دوباره")}
         </button>
+        {picker}
         <button type="button" disabled={busy} onClick={resolve} className="g-btn inline-flex min-h-11 items-center justify-center gap-1.5 rounded-lg border px-3 hover:bg-muted disabled:opacity-50">
           <Check className="size-4" /> {t("حل شد")}
         </button>
@@ -1123,6 +1169,7 @@ function KeptActions() {
       <button type="button" disabled={busy} onClick={retry} className="inline-flex items-center gap-1 rounded-md border px-2 py-0.5 hover:bg-muted disabled:opacity-50">
         <RotateCcw className="size-3" /> {t("دوباره")}
       </button>
+      {picker}
       <button type="button" disabled={busy} onClick={resolve} className="inline-flex items-center gap-1 rounded-md border px-2 py-0.5 hover:bg-muted disabled:opacity-50">
         <Check className="size-3" /> {t("حل شد")}
       </button>
@@ -1577,6 +1624,22 @@ function Composer({ agentLabel, variant = "dock", mode = "agent", model = "", ag
       show(false);
     };
   }, [aui]);
+  // A marked-up picture from the lightbox («پیوست به پیام») joins the box that is on screen.
+  useEffect(() => {
+    const onAttach = (event) => {
+      const file = event.detail?.file;
+      const root = rootRef.current;
+      if (!file || !root || !root.isConnected || !root.getClientRects().length) return;
+      const replaceId = event.detail?.replaceId;
+      if (replaceId) {
+        try { Promise.resolve(aui.composer().attachment({ id: replaceId }).remove()).catch(() => {}); } catch { /* already gone */ }
+      }
+      Promise.resolve(aui.composer().addAttachment(file)).catch(() => {});
+      inputRef.current?.focus();
+    };
+    window.addEventListener(ATTACH_EVENT, onAttach);
+    return () => window.removeEventListener(ATTACH_EVENT, onAttach);
+  }, [aui]);
   const draftSkip = useRef(true);
   useEffect(() => {
     const draft = loadDraft(browserStorage(), chatId);
@@ -1714,8 +1777,8 @@ function Composer({ agentLabel, variant = "dock", mode = "agent", model = "", ag
       placeholder={placeholder}
       className={`scrollbar-thin relative z-[1] min-w-0 resize-none bg-transparent outline-none placeholder:text-muted-foreground ${
         karsara
-          ? `max-h-[50dvh] px-1.5 py-2 text-start text-[15px] leading-7 ${hero ? "min-h-16" : "min-h-10"}`
-          : "max-h-[50dvh] min-h-10 flex-1 px-1 py-2 text-start leading-7"
+          ? `max-h-[50dvh] pointer-coarse:max-h-[28dvh] px-1.5 py-2 text-start text-[15px] leading-7 ${hero ? "min-h-16" : "min-h-10"}`
+          : "max-h-[50dvh] pointer-coarse:max-h-[28dvh] min-h-10 flex-1 px-1 py-2 text-start leading-7"
       }`}
     />
   );
@@ -1808,6 +1871,7 @@ function Composer({ agentLabel, variant = "dock", mode = "agent", model = "", ag
         <TasksPeek chatId={chatId} />
         {advice}
         <ComposerPrimitive.Root className={`composer-box g-composer g-nova-box relative z-[1] ${hero ? "is-hero" : ""}`}>
+          {hero ? null : <NovaDoneBuddy title={agentLabel} />}
           <QuoteList chatId={chatId} quotes={quotes} onDone={focusInput} />
           <ComposerAssist inputRef={inputRef} next={next} />
           <MentionBackdrop inputRef={inputRef} />
@@ -2041,9 +2105,11 @@ const NOVA_SEND = "g-nova-send";
 const KC_SEND = "g-send g-icon-btn flex size-8 shrink-0 items-center justify-center rounded-lg text-muted-foreground disabled:opacity-50";
 
 function ComposerImage() {
+  const id = useAuiState((s) => s.attachment?.id ?? null);
+  const name = useAuiState((s) => s.attachment?.name || "");
   return (
     <AttachmentPrimitive.Root className="relative ms-3 mt-3 inline-block size-16 overflow-hidden rounded-lg border">
-      <AttachmentThumb />
+      <AttachmentThumb onOpen={(src) => openImageLightbox({ src, name, alt: name, replaceId: id })} />
       <UploadBar />
       <AttachmentPrimitive.Remove className="absolute end-0.5 top-0.5 rounded-full bg-background/80 p-0.5">
         <X className="size-3" />
@@ -2127,7 +2193,7 @@ function SentFiles({ files }) {
   );
 }
 
-function AttachmentThumb() {
+function AttachmentThumb({ onOpen } = {}) {
   const image = useAuiState((s) => s.attachment?.content?.find?.((part) => part.type === "image")?.image ?? null);
   const file = useAuiState((s) => s.attachment?.file ?? null);
   const [fileUrl, setFileUrl] = useState(null);
@@ -2138,7 +2204,13 @@ function AttachmentThumb() {
     return () => URL.revokeObjectURL(url);
   }, [file]);
   const src = image || fileUrl;
-  return src ? <img src={src} alt="" className="size-full object-cover" /> : <div className="size-full bg-muted" />;
+  if (!src) return <div className="size-full bg-muted" />;
+  if (!onOpen) return <img src={src} alt="" className="size-full object-cover" />;
+  return (
+    <button type="button" onClick={() => onOpen(src)} className="block size-full cursor-zoom-in" title={t("باز کردن و علامت‌گذاری")} aria-label={t("باز کردن و علامت‌گذاری")}>
+      <img src={src} alt="" className="size-full object-cover" />
+    </button>
+  );
 }
 
 // «برگشت به اینجا» (from Karsara): the conversation, the files Claude Code's editing tools changed

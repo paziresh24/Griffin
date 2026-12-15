@@ -37,7 +37,7 @@ const FAMILIES = [
   { names: ["show_media", "visualize"], line: "show_media (put an image/PDF/video in the chat) · visualize (a chart from Prometheus or rows)." },
   { names: ["preview_start", "preview_restart", "preview_logs", "preview_list", "preview_stop"], line: "preview_* — run an app/folder in the sandbox and show it live in the chat." },
   // time
-  { names: ["later"], line: "later — wake THIS chat at a time (survives restarts): the way to keep a promise or check back; not ScheduleWakeup/sleep loops." },
+  { names: ["later"], line: "later — wake THIS chat at a time (survives restarts): the way to keep a promise or check back; action list shows this chat's pending reminders and action cancel removes one by id; not ScheduleWakeup/sleep loops." },
   { names: ["jobs_create", "jobs_list", "jobs_update", "jobs_delete", "jobs_run"], line: "jobs_* — recurring scheduled jobs (every/cron) run by an agent." },
   // platform
   { names: ["kube_status", "kube_get", "kube_logs", "kube_exec", "kube_df", "kube_secret", "kube_create", "kube_delete", "kube_copy_secret"], line: "kube_* — the Platform clusters (east/west/north): status, get (incl. CNPG clusters and backups), logs, exec in a pod, df, secret keys, create/delete, copy a Secret across clusters." },

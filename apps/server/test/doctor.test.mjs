@@ -14,6 +14,7 @@ test("engine errors are classified by cause", () => {
   assert.equal(classifyEngineError({ status: 429, text: "Rate limit reached for requests" }), "busy");
   assert.equal(classifyEngineError({ network: true, text: "ENOTFOUND" }), "network");
   assert.equal(classifyEngineError({ status: 404, text: "model not found" }), "model");
+  assert.equal(classifyEngineError({ status: 401, text: "⚠ This service has been disabled in this account for violation of Terms of Service. Please submit an appeal to continue using this product." }), "blocked");
 });
 
 test("an agent on a rejected engine moves to one that answers, and back once it heals", async () => {
@@ -309,6 +310,32 @@ test("a Claude account whose live probe is off is read passively, never «no ans
   assert.match(line?.title || "", /بررسی زنده خاموش/);
   // A login that is really gone is still a bad key, not an unknown error.
   assert.equal((await doctor.probeEngine("claude-8")).cause, "bad_key");
+});
+
+test("passive doctor check surfaces stored agy-license and authfinal blocks as errors, not healthy", async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "doctor-agy-passive-"));
+  const store = openStore(path.join(dir, "t.sqlite"));
+  store.setKv("agy-license:openai-agy1", "1");
+  store.setKv("authfinal:openai-agy3", "1");
+  const doctor = createDoctor({
+    store,
+    runner: {},
+    providers: {
+      "openai-agy1": { kind: "openai", plan: "antigravity", mode: "agy-acp", health: async () => ({ ok: true, status: 200 }) },
+      "openai-agy3": { kind: "openai", plan: "antigravity", mode: "agy-acp", health: async () => ({ ok: true, status: 200 }) },
+    },
+    providerKey: () => "",
+    providerConfig: () => ({}),
+    engineIds: ["openai-agy1", "openai-agy3"],
+    dataDir: dir,
+  });
+  const rep = await doctor.report();
+  const c1 = rep.checks.find((c) => c.id === "engine:openai-agy1");
+  const c3 = rep.checks.find((c) => c.id === "engine:openai-agy3");
+  assert.equal(c1?.level, "error");
+  assert.equal(c1?.cause, "license");
+  assert.equal(c3?.level, "error");
+  assert.equal(c3?.cause, "blocked");
 });
 
 test("doctor report includes capabilities and offers one-click remove_mcp for duplicate/broken MCPs", async () => {

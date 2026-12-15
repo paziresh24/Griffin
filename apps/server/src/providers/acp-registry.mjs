@@ -58,6 +58,8 @@ export function parseRegistry(json) {
       name: String(a.name).slice(0, 160),
       version: a.version,
       description: typeof a.description === "string" ? a.description.slice(0, 1024) : "",
+      icon: httpsUrl(a.icon) ? a.icon : "",
+      repository: httpsUrl(a.repository) ? a.repository : "",
       license: typeof a.license === "string" ? a.license.slice(0, 64) : "",
       licenseUrl: httpsUrl(a.license_url) ? a.license_url : "",
       website: httpsUrl(a.website) ? a.website : "",

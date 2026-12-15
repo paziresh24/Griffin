@@ -419,6 +419,18 @@ const guessType = (id) =>
 // «alice Antigravity» and «alice» are one Google login named twice: compare names without the engine word.
 const nameKey = (v) => String(v || "").toLowerCase().replace(/antigravity|gemini|google|openai|account|api/g, "").replace(/[^a-z0-9]/g, "");
 
+/** Plan windows with the ones already over (resetsAt in the past) at 0% and `expired: true`. */
+export function expireWindows(windows, now = new Date()) {
+  if (!windows) return windows;
+  const t = now instanceof Date ? now.getTime() : Number(now);
+  const out = {};
+  for (const [key, w] of Object.entries(windows)) {
+    const over = w?.resetsAt && Date.parse(w.resetsAt) <= t;
+    out[key] = over ? { percent: 0, resetsAt: null, expired: true, was: w.percent } : w;
+  }
+  return out;
+}
+
 /**
  * The fleet put together: one row per install, one per Claude account (logins grouped by key
  * fingerprint, the owner's name for it, or the same weekly reset), and totals.
@@ -640,7 +652,9 @@ export function aggregateFleet(reports, { labels = {}, pulls = {}, now = new Dat
       staleOnly,
       stale: [...staleSum.install.values()].sort((x, y) => y.tokens - x.tokens),
       staleUsage: { last7d: staleSum.last7d, cost7d: staleSum.cost7d },
-      windows: seen?.windows || null,
+      // A window whose reset time has passed is over: its old percent is not the account's now (a 5-hour window that read 100%
+      // went on reading 100% after it reset — owner 2026-12-06). Marked `expired`, percent 0, until a newer reading comes.
+      windows: expireWindows(seen?.windows || null, now),
       windowsAt: seen?.windowsAt || null,
       limited,
       broken,
@@ -1191,8 +1205,7 @@ export const companyAccountsOf = (fleet) =>
  * the plan than a Sonnet one, and token counts hid exactly those. An account that is nearly full gets a 🔥 line naming
  * who spent its last five hours and on what. Tokens, dollars and reset times stay out; formatCompanyDigest has them.
  */
-export function formatCompanyCompact(fleet, history, { now = new Date(), people = 6 } = {}) {
-  const RLM = "\u200F";
+export function formatCompanyCompact(fleet, history, { now = new Date(), people = 6, layout = "table", forInstall = null } = {}) {
   const faD = (v) => String(v).replace(/\d/g, (d) => "۰۱۲۳۴۵۶۷۸۹"[d]);
   const pc = (x) => `${faD(Math.round(x))}٪`;
   const freshOf = (r) => num(r.total) - num(r.cacheRead);
@@ -1207,8 +1220,11 @@ export function formatCompanyCompact(fleet, history, { now = new Date(), people 
   };
   // The full ones first: they are what the owner opens the message for.
   const accounts = companyAccountsOf(fleet).sort((x, y) => rank(x) - rank(y) || fresh(y.last7d) - fresh(x.last7d));
-  const lines = [`📊 مصرف اکانت‌ها · ${faD(localClock(now).hhmm)}`];
-  if (!accounts.length) lines.push("", "▫️ اکانت شرکتی ثبت نشده است.");
+  // Telegram rich text (Markdown; owner 2026-12-06: no plain emoji, reading ease from the layout itself, «اسم گروه مهمه، نه اسم اکانت»):
+  // a heading, one summary TABLE (status icon, group, 5 hours, week), then a sub-heading and a small table per group.
+  // A group is the people who share an account; its name is theirs. ✅❗️‼️ become Premium icons when the Premium sender sends it.
+  const title = `## مصرف اکانت‌ها · ${faD(localClock(now).hhmm)}`;
+  if (!accounts.length) return `${title}\n\n_اکانت شرکتی ثبت نشده است._`;
   const mix = (rows) => {
     const list = rows || [];
     const w = weigher(list);
@@ -1220,51 +1236,100 @@ export function formatCompanyCompact(fleet, history, { now = new Date(), people 
     if (parts.length === 1) return parts[0][0];
     return parts.map(([k, v]) => `${k} ${pc((v / sum) * 100)}`).join(" · ");
   };
+  // «گروه‌ها اسم نمی‌خواد، شماره بزن»: a group is the people sharing an account; its number follows the account's own
+  // (sorted) name, so it stays the same hour after hour while the order on the page follows who is nearly full.
+  const numberOf = [...accounts].map((a) => a.email || a.name || "").sort();
+  const groups = [];
   for (const a of accounts) {
+    // One person's copy (owner 2026-12-14: «برای هر گروه، مصرف همون گروه»): only the groups he is in. The numbers above were
+    // taken over all accounts, so a group keeps its number whoever reads it.
+    if (forInstall && !(a.installs || []).some((i) => i.install === forInstall)) continue;
     const five = a.windows?.five_hour;
     const week = a.windows?.seven_day;
     const weekLive = week?.resetsAt && Date.parse(week.resetsAt) > now.getTime();
     const level = rank(a);
-    const head = [`${level === 0 ? "🔴" : level === 1 ? "🟡" : "🟢"} ${a.email?.split("@")[0] || a.name}`];
-    if (week?.percent != null) head.push(`هفتگی ${pc(week.percent)}`);
-    if ((five?.percent ?? 0) >= 75) head.push(`پنج‌ساعته ${pc(five.percent)}`);
-    lines.push("", head.join(" · "));
     const sinceMs = weekLive ? Date.parse(week.resetsAt) - 7 * DAY : now.getTime() - 7 * DAY;
     const match = { emails: a.email ? [a.email] : [], fingerprints: a.fingerprints || [] };
     const used = (history?.sinceByInstall(match, new Date(sinceMs).toISOString()) || []).filter((r) => freshOf(r) > 0 || num(r.usd) > 0);
-    if (!used.length) {
-      lines.push("▫️ مصرفی ثبت نشده");
-      continue;
-    }
-    const w = weigher(used);
-    const sum = sumBy(used, w) || 1;
-    const modelRows = history?.modelsSince?.(match, new Date(sinceMs).toISOString().slice(0, 10)) || [];
-    const byInstall = new Map();
-    for (const m of modelRows) {
-      if (!byInstall.has(m.install)) byInstall.set(m.install, []);
-      byInstall.get(m.install).push(m);
-    }
-    const shown = used.slice(0, people);
-    for (const r of shown) {
-      const ms = mix(byInstall.get(r.install));
-      lines.push(`👤 ${owners.get(r.install) || r.install} ${pc((w(r) / sum) * 100)}${ms ? ` · ${ms}` : ""}`);
-    }
-    if (used.length > shown.length) lines.push(`👥 ${faD(used.length - shown.length)} نفر دیگر ${pc((sumBy(used.slice(shown.length), w) / sum) * 100)}`);
-    // Nearly full: who spent the current five hours (hourly rows), and on which models today (models are kept per day).
-    if (level < 2 && (five?.percent ?? 0) >= 75 && five?.resetsAt) {
-      const fromMs = Date.parse(five.resetsAt) - 5 * 3600_000;
-      const recent = (history?.sinceByInstall(match, new Date(fromMs).toISOString()) || []).filter((r) => freshOf(r) > 0 || num(r.usd) > 0);
-      if (recent.length) {
-        const rw = weigher(recent);
-        const rsum = sumBy(recent, rw) || 1;
-        const top = recent[0];
-        const today = modelRows.filter((m) => m.install === top.install && m.day === now.toISOString().slice(0, 10));
-        const todayMix = mix(today.length ? today : byInstall.get(top.install));
-        lines.push(`🔥 پنج ساعت اخیر: ${owners.get(top.install) || top.install} ${pc((rw(top) / rsum) * 100)}${todayMix ? ` · ${todayMix}` : ""}`);
+    const group = { level, five: five?.percent, week: week?.percent, fiveReset: five?.resetsAt, weekReset: week?.resetsAt, people: [], more: "", fire: "", name: "" };
+    const nameOf = (install) => owners.get(install) || install;
+    if (used.length) {
+      const w = weigher(used);
+      const sum = sumBy(used, w) || 1;
+      // The reset day is kept whole per model; only the hours after the reset count (usage-history.boundaryShare).
+      const edge = history?.boundaryShare?.(match, new Date(sinceMs).toISOString());
+      const modelRows = (history?.modelsSince?.(match, new Date(sinceMs).toISOString().slice(0, 10)) || []).map((r) => {
+        const f = edge && r.day === edge.day ? edge.share.get(r.install) : null;
+        if (f == null || f >= 1) return r;
+        const o = { ...r };
+        for (const k of ["input", "output", "cacheWrite", "cacheRead", "total", "turns", "usd"]) o[k] = (Number(r[k]) || 0) * f;
+        return o;
+      });
+      const byInstall = new Map();
+      for (const m of modelRows) {
+        if (!byInstall.has(m.install)) byInstall.set(m.install, []);
+        byInstall.get(m.install).push(m);
+      }
+      used.sort((x, y) => w(y) - w(x)); // by share (cost), the biggest first
+      const shown = used.slice(0, people);
+      group.people = shown.map((r) => ({ name: nameOf(r.install), share: pc((w(r) / sum) * 100), models: mix(byInstall.get(r.install)) }));
+      if (used.length > shown.length) group.more = `${faD(used.length - shown.length)} نفر دیگر ${pc((sumBy(used.slice(shown.length), w) / sum) * 100)}`;
+      // Nearly full: who spent the current five hours (hourly rows), and on which models today (models are kept per day).
+      if (level < 2 && (five?.percent ?? 0) >= 75 && five?.resetsAt) {
+        const fromMs = Date.parse(five.resetsAt) - 5 * 3600_000;
+        const recent = (history?.sinceByInstall(match, new Date(fromMs).toISOString()) || []).filter((r) => freshOf(r) > 0 || num(r.usd) > 0);
+        if (recent.length) {
+          const rw = weigher(recent);
+          const rsum = sumBy(recent, rw) || 1;
+          const top = recent[0];
+          const today = modelRows.filter((m) => m.install === top.install && m.day === now.toISOString().slice(0, 10));
+          const todayMix = mix(today.length ? today : byInstall.get(top.install));
+          group.fire = `🔥 ۵ ساعت اخیر: ${nameOf(top.install)} **${pc((rw(top) / rsum) * 100)}**${todayMix ? ` — ${todayMix}` : ""}`;
+        }
       }
     }
+    group.num = numberOf.indexOf(a.email || a.name || "") + 1;
+    group.name = `گروه ${faD(group.num)}`;
+    groups.push(group);
   }
-  return lines.map((l) => (l ? RLM + l : l)).join("\n");
+  groups.sort((x, y) => x.num - y.num); // in number order: the status icon, not the position, says which is full
+  const icon = (g) => (g.level === 0 ? "‼️" : g.level === 1 ? "❗️" : "✅");
+  const cell = (v) => (v == null ? "—" : pc(v));
+  // No summary table (owner: «جدول اول نیاز نیست، دیتاش جلوی هر گروه نوشته شده باشه»): each group is a heading with its status
+  // icon, number and the two windows written right beside it, then its own small table of people.
+  const lines = [title];
+  for (const g of groups) {
+    // Each limit with the moment it opens again (Mr. Sajedi 2026-12-10: «لیمیت پنج ساعته و هفتگی»): the 5-hour one by the clock,
+    // the weekly one by weekday and clock, both Tehran time; a reset already past is left out.
+    const resetIn = (iso, withDay) => {
+      const t = iso ? Date.parse(iso) : NaN;
+      if (!(t > now.getTime())) return "";
+      const text = new Intl.DateTimeFormat("fa-IR", { timeZone: "Asia/Tehran", ...(withDay ? { weekday: "long" } : {}), hour: "2-digit", minute: "2-digit", hour12: false }).format(new Date(t));
+      return text;
+    };
+    const windows = [g.five != null && `۵ ساعته ${cell(g.five)}`, g.week != null && `هفتگی ${cell(g.week)}`].filter(Boolean);
+    if (!windows.length) windows.push("درصد نامعلوم"); // no window reading yet: say so, never a made-up number
+    lines.push("", `### ${[`${icon(g)} ${g.name}`, ...windows].join(" · ")}`);
+    // The heading stays short (it wrapped on a phone); when each limit opens again is one small line under it.
+    const opens = [resetIn(g.fiveReset, false) && `۵ ساعته ${resetIn(g.fiveReset, false)}`, resetIn(g.weekReset, true) && `هفتگی ${resetIn(g.weekReset, true)}`].filter(Boolean);
+    if (opens.length) lines.push("", `_باز شدن: ${opens.join(" · ")}_`);
+    if (!g.people.length) {
+      lines.push("", "_مصرفی ثبت نشده_");
+      continue;
+    }
+    if (layout === "bot") {
+      // The bot's HTML has no tables: a bold heading and one bullet per person say the same.
+      lines.push("");
+      for (const p of g.people) lines.push(`- ${p.name} **${p.share}**${p.models ? ` — ${p.models}` : ""}`);
+      if (g.more) lines.push(`- ${g.more}`);
+    } else {
+      lines.push("", "| نفر | سهم | مدل‌ها |", "|---|---:|---|");
+      for (const p of g.people) lines.push(`| ${p.name} | **${p.share}** | ${p.models || "—"} |`);
+      if (g.more) lines.push(`| ${g.more} | | |`);
+    }
+    if (g.fire) lines.push("", g.fire);
+  }
+  return lines.join("\n");
 }
 /**
  * The hourly message (owner 2026-12-06: «هر یک ساعت مصرف اکانت‌های شرکت… در هر اکانت پرمصرف‌ترین از اول ریست هفتگی»):
@@ -1349,7 +1414,7 @@ export function formatCompanyDigest(fleet, history, { now = new Date(), topN = 5
  * network: createNetwork's { list, post }; isHub(): this is the maintainer's install;
  * notify(text): the owner's Telegram (hub only).
  */
-export function createAccounting({ store, usageHistory = null, usageRows = null, firstUsageAt = () => null, network = null, supportHost = () => "", selfHost = () => "", collect, notify = null, notifyPremium = null, thresholds = () => ({}), log = console, now = () => new Date() }) {
+export function createAccounting({ store, usageHistory = null, usageRows = null, firstUsageAt = () => null, network = null, supportHost = () => "", selfHost = () => "", collect, notify = null, notifyChat = null, createTopic = null, notifyPremium = null, thresholds = () => ({}), log = console, now = () => new Date() }) {
   const isHub = () => {
     const hub = String(supportHost() || "").toLowerCase();
     return Boolean(hub) && hub === String(selfHost() || "").toLowerCase();
@@ -1557,7 +1622,67 @@ export function createAccounting({ store, usageHistory = null, usageRows = null,
 
   const history = () => kv(KV_HISTORY, []);
   const hourlyState = () => kv(KV_HOURLY, { enabled: true, lastHourKey: null, lastAt: null, lastText: null });
-  // Hourly digest on the install clock: sends automatically once per hour (08:00..23:59 always, 00:00..07:59 only when morning usage > 0).
+  // Each colleague gets the usage of his own group(s) from the bot (owner 2026-12-14). state.members maps an install to its owner's
+  // Telegram: {id, user}. A bot cannot open a chat with someone who never pressed Start: then the owner's own account asks him,
+  // once a day and at most three times, to open the bot; after he does, the next digest arrives by itself.
+  const BOT_LINK = "https://t.me/GriffinAgent_Bot";
+  let memberRun = null;
+  // One run at a time: two overlapping runs (the hourly tick and a manual send) both saw «not invited yet» and asked everyone twice
+  // 15 seconds apart (2026-12-14). A second caller gets the run already going.
+  function sendMemberDigests(opts = {}) {
+    if (memberRun) return memberRun;
+    memberRun = sendMemberDigestsOnce(opts).finally(() => {
+      memberRun = null;
+    });
+    return memberRun;
+  }
+  async function sendMemberDigestsOnce({ only = null } = {}) {
+    const state = hourlyState();
+    const members = state.members && typeof state.members === "object" ? state.members : {};
+    const f = fleet();
+    const tNow = now();
+    const invited = { ...(state.invited || {}) };
+    const out = { sent: [], invited: [], failed: [] };
+    // Written at once, person by person: a crash or a second reader never loses who was already asked.
+    const saveInvited = () => store.setKv(KV_HOURLY, { ...hourlyState(), invited });
+    for (const [install, who] of Object.entries(members)) {
+      if (only && !only.includes(install)) continue;
+      const id = String(who?.id || "");
+      if (!/^\d{5,20}$/.test(id) || !notifyChat) continue;
+      const text = formatCompanyCompact(f, usageHistory, { now: tNow, layout: "bot", forInstall: install });
+      if (!/###/.test(text)) continue; // he is in no company group
+      try {
+        await notifyChat(id, text);
+        out.sent.push(install);
+        if (invited[id]) {
+          delete invited[id];
+          saveInvited();
+        }
+        continue;
+      } catch (error) {
+        const msg = String(error?.message || error);
+        if (!/forbidden|can't initiate|blocked|chat not found|user is deactivated/i.test(msg)) {
+          out.failed.push({ install, error: str(msg, 100) });
+          continue;
+        }
+      }
+      const prev = invited[id];
+      if (!notifyPremium || (prev && (prev.n >= 3 || tNow.getTime() - Date.parse(prev.at) < DAY))) continue;
+      try {
+        const invite = `سلام وقت بخیر. از این به بعد گزارش مصرف اکانت Claude گروه شما، با سهم هر نفر و باز شدن لیمیت‌ها، هر چند ساعت از بات گریفین برایتان می‌آید. فقط یک بار این لینک را باز کنید و Start را بزنید:\n${BOT_LINK}\n\n— آیریس`;
+        if (await notifyPremium(invite, who.user || id)) {
+          invited[id] = { at: tNow.toISOString(), n: (prev?.n || 0) + 1 };
+          saveInvited();
+          out.invited.push(install);
+        } else out.failed.push({ install, error: "invite not sent" });
+      } catch (error) {
+        out.failed.push({ install, error: str(error?.message, 100) });
+      }
+    }
+    saveInvited();
+    return out;
+  }
+  // Hourly digest on Tehran clock: sends automatically once per hour (08:00..23:59 always, 00:00..07:59 only when morning usage > 0).
   async function sendHourly({ force = false } = {}) {
     if (!isHub()) return { ok: false, reason: "not hub" };
     const tNow = now();
@@ -1566,6 +1691,8 @@ export function createAccounting({ store, usageHistory = null, usageRows = null,
     if (!force) {
       if (state.enabled === false) return { ok: false, skipped: "disabled" };
       if (state.lastHourKey === clock.hourKey) return { ok: false, skipped: "already_sent" };
+      // «داخل گروه هر ۳ ساعت یک بار»: with everyHours = 3 it goes at Tehran hours 00, 03, 06, 09 … only.
+      if ((Number(state.everyHours) || 1) > 1 && clock.hour % Number(state.everyHours) !== 0) return { ok: false, skipped: "not_this_hour" };
       if (!reports().length) return { ok: false, skipped: "no_reports" };
     }
     const f = fleet();
@@ -1575,24 +1702,47 @@ export function createAccounting({ store, usageHistory = null, usageRows = null,
       if (clock.hour < 8 && !hasActivity) return { ok: false, skipped: "quiet_hours" };
       if (!hasActivity && !hasActiveAcc) return { ok: false, skipped: "empty" };
     }
-    const text = formatCompanyCompact(f, usageHistory, { now: tNow });
-    if (!notify && !notifyPremium) return { ok: false, reason: "notify not configured", text };
+    // Where it goes (owner 2026-12-07): the group he made for it (state.chatId, set with PUT /api/accounting/hourly {chat}) through
+    // the bot; with no group, his bot chat. The bot's HTML cannot show tables or Premium emoji, so the people are bullets and the
+    // status icons plain. Without a bot (not on the hub) the owner's own account sends the rich table.
+    // Private recipients (owner 2026-12-09: «توی گروه نمی‌خوایم چیزی بره»): with state.recipients (chat ids, "me" = his Saved
+    // Messages) the full message goes to each of them from the owner's own account and nothing goes to any group.
+    const memberRes = Object.keys(state.members || {}).length ? await sendMemberDigests().catch((e) => ({ error: str(e?.message, 100) })) : null;
+    const recipients = (Array.isArray(state.recipients) ? state.recipients : []).map((r) => String(r)).filter(Boolean);
+    if (recipients.length && notifyPremium) {
+      const text = formatCompanyCompact(f, usageHistory, { now: tNow, layout: "table" });
+      const sentTo = [];
+      for (const to of recipients) {
+        try {
+          if (await notifyPremium(text, to)) sentTo.push(to);
+        } catch (error) {
+          log.error?.(`[accounting] hourly digest to ${to} not sent: ${error.message}`);
+        }
+      }
+      if (!sentTo.length) return { ok: false, reason: "no recipient reached", text };
+      store.setKv(KV_HOURLY, { ...hourlyState(), lastHourKey: clock.hourKey, lastAt: tNow.toISOString(), lastText: text });
+      return { ok: true, text, hourKey: clock.hourKey, via: "private", sentTo, members: memberRes };
+    }
+    const viaBot = Boolean(notify || (state.chatId && notifyChat));
+    const text = formatCompanyCompact(f, usageHistory, { now: tNow, layout: viaBot ? "bot" : "table" });
+    if (!viaBot && !notifyPremium) return { ok: false, reason: "notify not configured", text };
     try {
-      // The owner's own account (Saved Messages, Premium emoji) first; the bot when that is not possible.
       let via = null;
-      if (notifyPremium) {
+      if (state.chatId && notifyChat) {
+        await notifyChat(state.chatId, text, state.topicId ? { threadId: state.topicId } : undefined);
+        via = "group";
+      } else if (notify) {
+        await notify(text);
+        via = "bot";
+      } else {
         try {
           via = (await notifyPremium(text)) ? "premium" : null;
         } catch (error) {
-          log.error?.(`[accounting] premium send failed, falling back to the bot: ${error.message}`);
+          log.error?.(`[accounting] premium send failed: ${error.message}`);
         }
+        if (!via) return { ok: false, reason: "no way to send", text };
       }
-      if (!via) {
-        if (!notify) return { ok: false, reason: "no way to send", text };
-        await notify(text);
-        via = "bot";
-      }
-      store.setKv(KV_HOURLY, { ...state, lastHourKey: clock.hourKey, lastAt: tNow.toISOString(), lastText: text });
+      store.setKv(KV_HOURLY, { ...hourlyState(), lastHourKey: clock.hourKey, lastAt: tNow.toISOString(), lastText: text });
       return { ok: true, text, hourKey: clock.hourKey, via };
     } catch (error) {
       log.error?.(`[accounting] hourly digest not sent: ${error.message}`);
@@ -1717,6 +1867,9 @@ export function createAccounting({ store, usageHistory = null, usageRows = null,
             enabled: hs.enabled !== false,
             lastAt: hs.lastAt || null,
             lastHourKey: hs.lastHourKey || null,
+            chat: hs.chatId || null,
+            topicId: hs.topicId || null,
+            everyHours: Number(hs.everyHours) || 1,
             preview: formatCompanyCompact(f, usageHistory, { now: now() }),
           },
         });
@@ -1756,6 +1909,45 @@ export function createAccounting({ store, usageHistory = null, usageRows = null,
         if (body?.action === "send") {
           const res = await sendHourly({ force: true });
           return c.json(res, res.ok ? 200 : 500);
+        }
+        if (body?.action === "send_members") {
+          const res = await sendMemberDigests({ only: Array.isArray(body.only) ? body.only.map(String) : null });
+          return c.json({ ok: true, ...res });
+        }
+        if (body.members && typeof body.members === "object" && !Array.isArray(body.members)) {
+          // install host -> {id, user}: who gets his group's usage from the bot.
+          const next = {};
+          for (const [host, who] of Object.entries(body.members)) {
+            if (!/^[a-z0-9.-]{3,80}$/i.test(host) || !/^\d{5,20}$/.test(String(who?.id || ""))) return c.json({ ok: false, error: "members: {install: {id, user}}" }, 400);
+            next[host.toLowerCase()] = { id: String(who.id), user: /^@[A-Za-z0-9_]{4,32}$/.test(String(who.user || "")) ? String(who.user) : null };
+          }
+          store.setKv(KV_HOURLY, { ...hourlyState(), members: next });
+          return c.json({ ok: true, members: Object.keys(next).length });
+        }
+        if (Array.isArray(body.recipients)) {
+          // Private chats the message goes to instead of any group ("me" = the owner's Saved Messages); [] = back to the old way.
+          const list = body.recipients.map((r) => String(r).trim()).filter((r) => r === "me" || /^-?\d{5,20}$/.test(r) || /^@[A-Za-z0-9_]{4,32}$/.test(r));
+          if (list.length !== body.recipients.length) return c.json({ ok: false, error: "each recipient must be me, a Telegram id or an @username" }, 400);
+          store.setKv(KV_HOURLY, { ...hourlyState(), recipients: list });
+          return c.json({ ok: true, recipients: list });
+        }
+        if ("chat" in body) {
+          // The group the message goes to ("" = back to the owner's bot chat).
+          const chat = String(body.chat || "").trim();
+          if (chat && !/^-?\d{5,20}$/.test(chat)) return c.json({ ok: false, error: "chat must be a Telegram chat id" }, 400);
+          const every = body.everyHours == null ? undefined : Math.min(24, Math.max(1, Math.round(Number(body.everyHours)) || 1));
+          const next = { ...hourlyState(), chatId: chat || null, ...(every ? { everyHours: every } : {}) };
+          if (!chat) next.topicId = null;
+          // topic: a name makes a new forum topic in that group (the bot must be an admin who may manage topics); topicId reuses one.
+          if (chat && body.topic && createTopic) {
+            try {
+              next.topicId = await createTopic(chat, String(body.topic));
+            } catch (e) {
+              return c.json({ ok: false, error: `topic not created: ${str(e?.message, 160)}` }, 502);
+            }
+          } else if (chat && body.topicId != null) next.topicId = Number(body.topicId) || null;
+          store.setKv(KV_HOURLY, next);
+          return c.json({ ok: true, chat: chat || null, topicId: next.topicId ?? null, everyHours: every ?? next.everyHours ?? 1 });
         }
         if ("enabled" in body) {
           const hs = hourlyState();
@@ -1870,7 +2062,13 @@ export function createAccounting({ store, usageHistory = null, usageRows = null,
     // Check every minute on the hub so the hourly digest lands cleanly at the top of each local hour.
     setTimeout(() => sendHourly().catch(() => {}), 120_000).unref?.();
     setInterval(() => sendHourly().catch(() => {}), 60_000).unref?.();
+    // Someone asked to press Start gets his report within minutes of doing it, not at the next digest hour.
+    setInterval(() => {
+      const st = hourlyState();
+      const waiting = Object.entries(st.members || {}).filter(([, who]) => st.invited?.[String(who?.id)]).map(([host]) => host);
+      if (waiting.length) sendMemberDigests({ only: waiting }).catch(() => {});
+    }, 5 * 60_000).unref?.();
   }
 
-  return { isHub, pushOnce, pullAll, backfill, check, sendHourly, fleet, reports, keep, routes: (app, peerAuth) => { routes(app, peerAuth); announceRoutes(app, peerAuth); pullRoutes(app, peerAuth); }, ownerRoutes, start, announcement };
+  return { isHub, pushOnce, pullAll, backfill, check, sendHourly, sendMemberDigests, fleet, reports, keep, routes: (app, peerAuth) => { routes(app, peerAuth); announceRoutes(app, peerAuth); pullRoutes(app, peerAuth); }, ownerRoutes, start, announcement };
 }

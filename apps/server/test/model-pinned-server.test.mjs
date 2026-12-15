@@ -122,6 +122,23 @@ test("a pinned model survives a plan limit on its account; a switched-off model 
   assert.equal(r.json.why, null);
 });
 
+test("a new chat is not pinned on a model no account can serve right now (owner 2026-12-12)", async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "griffin-pinned-"));
+  seed(dir);
+  // Both accounts of the plan are at their limit: nothing serves gemini-4-hydrogen now.
+  const prep = openStore(path.join(dir, "griffin.sqlite"));
+  prep.setKv("limited:openai-antigravity2", Date.now() + 3_600_000);
+  prep.close();
+  const { api, stop } = await startServer(dir);
+  t.after(async () => {
+    await stop();
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+  let r = await api("POST", "/api/chats", { title: "بی‌پین", text: "سلام", model: "openai-antigravity:gemini-4-hydrogen" });
+  assert.equal(r.status, 201, r.text);
+  assert.ok(!r.json.chat.model, `opens unpinned, got ${r.json.chat.model}`);
+});
+
 test("a model switched off on an engine account is not routed to there, and the page sees it off", async (t) => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "griffin-pinned-"));
   // The second account defaults to the STRONG model and the light one is only a fallback candidate:

@@ -2,7 +2,7 @@ import { useState } from "react";
 import { AnimatePresence, motion } from "motion/react";
 import { Brain, ChevronDown, Wrench } from "lucide-react";
 import { unwrapResult } from "../result.js";
-import { ToolCard, stepLine, stepTitle } from "./Tool.jsx";
+import { ToolCard, stepLine, stepTitle, toolIcon } from "./Tool.jsx";
 import { useFlag, useLook } from "../ui-prefs.js";
 import { groupLabel, groupNow, groupWork } from "../work-groups.js";
 import { locale, t } from "../i18n.js";
@@ -119,7 +119,14 @@ export function WorkLog({ run, parts, renderText, renderReasoning }) {
   ) : null;
   const body = (part, i) => (
     <div key={part.callId || `${part.type}-${i}`} className="relative">
-      {karsara ? null : <span className="absolute -start-[1.3rem] top-3 size-2 rounded-full border-2 border-background bg-border" />}
+      {karsara ? null : part.type === "tool" ? (
+        // A tool wears its own icon on the timeline, where the dot was (Erfan 2026-12-08).
+        <span className="g-step-icon absolute -start-[1.5rem] top-[0.4rem] flex size-5 items-center justify-center rounded-full bg-background text-muted-foreground" aria-hidden>
+          {(() => { const Icon = toolIcon(part.name); return <Icon className="size-3.5" />; })()}
+        </span>
+      ) : (
+        <span className="absolute -start-[1.3rem] top-3 size-2 rounded-full border-2 border-background bg-border" />
+      )}
       {part.type === "tool" ? (
         <ToolCard {...toolProps(part)} />
       ) : part.type === "reasoning" ? (

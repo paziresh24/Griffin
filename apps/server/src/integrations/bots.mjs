@@ -137,14 +137,14 @@ export function createBotChannel({ integration, api, bridge, log = console, webh
   // the last part only. If Telegram rejects one part's HTML, only THAT part is resent as plain text.
   // A chat that is not paired (a stranger who found the bot) is signed with the assistant's name
   // only, never a SIGNATURE that names the owner. (Ported from Karsara bots.mjs.)
-  async function sendText(chatId, markdown, extra = {}) {
+  async function sendText(chatId, markdown, extra = {}, thread = {}) {
     const html = api.spec.html;
     const footer = paired().has(String(chatId)) ? null : `— ${PERSONA.name}`;
     const parts = splitMarkdown(withAgentFooter(withoutInertMarks(markdown), footer), html ? 3500 : 3900);
     let last;
     for (let i = 0; i < parts.length; i++) {
       const more = i === parts.length - 1 ? extra : {};
-      const plain = { chat_id: chatId, text: markdownToPlain(parts[i]) || parts[i], ...more };
+      const plain = { chat_id: chatId, text: markdownToPlain(parts[i]) || parts[i], ...thread, ...more };
       if (!html) {
         last = await api.call("sendMessage", plain);
         continue;
@@ -152,7 +152,7 @@ export function createBotChannel({ integration, api, bridge, log = console, webh
       const body = markdownToTelegramHtml(parts[i]);
       try {
         if (body.length > 4096) throw new BotApiError("sendMessage: Bad Request: part too long as HTML");
-        last = await api.call("sendMessage", { chat_id: chatId, text: body, parse_mode: "HTML", link_preview_options: { is_disabled: true }, ...more });
+        last = await api.call("sendMessage", { chat_id: chatId, text: body, parse_mode: "HTML", link_preview_options: { is_disabled: true }, ...thread, ...more });
       } catch (error) {
         // Bad HTML from an unusual answer: this part only, as plain text. A network failure is not
         // a formatting problem — rethrow it.
@@ -214,7 +214,13 @@ export function createBotChannel({ integration, api, bridge, log = console, webh
     kind: integration.kind,
     status,
 
-    // Called by the bridge when a linked chat has something to deliver.
+    // Called by the bridge when a linked Sokan-Ban chat has something to deliver.
+    /** A new forum topic in a group (the bot must be an admin who may manage topics); resolves to its thread id. */
+    async createForumTopic(chatId, name) {
+      const res = await api.call("createForumTopic", { chat_id: chatId, name: String(name).slice(0, 128) });
+      return res?.message_thread_id ?? null;
+    },
+
     async deliver(externalChat, raw) {
       const message = withoutInertMarksIn(raw);
       if (message.clearStatus) return message.done === false ? undefined : clearStatus(externalChat);
@@ -286,7 +292,8 @@ export function createBotChannel({ integration, api, bridge, log = console, webh
       if (message.typing) return api.call("sendChatAction", { chat_id: externalChat, action: "typing" }).catch(() => {});
       if (message.text) {
         await clearStatus(externalChat);
-        await sendText(externalChat, message.text);
+        // threadId: a forum topic of a group (the hourly company report), every part of the text lands in it.
+        await sendText(externalChat, message.text, {}, message.threadId ? { message_thread_id: Number(message.threadId) } : {});
       }
       for (const file of message.files || []) await sendFile(externalChat, file).catch((error) => sendText(externalChat, `(ارسال فایل ${file.name} نشد: ${error.message})`));
       return null;

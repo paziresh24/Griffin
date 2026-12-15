@@ -50,8 +50,8 @@ export function useDoctor() {
   }, []);
   return report;
 }
-// Engine accounts whose key the provider refused (doctor cause bad_key): an amber dot in the model picker.
-const badKeys = (report) => new Set((report?.engines || []).filter((e) => e.cause === "bad_key").map((e) => e.id));
+// Engine accounts whose key or access the provider refused (doctor cause bad_key/blocked/license): an amber dot in the model picker.
+const badKeys = (report) => new Set((report?.engines || []).filter((e) => ["bad_key", "blocked", "license"].includes(e.cause)).map((e) => e.id));
 const BadKeyDot = () => <span className="size-1.5 shrink-0 rounded-full bg-amber-500" role="img" aria-label={t("کلید این موتور رد شده است")} title={t("کلید این موتور رد شده است")} />;
 
 export function AgentGlyph({ id, className = "size-8" }) {
@@ -86,7 +86,7 @@ export function ModeToggle({ mode, onChange, named = false, chatId = null }) {
   // «حالت اجرا: فقط Bypass و Plan» (ui-prefs.js): Karsara's two modes, in its words.
   const member = isMember();
   const simple = useFlag("modeSimple");
-  if (simple) return <ModeMenu mode={mode} onChange={onChange} access={access} />;
+  if (simple) return <ModeMenu mode={mode} onChange={onChange} access={access} chatId={chatId} />;
   const list = member ? MODES.filter((m) => m.value !== "agent") : MODES;
   const current = list.find((m) => m.value === mode) || list.find((m) => m.value === "auto");
   const tone = (value) => (value === "plan" ? "text-amber-600 dark:text-amber-400" : "text-primary");
@@ -175,14 +175,9 @@ function AccessPanel({ access }) {
   if (!access) return null;
   const tier = { full: t("دسترسی کامل"), held: t("شل بسته"), isolated: t("ایزوله") }[access.tier] || access.tier;
   return (
-    <div className="mt-1 space-y-1 border-t px-2.5 py-2 text-xs">
-      <div className="flex items-center justify-between gap-2">
-        <span className="truncate text-muted-foreground">{access.engine.label}{access.engine.model ? ` · ${access.engine.model}` : ""}</span>
-        <span className={`shrink-0 rounded-md px-1.5 py-0.5 ${access.tier === "full" ? "bg-primary/10 text-primary" : "bg-amber-500/15 text-amber-700 dark:text-amber-400"}`}>{tier}</span>
-      </div>
-      {access.notes.map((n) => (
-        <p key={n.key} className={`leading-5 ${n.level === "warn" ? "text-amber-700 dark:text-amber-400" : "text-muted-foreground"}`}>{n.text}</p>
-      ))}
+    <div className="mt-1 flex items-center justify-between gap-2 border-t px-2.5 py-2 text-xs">
+      <span className="truncate text-muted-foreground">{access.engine.label}{access.engine.model ? ` · ${access.engine.model}` : ""}</span>
+      <span title={access.notes.map((n) => n.text).join("\n") || undefined} className={`shrink-0 rounded-md px-1.5 py-0.5 ${access.tier === "full" ? "bg-primary/10 text-primary" : "bg-amber-500/15 text-amber-700 dark:text-amber-400"}`}>{tier}</span>
     </div>
   );
 }
@@ -193,7 +188,7 @@ const KARSARA_MODES = [
   { value: "agent", label: "Bypass permissions", short: "Bypass", hint: t("اجرای مستقیم؛ ابزارها بدون پرسشِ اجازه کار می‌کنند") },
   { value: "plan", label: "Plan", short: "Plan", hint: t("اول نقشه را می‌نویسد و منتظر تأیید شما می‌ماند") },
 ];
-function ModeMenu({ mode, onChange, access = null }) {
+function ModeMenu({ mode, onChange, access = null, chatId = null }) {
   const [open, setOpen] = useState(false);
   const current = KARSARA_MODES.find((m) => m.value === mode) || KARSARA_MODES[0];
   return (
@@ -467,6 +462,15 @@ export function familyOf(info, id) {
   return !host || host === "openai.com" ? "openai" : host;
 }
 const limitedNow = (info) => Boolean(info?.limitedUntil && info.limitedUntil > Date.now());
+const brokenInfo = (info) => Boolean(info?.blocked || info?.licenseRequired || info?.state === "auth" || info?.state === "credit");
+const accountIssueTag = (info) => {
+  if (!info) return null;
+  if (info.licenseRequired) return t("مجوز آنتی‌گرویتی تأیید نشد");
+  if (info.blocked) return t("دسترسی حساب مسدود است");
+  if (info.state === "auth") return t("نیاز به ورود دوباره");
+  if (info.state === "credit") return t("اعتبار تمام شده");
+  return null;
+};
 function untilText(ms) {
   const d = new Date(ms);
   const sameDay = d.toDateString() === new Date().toDateString();
@@ -523,8 +527,9 @@ export function ModelPicker({ model, onChange, agent = "griffin", compact = fals
     const info = infoOf(id);
     return info ? Boolean(info.enabled && info.hasKey) : true;
   };
-  // Runs now: on, with a key, not at its plan limit.
-  const usable = (id) => ready(id) && !limitedNow(infoOf(id));
+  const isBroken = (id) => bad.has(id) || brokenInfo(infoOf(id));
+  // Runs now: on, with a key, not blocked/broken, and not at its plan limit.
+  const usable = (id) => ready(id) && !isBroken(id) && !limitedNow(infoOf(id));
   const families = [];
   for (const id of [...new Set([...accounts.map((a) => a.id), ...models.map((m) => m.provider)])]) {
     const key = familyOf(infoOf(id), id);
@@ -567,7 +572,7 @@ export function ModelPicker({ model, onChange, agent = "griffin", compact = fals
     }
     return [...byId.values()].map((e) => {
       const target = e.has.includes(sel) && usable(sel) ? sel : e.has.find(usable) || null;
-      const waiting = target ? [] : e.has.filter((id) => ready(id) && limitedNow(infoOf(id)));
+      const waiting = target ? [] : e.has.filter((id) => ready(id) && !isBroken(id) && limitedNow(infoOf(id)));
       const until = waiting.length ? Math.min(...waiting.map((id) => infoOf(id).limitedUntil)) : null;
       const selected = Boolean(model) && pinnedId === e.id && e.has.includes(pinnedAccount);
       return { ...e, target, until, selected, name: humanModelName(e.m, f.key) };
@@ -642,7 +647,7 @@ export function ModelPicker({ model, onChange, agent = "griffin", compact = fals
   const typedId = filter.trim();
   // A model id the list lacks, on an OpenAI-compatible endpoint (not a plan or a CLI agent): offered when the search finds nothing.
   const offerTyped = Boolean(needle) && !searchGroups.length && kindOfAccount(browse) === "openai" && !browsingInfo?.plan && !browsingInfo?.acpAgent;
-  const dot = (id) => (bad.has(id) ? "bg-red-500" : !ready(id) ? "bg-muted-foreground/40" : limitedNow(infoOf(id)) ? "bg-amber-500" : "bg-emerald-500");
+  const dot = (id) => (isBroken(id) ? "bg-red-500" : !ready(id) ? "bg-muted-foreground/40" : limitedNow(infoOf(id)) ? "bg-amber-500" : "bg-emerald-500");
   const modelRow = (e, i, numbered, f = browseFamily) => {
     const off = !e.target;
     const elsewhere = e.target && e.target !== accountIn(f) && f.ids.filter(ready).length > 1;
@@ -674,13 +679,13 @@ export function ModelPicker({ model, onChange, agent = "griffin", compact = fals
         key={f.key}
         type="button"
         onClick={() => { setFilter(""); setShowOlder(false); setAcctOpen(false); setView({ kind: "models", family: f.key }); }}
-        title={f.ids.some(usable) ? label : `${label} · ${t("سقف پر")}`}
+        title={f.ids.some(usable) ? label : `${label} · ${f.ids.some((id) => ready(id) && !isBroken(id) && limitedNow(infoOf(id))) ? t("سقف پر") : t("در دسترس نیست")}`}
         aria-pressed={on}
         className={`${railItem} ${on ? "bg-muted text-foreground" : "text-muted-foreground"}`}
       >
         <FamilyMark logo={familyLogo(f)} account={infoOf(accountIn(f))} label={label} />
         <span dir="ltr" className={railText}>{label}</span>
-        {f.ids.some((id) => bad.has(id)) ? <span className="absolute end-1 top-1"><BadKeyDot /></span> : null}
+        {f.ids.some(isBroken) ? <span className="absolute end-1 top-1"><BadKeyDot /></span> : null}
         {/* Where this chat's model lives, seen from any other service. */}
         {model && f.ids.includes(current) && !on ? <span aria-hidden className="absolute start-1 top-1 size-1.5 rounded-full bg-primary" /> : null}
       </button>
@@ -702,6 +707,7 @@ export function ModelPicker({ model, onChange, agent = "griffin", compact = fals
       {readyAccounts.map((id) => {
         const info = infoOf(id);
         const can = usable(id);
+        const reason = accountIssueTag(info) || (bad.has(id) ? t("کلید این موتور رد شده است") : limitedNow(info) ? t("سقف پر تا {time}", { time: untilText(info.limitedUntil) }) : null);
         return (
           <button
             key={id}
@@ -718,7 +724,7 @@ export function ModelPicker({ model, onChange, agent = "griffin", compact = fals
           >
             <span aria-hidden className={`size-2 shrink-0 rounded-full ${dot(id)}`} />
             <span className={`min-w-0 flex-1 truncate text-start ${can ? "" : "text-muted-foreground/60"}`}><span className="ltr">{accountName(id, accounts, models)}</span></span>
-            {!can ? <span className={tag}>{t("سقف پر تا {time}", { time: untilText(info.limitedUntil) })}</span> : null}
+            {!can && reason ? <span className={tag}>{reason}</span> : null}
             {id === browse ? <Check className="size-4 shrink-0 text-primary" /> : null}
           </button>
         );
@@ -816,10 +822,10 @@ export function ModelPicker({ model, onChange, agent = "griffin", compact = fals
         <span onClick={() => onOpenChange(true)} className="inline-flex min-w-0 shrink-0">{<button
           type="button"
           aria-label={t("مدل: {name}", { name })}
-          title={`${name} · ${accountName(current, accounts, models)}${bad.has(current) ? t(" — کلید این موتور رد شده") : ""}${moved ? t(" — اجرا: {model} روی {account}{why}", { model: route.run.model, account: accountName(route.run.provider, accounts, models), why: route.why ? ` (${route.why})` : "" }) : ""}`}
+          title={`${name} · ${accountName(current, accounts, models)}${isBroken(current) ? t(" — کلید این موتور رد شده") : ""}${moved ? t(" — اجرا: {model} روی {account}{why}", { model: route.run.model, account: accountName(route.run.provider, accounts, models), why: route.why ? ` (${route.why})` : "" }) : ""}`}
           className={karsara ? "g-pill press inline-flex min-w-0 shrink-0 items-center gap-1" : "g-text-btn press inline-flex min-w-0 shrink-0 items-center gap-1 text-muted-foreground transition-colors hover:text-foreground data-[state=open]:text-foreground h-8 max-w-48 px-1.5 text-xs"}
         >
-          {bad.has(current) ? <BadKeyDot /> : null}
+          {isBroken(current) ? <BadKeyDot /> : null}
           {otherModel ? <span aria-hidden className="inline-block size-1.5 shrink-0 rounded-full bg-amber-500" /> : null}
           {/* Karsara's chip has no sliding text: a swap caught mid-way left both names drawn over each other. */}
           {!data || !agentData ? <span className="inline-block h-3 w-16 animate-pulse rounded bg-muted" aria-hidden /> : karsara ? <span className="ltr min-w-0 truncate">{name}</span> : <SwapText text={name} className={model ? "ltr" : ""} />}
@@ -839,10 +845,10 @@ export function ModelPicker({ model, onChange, agent = "griffin", compact = fals
         <button
           type="button"
           aria-label={t("مدل: {name}", { name })}
-          title={`${name} · ${accountName(current, accounts, models)}${bad.has(current) ? t(" — کلید این موتور رد شده") : ""}${moved ? t(" — اجرا: {model} روی {account}{why}", { model: route.run.model, account: accountName(route.run.provider, accounts, models), why: route.why ? ` (${route.why})` : "" }) : ""}`}
+          title={`${name} · ${accountName(current, accounts, models)}${isBroken(current) ? t(" — کلید این موتور رد شده") : ""}${moved ? t(" — اجرا: {model} روی {account}{why}", { model: route.run.model, account: accountName(route.run.provider, accounts, models), why: route.why ? ` (${route.why})` : "" }) : ""}`}
           className={karsara ? "g-pill press inline-flex min-w-0 shrink-0 items-center gap-1" : "g-text-btn press inline-flex min-w-0 shrink-0 items-center gap-1 text-muted-foreground transition-colors hover:text-foreground data-[state=open]:text-foreground h-8 max-w-48 px-1.5 text-xs"}
         >
-          {bad.has(current) ? <BadKeyDot /> : null}
+          {isBroken(current) ? <BadKeyDot /> : null}
           {otherModel ? <span aria-hidden className="inline-block size-1.5 shrink-0 rounded-full bg-amber-500" /> : null}
           {/* Karsara's chip has no sliding text: a swap caught mid-way left both names drawn over each other. */}
           {!data || !agentData ? <span className="inline-block h-3 w-16 animate-pulse rounded bg-muted" aria-hidden /> : karsara ? <span className="ltr min-w-0 truncate">{name}</span> : <SwapText text={name} className={model ? "ltr" : ""} />}

@@ -6,7 +6,7 @@ import { BRAND } from "../brand.js";
 import { isRtl, t } from "../i18n.js";
 import { api, navigate } from "../api.js";
 import { HostDetails, useHost } from "./ComposerStats.jsx";
-import { dismissAlerts, engineAlerts, explainPrompt, hostAlerts, pruneDismissed, unseenAlerts } from "../host-health.js";
+import { dismissAlerts, engineAlerts, explainPrompt, hostAlerts, listenForDismissed, pruneDismissed, unseenAlerts } from "../host-health.js";
 
 const DISMISSED = "griffin.alerts.dismissed";
 const readDismissed = () => {
@@ -16,10 +16,13 @@ const readDismissed = () => {
     return [];
   }
 };
+// Other instances in this page hear a custom event; other tabs hear the browser's `storage` event.
+const DISMISSED_EVENT = "griffin:alerts-dismissed";
 const writeDismissed = (list) => {
   try {
     localStorage.setItem(DISMISSED, JSON.stringify(list));
   } catch { /* storage blocked: dismissed for this page only */ }
+  window.dispatchEvent(new Event(DISMISSED_EVENT));
 };
 // When each dismissed engine alert was last active (host-health.js pruneDismissed).
 const SEEN = "griffin.alerts.seen";
@@ -56,6 +59,8 @@ export function HostNotice() {
   }
   const [dismissed, setDismissed] = useState(readDismissed);
   const [asking, setAsking] = useState(null);
+  // «متوجه شدم» in one tab or chat view applies to all of them: re-read the shared list when it changes.
+  useEffect(() => listenForDismissed(window, { storageKey: DISMISSED, eventName: DISMISSED_EVENT, read: readDismissed, update: setDismissed }), []);
   // An alert whose cause is over is forgotten, so the next time it happens it shows again; while the
   // cause lasts it stays dismissed (host-health.js pruneDismissed).
   useEffect(() => {
@@ -88,7 +93,7 @@ export function HostNotice() {
     }
   };
   const gotIt = () => {
-    const next = dismissAlerts(alerts, dismissed);
+    const next = dismissAlerts(alerts, readDismissed());
     setDismissed(next);
     setOpen(false);
     writeDismissed(next);

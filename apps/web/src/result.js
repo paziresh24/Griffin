@@ -6,7 +6,8 @@ export function unwrapResult(part) {
   if (part.status === "cancelled") return { result: { cancelled: true }, isError: false };
   const raw = part.result;
   if (!raw) return { result: null, isError: part.status !== "success" };
-  if (raw.status === "error") return { result: { error: raw.error?.message || "error" }, isError: true };
+  // Claude's own tools (Bash exit≠0, Read…) fail with the text in value, not error.message.
+  if (raw.status === "error") return { result: { error: raw.error?.message || (typeof raw.value === "string" && raw.value) || "error" }, isError: true };
   const value = raw.value ?? raw;
   // The openai provider stored plain-string values before 2026-09-28; parse them so old chats
   // still render (a stringified {"chartId"} left every chart card an empty box).

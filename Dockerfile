@@ -77,12 +77,21 @@ RUN : "$AGY_RETRY" && mkdir /out && node /fetch-agy.mjs /out
 # engine says the program is missing. Retry one with --build-arg GEMINI_WEB_RETRY=<anything new>.
 FROM ${GOLANG_IMAGE} AS geminiweb
 ARG GEMINI_WEB_RETRY=
-ARG GEMINI_WEB_COMMIT=0b172b2152399f26c40c0297fd1d08c2711896b1
+ARG GEMINI_WEB_COMMIT=9f4584c4027eeb057652300bf1f66fe5a896e45e
 ARG EGRESS_PROXY=""
+# The module download is the fragile part (2026-12-06: proxy.golang.org through the egress proxy died with TLS
+# handshake timeouts): git goes through the proxy, the modules first directly over three mirrors, then through it.
+ENV GOFLAGS=-mod=mod GOPROXY=https://proxy.golang.org,https://goproxy.cn,https://mirrors.aliyun.com/goproxy,direct
+# PR #131 of the program (signed image download chain) is kept in this repo and applied on top of the pinned commit.
+COPY apps/server/patches/gemini-web-download-chain.patch /patches/gemini-web-download-chain.patch
 RUN : "$GEMINI_WEB_RETRY" && mkdir -p /out/opt/gemini-web-to-api \
-  && { export HTTPS_PROXY="$EGRESS_PROXY" HTTP_PROXY="$EGRESS_PROXY"; \
-       git clone https://github.com/ntthanh2603/gemini-web-to-api.git /src \
-       && cd /src && git checkout "$GEMINI_WEB_COMMIT" \
+  && { HTTPS_PROXY="$EGRESS_PROXY" HTTP_PROXY="$EGRESS_PROXY" git clone https://github.com/ntthanh2603/gemini-web-to-api.git /src \
+       && cd /src && git checkout "$GEMINI_WEB_COMMIT" && git apply /patches/gemini-web-download-chain.patch \
+       && for try in 1 2 3 4; do \
+            if [ $((try % 2)) -eq 1 ]; then P=""; else P="$EGRESS_PROXY"; fi; \
+            HTTPS_PROXY="$P" HTTP_PROXY="$P" go mod download && break; \
+            [ "$try" = 4 ] && exit 1; sleep 5; \
+          done \
        && CGO_ENABLED=0 go build -trimpath -ldflags "-s -w" -o /out/opt/gemini-web-to-api/gemini-web-to-api ./cmd/server \
        && cp LICENSE /out/opt/gemini-web-to-api/LICENSE; } \
   || { echo "WARNING: gemini-web-to-api was not built; the Gemini Web engine will be unavailable"; rm -rf /out/opt/gemini-web-to-api; }
@@ -105,8 +114,27 @@ ARG APT_MIRROR=
 RUN S=/etc/apt/sources.list.d/debian.sources && cp $S /tmp/debian.sources \
   && { [ -z "$APT_MIRROR" ] || sed -i "s#http://deb.debian.org#$APT_MIRROR#" $S; } \
   && apt-get -o Acquire::Retries=3 update \
-  && apt-get -o Acquire::Retries=3 install -y --no-install-recommends ca-certificates git openssh-client python3 adb tini restic curl jq dnsutils postgresql-client \
+  && apt-get -o Acquire::Retries=3 install -y --no-install-recommends ca-certificates git openssh-client python3 python3-httpx python3-socksio adb tini restic curl jq dnsutils postgresql-client \
   && mv /tmp/debian.sources $S && rm -rf /var/lib/apt/lists/*
+# gemini-web2api (MIT, one Python file; the "Gemini Web 2" engine): pinned commit, run with the python3 + python3-httpx above.
+# A failed clone only leaves that engine unavailable, like the Go program's stage.
+ARG GEMINI_WEB2API_COMMIT=2bb988bfcbb82a7fab5d2c99aa5560ff40d64f7e
+ARG GEMINI_WEB2API_RETRY=
+ARG EGRESS_PROXY=""
+# Kept in this repo, applied on top of the pinned commit: the page XSRF token (a cookie alone gets HTTP 400) and a
+# socks5 proxy that is really used (urllib silently ignored it).
+COPY apps/server/patches/gemini-web2api-page-token-proxy.patch /patches/gemini-web2api-page-token-proxy.patch
+# On top of that: the account's Gemini 4 models (Hydrogen/Neon/Carbon), selected by routing ids found through RPC otAQ7b.
+COPY apps/server/patches/gemini-web2api-gemini4.patch /patches/gemini-web2api-gemini4.patch
+RUN : "$GEMINI_WEB2API_RETRY" && { for try in 1 2 3; do \
+      rm -rf /opt/gemini-web2api; \
+      if [ $((try % 2)) -eq 1 ]; then P=""; else P="$EGRESS_PROXY"; fi; \
+      HTTPS_PROXY="$P" HTTP_PROXY="$P" git clone -q https://github.com/Sophomoresty/gemini-web2api.git /opt/gemini-web2api && break; \
+      [ "$try" = 3 ] && exit 1; sleep 5; \
+    done \
+    && cd /opt/gemini-web2api && git checkout -q "$GEMINI_WEB2API_COMMIT" && git apply /patches/gemini-web2api-page-token-proxy.patch && git apply /patches/gemini-web2api-gemini4.patch && rm -rf .git tests cloudflare gemini-cookie-sync-extension logo.png; } \
+  || { echo "WARNING: gemini-web2api was not fetched; the Gemini Web 2 engine will be unavailable"; rm -rf /opt/gemini-web2api; }
+# /usr/local/bin/rtk (and its licence); the folder is empty when the download failed.
 COPY --from=rtk /out/ /usr/local/
 COPY --from=opencode /out/ /usr/local/
 COPY --from=codex /out/ /usr/local/

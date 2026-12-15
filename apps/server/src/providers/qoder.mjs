@@ -1,12 +1,13 @@
 import fs from "node:fs";
 import path from "node:path";
 import crypto from "node:crypto";
-import { query, tool, createSdkMcpServer, forkSession as sdkForkSession, accessToken, startDaemon, hasResolvableQoderWorkerRuntime } from "@qoder-ai/qoder-agent-sdk";
+import { query, tool, createSdkMcpServer, forkSession as sdkForkSession, accessToken, jobToken, startDaemon, hasResolvableQoderWorkerRuntime } from "@qoder-ai/qoder-agent-sdk";
 import { makeAgent } from "./claude.mjs";
 import { PROVIDER_QODER } from "./ids.mjs";
 import { genv } from "../env.mjs";
 import { hardenedEnv } from "../claude-safety.mjs";
 import { accountEgressEnv } from "../account-egress.mjs";
+import { parseQoderOAuthGrant, refreshQoderGrant } from "../oauth-mint.mjs";
 
 export { PROVIDER_QODER };
 
@@ -48,9 +49,10 @@ export const qoderConfigDir = (id, env = process.env) => path.join(genv("DATA", 
 
 // The env of the account's daemon: its own config folder, its pinned exit and clock, telemetry off.
 // The PAT itself never goes in env — startDaemon gets it as an auth payload (a 0600 temp file).
-export function qoderDaemonEnv(id, egress = null, env = process.env) {
+export function qoderDaemonEnv(id, egress = null, env = process.env, site = "qoder") {
   const out = { ...env, QODER_CONFIG_DIR: qoderConfigDir(id, env) };
   delete out.QODER_PERSONAL_ACCESS_TOKEN;
+  if (site === "qoder-cn") out.QODER_VPC_ENDPOINT = "https://openapi.qoder.com.cn";
   return hardenedEnv(accountEgressEnv(out, egress), { telemetry: false });
 }
 
@@ -60,9 +62,15 @@ export function qoderDaemonEnv(id, egress = null, env = process.env) {
 // registry is module-level: reconfigureProviders() replaces provider objects without closing them.
 const daemons = new Map(); // id -> { fingerprint, promise }
 const keyHash = (key) => crypto.createHash("sha256").update(String(key || "")).digest("hex").slice(0, 16);
-const fingerprintOf = (id, apiKey, egress, bin) => JSON.stringify([keyHash(apiKey), qoderConfigDir(id), egress?.proxyUrl || "", egress?.timezone || "", bin || ""]);
+const fingerprintOf = (id, apiKey, egress, bin) => {
+  const grant = parseQoderOAuthGrant(apiKey);
+  const credKey = grant
+    ? `oauth:${grant.site}:${grant.uid || ""}:${keyHash(grant.deviceToken || grant.access)}`
+    : keyHash(apiKey);
+  return JSON.stringify([credKey, qoderConfigDir(id), egress?.proxyUrl || "", egress?.timezone || "", bin || ""]);
+};
 
-export async function ensureQoderDaemon(id, { apiKey, egress = null, startDaemonImpl = startDaemon, env = process.env }) {
+export async function ensureQoderDaemon(id, { apiKey, egress = null, onGrantSave = null, fetchImpl = fetch, startDaemonImpl = startDaemon, env = process.env }) {
   if (!apiKey) throw Object.assign(new Error("این حساب هنوز وارد نشده؛ در «موتورها» توکن Qoder را بگذارید."), { code: "auth" });
   const bin = genv("QODER_BIN", "", env);
   const fingerprint = fingerprintOf(id, apiKey, egress, bin);
@@ -74,10 +82,42 @@ export async function ensureQoderDaemon(id, { apiKey, egress = null, startDaemon
   }
   const configDir = qoderConfigDir(id, env);
   fs.mkdirSync(configDir, { recursive: true });
+  const initialGrant = parseQoderOAuthGrant(apiKey);
+  let currentGrant = initialGrant ? { ...initialGrant } : null;
+  let inflightRefresh = null;
+  const auth = currentGrant
+    ? jobToken(async (req, opts) => {
+        const reason = req?.reason || "initial";
+        const nearExpiry = currentGrant.expires > 0 && Date.now() >= currentGrant.expires - 120_000;
+        if ((reason === "unauthorized" || reason === "expiring" || nearExpiry) && (currentGrant.refresh || currentGrant.deviceRefresh)) {
+          inflightRefresh ??= refreshQoderGrant(currentGrant, { egress, fetchImpl, signal: opts?.signal })
+            .then((next) => {
+              currentGrant = next;
+              try {
+                onGrantSave?.(JSON.stringify(next));
+              } catch {}
+              return next;
+            })
+            .finally(() => {
+              inflightRefresh = null;
+            });
+          try {
+            await inflightRefresh;
+          } catch (err) {
+            if (reason === "unauthorized" || (currentGrant.expires > 0 && Date.now() >= currentGrant.expires)) throw err;
+          }
+        }
+        return currentGrant.access
+          ? { token: currentGrant.access, ...(currentGrant.expires > 0 ? { expiresAt: currentGrant.expires } : {}) }
+          : null;
+      })
+    : accessToken(apiKey);
+  const site = currentGrant?.site || "qoder";
   const promise = startDaemonImpl({
-    auth: accessToken(apiKey),
-    env: qoderDaemonEnv(id, egress, env),
+    auth,
+    env: qoderDaemonEnv(id, egress, env, site),
     launchMode: hasResolvableQoderWorkerRuntime() ? "worker" : "process",
+    ...(site === "qoder-cn" ? { vpcEndpoint: "https://openapi.qoder.com.cn" } : {}),
     ...(bin ? { pathToQoderCLIExecutable: bin } : {}),
   }).catch((error) => {
     if (daemons.get(id)?.promise === promise) daemons.delete(id);
@@ -101,7 +141,8 @@ export function stopAllQoderDaemons() {
 // The driver makeAgent runs with: the Qoder SDK's own MCP helpers, its preset, no Claude-only extras.
 // prepareOptions turns the Claude-shaped options into a daemon-bound query: process-level fields
 // (env, executable, spawner) belong to startDaemon, not to a daemon-bound Query.
-function qoderDriver({ id, apiKey, egress, startDaemonImpl }) {
+function qoderDriver({ id, apiKey, egress, onGrantSave, fetchImpl, startDaemonImpl }) {
+  const site = parseQoderOAuthGrant(apiKey)?.site || "qoder";
   return {
     // A chat pins «<account>:<model>» (ids.mjs splitModel); the CLI wants the bare model id — sending
     // «qoder-2:auto» made it answer «Model "qoder-2:auto" is not in the listed models; falling back to auto».
@@ -118,13 +159,13 @@ function qoderDriver({ id, apiKey, egress, startDaemonImpl }) {
     compactWindow: 0,
     missingKey: "توکن Qoder وارد نشده؛ در تنظیمات ← موتورها وارد شوید",
     mcpSdk: { tool, createSdkMcpServer },
-    runEnv: (key, _endpoint, _modelId) => qoderDaemonEnv(id, egress),
+    runEnv: (key, _endpoint, _modelId) => qoderDaemonEnv(id, egress, process.env, site),
     async prepareOptions(opts) {
       // Process-level fields belong to startDaemon; a daemon-bound Query may not carry them.
       // The daemon's env (qoderDaemonEnv) never holds a chat's git identity: the daemon is shared
       // by every chat of the account, and v1 has no Bash — commits go through the app's own tools.
       const { env, pathToClaudeCodeExecutable, spawnClaudeCodeProcess, ...rest } = opts;
-      const daemon = await ensureQoderDaemon(id, { apiKey, egress, startDaemonImpl });
+      const daemon = await ensureQoderDaemon(id, { apiKey, egress, onGrantSave, fetchImpl, startDaemonImpl });
       return { ...rest, daemon };
     },
   };
@@ -134,7 +175,8 @@ const str = (v) => (typeof v === "string" && v.trim() ? v.trim().slice(0, 120) :
 const withinTime = (promise, ms) => Promise.race([promise, new Promise((_, reject) => setTimeout(() => reject(new Error("timeout")), ms).unref?.())]);
 
 // queryImpl / startDaemonImpl / forkImpl: injected so a test runs the whole provider without a CLI.
-export function createQoderProvider({ id = PROVIDER_QODER, apiKey, defaultModel = "auto", egress = null, queryImpl = query, startDaemonImpl = startDaemon, forkImpl = sdkForkSession } = {}) {
+export function createQoderProvider({ id = PROVIDER_QODER, apiKey, defaultModel = "auto", egress = null, onGrantSave = null, fetchImpl = fetch, queryImpl = query, startDaemonImpl = startDaemon, forkImpl = sdkForkSession } = {}) {
+  const oauthGrant = parseQoderOAuthGrant(apiKey);
   const live = { models: null, modelsAt: 0, modelsTtl: 0, modelsAsk: null, account: undefined, accountAt: 0 };
   // What the picker shows, remembered with its own lifetime: a real live catalog for an hour, a weak
   // answer (the five tiers, or the daemon's cache) only until it is asked again — a weak answer kept
@@ -148,8 +190,8 @@ export function createQoderProvider({ id = PROVIDER_QODER, apiKey, defaultModel 
     live.modelsAt = Date.now();
     console.log(`[qoder:${id}] catalog ${wasLive ? "live" : "cached"} ${list.length} model(s): ${list.slice(0, 8).map((m) => m?.value || m?.id).join(",")}`);
   };
-  const daemon = () => ensureQoderDaemon(id, { apiKey, egress, startDaemonImpl });
-  const drv = qoderDriver({ id, apiKey, egress, startDaemonImpl });
+  const daemon = () => ensureQoderDaemon(id, { apiKey, egress, onGrantSave, fetchImpl, startDaemonImpl });
+  const drv = qoderDriver({ id, apiKey, egress, onGrantSave, fetchImpl, startDaemonImpl });
   return {
     id: PROVIDER_QODER,
     defaultModel,
@@ -198,11 +240,26 @@ export function createQoderProvider({ id = PROVIDER_QODER, apiKey, defaultModel 
     async account() {
       if (!apiKey) return null;
       if (live.account !== undefined && Date.now() - live.accountAt < 10 * 60_000) return live.account;
+      const fallbackOauth = oauthGrant && (oauthGrant.email || oauthGrant.name)
+        ? {
+            email: str(oauthGrant.email),
+            name: str(oauthGrant.name),
+            plan: oauthGrant.site === "qoder-cn" ? "Qoder CN" : "Qoder",
+            method: "qoder-oauth",
+          }
+        : null;
       try {
         const info = await withinTime(daemon().then((d) => d.accountInfo()), 15_000);
-        live.account = info ? { email: str(info.email), name: str(info.name), plan: str(info.subscriptionType), method: "qoder" } : null;
+        live.account = info
+          ? {
+              email: str(info.email) || fallbackOauth?.email || null,
+              name: str(info.name) || fallbackOauth?.name || null,
+              plan: str(info.subscriptionType) || fallbackOauth?.plan || null,
+              method: oauthGrant ? "qoder-oauth" : "qoder",
+            }
+          : fallbackOauth;
       } catch {
-        live.account = null;
+        live.account = fallbackOauth;
       }
       live.accountAt = Date.now();
       return live.account;

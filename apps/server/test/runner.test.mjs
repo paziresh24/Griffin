@@ -820,7 +820,7 @@ test("a refused login marks its account and retries the turn once on another", a
     async resume() { return this.create(); },
   };
   const marked = [];
-  const runner = createRunner({ store, sdk, agentOptions: () => ({}), log: {}, runLabel: () => ({ provider: route, model: "opus" }), onAuthFailed: (_chat, _error, used) => (marked.push(used), (route = "claude-6"), true) });
+  const runner = createRunner({ store, sdk, agentOptions: () => ({}), log: {}, explainEgress: (e) => e, runLabel: () => ({ provider: route, model: "opus" }), onAuthFailed: (_chat, _error, used) => (marked.push(used), (route = "claude-6"), true) });
   try {
     const chat = store.createChat({ title: "t" });
     await runner.send(chat.id, { text: "سلام", images: [] });
@@ -1026,4 +1026,76 @@ test("the model sent follows the route at send time, not the label taken before 
   assert.deepEqual(sent, ["gpt-6.2-astra"]);
   store.close();
   fs.rmSync(dir, { recursive: true, force: true });
+});
+
+test("auth failures hop across multiple blocked/refused accounts in a pool until a usable account runs", async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "griffin-auth-multihop-"));
+  const store = openStore(path.join(dir, "db.sqlite"));
+  const pool = ["openai-antigravity", "openai-antigravity3", "openai-antigravity6"];
+  const refused = new Set();
+  const calls = [];
+  const nextUsable = () => pool.find((id) => !refused.has(id)) || pool[0];
+  const sdk = {
+    async create(opts) {
+      const p = opts.provider;
+      return {
+        agentId: `ag-${p}`,
+        async send() {
+          calls.push(p);
+          return {
+            id: `run-${p}`,
+            supports: () => true,
+            async cancel() {},
+            wait: async () => (p === "openai-antigravity6"
+              ? { status: "finished" }
+              : { status: "error", error: { code: p === "openai-antigravity" ? "license_required" : "auth", message: `blocked on ${p}` } }),
+          };
+        },
+      };
+    },
+    async resume(_id, opts) { return this.create(opts); },
+  };
+  const runner = createRunner({
+    store,
+    sdk,
+    agentOptions: () => ({ provider: nextUsable() }),
+    runLabel: () => ({ provider: nextUsable(), model: "gemini-4-hydrogen" }),
+    explainEgress: (e) => e,
+    onAuthFailed: (_chat, _err, used) => {
+      refused.add(used || nextUsable());
+      return pool.some((id) => !refused.has(id));
+    },
+    log: { error() {} },
+  });
+  try {
+    const chat = store.createChat({ title: "t" });
+    await runner.send(chat.id, { text: "تست سوییچ چند اکانت مسدود" });
+    await until(() => calls.includes("openai-antigravity6") && !store.runningRuns().length);
+    assert.deepEqual(calls, ["openai-antigravity", "openai-antigravity3", "openai-antigravity6"]);
+  } finally {
+    store.close();
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("a pinned model of another engine does not ride along when the run moved off its account", async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "griffin-pinned-"));
+  const store = openStore(path.join(dir, "db.sqlite"));
+  const seen = [];
+  const sdk = {
+    async create() {
+      return { agentId: "a", async send(_m, options) { seen.push(options?.model?.id ?? null); return { id: "r", supports: () => false, async cancel() {}, wait: async () => ({ status: "finished" }) }; } };
+    },
+  };
+  let label = { provider: "cursor", model: null };
+  const runner = createRunner({ store, sdk, agentOptions: async () => ({}), runLabel: () => label, log: {} });
+  const chat = store.createChat({ title: "t", agent: "griffin", model: "openai-kimicode:kimi-code/k3.1-pro" });
+  await runner.send(chat.id, { text: "one", images: [] });
+  await until(() => seen.length === 1);
+  assert.equal(seen[0], null, "Cursor gets no Kimi model string");
+  label = { provider: "openai-kimicode", model: null };
+  await until(() => !runner.isRunning?.(chat.id), 3000).catch(() => {});
+  await runner.send(chat.id, { text: "two", images: [] });
+  await until(() => seen.length === 2);
+  assert.equal(seen[1], "openai-kimicode:kimi-code/k3.1-pro", "its own account still gets the pinned model");
 });

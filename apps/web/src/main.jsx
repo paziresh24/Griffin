@@ -11,6 +11,8 @@ import "./karsara.css";
 import { BRAND, applyCachedBrand, loadBrand } from "./brand.js";
 import { startVersionWatch } from "./new-version.js";
 import { watchErrors } from "./feedback.js";
+import { watchClientErrors } from "./error-report.js";
+import { timeFetches, watchVitals } from "./perf-report.js";
 import { watchStaleChunks } from "./stale-chunks.js";
 import { applyDocumentLang } from "./i18n.js";
 import { ASK_EVENT, catchAskLink } from "./ask-link.js";
@@ -60,6 +62,9 @@ window.addEventListener("hashchange", askLink);
 
 // This page's errors, for «ارسال بازخورد» (feedback.js).
 watchErrors();
+const reportClientError = watchClientErrors();
+timeFetches();
+watchVitals();
 // After an update an open tab finds out by itself and moves to the new version (new-version.js).
 startVersionWatch();
 // The service worker only shows Web Push notifications; registering it asks nothing — the permission
@@ -76,7 +81,12 @@ if ("serviceWorker" in navigator) {
 const start = () => {
   // Before sign-in the tab names the install: «کارسرا» on a Karsara-look install, else the assistant.
   document.title = BRAND.title;
-  createRoot(document.getElementById("root")).render(
+  createRoot(document.getElementById("root"), {
+    onCaughtError(error) {
+      reportClientError(error);
+      console.error(error);
+    },
+  }).render(
     <StrictMode>
       {token ? (
         <PublicChat token={token} />

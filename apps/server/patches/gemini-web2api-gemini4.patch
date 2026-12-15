@@ -1,0 +1,218 @@
+diff --git a/gemini_web2api.py b/gemini_web2api.py
+index a3cb0c1..673d29f 100644
+--- a/gemini_web2api.py
++++ b/gemini_web2api.py
+@@ -103,6 +103,10 @@ MODELS = {
+         "mode": 6, "think": 4,
+         "desc": "Lightweight fast model",
+     },
++    # Gemini 4 (needs a cookie): routed by the account's own model ids, see _gemini4_*.
++    "gemini-4-hydrogen": {"mode": "g4:hydrogen", "think": 1, "desc": "Gemini 4 Hydrogen (Everyday help)"},
++    "gemini-4-neon": {"mode": "g4:neon", "think": 1, "desc": "Gemini 4 Neon (Deeper analysis)"},
++    "gemini-4-carbon": {"mode": "g4:carbon", "think": 1, "desc": "Gemini 4 Carbon (Code & complex work)"},
+ }
+ 
+ # ─── Utilities ───────────────────────────────────────────────────────────────
+@@ -236,6 +240,166 @@ def _ensure_page_tokens() -> str:
+     return m.group(1)
+ 
+ 
++# ─── Gemini 4 routing ───────────────────────────────────────────────────────
++# The web app picks Gemini 4 models by the account's own routing ids (RPC otAQ7b), sent in the
++# x-goog-ext-525001261-jspb header, not by inner[79] alone. Ported from ntthanh2603/gemini-web-to-api.
++
++_G4_HEADER_KEY = "x-goog-ext-525001261-jspb"
++_G4_PICKS = {"hydrogen": ("everyday help", 1), "neon": ("deeper analysis", 3), "carbon": ("code & complex", 8)}
++_g4_cache = {"models": None, "ts": 0.0}
++
++
++def _g4_int(v):
++    if isinstance(v, bool):
++        return None
++    if isinstance(v, (int, float)):
++        return int(v)
++    if isinstance(v, str) and v.strip().lstrip("-").isdigit():
++        return int(v)
++    return None
++
++
++def _g4_str(fields, *idx):
++    for i in idx:
++        if i < len(fields) and isinstance(fields[i], str) and fields[i].strip():
++            return fields[i]
++    return ""
++
++
++def _g4_capacity(tiers, caps):
++    tiers = tiers if isinstance(tiers, list) else []
++    caps = caps if isinstance(caps, list) else []
++    t = {_g4_int(x) for x in tiers}
++    c = {_g4_int(x) for x in caps}
++    if 21 in t:
++        return 1, 13
++    if 22 in t:
++        return 2, 13
++    if 115 in c:
++        return 4, 12
++    if 16 in t or 106 in c:
++        return 3, 12
++    if 8 in t or 19 in c:
++        return 2, 12
++    return 1, 12
++
++
++def _g4_records(value, out):
++    if not isinstance(value, list):
++        return
++    if len(value) >= 2 and value[0] in ("wrb.fr", "er") and isinstance(value[1], str):
++        if value[1] == "otAQ7b":
++            out.append(value)
++        return
++    for item in value:
++        _g4_records(item, out)
++
++
++def _g4_parse(body: str) -> dict:
++    """Return {'hydrogen': {...}, ...} from a batchexecute otAQ7b response."""
++    body = body.strip()
++    if body.startswith(")]}'"):
++        body = body[4:]
++    dec = json.JSONDecoder()
++    pos, records = 0, []
++    while pos < len(body):
++        while pos < len(body) and body[pos].isspace():
++            pos += 1
++        if pos >= len(body):
++            break
++        try:
++            val, pos = dec.raw_decode(body, pos)
++        except ValueError:
++            break
++        _g4_records(val, records)
++    found = {}
++    for rec in records:
++        reject = rec[5] if len(rec) > 5 else None
++        if isinstance(reject, list) and reject and _g4_int(reject[0]) not in (None, 0):
++            raise RuntimeError(f"Gemini model discovery rejected the session (code {reject[0]})")
++        raw = rec[2] if len(rec) > 2 else None
++        if isinstance(raw, str):
++            status = json.loads(raw)
++        elif isinstance(raw, list):
++            status = raw
++        else:
++            raise RuntimeError("Gemini model discovery returned no user status")
++        if len(status) > 14 and status[14] is not None and _g4_int(status[14]) != 1000:
++            raise RuntimeError(f"Gemini account cannot select models (status {status[14]})")
++        cap, cap_field = _g4_capacity(status[16] if len(status) > 16 else None, status[17] if len(status) > 17 else None)
++        entries = status[15] if len(status) > 15 and isinstance(status[15], list) else []
++        for f in entries:
++            if not isinstance(f, list):
++                continue
++            mid = _g4_str(f, 0)
++            if not mid:
++                continue
++            display = _g4_str(f, 11, 19, 1).lower()
++            num = _g4_int(f[17]) if len(f) > 17 and f[17] is not None else (_g4_int(f[9]) if len(f) > 9 and f[9] is not None else 1)
++            if not num or num <= 0:
++                continue
++            for pick, (needle, default_num) in _G4_PICKS.items():
++                if needle in display or (not display and num == default_num):
++                    found.setdefault(pick, {"id": mid, "number": num, "capacity": cap, "field": cap_field})
++    return found
++
++
++def _gemini4_models() -> dict:
++    if _g4_cache["models"] and time.time() - _g4_cache["ts"] < 3600:
++        return _g4_cache["models"]
++    token = _ensure_page_tokens()
++    if not token:
++        raise RuntimeError("Gemini 4 models need a signed-in cookie")
++    prefix = account_prefix()
++    hdr = [None] * 17
++    hdr[0] = 1
++    hdr[8] = [4, 5, 6, 8]
++    hdr[16] = str(uuid.uuid4())
++    headers = _build_headers()
++    headers[_G4_HEADER_KEY] = json.dumps(hdr)
++    headers["x-goog-ext-73010989-jspb"] = "[0]"
++    q = urllib.parse.urlencode({
++        "rpcids": "otAQ7b", "hl": "en", "_reqid": int(time.time()) % 90000 + 10000, "rt": "c",
++        "source-path": f"{prefix}/app", "bl": CONFIG["gemini_bl"],
++    })
++    body = urllib.parse.urlencode({"at": token, "f.req": '[[["otAQ7b","[]",null,"generic"]]]'}).encode()
++    url = f"https://gemini.google.com{prefix}/_/BardChatUi/data/batchexecute?{q}"
++    models = _g4_parse(_http_send("POST", url, headers, body, timeout=30))
++    if not models:
++        raise RuntimeError("this account lists no Gemini 4 models")
++    _g4_cache.update({"models": models, "ts": time.time()})
++    return models
++
++
++def _apply_model(inner: list, model_id, think_mode: int, headers: dict) -> list:
++    """Set the model on inner/headers. Classic ints go in inner[79]; 'g4:<pick>' also needs routing headers."""
++    if not (isinstance(model_id, str) and model_id.startswith("g4:")):
++        inner[79] = model_id
++        return inner
++    pick = model_id[3:]
++    m = _gemini4_models().get(pick)
++    if not m:
++        raise RuntimeError(f"Gemini 4 {pick} is not available on this account")
++    inner += [None] * (81 - len(inner))
++    inner[79] = m["number"]
++    inner[80] = think_mode
++    off = m["field"] - 12
++    hdr = [None] * (17 + off)
++    hdr[0] = 1
++    hdr[4] = m["id"]
++    hdr[7] = 0
++    hdr[8] = [4, 5, 6, 8]
++    hdr[m["field"] - 1] = m["capacity"]
++    hdr[14 + off] = m["number"]
++    hdr[15 + off] = think_mode
++    hdr[16 + off] = str(uuid.uuid4())
++    headers[_G4_HEADER_KEY] = json.dumps(hdr)
++    headers["x-goog-ext-525005358-jspb"] = json.dumps([inner[59].upper(), 1])
++    headers["x-goog-ext-73010989-jspb"] = "[0]"
++    headers["x-goog-ext-73010990-jspb"] = "[0,0,0]"
++    return inner
++
++
+ def apply_chat_persistence_flags(inner: list) -> None:
+     """Apply Gemini Web persistence flags to an outgoing request payload."""
+     if CONFIG.get("temporary_chats", False):
+@@ -318,7 +482,8 @@ def gemini_stream_generate(prompt: str, model_id: int, think_mode: int, file_ref
+     inner[59] = str(uuid.uuid4())
+     inner[61] = []
+     inner[68] = 1
+-    inner[79] = model_id
++    headers = _build_headers()
++    inner = _apply_model(inner, model_id, think_mode, headers)
+ 
+     outer = [None, json.dumps(inner)]
+     params = {"f.req": json.dumps(outer)}
+@@ -333,7 +498,6 @@ def gemini_stream_generate(prompt: str, model_id: int, think_mode: int, file_ref
+         "assistant.lamda.BardFrontendService/StreamGenerate"
+         f"?bl={CONFIG['gemini_bl']}&hl=en&_reqid={reqid}&rt=c"
+     )
+-    headers = _build_headers()
+ 
+     last_err = None
+     for attempt in range(CONFIG["retry_attempts"]):
+@@ -385,7 +549,8 @@ def gemini_stream_generate_iter(prompt: str, model_id: int, think_mode: int, fil
+     inner[59] = str(uuid.uuid4())
+     inner[61] = []
+     inner[68] = 1
+-    inner[79] = model_id
++    headers = _build_headers()
++    inner = _apply_model(inner, model_id, think_mode, headers)
+ 
+     outer = [None, json.dumps(inner)]
+     params = {"f.req": json.dumps(outer)}
+@@ -400,7 +565,6 @@ def gemini_stream_generate_iter(prompt: str, model_id: int, think_mode: int, fil
+         "assistant.lamda.BardFrontendService/StreamGenerate"
+         f"?bl={CONFIG['gemini_bl']}&hl=en&_reqid={reqid}&rt=c"
+     )
+-    headers = _build_headers()
+ 
+     if not HAS_HTTPX:
+         # Fallback: non-streaming with urllib

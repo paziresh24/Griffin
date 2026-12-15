@@ -71,12 +71,13 @@ const FACTORY = {
       curatedModels: a.curatedModels,
       freeOnlyModels: Boolean(a.freeOnlyModels),
       fallbackPool: a.fallbackPool,
+      egress: a.egress || null,
       contextWindows: a.contextWindows || null,
       headers: a.headers,
       sessionHeader: a.sessionHeader,
     }),
-  // A Qoder subscription PAT (qoder.mjs): the official Qoder Agent SDK, one daemon per account.
-  [PROVIDER_QODER]: (a) => createQoderProvider({ id: a.id, apiKey: a.apiKey, defaultModel: a.model || "auto", egress: a.egress || null }),
+  // A Qoder subscription PAT or Qoder OAuth grant (qoder.mjs): the official Qoder Agent SDK, one daemon per account.
+  [PROVIDER_QODER]: (a) => createQoderProvider({ id: a.id, apiKey: a.apiKey, defaultModel: a.model || "auto", egress: a.egress || null, onGrantSave: a.onGrantSave || null }),
   [PROVIDER_OPENCODE]: (a, _builtinTools, ctx) =>
     createOpenCodeProvider({
       id: a.id,

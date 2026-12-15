@@ -6,6 +6,9 @@ import os from "node:os";
 import { randomUUID } from "node:crypto";
 
 const ERROR_TYPES = new Set(["Error", "TypeError", "RangeError", "ReferenceError", "SyntaxError", "URIError", "AggregateError"]);
+const CLIENT_ROUTES = new Set(["home", "chat", "settings", "module", "share", "other"]);
+const CLIENT_BUNDLE = /^[a-z0-9_-]+-[a-z0-9_-]{8}\.js$/i;
+const validLocation = (value) => Number.isSafeInteger(value) && value > 0 && value <= 10_000_000;
 const RUN_ERROR_CATEGORIES = {
   authentication: /\b(?:401|unauthorized|authentication failed)\b/i,
   rate_limit: /\b(?:429|rate limit|quota exceeded)\b/i,
@@ -71,6 +74,38 @@ export function createSentry({ dsn = "", release = null, environment = "producti
       const key = JSON.stringify([tags.kind, type, stack]);
       if (throttled(key)) return Promise.resolve(false);
       return send({ level, tags, exception: { values: [{ type, stacktrace: { frames: stack } }] } });
+    },
+    captureClient({ type, frames, route, source, method, endpoint, status } = {}) {
+      if (!parsed) return Promise.resolve(false);
+      const errorType = ERROR_TYPES.has(type) ? type : "Error";
+      const page = CLIENT_ROUTES.has(route) ? route : "other";
+      if (source === "api") {
+        if (status !== "network" && !(Number.isInteger(status) && status >= 400 && status <= 599)) return Promise.resolve(false);
+        const verb = typeof method === "string" && /^(GET|HEAD|POST|PUT|PATCH|DELETE|OPTIONS)$/.test(method) ? method : "OTHER";
+        const group = typeof endpoint === "string" && /^(chats|jobs|auth|providers|engines|uploads|settings|groups|stream|modules|inbox|usage|tools|agents|models|update)$/.test(endpoint) ? endpoint : "other";
+        const summary = `API ${verb} /api/${group} (${status})`;
+        if (throttled(summary)) return Promise.resolve(false);
+        return send({
+          platform: "javascript",
+          level: "error",
+          tags: { kind: "frontend", source, route: page, method: verb, endpoint: group, status: String(status) },
+          message: { formatted: summary },
+          fingerprint: ["frontend-api", verb, group, String(status)],
+        });
+      }
+      const channel = source === "console" ? "console" : "exception";
+      const stack = (Array.isArray(frames) ? frames : []).slice(0, 20)
+        .filter((f) => typeof f?.file === "string" && f.file.length <= 80 && CLIENT_BUNDLE.test(f.file) && validLocation(f.line) && validLocation(f.col))
+        .map((f) => ({ filename: f.file, lineno: f.line, colno: f.col }))
+        .reverse();
+      const key = JSON.stringify(["client", channel, errorType, page, stack.slice(-3)]);
+      if (throttled(key)) return Promise.resolve(false);
+      return send({
+        platform: "javascript",
+        level: "error",
+        tags: { kind: "frontend", source: channel, route: page },
+        exception: { values: [{ type: errorType, stacktrace: { frames: stack } }] },
+      });
     },
     captureRunFailure(error) {
       if (!parsed) return Promise.resolve(false);

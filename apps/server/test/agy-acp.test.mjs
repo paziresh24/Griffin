@@ -5,7 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import { after, describe, it } from "node:test";
 import { fileURLToPath } from "node:url";
-import { createAgyAcpProvider, createAgyAuth, newSettleWatch, permissionOutcome, promptUsage, stopConnection, versionAtLeast, agyDirs } from "../src/providers/agy-acp.mjs";
+import { clearAgyLogin, createAgyAcpProvider, createAgyAuth, newSettleWatch, permissionOutcome, promptUsage, readAgyIdentity, removeAgyState, stopConnection, versionAtLeast, agyDirs } from "../src/providers/agy-acp.mjs";
 import { classifyEngineError } from "../src/doctor.mjs";
 import { probeVerdict } from "../src/engine-state.mjs";
 import { createProviders, PROVIDER_OPENAI, SECURITY_TRUSTED, setAccounts } from "../src/providers/index.mjs";
@@ -34,6 +34,28 @@ describe("agy-acp provider", () => {
     assert.equal(events.find((e) => e.type === "tool-call-started").toolCall.args.toolName, "griffin echo");
     assert.equal(events.find((e) => e.type === "tool-call-completed").toolCall.result.status, "success");
     assert.match(agent.agentId, /^s1-\d+-1$/);
+  });
+
+  it("a turn the agent still holds is cancelled and the message goes again; a stuck agent still errors out", async () => {
+    const p = createAgyAcpProvider({ id: idOf("openai-busy1"), dataDir, spawnImpl, env, settle: { busyRetryMs: 20 } });
+    const events = [];
+    const run = await p.create({ cwd: dataDir }).send("BUSYONCE", { onDelta: (d) => events.push(d.update) });
+    assert.deepEqual(await run.wait(), { status: "finished" });
+    assert.equal(events.filter((e) => e.type === "text-delta").map((e) => e.text).join(""), "second try");
+    const stuck = createAgyAcpProvider({ id: idOf("openai-busy2"), dataDir, spawnImpl, env, settle: { busyRetryMs: 20 } });
+    const bad = await (await stuck.create({ cwd: dataDir }).send("BUSYALWAYS", { onDelta: () => {} })).wait();
+    assert.equal(bad.status, "error");
+    assert.match(bad.error.message, /another turn is already in progress/);
+  });
+
+  it("a turn that goes silent is cut, the agent restarted, the session resumed and told to carry on", async () => {
+    const mark = path.join(dataDir, `stall-${process.pid}-${Date.now()}`);
+    const p = createAgyAcpProvider({ id: idOf("openai-stall1"), dataDir, spawnImpl, env: { ...env, FAKE_STALL_FILE: mark }, settle: { stallMs: 400, stallCheckMs: 40 } });
+    const events = [];
+    const run = await p.create({ cwd: dataDir }).send("do the work", { onDelta: (d) => events.push(d.update) });
+    assert.deepEqual(await run.wait(), { status: "finished" });
+    assert.match(events.filter((e) => e.type === "text-delta").map((e) => e.text).join(""), /continued after: \(سیستم\) اتصال مدل/);
+    // A running tool is not silence: nothing is cut while one is open (the fake never answers; cancel ends the turn).
   });
 
   it("shows a bridged tool by its plain name, not mcp__server__tool", async () => {
@@ -104,6 +126,43 @@ describe("agy-acp provider", () => {
     assert.match(check.detail, /violation of Terms of Service/);
     const run = await blocked.create().send("hello");
     assert.equal((await run.wait()).error.code, "auth");
+  });
+
+  it("detects ToS-disabled and #3501 license banners emitted as normal text with end_turn, without leaking text-delta", async () => {
+    const blockedText = createAgyAcpProvider({ id: idOf("openai-blocked-text"), dataDir, spawnImpl, env: { ...env, FAKE_BLOCKED_TEXT: "1" } });
+    const check = await blockedText.probe();
+    assert.equal(check.ok, false);
+    assert.equal(check.status, 401);
+    assert.match(check.detail, /violation of Terms of Service/);
+    assert.equal(classifyEngineError({ status: check.status, text: check.detail }), "blocked");
+    assert.equal(probeVerdict({ cause: "blocked" }), "auth");
+
+    const deltas = [];
+    const run = await blockedText.create().send("hello", { onDelta: (d) => deltas.push(d.update) });
+    const res = await run.wait();
+    assert.equal(res.status, "error");
+    assert.equal(res.error.code, "auth");
+    assert.match(res.error.message, /violation of Terms of Service/);
+    assert.equal(deltas.some((d) => d.type === "text-delta"), false);
+
+    const licenseText = createAgyAcpProvider({ id: idOf("openai-license-text"), dataDir, spawnImpl, env: { ...env, FAKE_LICENSE_TEXT: "1" } });
+    const licCheck = await licenseText.probe();
+    assert.equal(licCheck.ok, false);
+    assert.equal(licCheck.status, 401);
+    assert.match(licCheck.detail, /#3501/);
+
+    const licDeltas = [];
+    const licRun = await licenseText.create().send("hello", { onDelta: (d) => licDeltas.push(d.update) });
+    const licRes = await licRun.wait();
+    assert.equal(licRes.status, "error");
+    assert.equal(licRes.error.code, "license_required");
+    assert.equal(licDeltas.some((d) => d.type === "text-delta"), false);
+
+    const healthy = createAgyAcpProvider({ id: idOf("openai-quoted"), dataDir, spawnImpl, env, settle: { debounceMs: 50, quietLimitMs: 500, unlearnedLimitMs: 100, pollMs: 10 } });
+    const qDeltas = [];
+    const qRes = await (await healthy.create().send("QUOTED_BLOCK", { onDelta: (d) => qDeltas.push(d.update) })).wait();
+    assert.equal(qRes.status, "finished");
+    assert.match(qDeltas.filter((d) => d.type === "text-delta").map((d) => d.text).join(""), /Terms of Service/);
   });
 
   it("keeps a license refusal distinct from a quota error, including at sign-in", async () => {
@@ -206,4 +265,38 @@ describe("agy-acp settle watch and usage", () => {
     assert.equal(promptUsage(undefined), null);
     assert.equal(promptUsage({}), null);
   });
+
+  it("reads id_token_email without returning token, clears it on logout, and drops HOME on remove", async () => {
+    const id = idOf("openai-a7");
+    const tokenPath = path.join(agyDirs(id, env).home, ".gemini", "antigravity-cli", "antigravity-oauth-token");
+    fs.mkdirSync(path.dirname(tokenPath), { recursive: true });
+    fs.writeFileSync(tokenPath, JSON.stringify({ token: "secret-oauth", auth_method: "oauth-personal", id_token_email: "erfankhani2585@gmail.com" }));
+    assert.deepEqual(readAgyIdentity(id, env), { email: "erfankhani2585@gmail.com" });
+
+    const auth = createAgyAuth({ dataDir, spawnImpl, env });
+    assert.deepEqual(auth.identity(id), { email: "erfankhani2585@gmail.com", plan: null, method: "agy-acp" });
+
+    await auth.logout(id);
+    assert.equal(fs.existsSync(tokenPath), false);
+    assert.equal(auth.identity(id), null);
+
+    fs.mkdirSync(path.dirname(tokenPath), { recursive: true });
+    fs.writeFileSync(tokenPath, JSON.stringify({ token: "secret-2", id_token_email: "other@gmail.com" }));
+    clearAgyLogin(id, env);
+    assert.equal(fs.existsSync(tokenPath), false);
+
+    auth.remove(id);
+    assert.equal(fs.existsSync(agyDirs(id, env).root), false);
+    removeAgyState(id, env);
+    assert.equal(fs.existsSync(agyDirs(id, env).root), false);
+  });
+});
+
+it("agyReplyError: verification banner keeps its link; plain limit text without ⚠ is a plan limit", async () => {
+  const { agyReplyError } = await import("../src/providers/agy-acp.mjs");
+  const v = agyReplyError("⚠ Verification Required\nVisit https://accounts.google.com/verify?x=1 to continue.");
+  assert.equal(v.code, "auth");
+  assert.equal(v.verifyUrl, "https://accounts.google.com/verify?x=1");
+  assert.equal(agyReplyError("You have exhausted your capacity on this model. Resets in 3h.").code, "plan_limit");
+  assert.equal(agyReplyError("Sure, here is the plan."), null);
 });

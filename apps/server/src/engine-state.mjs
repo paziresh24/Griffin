@@ -10,6 +10,9 @@
 // Plan package has expired…», 1314 enterprise package), so it rests out of routing and is tried again later.
 const CREDIT = /credit balance is too low|insufficient[ _-]?(credits?|balance|funds|quota)|out of (usage )?credits|payment required|can(?:'|’)t use your claude subscription|payment is past due|subscription[^.]{0,40}past due|(?:coding plan|enterprise) package has expired/i;
 export const AGY_LICENSE_TEXT = /#3501\b|do not have a valid license of this product/i;
+export const AGY_ACCESS_BLOCKED = /violation of terms|service has been disabled in this account|account (?:has been )?(?:suspended|disabled|banned)|appeal to continue/i;
+
+export const AGY_VERIFY_TEXT = /verification required|verify (?:your )?(?:account|identity)|complete (?:the )?verification/i;
 
 export const isCreditError = (text) => CREDIT.test(String(text || ""));
 
@@ -26,7 +29,7 @@ export const AUTH_RETRY_MS = 30 * 60_000;
 // does not come back with time: it stays out of routing until a sign-in, a new key or a passing test
 // clears it. Retrying it every 30 minutes only failed the first turn of every hourly job (a colleague's
 // install, 2026-11-19: «کلاد خانم دهقان» refused the :00 run of each job, every hour).
-const AUTH_FINAL = /cannot be renewed|reached its time limit/i;
+const AUTH_FINAL = new RegExp(`cannot be renewed|reached its time limit|${AGY_ACCESS_BLOCKED.source}|${AGY_VERIFY_TEXT.source}`, "i");
 export const isFinalAuthError = (text) => AUTH_FINAL.test(String(text || ""));
 
 /** { state: "ok"|"limited"|"auth"|"credit"|"no_key"|"off", until? } */
@@ -55,7 +58,7 @@ export function probeVerdict(result) {
   // A passive reading (the live probe was off, only the stored login state was read) proves nothing
   // about spending or access: it never sets — or clears — a mark.
   if (result.passive) return null;
-  if (["bad_key", "license"].includes(result.cause)) return "auth";
+  if (["bad_key", "license", "blocked"].includes(result.cause)) return "auth";
   if (result.state === "credit" || result.state === "limited") return result.state;
   if (result.ok && !result.busy) return "ok";
   return null;

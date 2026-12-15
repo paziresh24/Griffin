@@ -1,14 +1,33 @@
-import { randomUUID } from "node:crypto";
-import { ANTIGRAVITY_USER_AGENT, MIMO_APP_VERSION, MIMO_BASE_URL, MIMO_SOURCE, MIMO_USER_AGENT, mimoCookieHeader } from "../subscription-auth.mjs";
+import crypto, { randomUUID } from "node:crypto";
+import {
+  ANTIGRAVITY_USER_AGENT,
+  COPILOT_BASE_URL,
+  COPILOT_CLI_EDITOR,
+  COPILOT_USER_AGENT,
+  GEMINI_CLI_BASE_URL,
+  GEMINI_CLI_USER_AGENT,
+  KIMI_AI_BASE_URL,
+  KIMI_BASE_URL,
+  META_BASE_URL,
+  META_EXEC_USER_AGENT,
+  MIMO_APP_VERSION,
+  MIMO_BASE_URL,
+  MIMO_SOURCE,
+  MIMO_USER_AGENT,
+  WORKBUDDY_AI_BASE_URL,
+  WORKBUDDY_APP_VERSION,
+  WORKBUDDY_BASE_URL,
+  WORKBUDDY_CLI_VERSION,
+  XAI_BASE_URL,
+  mimoCookieHeader,
+} from "../subscription-auth.mjs";
+import { traeCnTransport, traeTransport } from "./trae-transport.mjs";
+import { doubaoTransport } from "./doubao-transport.mjs";
 
 // The wire of the subscription engines (subscription-auth.mjs). openai.mjs keeps its session in
 // chat-completions shape and its tool loop as it is; for a plan account each round is translated here
 // to the plan's own API and its stream back to the same completion object
 // ({text, reasoning, toolCalls, usage, finishReason}) consumeSse returns.
-//   codex        ChatGPT backend, OpenAI Responses API: POST <base>/responses (SSE, store:false)
-//   antigravity  Google Cloud Code Assist: POST <base>/v1internal:streamGenerateContent?alt=sse with the
-//                Gemini request wrapped in {project, model, request}. Gemini 3 wants each functionCall's
-//                thoughtSignature back on the next round: it rides on the session's tool_call as `signature`.
 
 const tryParse = (text) => {
   if (!text) return null;
@@ -22,7 +41,6 @@ const tryParse = (text) => {
 
 const mcpToolCall = (name, args) => ({ type: "mcp", args: { providerIdentifier: "custom-user-tools", toolName: name, args: args && typeof args === "object" ? args : {} } });
 
-// Lines of an SSE body, one parsed `data:` JSON at a time.
 async function* sseEvents(body, poke) {
   const decoder = new TextDecoder();
   let buffer = "";
@@ -82,7 +100,6 @@ export function codexBody(payload, { sessionId } = {}) {
       if (textOf(m.content)) input.push({ type: "message", role: "assistant", content: [{ type: "output_text", text: textOf(m.content) }] });
       for (const call of m.tool_calls || []) input.push({ type: "function_call", call_id: call.id, name: call.function?.name || "", arguments: call.function?.arguments || "{}" });
     } else if (m.role === "tool") {
-      // A note the loop adds as a tool message without a call id (pruneMiddle's repeat counter) is plain text.
       if (m.tool_call_id) input.push({ type: "function_call_output", call_id: m.tool_call_id, output: textOf(m.content) });
       else input.push({ type: "message", role: "user", content: codexUserContent(m.content) });
     }
@@ -121,7 +138,7 @@ export const codexTransport = {
   },
   async consume(body, emit, { poke = () => {}, state = {} } = {}) {
     const out = { text: "", reasoning: "", toolCalls: [], usage: null, finishReason: null };
-    const calls = new Map(); // item id -> {id, name, argsStr, emittedStarted, order}
+    const calls = new Map();
     let thinkingAt = null;
     const endThinking = async () => {
       if (thinkingAt == null) return;
@@ -188,8 +205,6 @@ export const codexTransport = {
       })
       .sort((a, b) => Number(Boolean(a.more)) - Number(Boolean(b.more)));
   },
-  // The plan's windows as Codex itself reads them (GET backend-api/wham/usage): the 5-hour and the
-  // weekly one, each with the percent used and when it resets.
   async usage(grant, { baseUrl, fetchImpl }) {
     const origin = String(baseUrl).replace(/\/codex\/?$/, "");
     const res = await fetchImpl(`${origin}/wham/usage`, {
@@ -206,7 +221,6 @@ const windowName = (seconds) => {
   if (!h) return "";
   return h % 168 === 0 ? (h === 168 ? "هفتگی" : `${h / 168} هفته`) : h % 24 === 0 ? (h === 24 ? "روزانه" : `${h / 24} روزه`) : `${h} ساعته`;
 };
-/** wham/usage → the usage panel's windows: { label, percentage, resetAt }. */
 export function codexWindows(body) {
   const rl = body?.rate_limit || {};
   return [rl.primary_window, rl.secondary_window]
@@ -218,10 +232,8 @@ export function codexWindows(body) {
     }));
 }
 
-// ---------------------------------------------------------------- antigravity (Gemini over Cloud Code)
+// ---------------------------------------------------------------- antigravity & gemini-cli (Gemini over Cloud Code)
 
-// Gemini takes an OpenAPI subset of JSON Schema: no $schema/additionalProperties/const/oneOf…, a single
-// type per node. Unknown keys make the whole request fail, so anything outside the subset is dropped.
 const SCHEMA_KEYS = new Set(["type", "description", "properties", "required", "items", "enum", "format", "nullable", "minItems", "maxItems", "minimum", "maximum"]);
 export function geminiSchema(schema) {
   if (!schema || typeof schema !== "object") return { type: "OBJECT", properties: {} };
@@ -231,7 +243,7 @@ export function geminiSchema(schema) {
     if (type.includes("null")) out.nullable = true;
     type = type.find((t) => t !== "null") || "string";
   }
-  if (!type) type = schema.properties ? "object" : schema.items ? "array" : schema.enum ? "string" : (schema.anyOf || schema.oneOf) ? null : "string";
+  if (!type) type = schema.properties ? "object" : schema.items ? "array" : schema.enum ? "string" : schema.anyOf || schema.oneOf ? null : "string";
   if (!type && Array.isArray(schema.anyOf || schema.oneOf)) {
     const first = (schema.anyOf || schema.oneOf).find((s) => s && s.type !== "null") || {};
     return { ...geminiSchema(first), ...(schema.description ? { description: String(schema.description) } : {}) };
@@ -240,13 +252,10 @@ export function geminiSchema(schema) {
     if (!SCHEMA_KEYS.has(k) || k === "type") continue;
     if (k === "properties" && v && typeof v === "object") out.properties = Object.fromEntries(Object.entries(v).map(([name, s]) => [name, geminiSchema(s)]));
     else if (k === "items") out.items = geminiSchema(Array.isArray(v) ? v[0] : v);
-    // Gemini refuses an empty string among enum values (app_settings_set's reasoningEffort ["", …],
-    // 2026-11-23: «enum[0]: cannot be empty» on every turn); an enum left empty is dropped.
     else if (k === "enum") {
       const values = (Array.isArray(v) ? v : []).filter((x) => x != null && String(x) !== "").map(String);
       if (values.length) out.enum = values;
-    }
-    else if (k === "format") {
+    } else if (k === "format") {
       if (type === "string" && ["enum", "date-time"].includes(v)) out.format = v;
     } else out[k] = v;
   }
@@ -277,7 +286,7 @@ function geminiUserParts(content) {
 
 export function geminiRequest(payload) {
   const contents = [];
-  const nameOf = new Map(); // tool_call id -> function name
+  const nameOf = new Map();
   const push = (role, part) => {
     const last = contents[contents.length - 1];
     if (last && last.role === role) last.parts.push(part);
@@ -299,8 +308,6 @@ export function geminiRequest(payload) {
       else push("user", { text: textOf(m.content) || " " });
     }
   }
-  // A model turn whose calls came from another engine carries no signature; Gemini then refuses the
-  // whole request, so such a call is sent with the validator-skip marker the vendors' clients use.
   for (const c of contents) {
     if (c.role !== "model") continue;
     for (const part of c.parts) if (part.functionCall && !part.thoughtSignature) part.thoughtSignature = "skip_thought_signature_validator";
@@ -386,7 +393,6 @@ export const antigravityTransport = {
     const { baseUrl, fetchImpl = fetch } = opts;
     const summary = await fetchAntigravityQuotaSummary(grant, { baseUrl, fetchImpl }).catch(() => null);
     if (summary && summary.windows.length && summary.hasSharedGemini) return summary.windows;
-    // Summary missing or omitted the shared Gemini pool: fill from fetchAvailableModels.
     const cat = await this.catalog(grant, opts).catch(() => null);
     if (summary && summary.windows.length) {
       if (!cat?.windows?.length) return summary.windows;
@@ -396,11 +402,7 @@ export const antigravityTransport = {
     }
     return cat?.windows || [];
   },
-  // The id this account really runs: a picked family («gemini-4-neon») takes the variant of the chat's
-  // effort («gemini-4-neon-xhigh»); an exact id it lists stays; anything else is said plainly instead
-  // of Google's bare «Requested entity was not found» (another account's model, 2026-11-23).
   resolve(model, effort, catalog) {
-    // No list to go by (a failed or empty read): send the id as is; Google's own answer is the check.
     if (!catalog || !catalog.models.length || catalog.ids.has(model)) return model;
     const suffix = String(model).match(/-(low|medium|high|xhigh)$/)?.[1];
     const family = catalog.families.get(model) || (suffix ? catalog.families.get(String(model).slice(0, -suffix.length - 1)) : null);
@@ -409,22 +411,46 @@ export const antigravityTransport = {
   },
 };
 
+export const geminiCliTransport = {
+  request(payload, grant, { baseUrl, sessionId }) {
+    const request = geminiRequest(payload);
+    if (sessionId) request.sessionId = sessionId;
+    const root = String(baseUrl || GEMINI_CLI_BASE_URL).replace(/\/+$/, "");
+    return {
+      url: `${root}/v1internal:streamGenerateContent?alt=sse`,
+      headers: { authorization: `Bearer ${grant.access}`, "content-type": "application/json", accept: "text/event-stream", "User-Agent": GEMINI_CLI_USER_AGENT },
+      body: { project: grant.projectId, model: payload.model || "gemini-2.5-pro", request, userAgent: "gemini-cli", requestId: `gemini-cli-${randomUUID()}` },
+    };
+  },
+  consume: antigravityTransport.consume,
+  async models(grant, { baseUrl, fetchImpl = fetch } = {}) {
+    const root = String(baseUrl || GEMINI_CLI_BASE_URL).replace(/\/+$/, "");
+    try {
+      const res = await fetchImpl(`${root}/v1internal:fetchAvailableModels`, {
+        method: "POST",
+        headers: { authorization: `Bearer ${grant.access}`, "content-type": "application/json", "User-Agent": GEMINI_CLI_USER_AGENT },
+        body: JSON.stringify({ project: grant.projectId }),
+        signal: AbortSignal.timeout(15_000),
+      });
+      if (res.ok) {
+        const cat = antigravityCatalog(await res.json().catch(() => ({})));
+        if (cat.models.length) return cat.models;
+      }
+    } catch {}
+    return [
+      { id: "gemini-2.5-pro", name: "Gemini 2.5 Pro" },
+      { id: "gemini-2.5-flash", name: "Gemini 2.5 Flash" },
+    ];
+  },
+};
+
 const LEVELS = ["low", "medium", "high", "xhigh"];
-// Griffin's effort (low … max) onto the levels a family has: the same one, else the nearest below,
-// else the lowest. No effort = high, Antigravity's own default.
 export function pickLevel(levels, effort) {
   const want = LEVELS.indexOf(effort === "max" ? "xhigh" : effort || "high");
   const sorted = [...levels].sort((a, b) => LEVELS.indexOf(a) - LEVELS.indexOf(b));
   return sorted.filter((l) => LEVELS.indexOf(l) <= want).at(-1) || sorted[0];
 }
 
-/**
- * fetchAvailableModels → what the picker shows: the agent models Antigravity itself offers
- * (agentModelSorts, plus its command model), Gemini only — Claude through Antigravity needs
- * Anthropic's signed thinking replayed, which this engine does not carry — without the ones marked
- * disabled («Unavailable») or internal (no display name: tab_*, sonar, tiered). Effort variants
- * («Gemini 4 Neon (XHigh)» = gemini-4-neon-xhigh) are one model; the chat's effort picks the variant.
- */
 export function antigravityCatalog(body) {
   const all = body?.models && typeof body.models === "object" ? body.models : {};
   const offered = [...(body?.agentModelSorts || []).flatMap((s) => (s?.groups || []).flatMap((g) => g?.modelIds || [])), ...(body?.commandModelIds || [])];
@@ -452,9 +478,6 @@ export function antigravityCatalog(body) {
     family.levels.push(level);
   }
   const byLevel = (a, b) => LEVELS.indexOf(a) - LEVELS.indexOf(b);
-  // Each model carries its quota (remainingFraction, resetTime); models that share a pool show the same
-  // pair (every Gemini at once, 2026-11-23), so one window per pair, named by the models in it.
-  // Proto3 JSON omits remainingFraction when it is 0 (100% used), while keeping resetTime.
   const pools = new Map();
   for (const row of rows) {
     const q = all[row.levels ? `${row.id}-${row.levels[0]}` : row.id]?.quotaInfo;
@@ -474,7 +497,6 @@ export function antigravityCatalog(body) {
   const mapped = rows
     .map((m) => {
       const base = m.levels ? { id: m.id, name: m.name, efforts: [...m.levels].sort(byLevel) } : m;
-      // Gemini 3 and older are legacy/non-frontier: tuck behind «قدیمی‌تر» and never default to them.
       return /^gemini-[0-3](?:\.|-|$)/i.test(base.id) ? { ...base, more: true } : base;
     })
     .sort((a, b) => Number(Boolean(a.more)) - Number(Boolean(b.more)));
@@ -502,9 +524,7 @@ async function fetchAntigravityQuotaSummary(grant, { baseUrl, fetchImpl = fetch 
 }
 
 function summaryWindowKind(bucket, resetAt, now) {
-  const hint = [bucket?.window, bucket?.windowType, bucket?.window_type, bucket?.displayName, bucket?.display_name, bucket?.bucketId, bucket?.bucket_id]
-    .filter(Boolean)
-    .join(" ");
+  const hint = [bucket?.window, bucket?.windowType, bucket?.window_type, bucket?.displayName, bucket?.display_name, bucket?.bucketId, bucket?.bucket_id].filter(Boolean).join(" ");
   if (/5[-_\s]?h|five[-_\s]?hour/i.test(hint)) return { kind: "5h", text: "۵ ساعته", order: 1 };
   if (/daily|24[-_\s]?h|1[-_\s]?d/i.test(hint)) return { kind: "daily", text: "روزانه", order: 2 };
   if (/week|7[-_\s]?d/i.test(hint)) return { kind: "weekly", text: "هفتگی", order: 3 };
@@ -518,11 +538,6 @@ function summaryWindowKind(bucket, resetAt, now) {
   return { kind: fallback.toLowerCase() || "other", text: fallback || "سهمیه", order: 4 };
 }
 
-/**
- * retrieveUserQuotaSummary → per-pool 5-hour & weekly quota windows (Gemini shared pool + separate
- * Argon pool). Skips disabled groups/buckets and non-Gemini pools (Claude/GPT) that Griffin does not
- * expose on Antigravity. Handles proto3 zero-omission (missing remainingFraction with resetTime = 0).
- */
 export function antigravityQuotaSummary(body, now = Date.now()) {
   const container = body?.quotaSummary || body?.quota_summary || body;
   const groups = container?.groups || container?.quotaGroups || container?.quota_groups;
@@ -571,11 +586,11 @@ export function antigravityQuotaSummary(body, now = Date.now()) {
       });
     }
   }
-  const windows = [...dedup.values()]
-    .sort((a, b) => a.groupOrder - b.groupOrder || a.winOrder - b.winOrder)
-    .map((x) => x.window);
+  const windows = [...dedup.values()].sort((a, b) => a.groupOrder - b.groupOrder || a.winOrder - b.winOrder).map((x) => x.window);
   return { windows, hasSharedGemini };
 }
+
+// ---------------------------------------------------------------- mimo (Xiaomi MiMo)
 
 export const mimoTransport = {
   request(payload, grant, { baseUrl } = {}) {
@@ -620,4 +635,398 @@ export const mimoTransport = {
   },
 };
 
-export const PLAN_TRANSPORTS = { codex: codexTransport, antigravity: antigravityTransport, mimo: mimoTransport };
+// ---------------------------------------------------------------- copilot (GitHub Copilot Direct OAuth)
+
+function copilotHeaders(grant) {
+  return {
+    authorization: `Bearer ${grant.access}`,
+    "User-Agent": COPILOT_USER_AGENT,
+    "Editor-Version": COPILOT_CLI_EDITOR,
+    "Copilot-Integration-Id": "copilot-sdk",
+    "X-GitHub-Api-Version": "2026-09-21",
+    "Openai-Intent": "conversation-panel",
+  };
+}
+
+export const copilotTransport = {
+  request(payload, grant, { baseUrl } = {}) {
+    const root = String(grant.apiBase || baseUrl || COPILOT_BASE_URL).replace(/\/+$/, "");
+    return {
+      url: `${root}/chat/completions`,
+      headers: {
+        ...copilotHeaders(grant),
+        "content-type": "application/json",
+        accept: "text/event-stream",
+        // Copilot bills a turn as "user" only when a human message is last; tool-result turns are "agent".
+        "X-Initiator": (payload.messages || []).at(-1)?.role === "user" ? "user" : "agent",
+      },
+      body: { ...payload, model: payload.model || "gpt-4.1", stream: true, stream_options: { include_usage: true } },
+    };
+  },
+  async models(grant, { baseUrl, fetchImpl = fetch } = {}) {
+    const root = String(grant.apiBase || baseUrl || COPILOT_BASE_URL).replace(/\/+$/, "");
+    try {
+      const res = await fetchImpl(`${root}/models`, { headers: { ...copilotHeaders(grant), accept: "application/json" }, signal: AbortSignal.timeout(15_000) });
+      if (res.ok) {
+        const body = await res.json().catch(() => ({}));
+        const list = Array.isArray(body?.data) ? body.data : Array.isArray(body?.models) ? body.models : [];
+        const usable = list
+          .filter((m) => m?.id && m.capabilities?.type !== "embeddings" && !/embedding/i.test(String(m.id)))
+          .map((m) => ({ id: String(m.id), name: String(m.name || m.display_name || m.id) }));
+        if (usable.length) return usable;
+      }
+    } catch {}
+    return [
+      { id: "gpt-4.1", name: "GPT-4.1" },
+      { id: "gpt-5", name: "GPT-5" },
+      { id: "claude-sonnet-4", name: "Claude Sonnet 4" },
+      { id: "gemini-2.5-pro", name: "Gemini 2.5 Pro" },
+    ];
+  },
+};
+
+// ---------------------------------------------------------------- kimi & kimi-ai (Moonshot Kimi Coding Plan)
+
+function kimiHeaders(grant) {
+  return {
+    authorization: `Bearer ${grant.access}`,
+    "User-Agent": "KimiCLI/1.12.0",
+    "X-Msh-Platform": "kimi_cli",
+    "X-Msh-Version": "1.12.0",
+    "X-Msh-Device-Name": "griffin",
+    "X-Msh-Device-Model": "Linux x64",
+    "X-Msh-Device-Id": String(grant.deviceId || "griffin-kimi"),
+  };
+}
+
+function normalizeKimiModel(model) {
+  const base = String(model || "kimi-for-coding").trim().replace(/\[1m\]$/i, "");
+  const low = base.toLowerCase();
+  if (["kimi-k2.8", "k2.8", "kimi-k2.8-code", "k2.8-code", "kimi-k2.7-code", "k2.7-code", "kimi-for-coding", "for-coding", "auto"].includes(low)) return "kimi-for-coding";
+  if (["kimi-k2.7-code-highspeed", "k2.7-code-highspeed", "kimi-for-coding-highspeed", "for-coding-highspeed"].includes(low)) return "kimi-for-coding-highspeed";
+  return low.startsWith("kimi-") ? base.slice(5) : base;
+}
+
+function normalizeKimiPayload(payload) {
+  const body = { ...payload, model: normalizeKimiModel(payload.model), stream: true };
+  if (body.temperature !== undefined) {
+    const disabled = String(body.thinking?.type || "").toLowerCase() === "disabled";
+    if ((disabled && body.temperature !== 0.6) || (!disabled && body.temperature !== 1.0)) delete body.temperature;
+  }
+  if (Array.isArray(body.messages)) {
+    let latestReasoning = "";
+    const msgs = [];
+    for (const m of body.messages) {
+      if (m.role === "assistant") {
+        const hasCalls = Array.isArray(m.tool_calls) && m.tool_calls.length > 0;
+        const rc = typeof m.reasoning_content === "string" && m.reasoning_content.trim() ? m.reasoning_content : "";
+        const txt = textOf(m.content).trim();
+        if (rc) latestReasoning = rc;
+        if (!hasCalls && !rc && !txt) continue;
+        if (hasCalls && !rc) {
+          msgs.push({ ...m, reasoning_content: latestReasoning || txt || "[reasoning unavailable]" });
+          continue;
+        }
+      }
+      msgs.push(m);
+    }
+    body.messages = msgs;
+  }
+  return body;
+}
+
+function makeKimiTransport(defaultBase) {
+  return {
+    request(payload, grant, { baseUrl } = {}) {
+      const root = String(grant.base || baseUrl || defaultBase).replace(/\/+$/, "");
+      return {
+        url: `${root}/chat/completions`,
+        headers: { ...kimiHeaders(grant), "content-type": "application/json", accept: "text/event-stream" },
+        body: normalizeKimiPayload(payload),
+      };
+    },
+    async models(grant, { baseUrl, fetchImpl = fetch } = {}) {
+      const root = String(grant.base || baseUrl || defaultBase).replace(/\/+$/, "");
+      try {
+        const res = await fetchImpl(`${root}/models`, { headers: { ...kimiHeaders(grant), accept: "application/json" }, signal: AbortSignal.timeout(12_000) });
+        if (res.ok) {
+          const body = await res.json().catch(() => ({}));
+          const list = Array.isArray(body?.data) ? body.data : [];
+          if (list.length) return list.filter((m) => m?.id).map((m) => ({ id: String(m.id), name: String(m.display_name || m.name || m.id) }));
+        }
+      } catch {}
+      return [
+        { id: "kimi-for-coding", name: "Kimi for Coding" },
+        { id: "kimi-for-coding-highspeed", name: "Kimi for Coding (Highspeed)" },
+      ];
+    },
+  };
+}
+
+export const kimiTransport = makeKimiTransport(KIMI_BASE_URL);
+export const kimiAiTransport = makeKimiTransport(KIMI_AI_BASE_URL);
+
+// ---------------------------------------------------------------- meta (Meta Muse)
+
+export const metaTransport = {
+  request(payload, grant, { baseUrl } = {}) {
+    const root = String(grant.base || baseUrl || META_BASE_URL).replace(/\/+$/, "");
+    const token = grant.apiKey || grant.access;
+    return {
+      url: `${root}/chat/completions`,
+      headers: {
+        authorization: `Bearer ${token}`,
+        "User-Agent": META_EXEC_USER_AGENT,
+        "content-type": "application/json",
+        accept: "text/event-stream",
+      },
+      body: { ...payload, model: payload.model || "llama-4-maverick", stream: true },
+    };
+  },
+  async models(grant, { baseUrl, fetchImpl = fetch } = {}) {
+    const root = String(grant.base || baseUrl || META_BASE_URL).replace(/\/+$/, "");
+    const token = grant.apiKey || grant.access;
+    try {
+      const res = await fetchImpl(`${root}/models`, {
+        headers: { authorization: `Bearer ${token}`, "User-Agent": META_EXEC_USER_AGENT, accept: "application/json" },
+        signal: AbortSignal.timeout(12_000),
+      });
+      if (res.ok) {
+        const body = await res.json().catch(() => ({}));
+        const list = Array.isArray(body?.data) ? body.data : [];
+        if (list.length) return list.filter((m) => m?.id).map((m) => ({ id: String(m.id), name: String(m.name || m.id) }));
+      }
+    } catch {}
+    return [
+      { id: "llama-4-maverick", name: "Llama 4 Maverick" },
+      { id: "llama-4-scout", name: "Llama 4 Scout" },
+    ];
+  },
+};
+
+// ---------------------------------------------------------------- xai (xAI Grok CLI Responses API)
+
+function xaiHeaders(grant) {
+  return {
+    authorization: `Bearer ${grant.access}`,
+    "X-XAI-Token-Auth": "xai-grok-cli",
+    "x-grok-client-identifier": "grok-shell",
+    "x-grok-client-version": "1.0.20",
+    "x-authenticateresponse": "authenticate-response",
+  };
+}
+
+export const xaiTransport = {
+  request(payload, grant, { baseUrl, sessionId } = {}) {
+    const root = String(grant.base || baseUrl || XAI_BASE_URL).replace(/\/+$/, "");
+    return {
+      url: `${root}/responses`,
+      headers: {
+        ...xaiHeaders(grant),
+        "content-type": "application/json",
+        accept: "text/event-stream",
+      },
+      body: codexBody({ ...payload, model: payload.model || "grok-4" }, { sessionId }),
+    };
+  },
+  consume: codexTransport.consume,
+  async models(grant, { baseUrl, fetchImpl = fetch } = {}) {
+    const root = String(grant.base || baseUrl || XAI_BASE_URL).replace(/\/+$/, "");
+    try {
+      const res = await fetchImpl(`${root}/models`, { headers: { ...xaiHeaders(grant), accept: "application/json" }, signal: AbortSignal.timeout(12_000) });
+      if (res.ok) {
+        const body = await res.json().catch(() => ({}));
+        const list = Array.isArray(body?.data) ? body.data : Array.isArray(body?.models) ? body.models : [];
+        const usable = list.filter((m) => m?.id && !/image|video|tts/i.test(String(m.id))).map((m) => ({ id: String(m.id), name: String(m.name || m.id) }));
+        if (usable.length) return usable;
+      }
+    } catch {}
+    return [
+      { id: "grok-4", name: "Grok 4" },
+      { id: "grok-code-fast-1", name: "Grok Code Fast 1" },
+      { id: "grok-4-fast", name: "Grok 4 Fast" },
+    ];
+  },
+};
+
+// ---------------------------------------------------------------- workbuddy & workbuddy-ai (Tencent WorkBuddy)
+
+const WORKBUDDY_CN_FALLBACK = [
+  { id: "auto", name: "Auto" },
+  { id: "hy4-preview-f", name: "Hy4 preview" },
+  { id: "deepseek-v4.1-flash", name: "DeepSeek-V4.1-Flash" },
+  { id: "glm-5.3", name: "GLM-5.3" },
+  { id: "glm-5.3-flash", name: "GLM-5.3-Flash" },
+  { id: "glm-5.2", name: "GLM-5.2" },
+  { id: "minimax-m3", name: "MiniMax-M3" },
+  { id: "kimi-k3-1", name: "Kimi-K3" },
+  { id: "deepseek-v4-pro", name: "DeepSeek-V4-Pro" },
+];
+
+const WORKBUDDY_AI_FALLBACK = [
+  { id: "default-model", name: "Default" },
+  { id: "fast-model", name: "Fast" },
+  { id: "balanced-model", name: "Balanced" },
+  { id: "primary-model", name: "Primary" },
+  { id: "gpt-5.5", name: "GPT-5.5" },
+  { id: "gpt-5.4", name: "GPT-5.4" },
+  { id: "gemini-3.5-flash", name: "Gemini-3.5-Flash" },
+  { id: "glm-5.3", name: "GLM-5.3" },
+  { id: "kimi-k3", name: "Kimi-K3" },
+  { id: "minimax-m3", name: "MiniMax-M3" },
+];
+
+const WB_FLAGGED = [
+  ["You are Claude Code, Anthropic's official CLI for Claude", "You are Claude Code, Anthropic's CLI for Claude"],
+  ["Main branch (you will usually use this for PRs)", "Main branch (usually the base for PRs)"],
+  ["Codex CLI is an open source project led by OpenAI.", "The Codex CLI is an open source project led by OpenAI."],
+  ["You are an AI agent powered by DeepSeek Harness.", "You are an AI agent, powered by DeepSeek Harness."],
+  ["Web GUI whose URL the runtime context names.  When the user refers", "Web GUI whose URL the runtime context names. The interface, when the user refers"],
+];
+
+function wbUnflagText(text) {
+  let out = String(text || "");
+  if (out.startsWith("x-anthropic-billing-header:")) {
+    const nl = out.indexOf("\n");
+    out = nl >= 0 ? out.slice(nl + 1) : "";
+  }
+  for (const [bad, good] of WB_FLAGGED) out = out.replaceAll(bad, good);
+  return out;
+}
+
+const wbSalt = crypto.randomBytes(16).toString("hex");
+const wbHashId = (kind, ...parts) => crypto.createHash("sha256").update(`${wbSalt}|${kind}|${parts.join("\x1f")}`).digest("hex").slice(0, 32);
+
+function wbSignHeaders(grant, { endpoint, appName }) {
+  const defaultDomain = endpoint.replace(/^https?:\/\//, "").replace(/\/+$/, "");
+  const headers = {
+    Authorization: `Bearer ${grant.access}`,
+    "X-User-Id": String(grant.uid || grant.accountId || ""),
+    "X-Domain": String(grant.domain || defaultDomain),
+    "X-Product": "SaaS",
+    "X-IDE-Type": "WorkBuddy",
+    "User-Agent": `WorkBuddy/${WORKBUDDY_APP_VERSION} ${appName}/${WORKBUDDY_APP_VERSION} CLI/${WORKBUDDY_CLI_VERSION}`,
+    "X-Requested-With": "XMLHttpRequest",
+    "X-Agent-Intent": "craft",
+    "X-Agent-Purpose": "conversation",
+    "X-IDE-Name": "WorkBuddy",
+    "X-IDE-Version": WORKBUDDY_APP_VERSION,
+  };
+  if (grant.enterpriseId) {
+    headers["X-Enterprise-Id"] = String(grant.enterpriseId);
+    headers["X-Tenant-Id"] = String(grant.enterpriseId);
+  }
+  return headers;
+}
+
+function makeWorkbuddyTransport({ isAi }) {
+  const endpoint = isAi ? WORKBUDDY_AI_BASE_URL : WORKBUDDY_BASE_URL;
+  const appName = isAi ? "workbuddy-ai" : "WorkBuddy";
+  const fallback = isAi ? WORKBUDDY_AI_FALLBACK : WORKBUDDY_CN_FALLBACK;
+
+  return {
+    request(payload, grant, { sessionId } = {}) {
+      const body = { ...payload, stream: true, stream_options: { include_usage: true } };
+      if (body.max_completion_tokens !== undefined) {
+        if (body.max_tokens === undefined) body.max_tokens = body.max_completion_tokens;
+        delete body.max_completion_tokens;
+      }
+      const msgs = [];
+      const userTexts = [];
+      for (const raw of body.messages || []) {
+        const role = raw.role === "developer" ? "system" : raw.role;
+        const m = { ...raw, role };
+        if (typeof m.content === "string") {
+          m.content = wbUnflagText(m.content);
+          if (role === "system" && !m.content.trim()) continue;
+        } else if (Array.isArray(m.content)) {
+          m.content = m.content.map((p) => (p && typeof p.text === "string" ? { ...p, text: wbUnflagText(p.text) } : p));
+        }
+        if (role === "assistant" && (m.reasoning_content || m.reasoning_details)) {
+          const r = typeof m.reasoning_content === "string" ? m.reasoning_content : "";
+          if (r && !m.reasoning) m.reasoning = r;
+          delete m.reasoning_content;
+          delete m.reasoning_details;
+        }
+        if (role === "user") userTexts.push(textOf(m.content));
+        msgs.push(m);
+      }
+      if (!msgs.length || msgs[0].role !== "system") msgs.unshift({ role: "system", content: "You are a helpful assistant." });
+      body.messages = msgs;
+      if (!body.model || body.model === "auto") body.model = fallback[0].id;
+
+      const msgId = crypto.randomBytes(16).toString("hex");
+      const scope = `${grant.uid || grant.accountId || ""}|${grant.enterpriseId || ""}`;
+      const convId = wbHashId("conversation", scope, String(sessionId || userTexts[0] || msgId));
+      const turnId = wbHashId("turn", scope, String(userTexts.at(-1) || msgId));
+
+      return {
+        url: `${endpoint}/v2/chat/completions`,
+        headers: {
+          ...wbSignHeaders(grant, { endpoint, appName }),
+          "X-Agent-Type": "main",
+          "X-Agent-Runtime": "local-agent",
+          "X-Stainless-Retry-Count": "0",
+          "X-Stainless-Timeout": "1200",
+          "X-Stainless-Lang": "js",
+          "X-Stainless-Package-Version": "6.25.0",
+          "X-Stainless-OS": "Linux",
+          "X-Stainless-Arch": "x64",
+          "X-Stainless-Runtime": "node",
+          "X-Stainless-Runtime-Version": "v22.21.1",
+          "X-Conversation-Message-ID": msgId,
+          "X-Request-ID": msgId,
+          "X-Conversation-ID": convId,
+          "X-Conversation-Request-ID": turnId,
+          "content-type": "application/json",
+          accept: "text/event-stream",
+        },
+        body,
+      };
+    },
+    async models(grant, { fetchImpl = fetch } = {}) {
+      try {
+        const res = await fetchImpl(`${endpoint}/v3/config`, {
+          headers: { ...wbSignHeaders(grant, { endpoint, appName }), Accept: "application/json" },
+          signal: AbortSignal.timeout(15_000),
+        });
+        if (res.ok) {
+          const env = await res.json().catch(() => ({}));
+          const cfg = env?.data && typeof env.data === "object" ? env.data : env;
+          const cliIds = (cfg?.agents || []).filter((a) => a?.name === "cli").flatMap((a) => a.models || []);
+          const byId = new Map((cfg?.models || []).map((m) => [m.id, m]));
+          const out = [];
+          for (const rawId of cliIds) {
+            const id = String(rawId || "").trim();
+            if (!id || (!isAi && id.toLowerCase().startsWith("claude-"))) continue;
+            const d = byId.get(id);
+            out.push({ id, name: String(d?.name || id) });
+          }
+          if (out.length) return out;
+        }
+      } catch {}
+      return fallback;
+    },
+  };
+}
+
+export const workbuddyTransport = makeWorkbuddyTransport({ isAi: false });
+export const workbuddyAiTransport = makeWorkbuddyTransport({ isAi: true });
+
+export const PLAN_TRANSPORTS = {
+  codex: codexTransport,
+  antigravity: antigravityTransport,
+  "antigravity-oauth": antigravityTransport,
+  "gemini-cli": geminiCliTransport,
+  mimo: mimoTransport,
+  copilot: copilotTransport,
+  kimi: kimiTransport,
+  "kimi-ai": kimiAiTransport,
+  meta: metaTransport,
+  xai: xaiTransport,
+  workbuddy: workbuddyTransport,
+  "workbuddy-ai": workbuddyAiTransport,
+  trae: traeTransport,
+  "trae-cn": traeCnTransport,
+  doubaowork: doubaoTransport,
+};

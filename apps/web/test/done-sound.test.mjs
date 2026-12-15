@@ -51,3 +51,25 @@ test("the done sound is one short, quiet, filtered note — not a loud bell", as
   assert.ok(made.find((n) => n.kind === "gain").gain.peak <= 0.06);
   delete globalThis.AudioContext;
 });
+
+test("nova: the mascot above the box never swallows clicks (feedback 1796721599120)", () => {
+  const thread = fs.readFileSync(new URL("../src/components/Thread.jsx", import.meta.url), "utf8");
+  for (const cls of ["g-nova-done-buddy", "g-nova-composer-buddy"]) {
+    const line = thread.split("\n").find((l) => l.includes(`className="${cls} `));
+    assert.ok(line, cls);
+    assert.match(line, /pointer-events-none/);
+    assert.doesNotMatch(line, /pointer-events-auto/);
+  }
+});
+
+test("nova: the mascot cheers once above a chat's box when its run ends", () => {
+  const thread = fs.readFileSync(new URL("../src/components/Thread.jsx", import.meta.url), "utf8");
+  const css = fs.readFileSync(new URL("../src/styles.css", import.meta.url), "utf8");
+  assert.match(thread, /function NovaDoneBuddy/);
+  assert.match(thread, /<NovaDoneBuddy /);
+  assert.match(thread, /else if \(prev\.running\) setCheer/);
+  const block = css.slice(css.indexOf("the mascot's «done» cheer"));
+  assert.ok(block.length > 100);
+  assert.doesNotMatch(block.slice(0, block.indexOf(".g-nova-mascot.is-celebrate.is-hop")), /nova-done-[a-z]+ [^,;]*infinite/);
+  assert.match(block, /prefers-reduced-motion/);
+});

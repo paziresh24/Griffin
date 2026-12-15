@@ -1631,7 +1631,7 @@ function bestEffort(fn) {
 const AUTH_THROWN = /oauth session expired|could not be refreshed|failed to authenticate|not logged in|invalid api key/i;
 const thrownError = (message) => ((AUTH_THROWN.test(message) || ACCESS_DISABLED.test(message)) && !OAUTH_REFRESH_BUSY.test(message) ? { message, code: AUTH_FAILED_CODE } : sessionGone(message));
 function sessionGone(message) {
-  return /no conversation found with session id|failed to resume session/i.test(message) ? { message, code: "agent_not_found" } : { message };
+  return /no conversation found with session id|failed to resume session|--resume requires a valid session id/i.test(message) ? { message, code: "agent_not_found" } : { message };
 }
 
 // The tools whose definition goes into every request (config CLAUDE_ALWAYS_LOAD: a comma list, «*» =
@@ -1643,6 +1643,7 @@ export const ALWAYS_LOAD = [
   "ask_requester",
   "ask_agent",
   "delegate",
+  "run_workers",
   "subtasks",
   "list_agents",
   "owner_task",

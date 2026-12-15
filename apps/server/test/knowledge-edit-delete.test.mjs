@@ -9,6 +9,7 @@ import {
   KNOWLEDGE_EDIT,
   KNOWLEDGE_WRITE,
   createKnowledge,
+  createKnowledgeTouchGate,
   deleteNote,
   editNote,
   frontmatter,
@@ -22,6 +23,7 @@ import {
 } from "../src/knowledge.mjs";
 import { registerAgent } from "../src/agents/registry.mjs";
 import { createChatTrust } from "../src/knowledge-trust.mjs";
+import { consentOf } from "../src/guard.mjs";
 
 const AGENT = "cdn-desk";
 // Two custom agents (a fresh install has only the mother agent built in).
@@ -276,4 +278,64 @@ test("purge removes a trashed note for good and is audited", () => {
   assert.equal(listTrash(root, AGENT).length, 0);
   assert.equal(readAudit(root)[0].action, "purge");
   assert.match(purgeNote(root, AGENT, trashId, { git: false }).error, /not in the trash/);
+});
+
+test("touch gate: owner agent-mode chat after Bash/jobs_list deletes/edits auto-approved notes; ask-mode and held chats ask once; jobs/team stay refused", async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "griffin-kn-gate-"));
+  const store = openStore(path.join(dir, "db.sqlite"));
+  const root = path.join(dir, "knowledge");
+  const trust = createChatTrust({ store });
+  let asksCount = 0;
+  let nextAnswer = { answered: true, answer: "بله", selected: ["بله"] };
+  const gate = createKnowledgeTouchGate({
+    store,
+    trust,
+    confirm: async () => {
+      asksCount += 1;
+      return nextAnswer;
+    },
+    consentOf,
+  });
+  const knowledge = createKnowledge({ store, root, git: false, autoTrust: true, trust, autoApprove: true, ...gate });
+
+  // Owner chat in «بدون پرسیدن» (agent) mode that ran Bash + jobs_list (not clean, but ownerBypass): no prompt, succeeds.
+  const agentOwn = store.createChat({ title: "own-agent", agent: AGENT, mode: "agent" });
+  store.appendEvent(agentOwn.id, null, "user", { text: "پاک کن" });
+  store.appendEvent(agentOwn.id, null, "tool.started", { callId: "b1", name: "Bash", args: { command: "ls" } });
+  store.appendEvent(agentOwn.id, null, "tool.started", { callId: "j1", name: "jobs_list", args: {} });
+  const f1 = path.basename((await run( { knowledge }, agentOwn.id, KNOWLEDGE_WRITE, { title: "auto-1", body: "متن ۱" })).data.path);
+  const f2 = path.basename((await run( { knowledge }, agentOwn.id, KNOWLEDGE_WRITE, { title: "auto-2", body: "متن ۲" })).data.path);
+  const f3 = path.basename((await run( { knowledge }, agentOwn.id, KNOWLEDGE_WRITE, { title: "auto-3", body: "متن ۳" })).data.path);
+  assert.equal(trust.isCleanChat(agentOwn.id), false);
+  assert.equal((await run({ knowledge }, agentOwn.id, KNOWLEDGE_EDIT, { file: f1, body: "اصلاح" })).error, null);
+  assert.equal((await run({ knowledge }, agentOwn.id, KNOWLEDGE_DELETE, { file: f1 })).error, null);
+  assert.equal(asksCount, 0);
+
+  // Owner chat in «بپرس» (ask) mode: asks ONCE for parallel/multiple deletes of the same agent.
+  const askOwn = store.createChat({ title: "own-ask", agent: AGENT, mode: "ask" });
+  store.appendEvent(askOwn.id, null, "tool.started", { callId: "b2", name: "Bash", args: { command: "ls" } });
+  const parallel = await Promise.all([
+    run({ knowledge }, askOwn.id, KNOWLEDGE_DELETE, { file: f2 }),
+    run({ knowledge }, askOwn.id, KNOWLEDGE_DELETE, { file: f3 }),
+  ]);
+  assert.deepEqual(parallel.map((r) => r.error), [null, null]);
+  assert.equal(asksCount, 1);
+
+  // Owner chat holding someone else's words: never bypasses even in agent mode; asks once, denies on «نه».
+  const f4 = path.basename((await run({ knowledge }, agentOwn.id, KNOWLEDGE_WRITE, { title: "auto-4", body: "متن ۴" })).data.path);
+  const held = store.createChat({ title: "held", agent: AGENT, mode: "agent" });
+  store.appendEvent(held.id, null, "user", { text: "سلام", from: { kind: "colleague", name: "x" } });
+  nextAnswer = { answered: true, answer: "نه", selected: ["نه"] };
+  assert.match((await run({ knowledge }, held.id, KNOWLEDGE_DELETE, { file: f4 })).error, /third-party/);
+  assert.equal(asksCount, 2);
+
+  // Job and colleague chats still cannot delete/edit live notes, and never trigger confirm.
+  const job = store.createChat({ title: "job", agent: AGENT, caller: "scheduler" });
+  const team = store.createChat({ title: "team", agent: AGENT, caller: "team" });
+  assert.match((await run({ knowledge }, job.id, KNOWLEDGE_DELETE, { file: f4 })).error, /only the owner's own chat/);
+  assert.match((await run({ knowledge }, team.id, KNOWLEDGE_EDIT, { file: f4, body: "x" })).error, /only the owner's own chat/);
+  assert.equal(asksCount, 2);
+
+  store.close();
+  fs.rmSync(dir, { recursive: true, force: true });
 });

@@ -75,7 +75,16 @@ export function knowledgeAutoApprove() {
 // autoTrust (GRIFFIN_KNOWLEDGE_AUTO_TRUST=1) / trust (knowledge-trust.mjs createChatTrust:
 // recordNote, isTrustedNote). Notes are recorded whenever trust is given, so turning the flag on
 // later trusts notes written while it was off too.
-export function createKnowledge({ store, root, git = true, autoTrust = false, trust = null, autoApprove = knowledgeAutoApprove } = {}) {
+export function createKnowledge({
+  store,
+  root,
+  git = true,
+  autoTrust = false,
+  trust = null,
+  autoApprove = knowledgeAutoApprove,
+  bypass = null,
+  confirm = null,
+} = {}) {
   if (!root) throw new Error("knowledge root required");
   const approving = () => (typeof autoApprove === "function" ? Boolean(autoApprove()) : Boolean(autoApprove));
   fs.mkdirSync(root, { recursive: true });
@@ -132,17 +141,21 @@ export function createKnowledge({ store, root, git = true, autoTrust = false, tr
   }
 
   // null when the caller may change this note, else why not. A note that is live (owner-reviewed, or
-  // auto-trusted so it already reaches prompts) is the owner's: only his own chat may touch it, and an
-  // owner-reviewed one only from a chat that read nothing third-party. Everything else is this
-  // agent's unreviewed draft, open to any chat of that agent.
-  function mayTouch(ctx, file) {
+  // auto-trusted so it already reaches prompts) is the owner's: only his own chat may touch it. In an
+  // owner chat that is not clean (e.g. ran Bash/jobs_list/WebFetch, or holds someone else's words),
+  // «بدون پرسیدن» (bypass) lets it proceed and «بپرس»/held chats ask the owner once via confirm.
+  async function mayTouch(ctx, file, action = "edit") {
     const text = readAgentNote(root, ctx.agentId, file);
     if (text == null) return `no such note: ${file}`;
     const reviewed = frontmatter(text).get("reviewed") === "true";
     const live = reviewed || Boolean(autoTrust && trust?.isTrustedNote(ctx.agentId, file, text));
     if (!live) return null;
     if (!ctx.ownerChat) return `note ${file} is reviewed by the owner (or already reaches prompts): only the owner's own chat may change it; ask the owner`;
-    if (reviewed && trust && !trust.isCleanChat(ctx.chatId)) return `note ${file} is reviewed by the owner and this chat read third-party content: change it from a fresh owner chat or in Settings → دانش`;
+    if (reviewed && trust && !trust.isCleanChat(ctx.chatId)) {
+      if (bypass?.(ctx.chatId)) return null;
+      if (confirm && (await confirm(ctx, action, file))) return null;
+      return `note ${file} is reviewed by the owner and this chat read third-party content: change it from a fresh owner chat or in Settings → دانش`;
+    }
     return null;
   }
 
@@ -290,7 +303,7 @@ export function createKnowledge({ store, root, git = true, autoTrust = false, tr
           async execute(args) {
             const ctx = actorOf(chatId);
             const file = String(args?.file || "");
-            const denied = mayTouch(ctx, file);
+            const denied = await mayTouch(ctx, file, "edit");
             if (denied) return fail(denied);
             const out = editNote(root, ctx.agentId, file, { title: args?.title, body: args?.body }, { by: ctx.by, git, keepReview: approving() });
             if (out.error) return fail(out.error);
@@ -320,7 +333,7 @@ export function createKnowledge({ store, root, git = true, autoTrust = false, tr
           async execute(args) {
             const ctx = actorOf(chatId);
             const file = String(args?.file || "");
-            const denied = mayTouch(ctx, file);
+            const denied = await mayTouch(ctx, file, "delete");
             if (denied) return fail(denied);
             const out = deleteNote(root, ctx.agentId, file, { by: ctx.by, git });
             if (out.error) return fail(out.error);
@@ -819,4 +832,54 @@ function noteTitle(front, fallback) {
 
 function noteBody(text) {
   return String(text).replace(/^---\n[\s\S]*?\n---\n/, "").trim();
+}
+
+/**
+ * Owner-chat bypass and one-per-chain confirmation for editing/deleting reviewed notes from an
+ * owner chat that is not clean (e.g. used Bash/jobs_list/WebFetch, or holds someone else's words).
+ * In «بدون پرسیدن» (`mode === "agent"` and `!heldOthersWords`), the owner's own chat bypasses without
+ * asking (matching Bash/guardTools); in «بپرس» or when someone else's words are held, it asks once
+ * per (rootChat, agent, heldState) and deduplicates parallel calls.
+ */
+export function createKnowledgeTouchGate({ store, trust, confirm, consentOf } = {}) {
+  const YES_TTL_MS = 6 * 60 * 60 * 1000;
+  const NO_TTL_MS = 60 * 1000;
+  const decisions = new Map();
+  const inflight = new Map();
+
+  function bypass(chatId) {
+    const chat = store?.getChat?.(chatId);
+    if (!chat) return false;
+    const rootId = store?.rootChatId?.(chatId) || chatId;
+    const root = store?.getChat?.(rootId) || chat;
+    const rootCaller = root?.caller || chat.caller || "owner";
+    const unattended = ["scheduler", "ops"].includes(rootCaller) || Boolean(root?.job_id);
+    return rootCaller === "owner" && !unattended && (root?.mode || "agent") === "agent" && !trust?.heldOthersWords?.(chatId);
+  }
+
+  async function ask(ctx, action, file) {
+    if (!confirm) return false;
+    const rootId = store?.rootChatId?.(ctx.chatId) || ctx.chatId;
+    const held = Boolean(trust?.heldOthersWords?.(ctx.chatId));
+    const key = `${rootId}\u0000${ctx.agentId}\u0000${held ? "held" : "own"}`;
+    const cached = decisions.get(key);
+    if (cached && Date.now() - cached.at < (cached.yes ? YES_TTL_MS : NO_TTL_MS)) return cached.yes;
+    if (inflight.has(key)) return inflight.get(key);
+    const label = store?.getAgentProfile?.(ctx.agentId)?.label || ctx.agentId;
+    const verb = action === "delete" ? "حذف" : "ویرایش";
+    const question = held
+      ? `این گفتگو حرف دیگران را هم دارد؛ اجازه می‌دهید یادداشت‌های دانش «${label}» را در همین گفتگو تغییر یا حذف کنم؟ (مثلاً ${verb} ${file})`
+      : `اجازه می‌دهید یادداشت‌های دانش «${label}» را در همین گفتگو ویرایش یا حذف کنم؟ (مثلاً ${verb} ${file})`;
+    const pending = Promise.resolve(confirm(ctx.chatId, question))
+      .then((conf) => {
+        const yes = consentOf ? Boolean(consentOf(conf)) : Boolean(conf?.answered);
+        if (conf?.answered === true) decisions.set(key, { yes, at: Date.now() });
+        return yes;
+      })
+      .finally(() => inflight.delete(key));
+    inflight.set(key, pending);
+    return pending;
+  }
+
+  return { bypass, confirm: ask };
 }

@@ -1,4 +1,5 @@
 // A stand-in for `agy acp`: just the ACP methods agy-acp.mjs uses.
+import fs from "node:fs";
 import readline from "node:readline";
 const argv = process.argv.slice(2);
 const licenseError = "You do not have a valid license of this product. Please contact your administrator to request a license. (#3501)";
@@ -39,6 +40,35 @@ let sessions = 0;
         const text = m.params.prompt[0].text;
         if (process.env.FAKE_LICENSE_AT === "prompt") return no(licenseError);
         if (process.env.FAKE_BLOCKED) return no("This service has been disabled in this account for violation of Terms of Service");
+        if (process.env.FAKE_BLOCKED_TEXT) {
+          upd(sid, { sessionUpdate: "usage_update", used: 0, size: 1048576 });
+          upd(sid, { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "\n⚠ This service has been disabled in this account for violation of Terms of Service. Please submit an appeal to continue using this product.\n" } });
+          return ok({ stopReason: "end_turn" });
+        }
+        if (process.env.FAKE_LICENSE_TEXT) {
+          upd(sid, { sessionUpdate: "usage_update", used: 0, size: 1048576 });
+          upd(sid, { sessionUpdate: "agent_message_chunk", content: { type: "text", text: `\n⚠ ${licenseError}\n` } });
+          return ok({ stopReason: "end_turn" });
+        }
+        if (text === "QUOTED_BLOCK") {
+          upd(sid, { sessionUpdate: "agent_thought_chunk", content: { type: "text", text: "explaining error" } });
+          upd(sid, { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "⚠ This service has been disabled in this account for violation of Terms of Service. Please submit an appeal to continue using this product." } });
+          return ok({ stopReason: "end_turn" });
+        }
+        if (process.env.FAKE_STALL_FILE) {
+          // The first process takes the prompt and never answers (a cut model stream); the restarted one answers.
+          if (!fs.existsSync(process.env.FAKE_STALL_FILE)) { fs.writeFileSync(process.env.FAKE_STALL_FILE, "1"); return; }
+          upd(sid, { sessionUpdate: "agent_message_chunk", content: { type: "text", text: `continued after: ${text.slice(0, 20)}` } });
+          return ok({ stopReason: "end_turn" });
+        }
+        if (text === "BUSYONCE") {
+          // The agent still holds the previous turn for the first try; after session/cancel the next goes through.
+          globalThis.__busy = (globalThis.__busy || 0) + 1;
+          if (globalThis.__busy === 1) return no("Invalid request: another turn is already in progress");
+          upd(sid, { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "second try" } });
+          return ok({ stopReason: "end_turn" });
+        }
+        if (text === "BUSYALWAYS") return no("Invalid request: another turn is already in progress");
         if (text === "QUOTA") return no("RESOURCE_EXHAUSTED: quota exceeded");
         if (text === "LATE") {
           // agy settles session/prompt early: the reply and a running tool finish afterwards.

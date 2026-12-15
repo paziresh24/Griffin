@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { Dialog } from "radix-ui";
-import { ChevronLeft, ChevronRight, Download, RotateCcw, X, ZoomIn, ZoomOut } from "lucide-react";
+import { ChevronLeft, ChevronRight, Download, Pencil, RotateCcw, X, ZoomIn, ZoomOut } from "lucide-react";
+import { ImageAnnotator } from "./ImageAnnotator.jsx";
 import { isRtl, t } from "../i18n.js";
 import { useBackClose } from "../lib/back-stack.js";
 
@@ -14,6 +15,7 @@ export function openImageLightbox(payload) {
 export function ImageLightboxHost() {
   const [state, setState] = useState(null); // { items: [{ src, alt, caption, name }], index }
   const [zoom, setZoom] = useState(1);
+  const [marking, setMarking] = useState(false);
 
   useEffect(() => {
     const onOpen = (e) => {
@@ -21,10 +23,11 @@ export function ImageLightboxHost() {
       if (!d) return;
       const items = Array.isArray(d.items) && d.items.length
         ? d.items
-        : d.src ? [{ src: d.src, alt: d.alt || "", caption: d.caption || "", name: d.name || "" }] : [];
+        : d.src ? [{ src: d.src, alt: d.alt || "", caption: d.caption || "", name: d.name || "", replaceId: d.replaceId || null }] : [];
       if (!items.length) return;
       const index = Math.max(0, Math.min(d.index || 0, items.length - 1));
       setZoom(1);
+      setMarking(false);
       setState({ items, index });
     };
     window.addEventListener(EVENT, onOpen);
@@ -34,11 +37,13 @@ export function ImageLightboxHost() {
   const close = useCallback(() => {
     setState(null);
     setZoom(1);
+    setMarking(false);
   }, []);
   useBackClose(Boolean(state), close);
 
   const step = useCallback((delta) => {
     setZoom(1);
+    setMarking(false);
     setState((s) => (s && s.items.length > 1 ? { ...s, index: (s.index + delta + s.items.length) % s.items.length } : s));
   }, []);
 
@@ -121,6 +126,16 @@ export function ImageLightboxHost() {
                 </button>
               ) : null}
               <span className="mx-0.5 h-4 w-px bg-white/20" aria-hidden="true" />
+              <button
+                type="button"
+                onClick={() => { setZoom(1); setMarking((m) => !m); }}
+                className={`flex size-8 items-center justify-center rounded-full text-white/85 hover:bg-white/15 ${marking ? "bg-white/25" : ""}`}
+                title={t("علامت‌گذاری روی عکس")}
+                aria-label={t("علامت‌گذاری روی عکس")}
+                aria-pressed={marking}
+              >
+                <Pencil className="size-4" />
+              </button>
               <a
                 href={current.src}
                 download={current.name || "image"}
@@ -158,13 +173,17 @@ export function ImageLightboxHost() {
               </button>
             ) : null}
 
-            <img
-              src={current.src}
-              alt={current.alt || label}
-              onClick={(e) => { e.stopPropagation(); setZoom((z) => (z === 1 ? 2 : 1)); }}
-              style={zoom > 1 ? { width: `${zoom * 100}%`, maxWidth: "none", maxHeight: "none" } : undefined}
-              className={`select-none rounded-lg shadow-2xl transition-transform duration-150 ${zoom > 1 ? "cursor-zoom-out" : "max-h-full max-w-full cursor-zoom-in object-contain"}`}
-            />
+            {marking ? (
+              <ImageAnnotator key={current.src} src={current.src} name={current.name || current.alt} replaceId={current.replaceId || null} onClose={() => setMarking(false)} onAttached={close} />
+            ) : (
+              <img
+                src={current.src}
+                alt={current.alt || label}
+                onClick={(e) => { e.stopPropagation(); setZoom((z) => (z === 1 ? 2 : 1)); }}
+                style={zoom > 1 ? { width: `${zoom * 100}%`, maxWidth: "none", maxHeight: "none" } : undefined}
+                className={`select-none rounded-lg shadow-2xl transition-transform duration-150 ${zoom > 1 ? "cursor-zoom-out" : "max-h-full max-w-full cursor-zoom-in object-contain"}`}
+              />
+            )}
 
             {multi ? (
               <button

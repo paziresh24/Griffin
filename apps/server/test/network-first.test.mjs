@@ -38,6 +38,13 @@ test("routes: a human goes to Telegram, a known agent to the network, an unknown
   assert.equal(routeFor({ external_id: "9", name: "x", username: "foxy_bot" }, []).route, "telegram");
 });
 
+test("an offline or updating agent is not queued behind: Telegram instead", () => {
+  for (const state of ["down", "unreachable", "updating"]) {
+    assert.equal(decideSend({ person: karimiBot, agents: [{ ...karimiAgent, status: { state } }] }).go, "telegram");
+  }
+  assert.equal(decideSend({ person: karimiBot, agents: [{ ...karimiAgent, status: { state: "ready" } }] }).go, "network");
+});
+
 test("decideSend: the network first; Telegram for an agent only with a stated reason", () => {
   assert.equal(decideSend({ person: karimiBot, agents: [karimiAgent] }).go, "network");
   const blocked = decideSend({ person: karimiBot, agents: [], name: "کریمی" });

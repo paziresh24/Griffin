@@ -88,6 +88,26 @@ repo; the verification gate is node --test, the runner CI uses.
   refused (untrusted, expired, empty). buildRules takes onRecallAudit; index.mjs stores a per-chat
   summary under kv `recallaudit:<chatId>`. Trust decisions stay in knowledge.mjs / knowledge-trust.mjs.
 
+### Phase 4 (done 2026-12-07, read-only workers; write workers NOT done)
+- Orchestrator mode, off unless GRIFFIN_ORCHESTRATOR=on. The chat gets run_workers {tasks:[{id, request,
+  deps?}], done?} (peers.mjs workersTool; Claude's ALWAYS_LOAD lists it) and a static ORCHESTRATOR_NOTE.
+- dag-lanes.mjs (pure): planWaves = acyclic, deps in earlier waves, disjoint `writes` per wave, at most
+  GRIFFIN_WORKERS_MAX (default 3) per wave; compactReceipt = <= 400 estimated tokens. The tool runs the
+  FIRST ready wave only and returns the rest as `deferred`; the orchestrator resubmits with `done`.
+- worker-pick.mjs: code picks the model — light model of the orchestrator's own family
+  (HELPER_MODELS.<family>.worker: haiku / glm-5.3-flash), else the owner's GRIFFIN_WORKER_MODELS
+  ("account:model,…", the only way out of the vendor), else the same model on low effort. Never a heavy
+  model; a heavy parent is not copied. Pinned for the worker's life (a limit ends that task, it does
+  not move it).
+- worker-tools.mjs: a worker chat (kv worker:<chatId>) gets read tools only, by name (no write, send,
+  ask, secret, browser, Telegram, other chats, no more agents) and, like a read-only side chat, no
+  shell / file writes / Claude Code built-ins (index.mjs readOnlySide).
+- Receipt: built by the server from the worker's own events (tools used, tool failures); the worker's
+  words are only the summary. peers.mjs wake() uses it for worker delegates.
+- NOT done: workers that WRITE (needs per-worker write scope through providers/file-scope.mjs and a
+  worktree each; planWaves already refuses overlapping writes), and the 3-strike stuck guard
+  (phase 5).
+
 ## 4. Orchestration (Phase 4)
 
 - integrations/mother.mjs is the colleagues' group thread, not a DAG. The real orchestration is

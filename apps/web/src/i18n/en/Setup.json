@@ -177,5 +177,11 @@
   "با کوکی نشستِ gemini.google.com که خودتان وارد شده‌اید کار می‌کند؛ بدون کلید API. روی همین سرور یک نسخهٔ کوچک از gemini-web-to-api برای هر حساب بالا می‌آید.": "Works with the cookie of a gemini.google.com session you signed in to; no API key. A small copy of gemini-web-to-api runs on this server for each account.",
   "طبق سهمیهٔ حساب گوگل خودتان (رایگان یا Gemini Advanced).": "Follows your own Google account's quota (free or Gemini Advanced).",
   "کل هدر Cookie را بچسبانید (F12 ← Network ← درخواست batchexecute)": "Paste the whole Cookie header (F12 → Network → a batchexecute request)",
-  "کوکی باید __Secure-1PSID و __Secure-1PSIDTS داشته باشد و فقط روی همین سرور می‌ماند. ممکن است گوگل شرایط استفاده را نقض‌شده بداند؛ ریسک حساب با خودتان است.": "The cookie must carry __Secure-1PSID and __Secure-1PSIDTS and stays on this server only. Google may consider this a breach of its terms; the account risk is yours."
+  "کوکی باید __Secure-1PSID و __Secure-1PSIDTS داشته باشد و فقط روی همین سرور می‌ماند. ممکن است گوگل شرایط استفاده را نقض‌شده بداند؛ ریسک حساب با خودتان است.": "The cookie must carry __Secure-1PSID and __Secure-1PSIDTS and stays on this server only. Google may consider this a breach of its terms; the account risk is yours.",
+  "Gemini Web 2 (بدون کوکی)": "Gemini Web 2 (no cookie)",
+  "چت و فراخوانی ابزار با Gemini وب، حتی بدون حساب گوگل": "Chat and tool calling with Gemini Web, even without a Google account",
+  "روی همین سرور برنامهٔ کوچک gemini-web2api بالا می‌آید و بدون ورود و بدون کوکی با gemini.google.com حرف می‌زند. اگر کوکی بدهید مدل‌های حساب خودتان (مثل Pro) هم در دسترس است.": "A small program, gemini-web2api, runs on this server and talks to gemini.google.com with no sign-in and no cookie. Give it a cookie and your own account's models (such as Pro) are available too.",
+  "رایگان؛ گوگل ممکن است درخواست‌های زیاد را کند یا مسدود کند.": "Free; Google may slow down or block heavy use.",
+  "کل هدر Cookie (اختیاری؛ برای مدل‌های حساب)": "The whole Cookie header (optional; for the account's models)",
+  "ساخت تصویر و ویدیو ندارد (فقط چت، ابزار و دیدن تصویر). با کوکی، ریسک حساب با خودتان است.": "No image or video generation (chat, tools and image input only). With a cookie, the account risk is yours."
 }

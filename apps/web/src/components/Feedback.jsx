@@ -224,6 +224,9 @@ export function FeedbackInbox() {
             <span className="ms-auto">{new Date(f.at).toLocaleString(locale, { dateStyle: "medium", timeStyle: "short" })}</span>
           </div>
           <p className="whitespace-pre-wrap leading-7" dir="auto">{f.text}</p>
+          {f.triage?.chatId ? (
+            <a href={`#/c/${f.triage.chatId}`} className="mt-2 inline-block text-xs text-primary hover:underline">{f.triage.status === "error" ? t("رسیدگی خودکار خطا داد، گفتگو را ببینید") : t("گفتگوی رسیدگی را باز کن")}</a>
+          ) : null}
           {f.shot ? (
             <button type="button" onClick={() => openImageLightbox({ src: `/api/feedback/inbox/${f.id}/shot`, alt: t("تصویر صفحه") })} className="mt-2 block cursor-zoom-in">
               <img src={`/api/feedback/inbox/${f.id}/shot`} alt={t("تصویر صفحه")} loading="lazy" className="max-h-56 rounded-lg border object-cover object-top" />

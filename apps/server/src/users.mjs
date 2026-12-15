@@ -82,7 +82,7 @@ function sanitizeProvidersPayload(data) {
   if (!data || typeof data !== "object") return data;
   const cleanProvider = (p) => {
     if (!p || typeof p !== "object") return p;
-    const { apiKey: _k, proxyUrl: _px, signedInAs: _sa, orgName: _org, email: _em, ...rest } = p;
+    const { apiKey: _k, proxyUrl: _px, signedInAs: _sa, orgName: _org, email: _em, acpEnvKeys: _aek, ...rest } = p;
     return rest;
   };
   return {
@@ -142,6 +142,7 @@ function isMemberAllowedRoute(method, path) {
   if (/^\/api\/jobs\/[^/]+$/.test(path) && (method === "PATCH" || method === "DELETE")) return true;
   if (/^\/api\/jobs\/[^/]+\/runs$/.test(path) && method === "GET") return true;
   if (/^\/api\/jobs\/[^/]+\/run$/.test(path) && method === "POST") return true;
+  if (path === "/api/client-error" && method === "POST") return true;
   if (path === "/api/chats" && (method === "GET" || method === "POST")) return true;
   if (path === "/api/chats/search" && method === "GET") return true;
   if (path === "/api/chats/delete-archived" && method === "POST") return true;

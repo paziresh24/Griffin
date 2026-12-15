@@ -6,7 +6,24 @@
 // searched emoji packs — and the pack that has the most of the emoji we use wins, so the message looks
 // like one set. Anything that fails leaves the plain emoji: a message is never lost for its decoration.
 
-export const WANTED_EMOJI = ["🟢", "🟡", "🔴", "👤", "👥", "📊"];
+// The emoji the owner's messages use, each mapped to a STATIC (not animated) Premium custom emoji picked for what it MEANS
+// in the message, not for the plain emoji it replaces (owner 2026-12-06: «نیاز نیست با ایموجی‌های تو یکی باشن… آیکن
+// خوبی برای یه جایی باشن و متن رو حذف کنن»). They all come from one flat icon pack (Bot API getStickerSet "Business_Emojis":
+// neither is_animated nor is_video), so the message looks like one set. The plain emoji is only the placeholder in the text
+// (and what a bot would show): ⏳ the five-hour window (a clock), 📅 the weekly one (a calendar), 📊 the title (a chart),
+// ✅ ok (a check), ❗️ nearly full (an alert), ‼️ full (a red cross), 👤 a person, 👥 several, 🔥 who spent the last five
+// hours, 🧠 the models (a head with gears).
+export const KNOWN_PREMIUM_EMOJI = {
+  "✅": "5321210956414459578",
+  "❗️": "5321490326857195357",
+  "‼️": "5318894152270749024",
+  "🔥": "5321364617459408766",
+};
+export const WANTED_EMOJI = ["🔥", "✅", "❗️", "‼️"];
+
+// A custom emoji document is static when it is a plain image: animated ones are .tgs or video.
+const isStatic = (d) => !d?.mimeType || d.mimeType === "image/webp";
+
 const bare = (e) => String(e).replace(/\uFE0F/g, "");
 const MAX_SETS = 16;
 
@@ -29,7 +46,7 @@ export async function discoverEmojiIds(client, Api, want = WANTED_EMOJI) {
       const list = [];
       for (const d of docs || []) {
         const attr = (d.attributes || []).find((x) => x.className === "DocumentAttributeCustomEmoji");
-        if (attr?.alt && bare(attr.alt) === bare(ch)) list.push({ id: String(d.id), pack: attr.stickerset?.id != null ? String(attr.stickerset.id) : "" });
+        if (attr?.alt && bare(attr.alt) === bare(ch) && isStatic(d)) list.push({ id: String(d.id), pack: attr.stickerset?.id != null ? String(attr.stickerset.id) : "" });
       }
       if (list.length) cand.set(ch, list);
     } catch {
@@ -69,7 +86,7 @@ export async function discoverEmojiIds(client, Api, want = WANTED_EMOJI) {
       const by = new Map();
       for (const d of got?.documents || []) {
         const attr = (d.attributes || []).find((x) => x.className === "DocumentAttributeCustomEmoji");
-        const key = attr?.alt ? bare(attr.alt) : "";
+        const key = attr?.alt && isStatic(d) ? bare(attr.alt) : "";
         if (key && !by.has(key)) by.set(key, String(d.id));
       }
       if (by.size) packs.push(by);
@@ -83,6 +100,13 @@ export async function discoverEmojiIds(client, Api, want = WANTED_EMOJI) {
     const pack = packs.find((by) => by.has(bare(w)));
     if (pack) out.set(w, pack.get(bare(w)));
   }
+  return out;
+}
+
+/** Markdown with each wanted emoji as the Telegram rich-text custom-emoji image (![🔥](tg://emoji?id=…)). */
+export function premiumMarkdown(text, ids) {
+  let out = String(text);
+  for (const [emoji, id] of ids) out = out.split(emoji).join(`![${emoji}](tg://emoji?id=${id})`);
   return out;
 }
 
@@ -105,11 +129,14 @@ const RETRY = 3_600_000;
  * { send(text) → true when sent as the owner's account with Premium emoji; false/throws → the caller falls back }.
  * getClient: the owner's Telegram account client (null when none); cache: { get(), set(v) } for the ids.
  */
-export function createPremiumSender({ getClient, cache = { get: () => null, set: () => {} }, loadApi = async () => (await import("teleproto")).Api, markSent = () => {}, now = () => Date.now() }) {
+export function createPremiumSender({ getClient, cache = { get: () => null, set: () => {} }, loadApi = async () => (await import("teleproto")).Api, loadRich = async () => (await import("teleproto")).Rich, markSent = () => {}, now = () => Date.now() }) {
   async function ids(client, Api) {
     const cached = cache.get();
-    if (cached && now() - cached.at < (Object.keys(cached.ids || {}).length ? WEEK : RETRY)) return new Map(Object.entries(cached.ids || {}));
-    const found = await discoverEmojiIds(client, Api);
+    if (cached && now() - cached.at < (Object.keys(cached.ids || {}).length ? WEEK : RETRY)) return new Map([...Object.entries(KNOWN_PREMIUM_EMOJI), ...Object.entries(cached.ids || {})]);
+    // Telegram's own listed ids first; only what they do not cover is asked of the account.
+    const found = new Map(Object.entries(KNOWN_PREMIUM_EMOJI));
+    const missing = WANTED_EMOJI.filter((w) => !found.has(w));
+    if (missing.length) for (const [emoji, id] of await discoverEmojiIds(client, Api, missing)) found.set(emoji, id);
     cache.set({ at: now(), ids: Object.fromEntries(found) });
     return found;
   }
@@ -121,8 +148,11 @@ export function createPremiumSender({ getClient, cache = { get: () => null, set:
       const Api = await loadApi();
       const found = await ids(client, Api);
       if (!found.size) return false;
-      const entity = chat === "me" && typeof client.getMe === "function" ? await client.getMe() : chat;
-      const sent = await client.sendMessage(entity, { message: String(text), formattingEntities: emojiEntities(text, found, Api), linkPreview: false });
+      const entity = chat === "me" && typeof client.getMe === "function" ? await client.getMe() : /^-?\d+$/.test(String(chat)) ? Number(chat) : chat;
+      // Rich text (Markdown: heading, bold, list) with the Premium emoji as custom-emoji images; right-to-left for Persian.
+      const markdown = premiumMarkdown(text, found);
+      const Rich = await loadRich();
+      const sent = await client.sendMessage(entity, { richMessage: Rich.markdown(markdown, { rtl: /[\u0600-\u06FF]/.test(markdown) }) });
       if (sent?.id != null) markSent(sent.id);
       return true;
     },

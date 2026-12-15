@@ -20,10 +20,9 @@ export function reloadOnce(storage = globalThis.sessionStorage, now = Date.now()
 
 export function watchStaleChunks(win = globalThis.window) {
   if (!win?.addEventListener) return;
-  win.addEventListener("vite:preloadError", (event) => {
-    event.preventDefault?.();
-    reloadOnce();
-  });
+  // Vite resolves the failed import to undefined if this event is canceled.
+  // Leave the rejection intact so existing import error handlers can handle it.
+  win.addEventListener("vite:preloadError", () => reloadOnce());
   win.addEventListener("unhandledrejection", (event) => {
     if (isStaleChunk(event?.reason?.message || event?.reason)) reloadOnce();
   });

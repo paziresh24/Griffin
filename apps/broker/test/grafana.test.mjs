@@ -81,3 +81,14 @@ test("helpers", () => {
   assert.deepEqual(substitute({ rawSql: "${center} [[center]] $center $__timeFrom() $missing", refId: "A" }, { center: "1" }), { rawSql: "1 1 1 $__timeFrom() $missing", refId: "A" });
   assert.deepEqual(summarizeResults({ results: { A: { error: "db down" } } }), [{ refId: "A", error: "db down" }]);
 });
+
+test("an install's own Viewer token (env) is used without reading the platform secret", async () => {
+  process.env.GRIFFIN_GRAFANA_TOKEN_PROD = "glsa_OWN";
+  try {
+    const { tools, calls } = setup();
+    await tools.grafana_panel_query.execute({ uid: "errt884", panelId: 12, from: "now/d" });
+    assert.equal(calls.find((c) => c.url?.endsWith("/api/ds/query")).auth, "Bearer glsa_OWN");
+  } finally {
+    delete process.env.GRIFFIN_GRAFANA_TOKEN_PROD;
+  }
+});

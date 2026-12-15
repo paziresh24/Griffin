@@ -28,6 +28,10 @@ export function createGrafanaTools({ kube, grafanas = DEFAULT_GRAFANA, fetchImpl
   }
 
   async function token(cluster) {
+    // An install that may not read the platform secret (a colleague's) gets its own read-only
+    // Viewer token in GRIFFIN_GRAFANA_TOKEN_<CLUSTER> (or GRIFFIN_GRAFANA_TOKEN) instead.
+    const own = (process.env[`GRIFFIN_GRAFANA_TOKEN_${cluster.toUpperCase()}`] || process.env.GRIFFIN_GRAFANA_TOKEN || "").trim();
+    if (own) return own;
     const hit = tokens.get(cluster);
     if (hit && Date.now() - hit.at < 10 * 60_000) return hit.token;
     const { namespace, name, key } = SECRET;

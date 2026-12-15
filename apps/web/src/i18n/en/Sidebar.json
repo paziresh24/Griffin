@@ -98,5 +98,11 @@
   "آخرین فعالیت": "Last activity",
   "۳۰ روز اخیر": "Last 30 days",
   "مشاهدهٔ همه": "View all",
-  "نمایش کمتر": "Show less"
+  "نمایش کمتر": "Show less",
+  "چتی با این توصیف پیدا نشد": "No chat matched that description",
+  "جستجوی توصیفی انجام نشد": "Descriptive search failed",
+  "جستجوی توصیفی": "Search by description",
+  "توصیفی": "Describe",
+  "جستجوی توصیفی: چت را با توضیح بگویید تا یک مدل ارزان پیدایش کند (Enter)": "Search by description: say what the chat was about and a cheap model finds it (Enter)",
+  "مدل جواب نداد؛ نتیجه فقط از روی کلمه‌های مشترک است": "The model did not answer; results are only by shared words"
 }

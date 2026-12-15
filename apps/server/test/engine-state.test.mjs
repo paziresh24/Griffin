@@ -157,3 +157,11 @@ test("a login that can never be renewed stays out of routing past AUTH_RETRY_MS 
   assert.equal(engineState(later).state, "ok");
   assert.equal(engineState({ ...later, authAt: 0, authFinal: true }).state, "ok");
 });
+
+test("a blocked or unverified account stays out of routing instead of retrying every 30 minutes", () => {
+  assert.equal(isFinalAuthError("This service has been disabled in this account for violation of Terms of Service."), true);
+  assert.equal(isFinalAuthError("Verify your account to continue."), true);
+  assert.equal(isFinalAuthError("Invalid API key"), false);
+  const later = { enabled: true, keyed: true, authAt: NOW - 3 * AUTH_RETRY_MS, now: NOW, authFinal: true };
+  assert.equal(engineState(later).state, "auth");
+});

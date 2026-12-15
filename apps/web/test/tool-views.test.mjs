@@ -48,6 +48,7 @@ test("shellOutput splits stdout and stderr for every tool shape", () => {
   assert.deepEqual(shellOutput({ stdout: "a", stderr: "b" }), { stdout: "a", stderr: "b" });
   assert.deepEqual(shellOutput({ output: "kube" }), { stdout: "kube", stderr: "" });
   assert.deepEqual(shellOutput("plain"), { stdout: "plain", stderr: "" });
+  assert.deepEqual(shellOutput({ text: "claude bash" }), { stdout: "claude bash", stderr: "" });
   assert.deepEqual(shellOutput(undefined), { stdout: "", stderr: "" });
 });
 

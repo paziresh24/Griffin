@@ -10,7 +10,7 @@
 // /api/clicks: every install sees its own, the hub sees all of them. CLICK_MAP=off stops all of it.
 import { agentId } from "./network.mjs";
 
-export const KINDS = ["click", "dead", "disabled", "rage", "pos", "load"];
+export const KINDS = ["click", "dead", "disabled", "rage", "pos", "load", "apislow", "apierr", "jserr", "vital", "longtask"];
 export const KEEP_DAYS = 30;
 export const REPORT_DAYS = 14;
 const DAY_KEYS = 3000;

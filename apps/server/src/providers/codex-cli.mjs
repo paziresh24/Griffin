@@ -528,6 +528,8 @@ export function createCodexCliProvider({ id, defaultModel = DEFAULT_CODEX_CLI_MO
 
   return {
     kind: PROVIDER_OPENAI,
+    // The vendor's own program runs the turn: the OpenAI HTTP loop that nudges a promise never runs, so the runner must (follow-through.mjs).
+    cli: true,
     securityProfile,
     mode: "codex-cli",
     refreshToolsPerTurn: true,

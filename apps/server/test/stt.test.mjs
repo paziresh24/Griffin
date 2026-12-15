@@ -159,3 +159,25 @@ test("no key: the answer says where to set it up", async () => {
   assert.equal(res.status, 503);
   assert.match((await res.json()).error, /تنظیمات/);
 });
+
+test("a 403 «network settings» is the exit IP being refused, not a bad key; whisper gets the Persian spelling prompt", async () => {
+  let prompt;
+  const api = new Hono();
+  sttRoutes(api, {
+    getKey: () => "gsk_12345678",
+    config: () => ({ baseUrl: "https://api.groq.com/openai/v1", model: "whisper-large-v3-turbo", language: "fa" }),
+    remuxWebm: null,
+    fetchFn: async (url, init) => {
+      prompt = init.body.get("prompt");
+      return new Response('{"error":{"message":"Access denied. Please check your network settings."}}', { status: 403 });
+    },
+    log: {},
+  });
+  const res = await api.request("/api/transcribe", { method: "POST", headers: { "content-type": "audio/wav" }, body: new Uint8Array([1, 2]) });
+  assert.equal(res.status, 502);
+  const { error } = await res.json();
+  assert.match(error, /آی‌پی خروجی/);
+  assert.doesNotMatch(error, /کلید را نپذیرفت/);
+  assert.match(prompt, /Kubernetes/);
+  assert.equal((await (await api.request("/api/stt")).json()).broken, null, "a network refusal is not a broken key");
+});

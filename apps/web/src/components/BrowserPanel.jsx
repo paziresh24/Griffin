@@ -22,7 +22,7 @@ export function useChatBrowser(chatId) {
   useEffect(() => {
     if (!chatId) return undefined;
     let alive = true;
-    const look = () => api(`/api/chats/${chatId}/browser`).then((r) => alive && setExists(Boolean(r?.exists))).catch(() => {});
+    const look = () => document.hidden ? undefined : api(`/api/chats/${chatId}/browser`).then((r) => alive && setExists(Boolean(r?.exists))).catch(() => {});
     look();
     const timer = setInterval(look, 8000);
     return () => { alive = false; clearInterval(timer); };

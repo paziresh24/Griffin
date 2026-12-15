@@ -1,8 +1,9 @@
 import { useEffect, useMemo, useState } from "react";
-import { Loader2 } from "lucide-react";
+import { ClipboardCopy, Loader2 } from "lucide-react";
 import { api, navigate } from "../api.js";
 import { textDir } from "../dir.js";
-import { chartBars, dayFresh, formatDayCalendar, formatTokens, labelledDays, modelOrder } from "../tokens-format.js";
+import { toast } from "sonner";
+import { chartBars, dayFresh, dayReportText, formatDayCalendar, formatTokens, formatUsd, labelledDays, modelOrder, quickDays } from "../tokens-format.js";
 import { locale, t } from "../i18n.js";
 
 // Settings → «مصرف توکن»: daily chart (effective vs total vs turns) with Y-axis,
@@ -18,7 +19,7 @@ const SERIES = 6;
 const colour = (index) => `var(--series-${Math.min(Math.max(index, 0), SERIES - 1)})`;
 const fmtNum = (n) => Number(n || 0).toLocaleString(locale);
 const share = (part, whole) => `${whole ? Math.round((part / whole) * 100) : 0}%`;
-const usd = (n) => `$${Number(n || 0).toFixed(n >= 100 ? 0 : n >= 10 ? 1 : 2)}`;
+const usd = formatUsd;
 
 function Stat({ label, value, sub }) {
   return (
@@ -32,7 +33,7 @@ function Stat({ label, value, sub }) {
   );
 }
 
-function DailyChart({ days, order, metric, onMetric }) {
+function DailyChart({ days, order, metric, onMetric, onPickDay }) {
   const { axisMax, ticks, bars } = useMemo(() => chartBars(days, order, metric), [days, order, metric]);
   const labelled = useMemo(() => labelledDays(bars.length), [bars.length]);
   const [hovered, setHovered] = useState(null);
@@ -130,7 +131,10 @@ function DailyChart({ days, order, metric, onMetric }) {
                   type="button"
                   onMouseEnter={() => setHovered(i)}
                   onFocus={() => setHovered(i)}
-                  onClick={() => setHovered(i)}
+                  onClick={() => {
+                    setHovered(i);
+                    onPickDay?.(bar.date);
+                  }}
                   aria-label={`${formatDayCalendar(bar.date, "full")}: ${formatVal(bar.value)}`}
                   className={`group relative z-10 flex h-full min-w-0 flex-1 flex-col items-center justify-end rounded-t px-px transition-colors focus:outline-none ${isSelected ? "bg-accent/35" : "hover:bg-accent/20"}`}
                 >
@@ -188,11 +192,136 @@ function DailyChart({ days, order, metric, onMetric }) {
   );
 }
 
+function DayBreakdown({ timeZone, date, onDate }) {
+  const quick = quickDays(new Date(), timeZone);
+  const picked = date || quick.today;
+  const [day, setDay] = useState(null);
+  const [failed, setFailed] = useState(false);
+
+  useEffect(() => {
+    let alive = true;
+    setFailed(false);
+    const load = () => api(`/api/usage/tokens?date=${picked}`).then((body) => alive && setDay(body.day), () => alive && setFailed(true));
+    load();
+    const timer = setInterval(load, 60_000);
+    return () => {
+      alive = false;
+      clearInterval(timer);
+    };
+  }, [picked]);
+
+  const copy = () => navigator.clipboard.writeText(dayReportText(day)).then(() => toast.success(t("کپی شد")), () => toast.error(t("کپی نشد")));
+  const chats = day?.chats || [];
+  const totals = day?.totals || {};
+  const stale = day && day.date !== picked;
+  const quickButtons = [
+    [quick.today, t("امروز")],
+    [quick.yesterday, t("دیروز")],
+    [quick.dayBefore, t("پریروز")],
+  ];
+
+  return (
+    <div className="g-tok-table space-y-3 rounded-2xl border bg-card p-3.5 sm:p-4">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div>
+          <div className="text-sm font-medium">{t("تفکیک روزانهٔ گفتگوها")}</div>
+          <div className="text-[11px] text-muted-foreground">{t("مصرف هر گفتگو در یک روز مشخص، بر اساس زمان هر نوبت")}</div>
+        </div>
+        <div className="flex flex-wrap items-center gap-1.5" role="group" aria-label={t("انتخاب روز")}>
+          {quickButtons.map(([key, label]) => (
+            <button
+              key={key}
+              type="button"
+              aria-pressed={picked === key}
+              onClick={() => onDate(key)}
+              className={`press rounded-full px-3 py-1 text-xs ${picked === key ? "bg-accent font-medium text-primary" : "border text-muted-foreground hover:text-foreground"}`}
+            >
+              {label}
+            </button>
+          ))}
+          <input
+            type="date"
+            value={picked}
+            max={quick.today}
+            onChange={(e) => e.target.value && onDate(e.target.value)}
+            aria-label={t("انتخاب تاریخ")}
+            className="rounded-full border bg-background px-2.5 py-1 text-xs"
+          />
+          <button
+            type="button"
+            onClick={copy}
+            disabled={!day}
+            className="press inline-flex items-center gap-1 rounded-full border px-3 py-1 text-xs text-muted-foreground hover:text-foreground disabled:opacity-50"
+          >
+            <ClipboardCopy className="size-3.5" />
+            {t("کپی گزارش")}
+          </button>
+        </div>
+      </div>
+
+      <div className="min-h-24">
+        {failed && !day ? (
+          <p className="py-8 text-center text-sm text-muted-foreground">{t("خوانده نشد. کمی بعد دوباره امتحان کنید.")}</p>
+        ) : !day ? (
+          <div className="flex justify-center py-8">
+            <Loader2 className="size-5 animate-spin text-muted-foreground" />
+          </div>
+        ) : (
+          <div className={`space-y-3 ${stale ? "opacity-60" : ""}`}>
+            <div className="g-tok-stats grid grid-cols-2 gap-2.5 lg:grid-cols-5">
+              <Stat label={t("کل توکن (با کش)")} value={formatTokens(totals.total)} />
+              <Stat label={t("مصرف مؤثر (بدون کش)")} value={formatTokens(totals.fresh)} />
+              <Stat label={t("خواندن از کش")} value={formatTokens(totals.cacheRead)} />
+              <Stat label={t("هزینهٔ تخمینی")} value={usd(totals.cost)} />
+              <Stat label={t("گفتگوی فعال")} value={fmtNum(chats.length)} />
+            </div>
+            {!chats.length ? (
+              <p className="rounded-xl border border-dashed py-8 text-center text-sm text-muted-foreground">{t("در این روز مصرفی ثبت نشده است.")}</p>
+            ) : (
+              <div className="space-y-2">
+                {chats.map((c) => (
+                  <div key={c.chatId} className="rounded-xl border border-border/50 bg-background/40 px-2.5 py-2 text-xs">
+                    <div className="flex items-center justify-between gap-2">
+                      <button
+                        type="button"
+                        onClick={() => navigate(c.chatId)}
+                        dir={textDir(c.title || t("گفتگو"))}
+                        className="min-w-0 flex-1 truncate text-start font-medium hover:text-primary hover:underline"
+                      >
+                        {c.title || String(c.chatId).slice(0, 8)}
+                      </button>
+                      <span className="shrink-0 text-[11px] tabular-nums">
+                        <bdi className="ltr font-semibold">{formatTokens(c.fresh)}</bdi>{" "}
+                        <span className="text-muted-foreground">
+                          / <bdi className="ltr">{formatTokens(c.total)}</bdi> · {t("کش {n}", { n: formatTokens(c.cacheRead) })} · <bdi className="ltr">{usd(c.cost)}</bdi>
+                        </span>
+                      </span>
+                    </div>
+                    <div className="mt-1.5 flex items-center gap-2">
+                      <div className="h-1 min-w-0 flex-1 overflow-hidden rounded-full bg-muted">
+                        <div className="h-full rounded-full bg-primary/70" style={{ width: `${Math.max(c.sharePct > 0 ? 2 : 0, Math.round(c.sharePct))}%` }} />
+                      </div>
+                      <span className="min-w-0 max-w-[60%] truncate text-[10px] text-muted-foreground">
+                        <bdi className="ltr">{(c.models || []).join(", ")}</bdi> · {t("{n} نوبت", { n: fmtNum(c.turns) })} · {c.sharePct > 0 && c.sharePct < 1 ? "<1" : Math.round(c.sharePct)}%
+                      </span>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
 export function TokensSection() {
   const [days, setDays] = useState(30);
   const [metric, setMetric] = useState("fresh");
   const [data, setData] = useState(null);
   const [failed, setFailed] = useState(false);
+  const [pickedDate, setPickedDate] = useState(null);
 
   useEffect(() => {
     let alive = true;
@@ -286,7 +415,9 @@ export function TokensSection() {
             />
           </div>
 
-          <DailyChart days={data.days} order={order} metric={metric} onMetric={setMetric} />
+          <DailyChart days={data.days} order={order} metric={metric} onMetric={setMetric} onPickDay={setPickedDate} />
+
+          {data.dayBreakdown && <DayBreakdown timeZone={data.timeZone} date={pickedDate} onDate={setPickedDate} />}
 
           <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
             {/* Models breakdown */}
