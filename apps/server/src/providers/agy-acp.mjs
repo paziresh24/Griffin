@@ -1,4 +1,5 @@
-import { AGY_LICENSE_TEXT } from "../engine-state.mjs";
+import { AGY_ACCESS_BLOCKED, AGY_LICENSE_TEXT, AGY_VERIFY_TEXT } from "../engine-state.mjs";
+import fsSync from "node:fs";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -13,6 +14,7 @@ import {
   newSettleWatch,
   permissionOutcome,
   promptUsage,
+  removeAcpState,
   resolveAcpBinary,
   stopConnection as coreStopConnection,
   versionAtLeast as coreVersionAtLeast,
@@ -31,8 +33,44 @@ export const AGY_MIN_VERSION = [1, 5, 1];
 export const DEFAULT_AGY_MODEL = "gemini-4-hydrogen";
 export const AGY_MODELS = [{ id: DEFAULT_AGY_MODEL, name: "Gemini 4 Hydrogen", label: "Gemini 4 Hydrogen" }];
 export const AGY_SETTLE = ACP_SETTLE;
-export const AGY_ACCESS_BLOCKED = /violation of terms|service has been disabled in this account|account (?:has been )?(?:suspended|disabled|banned)|appeal to continue/i;
-const AGY_AUTH = new RegExp(`authentication required|not signed in|unauthenticated|verify your account|\\b401\\b|${AGY_ACCESS_BLOCKED.source}|${AGY_LICENSE_TEXT.source}`, "i");
+export { AGY_ACCESS_BLOCKED };
+const AGY_LIMIT_TEXT = /quota|rate.?limit|RESOURCE_EXHAUSTED|\b429\b|exhaust|usage limit|limit (?:reached|exceeded)|reached (?:your|the)[^.]{0,40}limit|resets? (?:in|at|after)|try again (?:in|later|after)|capacity/i;
+const AGY_AUTH = new RegExp(`authentication required|not signed in|unauthenticated|verify your account|${AGY_VERIFY_TEXT.source}|\\b401\\b|${AGY_ACCESS_BLOCKED.source}|${AGY_LICENSE_TEXT.source}`, "i");
+
+/** agy 1.5 emits account blocks (#3501, ToS disabled) as a normal agent_message_chunk and ends with end_turn. */
+export function agyReplyError(text, { sawThought = false, toolCalls = 0 } = {}) {
+  if (sawThought || toolCalls > 0) return null;
+  const trimmed = String(text || "").trim();
+  if (!trimmed || trimmed.length > 500) return null;
+  if (AGY_LICENSE_TEXT.test(trimmed)) return { message: trimmed, code: "license_required" };
+  if (AGY_ACCESS_BLOCKED.test(trimmed)) return { message: trimmed, code: "auth" };
+  if (AGY_VERIFY_TEXT.test(trimmed)) {
+    const url = trimmed.match(/https?:\/\/\S+/)?.[0]?.replace(/[)\].,]+$/, "") || null;
+    return { message: url && !trimmed.includes(url) ? `${trimmed}\n${url}` : trimmed, code: "auth", verifyUrl: url };
+  }
+  if (AGY_LIMIT_TEXT.test(trimmed) && (trimmed.startsWith("⚠") || trimmed.length < 300)) return { message: trimmed, code: "plan_limit" };
+  return null;
+}
+
+const AGY_TOKEN_REL = [".gemini", "antigravity-cli", "antigravity-oauth-token"];
+
+/** Only the signed-in Google email is read from agy's local token file; tokens themselves never leave HOME. */
+export function readAgyIdentity(id, env = process.env) {
+  try {
+    const raw = fsSync.readFileSync(path.join(acpDirs(AGY_FLAVOR, id, env).home, ...AGY_TOKEN_REL), "utf8");
+    const parsed = JSON.parse(raw);
+    const email = typeof parsed?.id_token_email === "string" ? parsed.id_token_email.trim() : "";
+    return email ? { email } : null;
+  } catch {
+    return null;
+  }
+}
+
+export function clearAgyLogin(id, env = process.env) {
+  try {
+    fsSync.rmSync(path.join(acpDirs(AGY_FLAVOR, id, env).home, ...AGY_TOKEN_REL), { force: true });
+  } catch {}
+}
 
 export const AGY_FLAVOR = {
   key: "agy",
@@ -50,6 +88,9 @@ export const AGY_FLAVOR = {
   liveModels: true,
   authText: AGY_AUTH,
   licenseText: AGY_LICENSE_TEXT,
+  replyError: agyReplyError,
+  readIdentity: readAgyIdentity,
+  clearLogin: clearAgyLogin,
   defaultModel: DEFAULT_AGY_MODEL,
   notSignedIn: "این حساب هنوز وارد نشده؛ «ورود با Google» را بزنید.",
   login: { args: ["--login"], linkRe: /https:\/\/accounts\.google\.com\/\S+/ },
@@ -65,6 +106,7 @@ export const agyArgs = (_id, extra = []) => AGY_FLAVOR.args(extra);
 export const versionAtLeast = (version, min = AGY_MIN_VERSION) => coreVersionAtLeast(version, min);
 export const connectionFor = (id, opts) => coreConnectionFor(AGY_FLAVOR, id, opts);
 export const stopConnection = (id) => coreStopConnection(AGY_FLAVOR, id);
+export const removeAgyState = (id, env = process.env) => removeAcpState(AGY_FLAVOR, id, env);
 export const createAgyAuth = (opts) => createAcpAuth(AGY_FLAVOR, opts);
 export function createAgyAcpProvider(opts) {
   const provider = createAcpProvider(AGY_FLAVOR, opts);
@@ -95,9 +137,19 @@ export function createAgyAcpProvider(opts) {
       const timer = setTimeout(() => conn.stop(), timeoutMs);
       let sessionId;
       let replied = false;
+      let replyText = "";
+      let sawThought = false;
+      let toolCalls = 0;
       const off = conn.onNotification(({ method, params }) => {
-        if (method === "session/update" && params?.sessionId === sessionId &&
-            params.update?.sessionUpdate === "agent_message_chunk" && params.update.content?.text?.trim()) replied = true;
+        if (method !== "session/update" || params?.sessionId !== sessionId) return;
+        const u = params.update;
+        if (u?.sessionUpdate === "agent_thought_chunk" && u.content?.text?.trim()) sawThought = true;
+        else if (u?.sessionUpdate === "tool_call") toolCalls += 1;
+        else if (u?.sessionUpdate === "agent_message_chunk" && u.content?.text) {
+          const chunk = String(u.content.text);
+          if (chunk.trim()) replied = true;
+          replyText += chunk;
+        }
       });
       try {
         await conn.ensure();
@@ -111,10 +163,14 @@ export function createAgyAcpProvider(opts) {
         while (!replied && result?.stopReason === "end_turn" && Date.now() < replyDeadline) {
           await new Promise((resolve) => setTimeout(resolve, 50));
         }
-        if (replied && result?.stopReason === "end_turn") return {
-          ok: true, status: 200,
-          model: made.models?.currentModelId ?? made.configOptions?.find((o) => o.category === "model")?.currentValue,
-        };
+        if (replied && result?.stopReason === "end_turn") {
+          const banner = agyReplyError(replyText, { sawThought, toolCalls });
+          if (banner) return { ok: false, status: banner.code === "plan_limit" ? 429 : 401, detail: banner.message };
+          return {
+            ok: true, status: 200,
+            model: made.models?.currentModelId ?? made.configOptions?.find((o) => o.category === "model")?.currentValue,
+          };
+        }
         return { ok: false, detail: "agy returned no reply" };
       } catch (error) {
         const detail = Date.now() >= stopAt ? "timeout" : String(error?.message || error);

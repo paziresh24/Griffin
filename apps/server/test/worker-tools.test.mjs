@@ -1,0 +1,49 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { isReadOnlyTool, readOnlyWorkerTools, droppedTools } from "../src/worker-tools.mjs";
+
+const READS = [
+  "kube_get", "kube_logs", "kube_status", "kube_df", "gitlab_file", "gitlab_search", "gitlab_mr_changes", "gitlab_commits", "gitlab_pipeline",
+  "grafana_query", "grafana_dashboard", "grafana_panel_query", "metrics_query", "pg_query", "s3_list", "s3_get", "http_check", "dns_lookup",
+  "tls_check", "repo_read", "repo_search", "repo_list", "arvan_dns_records", "arvan_reports", "nsin_dns_records", "nsin_analytics_query",
+  "mikrotik_print", "mikrotik_ping", "jobs_list", "knowledge_list", "web_fetch", "web_search", "alerts_active", "incidents_list", "list_agents",
+  "tool_output_read", "vcenter_vms", "ssh_status",
+];
+const WRITES = [
+  "kube_create", "kube_delete", "kube_exec", "kube_copy_secret", "kube_secret", "gitlab_propose", "gitlab_project_member", "repo_write", "repo_edit",
+  "repo_git", "repo_push", "git_push", "git_clone", "telegram_send", "telegram_read", "telegram_dialogs", "chat_read", "chat_send", "chat_list",
+  "ask_owner", "ask_requester", "ask_agent", "owner_task", "delegate", "subtasks", "run_workers", "consult", "jobs_create", "jobs_run",
+  "arvan_dns_create", "arvan_cache_purge", "nsin_cache_purge", "nsin_dns_update", "mikrotik_exec", "mikrotik_api", "mikrotik_set_enabled",
+  "infisical_get", "infisical_list", "infisical_upsert", "browser_open", "browser_click", "chrome_eval", "chrome_snapshot", "debug_exec", "ssh_exec",
+  "knowledge_write", "knowledge_edit", "agent_settings_set", "peer_invite", "notify_owner", "tell_owner", "build_tool", "self_fix", "engine_manage",
+  "mcp_server_add", "network_ask", "network_send_file", "vcenter_vm_create",
+];
+
+test("clear reads are kept", () => {
+  for (const name of READS) assert.equal(isReadOnlyTool(name), true, name);
+});
+
+test("writes, sends, questions, secrets, the owner's browser, his Telegram and other chats are never kept", () => {
+  for (const name of WRITES) assert.equal(isReadOnlyTool(name), false, name);
+});
+
+test("an unknown or empty name is left out", () => {
+  for (const name of ["", null, undefined, "frobnicate", "do_thing", "x"]) assert.equal(isReadOnlyTool(name), false, String(name));
+});
+
+test("readOnlyWorkerTools keeps definitions and order, droppedTools lists the rest sorted", () => {
+  const tools = { kube_delete: { id: 1 }, kube_get: { id: 2 }, repo_read: { id: 3 }, delegate: { id: 4 }, ask_owner: { id: 5 } };
+  const kept = readOnlyWorkerTools(tools);
+  assert.deepEqual(Object.keys(kept), ["kube_get", "repo_read"]);
+  assert.equal(kept.kube_get, tools.kube_get);
+  assert.deepEqual(droppedTools(tools), ["ask_owner", "delegate", "kube_delete"]);
+  assert.deepEqual(readOnlyWorkerTools(null), {});
+});
+
+test("a worker has no tool that could start more agents or move a person", () => {
+  const kept = Object.keys(readOnlyWorkerTools(Object.fromEntries([...READS, ...WRITES].map((n) => [n, {}]))));
+  for (const forbidden of ["delegate", "run_workers", "ask_agent", "ask_owner", "subtasks", "consult", "telegram_send", "chat_send", "owner_task"]) {
+    assert.ok(!kept.includes(forbidden), forbidden);
+  }
+  assert.equal(kept.length, READS.length);
+});

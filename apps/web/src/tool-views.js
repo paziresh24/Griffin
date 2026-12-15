@@ -110,6 +110,8 @@ export function shellOutput(result) {
   if (result == null) return { stdout: "", stderr: "" };
   if (typeof result === "string") return { stdout: result, stderr: "" };
   if (typeof result.output === "string") return { stdout: result.output, stderr: "" };
+  // Claude Code's Bash answers plain text, which unwrapResult hands over as { text }.
+  if (typeof result.text === "string") return { stdout: result.text, stderr: "" };
   return { stdout: String(result.stdout ?? ""), stderr: String(result.stderr ?? "") };
 }
 

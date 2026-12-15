@@ -19,9 +19,12 @@ const routeName = (r) => {
 const KIND_TABS = [
   { id: "click", label: t("پراستفاده‌ها"), kinds: ["click"], hint: t("دکمه‌ها و لینک‌هایی که بیشتر از همه زده شده‌اند. چیزی که این‌جا نیست، در این بازه زده نشده.") },
   { id: "dead", label: t("کلیک بی‌اثر"), kinds: ["dead", "rage", "disabled"], hint: t("کلیک روی چیزی که کاری نمی‌کند (آیکن، عنوان، کارت)، روی دکمهٔ غیرفعال، یا سه کلیک پشت هم روی یک جا (کلافگی).") },
+  { id: "api", label: t("APIهای کند"), kinds: ["apislow", "apierr"], hint: t("درخواست‌هایی که بیش از ۱٫۵ ثانیه برای شروع پاسخ طول کشیدند یا خطای سرور دادند (ستون دوم: چقدر کند، یا نوع خطا؛ «net» یعنی پاسخی نیامد). مسیرها بدون شناسه‌اند.") },
+  { id: "errors", label: t("خطای صفحه"), kinds: ["jserr"], hint: t("نوع خطاهای مرورگر به‌ازای هر صفحه. جزئیات بیشتر در سنتری است.") },
+  { id: "speed", label: t("سرعت صفحه"), kinds: ["vital", "longtask"], hint: t("LCP، INP و CLS هر بار دیدن صفحه (good خوب، ni متوسط، poor بد) و کارهای بلندی که صفحه را چند صدم ثانیه قفل کردند.") },
   { id: "map", label: t("نقشهٔ صفحه"), kinds: [], hint: t("هر خانه یک دهم عرض و ارتفاع پنجره است؛ پررنگ‌تر یعنی کلیک بیشتر.") },
 ];
-const KIND_NAMES = { dead: t("بی‌اثر"), rage: t("کلافگی"), disabled: t("دکمهٔ غیرفعال") };
+const KIND_NAMES = { dead: t("بی‌اثر"), rage: t("کلافگی"), disabled: t("دکمهٔ غیرفعال"), apislow: t("کند"), apierr: t("خطا"), jserr: t("خطای صفحه"), vital: t("سرعت"), longtask: t("قفل صفحه") };
 
 export function ClickMapSection() {
   const [data, setData] = useState(null);

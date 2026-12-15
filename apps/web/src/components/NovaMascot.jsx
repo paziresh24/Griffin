@@ -47,6 +47,7 @@ function PixelGrid({ rows, cell = 1 }) {
         ch === "E" ? "g-nova-mascot-eyes" :
         (y >= 2 && y <= 5 && x <= 6 && rows === FULL_ROWS) ? "g-nova-mascot-wing" :
         (x <= 2 && y >= 5 && rows === FULL_ROWS) ? "g-nova-mascot-tail" :
+        (ch === "D" && rows === PEEK_ROWS && y >= 2 && y <= 5) ? (x < 8 ? "g-nova-mascot-wing-s" : "g-nova-mascot-wing-e") :
         undefined;
       rects.push(<rect key={`${x}-${y}`} x={x * cell} y={y * cell} width={cell} height={cell} fill={C[ch]} className={cls} />);
     }
@@ -57,7 +58,8 @@ function PixelGrid({ rows, cell = 1 }) {
 /**
  * Iconic 8-bit pixel-art Griffin companion for the «نوا» look (crispEdges, Clawd-inspired charm).
  */
-export function NovaMascot({ size = 36, mood = "idle", interactive = false, className = "", title }) {
+// celebrate: a one-time «done» cheer (a hop, wing flaps, a burst of sparks), then still.
+export function NovaMascot({ size = 36, mood = "idle", interactive = false, celebrate = false, className = "", title }) {
   const [hop, setHop] = useState(false);
   const triggerHop = () => {
     if (!interactive) return;
@@ -80,7 +82,7 @@ export function NovaMascot({ size = 36, mood = "idle", interactive = false, clas
       onKeyDown={interactive ? (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); triggerHop(); } } : undefined}
       title={title}
       aria-hidden={!interactive}
-      className={`g-nova-mascot inline-flex shrink-0 select-none items-center justify-center ${working ? "is-working" : ""} ${curious ? "is-curious" : ""} ${peek ? "is-peek" : ""} ${hop ? "is-hop" : ""} ${interactive ? "cursor-pointer" : ""} ${className}`}
+      className={`g-nova-mascot inline-flex shrink-0 select-none items-center justify-center ${working ? "is-working" : ""} ${curious ? "is-curious" : ""} ${peek ? "is-peek" : ""} ${hop ? "is-hop" : ""} ${celebrate ? "is-celebrate" : ""} ${interactive ? "cursor-pointer" : ""} ${className}`}
       style={{ width: size, height: h }}
     >
       <svg
@@ -92,6 +94,11 @@ export function NovaMascot({ size = 36, mood = "idle", interactive = false, clas
       >
         <PixelGrid rows={rows} />
       </svg>
+      {celebrate ? (
+        <span className="g-nova-mascot-sparks" aria-hidden="true">
+          <i /><i /><i /><i /><i />
+        </span>
+      ) : null}
     </span>
   );
 }

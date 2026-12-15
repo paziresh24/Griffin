@@ -2,7 +2,7 @@ import "./tz-pin.mjs";
 import { DEFAULT_TZ } from "../src/jobs/cron.mjs";
 import test from "node:test";
 import assert from "node:assert/strict";
-import { aggregateFleet, buildReport, cleanReport, companyRoster, coverageAlerts, createAccounting, fleetAlerts, fleetCoverage, formatCompanyCompact, formatCompanyDigest, formatHourlyDigest, historyBuckets, installCoverage, keyFingerprint, KV_COMPANY, modelShort, rosterCandidates } from "../src/accounting.mjs";
+import { aggregateFleet, buildReport, cleanReport, companyRoster, coverageAlerts, createAccounting, fleetAlerts, fleetCoverage, expireWindows, formatCompanyCompact, formatCompanyDigest, formatHourlyDigest, historyBuckets, installCoverage, keyFingerprint, KV_COMPANY, modelShort, rosterCandidates } from "../src/accounting.mjs";
 import { companyChecks } from "../src/doctor.mjs";
 import { createUsageHistory } from "../src/usage-history.mjs";
 import { DatabaseSync } from "node:sqlite";
@@ -584,22 +584,88 @@ test("buildReport splits Tehran-today usage and formatHourlyDigest ranks top use
   assert.equal(second.skipped, "already_sent");
   assert.equal(sent.length, 1);
 
-  // The owner's own account (Premium emoji) goes first: the bot is not used when it sent; it is the fallback when it did not.
+  // The bot is where the owner reads it, with bullets (its HTML has no tables); the owner's own account (Premium emoji, a
+  // rich table) sends only when there is no bot.
   const viaPremium = [];
   const bot = [];
-  const mk = (premium) => {
+  const mk = ({ notify, premium }) => {
     const k = new Map();
-    const a = createAccounting({ store: { getKv: (key) => k.get(key), setKv: (key, v) => k.set(key, v) }, supportHost: () => "hub.example.com", selfHost: () => "hub.example.com", collect: async () => rA, notify: async (txt) => bot.push(txt), notifyPremium: premium, log: { error() {} }, now: () => tNow });
+    const a = createAccounting({ store: { getKv: (key) => k.get(key), setKv: (key, v) => k.set(key, v) }, supportHost: () => "hub.example.com", selfHost: () => "hub.example.com", collect: async () => rA, notify, notifyPremium: premium, log: { error() {} }, now: () => tNow });
     a.keep(rA);
     return a;
   };
-  const ok = await mk(async (txt) => (viaPremium.push(txt), true)).sendHourly();
-  assert.equal(ok.via, "premium");
-  assert.equal(viaPremium.length, 1);
-  assert.equal(bot.length, 0, "nothing to the bot when the account sent it");
-  assert.equal((await mk(async () => { throw new Error("PREMIUM_ACCOUNT_REQUIRED"); }).sendHourly()).via, "bot");
-  assert.equal((await mk(async () => false).sendHourly()).via, "bot");
-  assert.equal(bot.length, 2);
+  const viaBot = await mk({ notify: async (txt) => bot.push(txt), premium: async (txt) => (viaPremium.push(txt), true) }).sendHourly();
+  assert.equal(viaBot.via, "bot");
+  assert.equal(viaPremium.length, 0, "the account does not send when the bot can");
+  assert.ok(/^## /.test(bot[0]) && !/^\| نفر/m.test(bot[0]), "bot text: a heading and no people table");
+  // A group named in the state gets it through the bot, not the owner's chat.
+  const groupSent = [];
+  const kg = new Map([["accounting:hourly", { enabled: true, chatId: "-1005741289428" }]]);
+  const ag = createAccounting({ store: { getKv: (key) => kg.get(key), setKv: (key, v) => kg.set(key, v) }, supportHost: () => "hub.example.com", selfHost: () => "hub.example.com", collect: async () => rA, notify: async (txt) => bot.push(txt), notifyChat: async (chat, txt, opts) => groupSent.push([chat, txt, opts]), log: { error() {} }, now: () => tNow });
+  ag.keep(rA);
+  const toGroup = await ag.sendHourly();
+  assert.equal(toGroup.via, "group");
+  assert.equal(groupSent[0][0], "-1005741289428");
+  assert.equal(groupSent[0][2], undefined, "no topic: the group itself");
+  kg.set("accounting:hourly", { enabled: true, chatId: "-1005741289428", topicId: 77 });
+  const agt = createAccounting({ store: { getKv: (key) => kg.get(key), setKv: (key, v) => kg.set(key, v) }, supportHost: () => "hub.example.com", selfHost: () => "hub.example.com", collect: async () => rA, notify: async () => {}, notifyChat: async (chat, txt, opts) => groupSent.push([chat, txt, opts]), log: { error() {} }, now: () => tNow });
+  agt.keep(rA);
+  await agt.sendHourly();
+  assert.deepEqual(groupSent.at(-1)[2], { threadId: 77 }, "a topic: the message goes into its thread");
+  kg.set("accounting:hourly", { enabled: true, chatId: "-1005741289428" });
+  assert.equal(bot.length, 1, "nothing more to the owner's bot chat");
+  // every 3 hours: Tehran 10:00 is not a send hour for everyHours = 3 (a forced send still goes)
+  kg.set("accounting:hourly", { enabled: true, chatId: "-1005741289428", everyHours: 3 });
+  const ag3 = createAccounting({ store: { getKv: (key) => kg.get(key), setKv: (key, v) => kg.set(key, v) }, supportHost: () => "hub.example.com", selfHost: () => "hub.example.com", collect: async () => rA, notify: async () => {}, notifyChat: async (chat, txt) => groupSent.push([chat, txt]), log: { error() {} }, now: () => tNow });
+  ag3.keep(rA);
+  assert.equal((await ag3.sendHourly()).skipped, "not_this_hour");
+  assert.equal((await ag3.sendHourly({ force: true })).via, "group");
+  const viaAccount = await mk({ notify: null, premium: async (txt) => (viaPremium.push(txt), true) }).sendHourly();
+  assert.equal(viaAccount.via, "premium");
+  assert.match(viaPremium[0], /^### \S+ گروه [۱۲۳۴۵۶۷۸۹]/m, "the account sends the same rich text (groups as headings)");
+  assert.equal((await mk({ notify: null, premium: async () => false }).sendHourly()).ok, false);
+  // Private recipients (2026-12-09): each gets the full message from the owner's account; nothing goes to the group or the bot.
+  const priv = [];
+  const kp = new Map([["accounting:hourly", { enabled: true, chatId: "-1005741289428", recipients: ["me", "35131033"] }]]);
+  const toGroupToo = [];
+  const ap = createAccounting({ store: { getKv: (key) => kp.get(key), setKv: (key, v) => kp.set(key, v) }, supportHost: () => "hub.example.com", selfHost: () => "hub.example.com", collect: async () => rA, notify: async (txt) => toGroupToo.push(txt), notifyChat: async (chat, txt) => toGroupToo.push([chat, txt]), notifyPremium: async (txt, chat) => (priv.push(chat), true), log: { error() {} }, now: () => tNow });
+  ap.keep(rA);
+  const toPeople = await ap.sendHourly();
+  assert.equal(toPeople.via, "private");
+  assert.deepEqual(priv, ["me", "35131033"]);
+  assert.equal(toGroupToo.length, 0, "recipients replace the group and the bot");
+  // One recipient failing does not stop the other.
+  const flaky = [];
+  kp.set("accounting:hourly", { enabled: true, recipients: ["111111", "222222"] });
+  const af = createAccounting({ store: { getKv: (key) => kp.get(key), setKv: (key, v) => kp.set(key, v) }, supportHost: () => "hub.example.com", selfHost: () => "hub.example.com", collect: async () => rA, notifyPremium: async (txt, chat) => { if (chat === "111111") throw new Error("peer not found"); flaky.push(chat); return true; }, log: { error() {} }, now: () => tNow });
+  af.keep(rA);
+  assert.deepEqual((await af.sendHourly()).sentTo, ["222222"]);
+  // Each colleague gets his own group(s) from the bot; one who never pressed Start is asked by the owner's account, once a day.
+  const botTo = [];
+  const asked = [];
+  const km = new Map([["accounting:hourly", { enabled: true, members: { "a.example.com": { id: "41026785", user: "@someone" }, "x.example.com": { id: "555555", user: null }, "nogroup.example.com": { id: "777777", user: null } } }]]);
+  const am = createAccounting({ store: { getKv: (key) => km.get(key), setKv: (key, v) => km.set(key, v) }, supportHost: () => "hub.example.com", selfHost: () => "hub.example.com", collect: async () => rA, notifyChat: async (chat, txt) => { if (chat === "41026785") { botTo.push(txt); return true; } throw new Error("Forbidden: bot can't initiate conversation with a user"); }, notifyPremium: async (txt, chat) => (asked.push([chat, txt]), true), log: { error() {} }, now: () => tNow });
+  am.keep(rA);
+  const firstMembers = await am.sendMemberDigests();
+  assert.deepEqual(firstMembers.sent, ["a.example.com"]);
+  assert.match(botTo[0], /^### \S+ گروه [۱۲۳۴۵۶۷۸۹]/m, "his group heading");
+  assert.equal(asked.length, 0, "no group for x and nogroup: nobody to invite about nothing");
+  km.set("accounting:hourly", { ...km.get("accounting:hourly"), members: { "a.example.com": { id: "555555", user: "@later" } } });
+  const secondMembers = await am.sendMemberDigests();
+  assert.deepEqual(secondMembers.invited, ["a.example.com"]);
+  assert.equal(asked[0][0], "@later");
+  assert.match(asked[0][1], /GriffinAgent_Bot/);
+  assert.deepEqual((await am.sendMemberDigests()).invited, [], "not again the same day");
+  const stNow = km.get("accounting:hourly");
+  km.set("accounting:hourly", { ...stNow, invited: { 555555: { at: new Date(tNow.getTime() - 25 * 3600_000).toISOString(), n: 1 } } });
+  assert.deepEqual((await am.sendMemberDigests()).invited, ["a.example.com"], "again the next day");
+  // Two callers at once (the hourly tick and a manual send) ask each person once, not twice.
+  const askedTwice = [];
+  const kc = new Map([["accounting:hourly", { enabled: true, members: { "a.example.com": { id: "999999", user: null } } }]]);
+  const ac = createAccounting({ store: { getKv: (key) => kc.get(key), setKv: (key, v) => kc.set(key, v) }, supportHost: () => "hub.example.com", selfHost: () => "hub.example.com", collect: async () => rA, notifyChat: async () => { throw new Error("Forbidden: bot can't initiate conversation with a user"); }, notifyPremium: async (txt, chat) => { await new Promise((r) => setTimeout(r, 20)); askedTwice.push(chat); return true; }, log: { error() {} }, now: () => tNow });
+  ac.keep(rA);
+  await Promise.all([ac.sendMemberDigests(), ac.sendMemberDigests()]);
+  assert.equal(askedTwice.length, 1, "one invitation, however many callers");
 });
 
 test("aggregateFleet keeps Team seats with different emails separate and includes Antigravity/ZCode in hourly digest", () => {
@@ -777,6 +843,17 @@ test("historyBuckets: hours and per-model days per slot; a bucket only grows whe
   assert.ok(h.models({ install: "a.example.com" }).length >= 2);
 });
 
+test("boundaryShare: of the day a window opens in, only the hours from the reset on count for the model mix", () => {
+  const h = memHistory();
+  const hour = (hh, usd) => ({ h: `2026-12-08T${hh}`, input: 1, output: 1, cacheWrite: 0, cacheRead: 0, total: 2, turns: 1, usd });
+  h.ingest("b.example.com", { claude: { hours: [hour("10", 60), hour("22", 20), hour("23", 20)], modelDays: { opus: [{ date: "2026-12-08", input: 1, output: 1, total: 2, turns: 1, usd: 50 }] } } }, () => ({ type: "claude", email: "x@y.z" }), NOW);
+  const edge = h.boundaryShare({ emails: ["x@y.z"] }, "2026-12-08T23:00:00.000Z");
+  assert.equal(edge.day, "2026-12-08");
+  assert.equal(edge.share.get("b.example.com"), 0.2, "20 of 100 dollars of that day fall from 23:00 on");
+  assert.equal(h.boundaryShare({ emails: ["x@y.z"] }, "2026-12-08T22:00:00.000Z").share.get("b.example.com"), 0.4);
+  assert.equal(h.boundaryShare({ emails: ["nobody@y.z"] }, "2026-12-08T23:00:00.000Z").share.size, 0);
+});
+
 test("the hub keeps every report's buckets for good, and the history API answers from them", async () => {
   const hist = memHistory();
   const hub = createAccounting({ store: memStore(), usageHistory: hist, supportHost: () => "iris.example.com", selfHost: () => "iris.example.com", collect: async () => null, now: () => NOW });
@@ -850,11 +927,12 @@ test("the hourly message: each company account, what it spent since its weekly r
   assert.ok(!/\d{4}-\d\d-\d\dT/.test(text), "no UTC timestamps");
   // the short message the hub really sends: one line per account, one per person, nothing else
   const short = formatCompanyCompact(aggregateFleet(reports, { now: NOW }), hist, { now: NOW });
-  assert.match(short, /🟢 dara · هفتگی ۱۹٪/);
-  assert.match(short, /👤 قانع ۹۰٪ · Opus/);
-  assert.match(short, /👤 حمیدی ۱۰٪ · Opus/);
-  assert.ok(!/میلیون|دلار|ریست|پنج‌ساعته/.test(short), "no tokens, dollars, resets, or a 5-hour line while it is far from full");
-  assert.ok(short.split("\n").length <= 14, "short");
+  assert.match(short, /### ✅ گروه [۱۲] · ۵ ساعته ۳۴٪ · هفتگی ۱۹٪/, "the summary table numbers the groups, no account name");
+  assert.ok(!/dara/.test(short), "the account name is not shown");
+    assert.match(short, /\| قانع \| \*\*۹۰٪\*\* \| Opus \|/);
+  assert.match(short, /\| حمیدی \| \*\*۱۰٪\*\* \| Opus \|/);
+  assert.ok(!/میلیون|دلار|ریست|🔄/.test(short), "no tokens, dollars or reset times");
+  assert.ok(short.split("\n").length <= 24, "short");
   // no history yet (or no window): it says so, never a made-up number
   const empty = formatCompanyDigest(aggregateFleet(reports, { now: NOW }), memHistory(), { now: NOW });
   assert.match(empty, /از ریست هفتگی: مصرفی ثبت نشده/);
@@ -1020,4 +1098,32 @@ test("the real store: usageRows reads a window of the past, firstUsageAt says wh
   assert.deepEqual(store.usageRows("2026-10-01T00:00:00.000Z").map((r) => r.usage.input_tokens), [1, 20, 300], "no upper bound: as before");
   assert.deepEqual(store.usageRows("2026-10-05T00:00:00.000Z", "2026-10-15T00:00:00.000Z").map((r) => r.usage.input_tokens), [20], "a window: the end is exclusive");
   assert.deepEqual(store.usageRows("2026-10-10T10:00:00.000Z", "2026-10-20T10:00:00.000Z").map((r) => r.usage.input_tokens), [20]);
+});
+
+test("a plan window whose reset time has passed is over: 0% and expired, not the old 100%", () => {
+  const w = { five_hour: { percent: 100, resetsAt: "2026-12-06T11:10:00.000Z" }, seven_day: { percent: 48, resetsAt: "2026-12-08T23:00:00.000Z" } };
+  const out = expireWindows(w, new Date("2026-12-06T11:20:00.000Z"));
+  assert.equal(out.five_hour.percent, 0);
+  assert.equal(out.five_hour.expired, true);
+  assert.equal(out.five_hour.was, 100);
+  assert.equal(out.seven_day.percent, 48, "the weekly one is still running");
+  assert.equal(expireWindows(null), null);
+  // through the fleet: the account reads 0% on the 5-hour window, and the short message does not call it full
+  const NOWX = new Date("2026-12-06T11:20:00.000Z");
+  const r = cleanReport(
+    buildReport({
+      rows: [turn(0.01, "claude", 1000)],
+      accounts: [{ id: "claude", kind: "claude", enabled: true, fingerprint: "aaaaaaaaaaaa", email: "x@y.tech", windows: [{ label: "۵ ساعته", percentage: 100, resetAt: Date.parse("2026-12-06T11:10:00Z") }, { label: "هفتگی", percentage: 48, resetAt: Date.parse("2026-12-08T23:00:00Z") }], windowsAt: new Date(NOWX - 1000).toISOString() }],
+      install: "a.example.com",
+      owner: "قانع",
+      now: NOWX,
+    }),
+    NOWX,
+  );
+  const fleet = aggregateFleet([r], { now: NOWX });
+  const acc = fleet.accounts.find((a) => a.email === "x@y.tech");
+  assert.equal(acc.windows.five_hour.percent, 0);
+  assert.equal(acc.windows.five_hour.expired, true);
+  const msg = formatCompanyCompact(fleet, memHistory(), { now: NOWX });
+  assert.ok(!/‼️/.test(msg) && !/۵ ساعته ۱۰۰٪/.test(msg), "an over window is not shown as full");
 });

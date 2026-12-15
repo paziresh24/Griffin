@@ -85,7 +85,7 @@ const ID = /^[0-9]{13}-[0-9a-f]{8}$/;
  * network: createNetwork's { list, post } or null; supportHost / selfHost: the maintainer install's
  * host and this one's; notifyOwner(text, shot): the owner's Telegram, for a support request.
  */
-export function createFeedback({ dataDir, network = null, supportHost = () => "", selfHost = () => "", context = () => ({}), notifyOwner = null, log = console }) {
+export function createFeedback({ dataDir, network = null, supportHost = () => "", selfHost = () => "", context = () => ({}), notifyOwner = null, onReceived = null, log = console }) {
   const file = path.join(dataDir, "feedback.jsonl");
   const inboxDir = path.join(dataDir, "feedback-inbox");
   let lastAt = 0;
@@ -113,6 +113,10 @@ export function createFeedback({ dataDir, network = null, supportHost = () => ""
         log.error?.(`[feedback] support not sent to Telegram: ${error.message}`);
       }
     }
+    // The maintainer's install starts a chat for it (feedback-triage.mjs); never lets a failure reach the sender.
+    try {
+      Promise.resolve(onReceived?.(item)).catch((error) => log.error?.(`[feedback] triage: ${error.message}`));
+    } catch {}
     return { ok: true, id, told };
   }
 

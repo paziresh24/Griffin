@@ -80,6 +80,7 @@ export function useChats() {
       try {
         const active = await activeRead;
         if (!alive) return;
+        if (!Array.isArray(active?.chats)) throw new TypeError("Invalid active chat list");
         lastList = active.chats;
         setNextStepReturns(active.nextStepReturns === true);
         setEnterKey(active.enterKey);
@@ -97,10 +98,11 @@ export function useChats() {
         const archivedRead = !stamp || stamp !== archiveStamp ? api("/api/chats?archived=1").catch(() => null) : null;
         const [archived, groups] = await Promise.all([archivedRead, groupsRead]);
         if (!alive) return;
-        if (archived) archiveStamp = stamp;
+        const archivedChats = Array.isArray(archived?.chats) ? archived.chats : null;
+        if (archivedChats) archiveStamp = stamp;
         // A failed archive or groups read keeps the last list: an empty one would drop a chosen group silently.
         setState((s) => {
-          const nextArchived = archived ? keepSameRows(s.archived, archived.chats) : s.archived;
+          const nextArchived = archivedChats ? keepSameRows(s.archived, archivedChats) : s.archived;
           const nextGroups = groups ? groups.groups || [] : s.groups;
           const sameGroups = JSON.stringify(nextGroups) === JSON.stringify(s.groups);
           const looseAt = groups ? groups.looseAt ?? null : s.looseAt;

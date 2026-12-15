@@ -110,6 +110,7 @@ export function createAcpRegistryProvider({
 
   return {
     kind: PROVIDER_OPENAI,
+    cli: true,
     securityProfile,
     mode: "acp-registry",
     refreshToolsPerTurn: true,

@@ -194,5 +194,7 @@
   "اختیاری": "Optional",
   "فقط مالک": "Owner only",
   "همهٔ اعضا": "All members",
-  "مالک و اعضا": "Owner and members"
+  "مالک و اعضا": "Owner and members",
+  "سوییچ به مدل هم‌امتیاز": "Switch to an equal-tier model",
+  "وقتی سقف همهٔ حساب‌های مدلی که گفتگو یا جاب رویش است پر شد، به‌جای ۵۰ ساعت صبر، روی پروایدر دیگری با مدل هم‌رده (مثلاً Gemini ۴ به Sonnet) ادامه می‌دهد. هرگز به مدل ضعیف‌تر یا سنگین‌تر نمی‌رود.": "When every account of the model a chat or job runs on hits its limit, it continues on another provider with a model of the same tier (e.g. Gemini 4 to Sonnet) instead of waiting ~50 hours. It never moves to a weaker or heavier model."
 }

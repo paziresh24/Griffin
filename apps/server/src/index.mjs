@@ -16,8 +16,8 @@ import { createApp } from "./app.mjs";
 import { createDualServer, loadTls, parseTrustedProxies } from "./listen.mjs";
 import { ASK_REQUESTER_TOOL, ASK_TOOL, createAsks } from "./asks.mjs";
 import { ownerClaim, ownerReached, trackOwnerReach, unaskedWaitNudge, unbackedAnswerNudge, waitingOnOwner } from "./owner-reach.mjs";
-import { ASK_AGENT_TOOL, CONSULT_TOOL, DELEGATE_TOOL, SUBTASKS_TOOL, CONSULT_MAX_TURNS, CONSULT_WITHHELD, consultCandidates, consultOf, createPeers, resolveConsultAccounts } from "./peers.mjs";
-import { approvePendingNotes, createKnowledge, deleteNote, knowledgeAutoApprove, editNote, listAgentNotes, listTrash, purgeNote, playbookIndex, readAudit, restoreNote, reviewedRunbooks, setNoteReviewed } from "./knowledge.mjs";
+import { ASK_AGENT_TOOL, CONSULT_TOOL, DELEGATE_TOOL, RUN_WORKERS_TOOL, SUBTASKS_TOOL, CONSULT_MAX_TURNS, CONSULT_WITHHELD, consultCandidates, consultOf, createPeers, resolveConsultAccounts } from "./peers.mjs";
+import { approvePendingNotes, createKnowledge, createKnowledgeTouchGate, deleteNote, knowledgeAutoApprove, editNote, listAgentNotes, listTrash, purgeNote, playbookIndex, readAudit, restoreNote, reviewedRunbooks, setNoteReviewed } from "./knowledge.mjs";
 import { createChatTrust } from "./knowledge-trust.mjs";
 import { createOwnerExecTrust, markOwnerExec } from "./owner-exec.mjs";
 import { DEFAULT_TZ } from "./jobs/cron.mjs";
@@ -25,7 +25,7 @@ import { brokerPaths, claudeCodeOptions, createOwnerJobs, jobWriterOf, migrateJo
 import { createVisualizer, VISUALIZE_TOOL } from "./charts.mjs";
 import { createShowMedia, SHOW_MEDIA_TOOL } from "./media.mjs";
 import { createEngineIcon } from "./engine-icon.mjs";
-import { createGeminiWebSidecars, findBinary as findGeminiWebBinary, portOfBaseUrl as geminiWebPort, nextPort as geminiWebNextPort, geminiWebBaseUrl, cookieProblem as geminiWebCookieProblem, authUserOf as geminiWebAuthUser, GEMINI_WEB_PRESET } from "./gemini-web.mjs";
+import { createGeminiWebSidecars, findBinary as findGeminiWebBinary, portOfBaseUrl as geminiWebPort, nextPort as geminiWebNextPort, geminiWebBaseUrl, cookieProblem as geminiWebCookieProblem, authUserOf as geminiWebAuthUser, GEMINI_WEB_PRESET, GEMINI_WEB2API_PRESET, isGeminiWebPreset, findWeb2apiDir } from "./gemini-web.mjs";
 import { createPreviews, localExec, previewIdleMs, previewRunsLocal } from "./previews.mjs";
 import { createBrowser } from "./browser.mjs";
 import { createLiveBrowser } from "./live-browser.mjs";
@@ -38,14 +38,16 @@ import { createBackups } from "./backup.mjs";
 import { createOffsite } from "./backup-offsite.mjs";
 import { genv, resolveDbPath } from "./env.mjs";
 import { listPrefsRoutes } from "./list-prefs.mjs";
-import { BYPASS_NOTE, buildRules, installRules } from "./prompt.mjs";
+import { ORCHESTRATOR_NOTE, BYPASS_NOTE, buildRules, installRules } from "./prompt.mjs";
 import { subagentBrief } from "./capability-map.mjs";
 import { buildManifest, recordManifest } from "./manifest.mjs";
 import { simulateTools } from "./sim.mjs";
 import { createSpillover, spillEnabled } from "./tool-spillover.mjs";
+import { orchestratorOn, pickWorker, workerList } from "./worker-pick.mjs";
+import { WORKER_NOTE_KEY, readOnlyWorkerTools } from "./worker-tools.mjs";
 import { auditSummary } from "./recall-budget.mjs";
 import { createRunner, keptList, ownerTyped } from "./runner.mjs";
-import { pickAccountHop, pickFallback, pickRoute, planFallbackMode, resetFromText, scopeSwitch, isClaudePlanLimit } from "./plan-fallback.mjs";
+import { pickAccountHop, pickFallback, pickRoute, planFallbackMode, resetFromText, scopeSwitch, isClaudePlanLimit, soonestFutureReset } from "./plan-fallback.mjs";
 import { AGY_LICENSE_TEXT, engineState, isCreditError, isFinalAuthError, probeVerdict, rankByState } from "./engine-state.mjs";
 import { archiveIdleChats } from "./idle-archive.mjs";
 import { clip } from "./updates.mjs";
@@ -70,7 +72,7 @@ import { colleagueCaller, FULL_ACCESS_TOOL, fullAccess, fullAccessNote, fullAcce
 import { createMotherTools, globalContext, isGlobalChat, motherContext, motherInfo, watchJoinedThreads } from "./integrations/mother.mjs";
 import { deliverable } from "./integrations/format.mjs";
 import { fillPersianNames } from "./integrations/fa-names.mjs";
-import { classify, confirmWithOwner, deleteGuard, fenceBackdoors, guardTools, isYes, noteOwnerAnswer, secretsGate } from "./guard.mjs";
+import { classify, confirmWithOwner, consentOf, deleteGuard, fenceBackdoors, guardTools, isYes, noteOwnerAnswer, secretsGate } from "./guard.mjs";
 import { reviewChanges } from "./review.mjs";
 import { laterTool } from "./later.mjs";
 import { linkSharedMemory, ownerClaudeInstructions, projectSlug, repoMemoryRules } from "./shared-memory.mjs";
@@ -89,7 +91,7 @@ import { createUpdates } from "./update.mjs";
 import { createUpdateCheck } from "./update-check.mjs";
 import { cloneUrl, isGitUrl } from "./repo-clone.mjs";
 import { readBuildCommit } from "./build-commit.mjs";
-import { initSentry, installSentryHandlers } from "./sentry.mjs";
+import { initSentry, installSentryHandlers, sentry } from "./sentry.mjs";
 import { BUILD_TOOL, createToolBuilder, guardGriffinMerge } from "./tool-builder.mjs";
 import { OWNER_CHAT_TOOLS_CONFIG, createOwnerChatToolkit, isOwnerChat, offersOwnerChatTools } from "./owner-chat-tools.mjs";
 import { TELEGRAM_LEDGER_CONFIG, ledgerRecorder, ledgerTools } from "./telegram-ledger.mjs";
@@ -102,6 +104,8 @@ import { OWNER_TASK_TOOL, TODO_TOOL, offersOwnerTask, openChoresLine, ownerTaskT
 import { inboxTool } from "./inbox.mjs";
 import { claudeOneShot, claudeCodeLoginKey, resolveModel, runsFree } from "./providers/claude.mjs";
 import { UPGRADE_TOOL, createUpgrades, upgradeTool } from "./model-upgrade.mjs";
+import { equivalentModel, equivalentTwins, scoreOf, setModelLabeler, setScoreTable } from "./model-tier.mjs";
+import { refreshScores, SCORES_KEY } from "./model-scores.mjs";
 import { clampCandidate, dropMissingModels, heavyKey, isHeavyModel, keepPinnedModel, modelHoldOn, modelOff, parseOffModels } from "./model-policy.mjs";
 const modelHold = () => modelHoldOn(genv("MODEL_HOLD", "off"));
 import { configuredWindow, modelContextWindow, parseContextWindows } from "./model-window.mjs";
@@ -152,9 +156,11 @@ import { effortOf, splitModel, ACCOUNT_ID, KINDS } from "./providers/ids.mjs";
 import { OPENCODE_CLI_MARKER } from "./providers/opencode.mjs";
 import { applyIsolatedToolPolicy } from "./providers/isolation.mjs";
 import { createSecretStore } from "./secrets.mjs";
-import { accountRoutes } from "./account-routes.mjs";
+import { accountRoutes, checkCustomEndpoint } from "./account-routes.mjs";
 import { createZaiAccount } from "./zai-account.mjs";
 import { createSubscriptionAuth, PLANS, planOf } from "./subscription-auth.mjs";
+import { createOAuthMint, OAUTH_MINT_METHODS, oauthMintMethodOf, parseQoderOAuthGrant } from "./oauth-mint.mjs";
+import { createEgressFetch } from "./account-egress.mjs";
 import { createZaiQuotaCache, zaiQuotaFetch } from "./zai-usage.mjs";
 import { lockDecision, parseSyntheticQuota, syntheticQuotaFetch } from "./synthetic-usage.mjs";
 import { createPlanUsageCache } from "./plan-usage.mjs";
@@ -167,7 +173,7 @@ import { callbackUrl, createMcpOauth, registerMcpOauthCallback } from "./mcp-oau
 import { checkMcpServer } from "./mcp-health.mjs";
 import { createConfig, installMode } from "./config.mjs";
 import { createClaudeSignin } from "./claude-signin.mjs";
-import { createAcpRegistryAuth } from "./providers/acp-agents.mjs";
+import { cleanEnv as cleanAcpEnv, createAcpRegistryAuth } from "./providers/acp-agents.mjs";
 import { loadRegistry as loadAcpRegistry, pickDistribution as pickAcpDistribution } from "./providers/acp-registry.mjs";
 import { AGY_ACCESS_BLOCKED, createAgyAuth } from "./providers/agy-acp.mjs";
 import { createCodexCliAuth } from "./providers/codex-cli.mjs";
@@ -177,8 +183,10 @@ import { createTokenKeeper } from "./claude-token-keeper.mjs";
 import { admission, claudeSafety, isSubscriptionKey } from "./claude-safety.mjs";
 import { createDoctor, hookConsoleErrors, recentErrors } from "./doctor.mjs";
 import { createFeedback } from "./feedback.mjs";
+import { createFeedbackTriage } from "./feedback-triage.mjs";
 import { createClicks } from "./ui-clicks.mjs";
 import { agentNameError, currentProduct } from "./identity.mjs";
+import { beforeAt, isDefaultEngineLabel, reconcileConnectedLabel, sanitizeEngineLabel } from "./engine-label.mjs";
 import { setupPrompt } from "./setup-prompt.mjs";
 import { brandRoutes, createBrand, upgradeBrandCss } from "./brand.mjs";
 import { createPhoneBridge, PHONE_PATH } from "./phone-bridge.mjs";
@@ -392,12 +400,19 @@ const ownerExecTrust = createOwnerExecTrust({ store, ownerRooted: (id) => chatTr
 // writerVerdict when it is ported. Jobs stored before modes keep how they ran (OWNER_JOBS_FULL_TOOLS).
 migrateJobModes(store, { fullToolsFlag: genv(OWNER_JOBS_FLAG) === "1" });
 const ownerJobs = createOwnerJobs({ store, ownerRooted: (id) => chatTrust.ownerRooted(id) });
+const knowledgeGate = createKnowledgeTouchGate({
+  store,
+  trust: chatTrust,
+  confirm: (chatId, question) => confirmWithOwner(store, asks, chatId, question),
+  consentOf,
+});
 const knowledge = createKnowledge({
   store,
   root: path.join(WORKSPACE, "knowledge"),
   git: genv("DEMO") !== "1",
   autoTrust: KNOWLEDGE_AUTO_TRUST,
   trust: chatTrust,
+  ...knowledgeGate,
 });
 const KNOWLEDGE_ROOT = path.join(WORKSPACE, "knowledge");
 // Each member's own knowledge, apart from the owner's (member-space.mjs).
@@ -694,6 +709,9 @@ const demoSdk = demo ? (await import("./demo-sdk.mjs")).demoSdk : null;
 // OpenAI-compatible endpoints the owner switches between; keyFile = the key already on disk for it.
 const OPENAI_PRESETS = [
   { id: "zai", label: "Z.ai Coding Plan", baseUrl: "https://api.z.ai/api/coding/paas/v4", keyFile: "zai.api-key", defaultModel: "glm-5.4" },
+  { id: "bigmodel", label: "BigModel Coding Plan (CN)", baseUrl: "https://open.bigmodel.cn/api/coding/paas/v4", keyFile: "bigmodel.api-key", defaultModel: "glm-5.4" },
+  { id: "stepcode", label: "StepCode (StepFun CN)", baseUrl: "https://api.stepfun.com/step_plan/v1", defaultModel: "step-3.5-flash", models: ["step-3.5-flash", "step-3.7-flash", "step-5", "step-5-preview", "step-router-v1"] },
+  { id: "stepcode-oversea", label: "StepCode Global (StepFun AI)", baseUrl: "https://api.stepfun.ai/step_plan/v1", defaultModel: "step-3.5-flash", models: ["step-3.5-flash", "step-3.7-flash", "step-5", "step-5-preview", "step-router-v1"] },
   { id: "openai", label: "OpenAI", baseUrl: "https://api.openai.com/v1", keyFile: "openai-official.api-key", defaultModel: "gpt-5.4" },
   // Synthetic.new: open models under «hf:org/name» or a «syn:» alias; weekly credits that regenerate (synthetic-usage.mjs).
   { id: "synthetic", label: "Synthetic", baseUrl: "https://api.synthetic.new/v1", keyFile: "synthetic.api-key", defaultModel: "syn:large:text" },
@@ -713,7 +731,19 @@ const OPENAI_PRESETS = [
     baseUrl: geminiWebBaseUrl(4990),
     securityProfile: SECURITY_ISOLATED,
     defaultModel: "gemini-auto",
-    models: ["gemini-auto"],
+    // The account's Gemini 4 picks, as the Go program names them: everyday-help = 4 Hydrogen, deeper-analysis = 4 Neon,
+    // code-complex-work = 4 Carbon (verified live 2026-12-13, each answered 200).
+    models: ["gemini-auto", "gemini-everyday-help", "gemini-deeper-analysis", "gemini-code-complex-work"],
+  },
+  // Gemini Web through gemini-web2api (one Python file): chat and tools with no cookie at all (anonymous), or with
+  // the account's cookie for its own models. No cookie rotation, so no session that dies within the hour.
+  {
+    id: GEMINI_WEB2API_PRESET,
+    label: "Gemini Web 2 (بدون کوکی)",
+    baseUrl: geminiWebBaseUrl(4990, GEMINI_WEB2API_PRESET),
+    securityProfile: SECURITY_ISOLATED,
+    defaultModel: "gemini-3.6-flash",
+    models: ["gemini-3.6-flash", "gemini-3.5-flash-thinking", "gemini-3.1-pro", "gemini-auto", "gemini-flash-lite", "gemini-4-hydrogen", "gemini-4-neon", "gemini-4-carbon"],
   },
   {
     id: "gemini-aistudio",
@@ -896,10 +926,72 @@ const planAccount = (id) => {
   const cfg = providerConfig(id);
   return cfg.acpAgent ? ACP_PLAN : planOf(cfg.plan);
 };
+function acpEnvOf(id) {
+  try {
+    const raw = secrets.get(`engine-acp-env/${id}`);
+    return raw ? cleanAcpEnv(JSON.parse(raw)) : cleanAcpEnv(providerConfig(id).acpEnv);
+  } catch {
+    return {};
+  }
+}
+function applyAcpEnvPatch(id, patch, { replace = false } = {}) {
+  if (!patch || typeof patch !== "object" || Array.isArray(patch)) return { error: "acpEnv must be an object" };
+  const base = replace ? {} : { ...acpEnvOf(id) };
+  for (const [rawKeyName, val] of Object.entries(patch)) {
+    const keyName = String(rawKeyName || "").trim();
+    if (!keyName) continue;
+    if (!/^[A-Z_][A-Z0-9_]{0,127}$/.test(keyName)) {
+      return { error: `نام متغیر محیطی نامعتبر است: ${keyName} (فقط حروف بزرگ انگلیسی، عدد و _)` };
+    }
+    if (val === null || val === undefined || (typeof val === "string" && !val.trim())) {
+      delete base[keyName];
+    } else if (typeof val === "string") {
+      base[keyName] = val.trim();
+    }
+  }
+  const keys = Object.keys(base);
+  if (keys.length) {
+    secrets.set(`engine-acp-env/${id}`, JSON.stringify(base), { note: `acp env ${id}` });
+  } else {
+    secrets.delete(`engine-acp-env/${id}`);
+  }
+  return { keys };
+}
+const accountEgressOf = (id) => ({ proxyUrl: providerConfig(id).proxyUrl || "", timezone: providerConfig(id).timezone || "" });
 const subscriptions = createSubscriptionAuth({
   secrets,
+  egressOf: accountEgressOf,
   onConnected: (id) => {
     if (accounts().some((a) => a.id === id && !a.enabled)) saveAccounts(accounts().map((a) => (a.id === id ? { ...a, enabled: true } : a)));
+    syncConnectedLabel(id);
+    clearEngineMarks(id);
+    reconfigureProviders();
+  },
+});
+const oauthMint = createOAuthMint({
+  secrets,
+  egressOf: accountEgressOf,
+  onMinted: (id, meta = {}) => {
+    if (accounts().some((a) => a.id === id && (!a.enabled || a.removed))) {
+      saveAccounts(accounts().map((a) => (a.id === id ? { ...a, removed: false, enabled: true } : a)));
+    }
+    if (meta.email) store.setKv(`account-email:${id}`, meta.email);
+    if (meta.email || meta.name || meta.plan || meta.vendor) {
+      store.setKv(
+        `account-info:${id}`,
+        JSON.stringify({
+          email: meta.email || null,
+          name: meta.name || null,
+          plan: meta.plan || meta.vendor || null,
+          method: meta.method || "oauth",
+        }),
+      );
+    }
+    if (meta.vendor === "zai" && meta.zcodeJwt && meta.bizJwt) {
+      secrets.set("zai/zcode-jwt", meta.zcodeJwt, { note: "Z.ai sign-in (ZCode)" });
+      secrets.set("zai/account-jwt", meta.bizJwt, { note: "Z.ai sign-in (coding plan)" });
+      store.setKv("zai-account", JSON.stringify({ id: meta.uid || "", name: meta.name || "", email: meta.email || "", connectedAt: new Date().toISOString() }));
+    }
     clearEngineMarks(id);
     reconfigureProviders();
   },
@@ -912,6 +1004,7 @@ const codexCli = createCodexCliAuth({
   egressOf: (id) => ({ proxyUrl: providerConfig(id).proxyUrl || "", timezone: providerConfig(id).timezone || "" }),
   onConnected: (id) => {
     if (accounts().some((a) => a.id === id && !a.enabled)) saveAccounts(accounts().map((a) => (a.id === id ? { ...a, enabled: true } : a)));
+    syncConnectedLabel(id);
     clearEngineMarks(id);
     reconfigureProviders();
   },
@@ -922,6 +1015,7 @@ const agyCli = createAgyAuth({
   onConnected: (id) => {
     store.deleteKv(`agy-verified:${id}`);
     if (accounts().some((a) => a.id === id && !a.enabled)) saveAccounts(accounts().map((a) => (a.id === id ? { ...a, enabled: true } : a)));
+    syncConnectedLabel(id);
     clearEngineMarks(id);
     reconfigureProviders();
   },
@@ -933,6 +1027,7 @@ const acpCli = createAcpRegistryAuth({
   egressOf: (id) => ({ proxyUrl: providerConfig(id).proxyUrl || "", timezone: providerConfig(id).timezone || "" }),
   onConnected: (id) => {
     if (accounts().some((a) => a.id === id && !a.enabled)) saveAccounts(accounts().map((a) => (a.id === id ? { ...a, enabled: true } : a)));
+    syncConnectedLabel(id);
     clearEngineMarks(id);
     reconfigureProviders();
   },
@@ -1004,8 +1099,9 @@ function buildProviders() {
         // This account's own fixed exit and clock (claude.mjs accountEgressEnv): empty for an account
         // nobody pinned, so it behaves exactly as before.
         egress: { proxyUrl: config.proxyUrl || "", timezone: config.timezone || "" },
+        ...(kind === PROVIDER_QODER ? { onGrantSave: (nextJson) => secrets.set(`engine/${id}`, nextJson, { note: `engine ${id} (qoder oauth)` }) } : {}),
         ...(config.codexCli ? { codexCli: true } : {}),
-        ...(plan ? { plan: plan.id, credentials: (opts) => subscriptions.credentials(id, opts), transport: config.transport === "cli" ? "cli" : "", ...(config.acpAgent ? { acpAgent: String(config.acpAgent), acpEnv: config.acpEnv || {} } : {}) } : {}),
+        ...(plan ? { plan: plan.id, credentials: (opts) => subscriptions.credentials(id, opts), transport: config.transport === "cli" ? "cli" : "", ...(config.acpAgent ? { acpAgent: String(config.acpAgent), acpEnv: acpEnvOf(id) } : {}) } : {}),
       };
     }),
     builtinTools: TOOLS,
@@ -1048,9 +1144,11 @@ const geminiWeb = createGeminiWebSidecars({
   accounts: () =>
     accounts()
       .map((a) => ({ id: a.id, cfg: providerConfig(a.id) }))
-      .filter(({ cfg }) => cfg.preset === GEMINI_WEB_PRESET)
-      .map(({ id, cfg }) => ({ id, port: geminiWebPort(cfg.baseUrl), cookie: secrets.get(`engine/${id}`) || "", authUser: cfg.authUser || "" })),
+      .filter(({ cfg }) => isGeminiWebPreset(cfg.preset))
+      .map(({ id, cfg }) => ({ id, impl: cfg.preset === GEMINI_WEB2API_PRESET ? "py" : "go", port: geminiWebPort(cfg.baseUrl), cookie: secrets.get(`engine/${id}`) || "", authUser: cfg.authUser || "", // The account's own fixed exit (proxyUrl, the same field the Claude accounts use): only this program goes through it.
+        proxy: cfg.proxyUrl || "" })),
   bin: findGeminiWebBinary({ dataDir: DATA }),
+  web2apiDir: findWeb2apiDir({ dataDir: DATA }),
   dataDir: DATA,
   log: console,
 });
@@ -1090,7 +1188,11 @@ function reconfigureProviders() {
   modelCache = { at: 0, byProvider: {}, atBy: {} };
   modelCacheGen += 1;
   modelFetches.clear();
-  for (const a of accounts()) cliSignin(a.id)?.identity(a.id); // warm the sign-in check so a cli account is not «no key» for its first second
+  for (const a of accounts()) {
+    if (a.removed) continue;
+    cliSignin(a.id)?.identity(a.id); // warm the sign-in check so a cli account is not «no key» for its first second
+    if (planAccount(a.id)) syncConnectedLabel(a.id);
+  }
   warmModels();
   vpn.setHosts(engineHosts());
   try {
@@ -1143,9 +1245,24 @@ function engineHosts() {
     if (a.kind === PROVIDER_OPENCODE) urls.push(providerConfig(a.id).baseUrl || "https://opencode.ai/zen/v1");
     urls.push(claudeEndpoint(a.id)?.baseUrl);
     // A subscription's sign-in renews through its vendor's token host.
-    if (planAccount(a.id)?.id === "antigravity") urls.push("https://oauth2.googleapis.com", "https://www.googleapis.com");
-    if (planAccount(a.id)?.id === "mimo") urls.push("https://mimo-server-sgp.xiaomimimo.com", "https://account.xiaomi.com");
+    const planId = planAccount(a.id)?.id;
+    if (planId === "antigravity" || planId === "antigravity-oauth" || planId === "gemini-cli") {
+      urls.push("https://oauth2.googleapis.com", "https://www.googleapis.com", "https://cloudcode-pa.googleapis.com");
+    }
+    if (planId === "mimo") urls.push("https://mimo-server-sgp.xiaomimimo.com", "https://account.xiaomi.com");
+    if (planId === "copilot") urls.push("https://github.com", "https://api.github.com", "https://api.githubcopilot.com");
+    if (planId === "kimi") urls.push("https://auth.kimi.com", "https://api.kimi.com");
+    if (planId === "kimi-ai") urls.push("https://auth.kimi.ai", "https://api.kimi.ai");
+    if (planId === "meta") urls.push("https://www.meta.ai", "https://graph.meta.ai", "https://api.llama.com");
+    if (planId === "xai") urls.push("https://accounts.x.ai", "https://api.x.ai");
+    if (planId === "workbuddy") urls.push("https://copilot.tencent.com");
+    if (planId === "workbuddy-ai") urls.push("https://www.codebuddy.ai");
+    if (planId === "trae") urls.push("https://www.trae.ai", "https://api-sg-central.trae.ai");
+    if (planId === "trae-cn") urls.push("https://www.trae.cn", "https://api.trae.com.cn");
+    if (planId === "doubaowork") urls.push("https://www.doubao.com", "https://login.doubao.com");
   }
+  // Voice-to-text leaves this server too: its service rides the VPN like an engine's.
+  urls.push(genv("STT_BASE_URL", STT_DEFAULTS.baseUrl));
   return urls.filter(Boolean);
 }
 vpn.setHosts(engineHosts());
@@ -1278,7 +1395,7 @@ function rawModelCandidates(chat) {
       isOff: (id, model) => modelSwitchedOff(id, model) || (allowedModels?.length ? !allowsModel(allowedModels, id, model) : false),
     });
     if (kept.length && kept.some((c, i) => c !== candidates[i])) candidates.splice(0, candidates.length, ...kept);
-    return keepPinnedModel(candidates, {
+    const kept2 = keepPinnedModel(candidates, {
       kind: switchKind,
       active: (id) => accountEnabled(id) && keyedAccount(id),
       samePool: sameModelPool,
@@ -1286,6 +1403,13 @@ function rawModelCandidates(chat) {
       allowed: (id, model) =>
         !modelSwitchedOff(id, model) &&
         (!allowedModels?.length || allowsModel(allowedModels, id, model)),
+    });
+    // The same score on other providers (model-tier.mjs): behind every copy of the chosen model, before any default.
+    if (equalSwitchOff()) return kept2;
+    return equivalentTwins(kept2, {
+      lists: (id) => (planAccount(id) && !demo ? modelCache.byProvider[id] || [] : []),
+      active: (id) => accountEnabled(id) && keyedAccount(id),
+      allowed: (id, model) => !modelSwitchedOff(id, model) && (!allowedModels?.length || allowsModel(allowedModels, id, model)),
     });
   };
   if (allowed.length) {
@@ -1309,6 +1433,7 @@ function engineOrder() {
 // to an account of its first engine's kind — plain Claude logins, Claude on another vendor's endpoint,
 // OpenAI-compatible and Cursor are four kinds (owner 2026-11-14: «فقط بین اکانت‌های کلاد سوییچ بشه»).
 const switchKind = (id) => (claudeEndpoint(id) ? "claude-endpoint" : planAccount(id) ? `plan-${planAccount(id).id}` : kindOf(id));
+const equalSwitchOff = () => genv("EQUAL_MODEL_SWITCH", "on") === "off";
 const switchSameKind = () => store.getKv("engine-switch-same-kind") === "1";
 function routedCandidates(chat) {
   const list = modelCandidates(chat);
@@ -1374,9 +1499,11 @@ const isAnonymousEngine = (id) => {
   return Boolean(cfg.allowAnonymous || preset?.allowAnonymous);
 };
 // A transport "cli" account holds no secret of ours: the vendor's binary holds the sign-in (identity() answers from its last check).
+// An ACP registry agent configured with API-key env vars (engine-acp-env/<id>) is also keyed without needing terminal login.
+const hasAcpEnv = (id) => planAccount(id)?.id === "acp" && Object.keys(acpEnvOf(id)).length > 0;
 const keyedAccount = (id) => demo || (planAccount(id)?.id === "antigravity"
   ? Boolean(agyCli.identity(id))
-  : Boolean(providerKey(id)) || Boolean(cliSignin(id)?.identity(id)) || isAnonymousEngine(id));
+  : Boolean(providerKey(id)) || Boolean(cliSignin(id)?.identity(id)) || hasAcpEnv(id) || isAnonymousEngine(id));
 const stateOf = (id) => engineState({ enabled: accountEnabled(id), keyed: agyLicenseRequired(id) || keyedAccount(id), limitedUntil: limitedUntil(id), creditAt: creditAt(id), authAt: authAt(id), authFinal: authFinal(id) });
 const usableAccount = (id) => stateOf(id).state === "ok";
 // PLAN_FALLBACK=ask (plan-fallback.mjs; owner install): an owner's own chat never moves to another
@@ -1493,6 +1620,48 @@ if (genv("DEMO") !== "1") {
   setTimeout(() => syncSyntheticLocks().catch(() => {}), 30_000).unref();
   setInterval(() => syncSyntheticLocks().catch(() => {}), 5 * 60_000).unref();
 }
+// Live model scores (model-scores.mjs, Artificial Analysis): loaded from kv at start, refreshed daily.
+// No key (secret «artificial-analysis» or ARTIFICIAL_ANALYSIS_API_KEY) = the name-pattern tiers only.
+const aaKeyLocal = () => secrets.get("artificial-analysis") || readSecret("ARTIFICIAL_ANALYSIS_API_KEY", "ARTIFICIAL_ANALYSIS_API_KEY_FILE", "artificial-analysis.api-key");
+// Else the app's own vault read: Infisical prod /griffin artificial-analysis-api-key (the install's identity, never a chat).
+async function aaKey() {
+  const local = aaKeyLocal();
+  if (local) return local;
+  try {
+    const got = await callBrokerTool("infisical_get", { environment: "prod", path: "/griffin", name: "artificial-analysis-api-key" });
+    return String(got?.value ?? got?.secretValue ?? "").trim();
+  } catch {
+    return "";
+  }
+}
+// Catalog labels of models, so an engine alias scores as the model behind it (model-tier.mjs).
+setModelLabeler((id) => {
+  for (const e of CLAUDE_ENDPOINTS) {
+    const m = e.models?.find((x) => x.id === id);
+    if (m?.name) return m.name;
+  }
+  for (const list of Object.values(modelCache.byProvider)) {
+    const m = (list || []).find((x) => x?.id === id);
+    if (m?.name && m.name !== id) return m.name;
+  }
+  return null;
+});
+setScoreTable(store.getKv(SCORES_KEY)?.rows || []);
+// One line per automatic move after a limit, readable in self_check: who moved, from which model (and its
+// Artificial Analysis score) to which, and whether the target is a score-equivalent of the one the chat had.
+function logRouteMove(chat, from, to, why) {
+  const part = (c) => `${c?.provider}:${c?.model || "auto"}${scoreOf(c?.model) !== null ? ` (${scoreOf(c.model)})` : ""}`;
+  console.error(`[route] chat ${chat?.id} ${why}: ${part(from)} -> ${part(to)}${to?.provider === from?.provider ? "" : equivalentModel(from?.model, to?.model) ? " [equivalent score]" : " [other model]"}`);
+}
+async function syncModelScores(force = false) {
+  const rows = await refreshScores({ store, key: await aaKey(), force, onError: (e) => console.error(`[model-scores] ${String(e?.message || e).slice(0, 120)}`) });
+  setScoreTable(rows);
+  console.error(`[model-scores] ${rows.length ? `${rows.length} scored models loaded (Artificial Analysis)` : "no table: name-pattern tiers only (no key or no reading)"}`);
+}
+if (genv("DEMO") !== "1") {
+  setTimeout(() => syncModelScores().catch(() => {}), 45_000).unref();
+  setInterval(() => syncModelScores().catch(() => {}), 6 * 60 * 60_000).unref();
+}
 const sameModelPool = (a, b) =>
   (plainClaude(a) && plainClaude(b)) ||
   (Boolean(planAccount(a)) && planAccount(a).id === planAccount(b)?.id && providerConfig(a).acpAgent === providerConfig(b).acpAgent);
@@ -1519,10 +1688,11 @@ function routeModel(chat) {
     sameGroup: sameModelPool,
     broken: (id) => stateOf(id).state === "auth",
     pinnedModel: pinnedSplit?.model || null,
+    equivalent: equalSwitchOff() ? null : (c, pinnedId) => equivalentModel(pinnedId, c.model),
   });
   return picked || { provider: DEFAULT_PROVIDER, model: "auto", effort: null };
 }
-const accountName = (id) => accounts().find((a) => a.id === id)?.label || claudeEndpoint(id)?.label || (kindOf(id) === PROVIDER_CLAUDE ? "Claude" : id);
+const accountName = (id) => engineLabel(id);
 // The pin and the run, side by side, for the picker (GET /api/chats/:id/route): `pinned` is what the
 // person chose ({ provider, model } or null for «خودکار»), `run` what the next run really uses.
 // `why` names the reason only when the two differ.
@@ -1559,24 +1729,53 @@ function chatRoute(chat) {
     why,
   };
 }
+// The security profile a chat's run really has. The engine's own profile is its default; the chat's
+// mode is what grants more (owner 2026-12-07: the five modes ARE the access, no separate
+// isolated/trusted switch): «بدون پرسیدن» in the owner's own chat that holds no one else's words
+// lifts an isolated engine to full access. A keyless public gateway (allowAnonymous) and a
+// colleague's or job's chain never get lifted.
+function effectiveProfile(chat, provider, { rootCaller = "owner", held = false } = {}) {
+  const config = providerConfig(provider);
+  const base = securityProfileOf({ id: provider, kind: kindOf(provider), config });
+  if (base !== SECURITY_ISOLATED) return base;
+  if (config?.allowAnonymous || config?.plan === "mimo") return base;
+  return rootCaller === "owner" && !held && (chat?.mode || "agent") === "agent" ? SECURITY_TRUSTED : base;
+}
+// A chat that holds someone else's words cannot run «بدون پرسیدن»/«خودکار» (ownerBypass), so its
+// mode really moves to «دستی» and the menu says so, with the way back (owner 2026-12-06). It happens
+// once: after the person has set the mode himself (mode-user:) it never moves by itself again.
+function settleHeldMode(chat) {
+  if (!chat || (chat.caller || "owner") !== "owner") return chat;
+  const mode = chat.mode || "agent";
+  if (!["agent", "auto"].includes(mode) || store.getKv(`mode-user:${chat.id}`)) return chat;
+  const why = chatTrust.heldReason(chat.id);
+  if (!why) return chat;
+  store.setKv(`mode-auto:${chat.id}`, { from: mode, why, at: new Date().toISOString() });
+  store.updateChat(chat.id, { mode: "ask" });
+  store.bus?.emit?.("chats", { type: "live", chatId: chat.id });
+  return store.getChat(chat.id);
+}
 // The chat's access in one place (GET /api/chats/:id/access), shown in the mode menu: the engine
 // the next run really uses, what that engine may do and every automatic reason the chat is below
 // what its mode says (isolated engine, shell closed by someone else's words, rerouted pin).
 // Each note: { key, level: "info"|"warn", text }. (owner 2026-12-06: access is managed in one menu.)
 function chatAccess(chat) {
+  chat = settleHeldMode(chat);
   const route = chatRoute(chat);
   const provider = route.run?.provider || DEFAULT_PROVIDER;
   const kind = kindOf(provider);
-  const profile = securityProfileOf({ id: provider, kind, config: providerConfig(provider) });
+  const heldNow = chatTrust.heldReason(chat.id);
+  const profile = effectiveProfile(chat, provider, { rootCaller: chat.caller || "owner", held: Boolean(heldNow) });
   const isolated = profile === SECURITY_ISOLATED;
   const claude = kind === PROVIDER_CLAUDE;
   const mode = chat.mode || "agent";
   const held = chatTrust.heldReason(chat.id);
   const notes = [];
   if (route.why) notes.push({ key: "rerouted", level: "warn", text: `${route.why}؛ الان روی ${accountName(provider)}${route.run?.model ? ` · ${route.run.model}` : ""} کار می‌کند` });
-  if (isolated) notes.push({ key: "isolated", level: "warn", text: "موتور ایزوله است: شل، فایل‌های بیرون چت و ابزارهای زیرساخت (کوبرنتیس، تلگرام، گیت‌لب، رمزها) بسته است" });
+  if (isolated) notes.push({ key: "isolated", level: "warn", text: "این موتور به‌طور پیش‌فرض ایزوله است (شل، فایل‌های بیرون چت و ابزارهای زیرساخت بسته)؛ با حالت «بدون پرسیدن» دسترسی کامل می‌گیرد" });
+  const auto = store.getKv(`mode-auto:${chat.id}`);
   if (held) notes.push({ key: "shell_held", level: "warn", text: `شل بسته است چون ${held}` });
-  if (held && (mode === "agent" || mode === "auto")) notes.push({ key: "bypass_held", level: "warn", text: "«بدون پرسیدن» فقط برای حرف خود شماست؛ این چت مثل «دستی» با گارد و بازبین کار می‌کند" });
+  if (auto && mode === "ask") notes.push({ key: "mode_auto", level: "warn", text: `حالت خودکار از «${auto.from === "agent" ? "بدون پرسیدن" : "خودکار"}» به «دستی» رفت چون ${auto.why}` });
   if (!claude && ["ask", "edits"].includes(mode)) notes.push({ key: "asks_claude_only", level: "info", text: "حالت‌های پرسشی فقط روی Claude کار می‌کنند؛ روی این موتور مثل «بدون پرسیدن» اجرا می‌شود" });
   return {
     mode,
@@ -1592,56 +1791,47 @@ rehomeProfiles();
 // («Claude · 2»), never the raw id («claude-2»). The usage panels use it (owner 2026-10-19).
 // A label or a login written as an email shows only the part before «@» (owner 2026-11-23: «اسم اکانت‌ها
 // از قبل از @»); an account with no label is named by the email it signed in with.
-const DEFAULT_ENGINE_LABELS = new Set([
-  "google antigravity",
-  "antigravity",
-  "chatgpt (codex)",
-  "chatgpt",
-  "codex",
-  "claude",
-  "حساب رسمی claude",
-  "openai",
-  "openai-compatible",
-  "cursor",
-  "qoder",
-  "z.ai",
-  "zai",
-  "zcode",
-  "openrouter",
-  "ollama",
-  "اشتراک google antigravity",
-  "اشتراک chatgpt (codex)",
-  "اشتراک claude (pro/max)",
-]);
-function isDefaultEngineLabel(raw) {
-  const s = String(raw || "")
-    .trim()
-    .toLowerCase()
-    .replace(/\s*·\s*\d+$/, "");
-  return Boolean(s && DEFAULT_ENGINE_LABELS.has(s));
-}
-function sanitizeEngineLabel(raw) {
-  const s = String(raw || "").trim().slice(0, 40);
-  return !s || isDefaultEngineLabel(s) ? "" : s;
-}
 function engineMeta(id) {
   const kind = kindOf(id) || String(id).split("-")[0];
   const plan = planAccount(id)?.id || null;
   const endpoint = claudeEndpoint(id)?.id || null;
   const cfg = providerConfig(id);
   const baseUrl = kind === PROVIDER_OPENAI ? cfg.baseUrl ?? (id === kind ? genv("OPENAI_BASE_URL", "") : "") : claudeEndpoint(id)?.baseUrl || "";
-  if (plan === "acp") return { kind, plan, endpoint, logo: String(cfg.acpAgent || "openai"), providerName: String(cfg.acpLabel || cfg.acpAgent || "ACP") };
-  if (plan === "antigravity") return { kind, plan, endpoint, logo: "antigravity", providerName: "Antigravity" };
+  if (plan === "acp") return { kind, plan, endpoint, logo: String(cfg.acpAgent || "openai"), ...(cfg.acpIcon ? { acpIcon: String(cfg.acpIcon) } : {}), providerName: String(cfg.acpLabel || cfg.acpAgent || "ACP") };
+  if (plan === "antigravity" || plan === "antigravity-oauth") return { kind, plan, endpoint, logo: "antigravity", providerName: "Antigravity" };
+  if (plan === "gemini-cli") return { kind, plan, endpoint, logo: "gemini", providerName: "Gemini CLI" };
   if (plan === "codex") return { kind, plan, endpoint, logo: "codex", providerName: "Codex" };
-  if (endpoint === "zai" || /z\.ai|bigmodel/i.test(String(baseUrl))) return { kind, plan, endpoint, logo: "zai", providerName: "ZCode (Z.ai)" };
+  if (plan === "copilot") return { kind, plan, endpoint, logo: "copilot", providerName: "GitHub Copilot" };
+  if (plan === "kimi" || plan === "kimi-ai") return { kind, plan, endpoint, logo: "kimi", providerName: plan === "kimi-ai" ? "Kimi Global" : "Kimi Coding" };
+  if (plan === "meta") return { kind, plan, endpoint, logo: "meta", providerName: "Meta Muse" };
+  if (plan === "xai") return { kind, plan, endpoint, logo: "xai", providerName: "xAI Grok" };
+  if (plan === "workbuddy" || plan === "workbuddy-ai") return { kind, plan, endpoint, logo: "workbuddy", providerName: plan === "workbuddy-ai" ? "CodeBuddy Global" : "WorkBuddy" };
+  if (plan === "trae" || plan === "trae-cn") return { kind, plan, endpoint, logo: "trae", providerName: plan === "trae-cn" ? "Trae CN" : "Trae" };
+  if (plan === "doubaowork") return { kind, plan, endpoint, logo: "doubaowork", providerName: "Doubao Work" };
+  if (plan === "mimo") return { kind, plan, endpoint, logo: "mimo", providerName: "Xiaomi MiMo" };
+  if (endpoint === "zai" || endpoint === "bigmodel" || /z\.ai|bigmodel/i.test(String(baseUrl))) return { kind, plan, endpoint, logo: "zai", providerName: endpoint === "bigmodel" ? "BigModel (GLM)" : "ZCode (Z.ai)" };
+  if (endpoint === "stepcode" || endpoint === "stepcode-oversea" || /stepfun\.(com|ai)/i.test(String(baseUrl))) return { kind, plan, endpoint, logo: "stepcode", providerName: "StepCode" };
   if (endpoint === "openrouter" || /openrouter\.ai/i.test(String(baseUrl))) return { kind, plan, endpoint, logo: "openrouter", providerName: "OpenRouter" };
   if (kind === "qoder" || id === "qoder") return { kind, plan, endpoint, logo: "qoder", providerName: "Qoder" };
   if (kind === PROVIDER_CLAUDE) return { kind, plan, endpoint, logo: claudeEndpoint(id)?.id || "claude", providerName: claudeEndpoint(id)?.label || "Claude" };
   if (kind === PROVIDER_CURSOR) return { kind, plan, endpoint, logo: "cursor", providerName: "Cursor" };
   return { kind, plan, endpoint, logo: kind, providerName: kind === PROVIDER_OPENAI ? "OpenAI" : kind };
 }
-const beforeAt = (s) => String(s || "").trim().replace(/@.*$/, "");
-const accountEmail = (id) => (planAccount(id) ? signin(id).identity(id)?.email : store.getKv(`account-email:${id}`)) || "";
+const accountEmail = (id) => (planAccount(id) ? signin(id).identity(id)?.email : null) || store.getKv(`account-email:${id}`) || "";
+function syncConnectedLabel(id) {
+  const plan = planAccount(id)?.id || null;
+  if (!plan) return;
+  const email = signin(id).identity(id)?.email || "";
+  const prevEmail = store.getKv(`account-email:${id}`) || "";
+  const account = accounts().find((a) => a.id === id);
+  const { resetLabel, nextEmail } = reconcileConnectedLabel({ label: account?.label, email, prevEmail, plan });
+  if (nextEmail && nextEmail !== prevEmail) store.setKv(`account-email:${id}`, nextEmail);
+  if (resetLabel && account) saveAccounts(accounts().map((a) => (a.id === id ? { ...a, label: "" } : a)));
+  if (resetLabel || (nextEmail && nextEmail !== prevEmail)) {
+    delete modelCache.byProvider[id];
+    delete modelCache.atBy[id];
+  }
+}
 function engineLabel(id) {
   const account = accounts().find((a) => a.id === id);
   const custom = sanitizeEngineLabel(account?.label);
@@ -1814,7 +2004,7 @@ async function buildProvidersPayload({ includeModels = true } = {}) {
         // The Claude login's email, org and plan (claude auth status), merged with cached KV fallback.
         account.enabled && typeof p?.account === "function" ? staleWhileRevalidate(`account:${id}`, () => p.account(), () => null) : null,
       ]);
-      if (planAccount(id)?.id === "antigravity" && AGY_LICENSE_TEXT.test(health?.error || "") && !agyLicenseRequired(id)) {
+      if (planAccount(id)?.id === "antigravity" && ((AGY_LICENSE_TEXT.test(health?.error || "") && !agyLicenseRequired(id)) || (AGY_ACCESS_BLOCKED.test(health?.error || "") && !authFinal(id)))) {
         markAuthRefused(id, health.error);
       }
       const signedInAs = planAccount(id) ? signin(id).identity(id) : kind === PROVIDER_CLAUDE && !claudeEndpoint(id) ? mergeAccountInfo(id, liveAccount) : liveAccount;
@@ -1891,7 +2081,8 @@ async function buildProvidersPayload({ includeModels = true } = {}) {
         signedInAs,
         // "cli" = the vendor's own binary (Codex app-server, agy acp) runs this subscription; "" = Griffin's direct calls.
         transport: cliSignin(id) ? "cli" : "",
-        ...(cfg.acpAgent ? { acpAgent: String(cfg.acpAgent) } : {}),
+        ...(cfg.acpAgent ? { acpAgent: String(cfg.acpAgent), acpLabel: String(cfg.acpLabel || cfg.acpAgent), acpIcon: String(cfg.acpIcon || ""), acpEnvKeys: Object.keys(acpEnvOf(id)) } : {}),
+        ...(kind === PROVIDER_QODER ? { qoderAuth: parseQoderOAuthGrant(rawKey(id)) ? (parseQoderOAuthGrant(rawKey(id)).site || "qoder") : rawKey(id) ? "pat" : null } : {}),
         usage,
         health,
         // Switched-off models are shown as off (the page's toggles), not hidden: the owner sees what is off.
@@ -1926,6 +2117,7 @@ async function buildProvidersPayload({ includeModels = true } = {}) {
     })),
     plans: Object.values(PLANS).map(({ id, label }) => ({ id, label })),
     claudeEndpoints: CLAUDE_ENDPOINTS.map(({ id, label, baseUrl }) => ({ id, label, baseUrl })),
+    oauthMintMethods: Object.values(OAUTH_MINT_METHODS),
   };
 }
 
@@ -1946,15 +2138,15 @@ function updateEngineAccount(id, body) {
   if (kind === PROVIDER_OPENAI && typeof body.preset === "string") {
     const preset = OPENAI_PRESETS.find((p) => p.id === body.preset);
     if (!preset) return { status: 400, error: "unknown preset" };
-    const keepPort = preset.id === GEMINI_WEB_PRESET && geminiWebPort(next.baseUrl);
+    const keepPort = isGeminiWebPreset(preset.id) && geminiWebPort(next.baseUrl);
     next.preset = preset.id;
-    next.baseUrl = keepPort ? geminiWebBaseUrl(keepPort) : preset.baseUrl;
-    if (preset.id === GEMINI_WEB_PRESET) {
+    next.baseUrl = keepPort ? geminiWebBaseUrl(keepPort, preset.id) : preset.baseUrl;
+    if (isGeminiWebPreset(preset.id)) {
       // An account switched to Gemini Web (not made as one) takes its own port too.
       if (!keepPort) {
         const port = geminiWebNextPort(accounts().filter((a) => a.id !== id).map((a) => geminiWebPort(providerConfig(a.id).baseUrl)).filter(Boolean));
         if (!port) return { status: 400, error: "جای پورت برای حساب Gemini Web دیگر نیست" };
-        next.baseUrl = geminiWebBaseUrl(port);
+        next.baseUrl = geminiWebBaseUrl(port, preset.id);
       }
       if (typeof body.apiKey === "string" && body.apiKey.trim()) {
         const problem = geminiWebCookieProblem(body.apiKey.trim());
@@ -2073,6 +2265,24 @@ function updateEngineAccount(id, body) {
     }
     next.timezone = tz;
   }
+  if (body.acpEnv !== undefined) {
+    if (!next.acpAgent) return { status: 400, error: "متغیرهای محیطی acpEnv فقط برای ایجنت‌های رجیستری ACP کاربرد دارند" };
+    const patched = applyAcpEnvPatch(id, body.acpEnv, { replace: body.acpEnvReplace === true });
+    if (patched.error) return { status: 400, error: patched.error };
+    if (patched.keys.length) next.acpEnvKeys = patched.keys;
+    else delete next.acpEnvKeys;
+  }
+  if (kind === PROVIDER_CLAUDE && next.endpoint === "custom" && (typeof body.baseUrl === "string" || typeof body.smallModel === "string" || body.contextWindow !== undefined)) {
+    const checked = checkCustomEndpoint({
+      baseUrl: typeof body.baseUrl === "string" ? body.baseUrl : next.baseUrl || "",
+      model: typeof (body.model ?? body.defaultModel) === "string" ? (body.model ?? body.defaultModel) : next.model || "",
+      smallModel: typeof body.smallModel === "string" ? body.smallModel : next.smallModel || "",
+      contextWindow: body.contextWindow !== undefined ? body.contextWindow : next.contextWindow || null,
+    });
+    if (checked.error) return { status: 400, error: checked.error };
+    Object.assign(next, checked.config);
+    if (!checked.config.contextWindow) delete next.contextWindow;
+  }
   const modelVal = body.model !== undefined ? body.model : body.defaultModel;
   if (typeof modelVal === "string") next.model = modelVal.trim().slice(0, 120);
   // Models switched off on this account (Engines page). Its own default model cannot be off — in
@@ -2157,10 +2367,13 @@ function removeEngineAccount(id) {
   const list = accounts();
   if (!list.some((a) => a.id === id && !a.removed)) return { status: 404, error: "unknown provider" };
   if (KINDS.includes(id)) {
+    oauthMint.cancel(id);
     saveAccounts(list.map((a) => (a.id === id ? { ...a, enabled: false, removed: true, label: "" } : a)));
     secrets.delete(`engine/${id}`);
+    secrets.delete(`engine-acp-env/${id}`);
     store.deleteKv(`provider:${id}`);
     store.deleteKv(`account-info:${id}`);
+    store.deleteKv(`account-email:${id}`);
     clearEngineMarks(id);
     if (store.getKv("engine-default") === id || store.getKv("claude-active") === id) {
       store.deleteKv("engine-default");
@@ -2173,15 +2386,19 @@ function removeEngineAccount(id) {
   if (planAccount(id)?.id === "antigravity") {
     store.deleteKv(`agy-verified:${id}`);
     clearAuthMarks(id);
+    agyCli.remove(id);
   }
+  oauthMint.cancel(id);
   saveAccounts(list.filter((a) => a.id !== id));
   secrets.delete(`engine/${id}`);
   secrets.delete(`engine-pool/${id}`);
+  secrets.delete(`engine-acp-env/${id}`);
   removeLoginDir(DATA, id);
   // An ACP account's HOME holds the agent's sign-in: without this a new account with the same id is already in.
   acpCli.remove(id).catch(() => {});
   store.deleteKv(`provider:${id}`);
   store.deleteKv(`account-info:${id}`);
+  store.deleteKv(`account-email:${id}`);
   if (store.getKv("engine-default") === id) store.deleteKv("engine-default");
   if (kindOf(id) === PROVIDER_QODER) stopQoderDaemon(id);
   reconfigureProviders();
@@ -2327,13 +2544,15 @@ const runner = createRunner({
   // Plan limit on Claude: remember until it resets (or an hour) and retry the run on the profile's
   // provider, so a colleague's message never dies with the owner's Pro quota.
   onPlanLimit: (chat, error, used) => {
-    const limited = used || runModel(chat).provider;
+    const routeFrom = runModel(chat);
+    const limited = used || routeFrom.provider;
     // Out of credit is no plan window: marked apart, tried last, and no reset to wait for.
     if (isCreditError(error?.message)) {
       store.setKv(`credit:${limited}`, Date.now());
       rehomeProfiles();
       const next = runModel(chat).provider;
       console.error(`[${limited}] out of credit — chat ${chat?.id} moves to ${next}`);
+      if (next !== limited) logRouteMove(chat, routeFrom, runModel(chat), "out of credit");
       return next !== limited;
     }
     const until = error.resetsAt && error.resetsAt > Date.now() ? error.resetsAt : Date.now() + 60 * 60_000;
@@ -2344,6 +2563,8 @@ const runner = createRunner({
     if (plainClaude(limited)) noteRisk(limited, "cap");
     const next = runModel(chat).provider;
     console.error(`[${limited}] plan limit until ${new Date(until).toISOString()} — chat ${chat?.id} moves to ${next}`);
+    if (next !== limited) logRouteMove(chat, routeFrom, runModel(chat), "plan limit");
+    else console.error(`[route] chat ${chat?.id} plan limit on ${limited}: no usable engine to move to, waits`);
     return next !== limited;
   },
   // A refused login: out of routing (sidebar alert «دوباره وارد شوید»), the turn tries the next account.
@@ -2356,15 +2577,20 @@ const runner = createRunner({
   },
   // No engine took the run over: it continues by itself once the first of its engines is usable
   // again (onPlanLimit stored each one's reset, or an hour when the engine did not say).
-  limitResetAt: (chat) => {
+  limitResetAt: (chat, error) => {
     // Nobody waits for a consult after its call returned: it never continues on its own later.
     if (consultOf(store, chat?.id)) return null;
+    const named = Number(error?.resetsAt) || resetFromText(error?.message);
     // Asking before a switch: the chat waits for its own engine's reset, not for any engine's.
-    if (asksBeforeSwitch(chat)) return limitedUntil(routeModel(chat).provider) || null;
-    const times = modelCandidates(chat)
-      .filter((c) => ["ok", "limited"].includes(stateOf(c.provider).state))
+    if (asksBeforeSwitch(chat)) return soonestFutureReset([limitedUntil(routeModel(chat).provider)], { errorResetAt: named });
+    // The chat comes back when the EARLIEST account of its own provider type does (owner 2026-12-11: «روی همون تایپ پروایدری که
+    // هست، زودترین اکانتی که برمیگرده»): every Antigravity account for an Antigravity chat, not the soonest of every engine, which made
+    // the banner say «۱ دقیقه دیگر» whenever some unrelated engine was free. With only the failed account, the reset its own error named.
+    const own = routeModel(chat).provider;
+    const kin = modelCandidates(chat)
+      .filter((c) => ["ok", "limited"].includes(stateOf(c.provider).state) && (c.provider === own || sameModelPool(c.provider, own)))
       .map((c) => limitedUntil(c.provider));
-    return times.length ? Math.min(...times) || Date.now() : null;
+    return soonestFutureReset(kin, { errorResetAt: named });
   },
   askFallback: asksBeforeSwitch,
   accountHop: (chat) => pickAccountHop(routedCandidates(chat), routeModel(chat), { enabled: accountEnabled, keyed: keyedAccount, usable: usableAccount, nameOf: accountName, kindOf, sameGroup: sameModelPool }),
@@ -2438,6 +2664,8 @@ const runner = createRunner({
       [ASK_AGENT_TOOL]: peersHolder.current.tool(chat.id),
       [DELEGATE_TOOL]: peersHolder.current.delegateTool(chat.id),
       [SUBTASKS_TOOL]: peersHolder.current.subtasksTool(chat.id),
+      // Orchestrator mode (off unless GRIFFIN_ORCHESTRATOR=on): a plan of read-only tasks for light workers. Never in a worker.
+      ...(orchestratorOn() && !store.getKv(`${WORKER_NOTE_KEY}${chat.id}`) ? { [RUN_WORKERS_TOOL]: peersHolder.current.workersTool(chat.id) } : {}),
       [PEER_INVITE_TOOL]: peerAuth.inviteTool({ callBroker: callBrokerTool }),
       ...network.tools(chat.id),
       // Asking the other assistants of this centralized install (team-ask.mjs): a member's own chat, or the owner's.
@@ -2505,6 +2733,7 @@ const runner = createRunner({
     // no fence, no secrets gate, no reviewers, no file/state guard, no permission card. The other
     // modes keep them. Only for his own words: a chat that holds a group member's, a colleague's or
     // a peer's message (or was born from one) runs as «بپرس» (security audit 2026-10-29).
+    if (rootCaller === "owner" && !unattended && chat.id === rootChatId) settleHeldMode(chat);
     const othersHeld = rootCaller === "owner" && !unattended && chatTrust.heldOthersWords(chat.id);
     const ownerBypass = rootCaller === "owner" && !unattended && (store.getChat(rootChatId)?.mode || "agent") === "agent" && !othersHeld;
     // A job the owner wrote, not «محدود»: his attended tools; gated calls ask him, or nothing asks in
@@ -2859,8 +3088,12 @@ const runner = createRunner({
     // A consult answers inside its call: nothing it starts may outlive it (peers.mjs).
     if (consultOf(store, chat.id)) for (const name of CONSULT_WITHHELD) delete filtered[name];
     // A side chat the owner started with «اجازهٔ تغییر فایل» off only reads and asks.
-    const readOnlySide = sideIsReadOnly(store, chat);
-    if (readOnlySide) filtered = restrictForReadOnlySide(filtered);
+    // An orchestrator's worker (peers.mjs run_workers) only reads: its own list of read tools, and — like a read-only
+    // side chat — no shell, no file writes and no Claude Code built-ins.
+    const workerChat = Boolean(store.getKv(`${WORKER_NOTE_KEY}${chat.id}`));
+    const readOnlySide = sideIsReadOnly(store, chat) || workerChat;
+    if (workerChat) filtered = readOnlyWorkerTools(filtered);
+    else if (readOnlySide) filtered = restrictForReadOnlySide(filtered);
 
     // A colleague's conversation (Telegram or their agent) that reached the owner is marked, so its
     // «به عرفان سپردم» / «تصمیمش با عرفانه» can be told from one written only in its own report
@@ -2930,7 +3163,7 @@ const runner = createRunner({
     const runData = (onHost && genv("CLAUDE_HOST_DATA", "")) || DATA;
     const claudeCode = claudeCodeOptions({ fileAccess, claudeCodeOn: !readOnlySide && genv("CLAUDE_CODE", "on") === "on", stateGuardOn: genv("STATE_GUARD", "off") === "on" && !ownerBypass, statePaths: () => griffinStatePaths({ knowledgeRoot: KNOWLEDGE_ROOT, data: runData, home: runData === DATA ? os.homedir() : path.join(runData, "home") }), ownerJob, dataDir: runData, jobClosed: brokerPaths(toolSource.socketPath) });
     const runRoute = runModel(chat);
-    const runSecurityProfile = securityProfileOf({ id: runRoute.provider, kind: kindOf(runRoute.provider), config: providerConfig(runRoute.provider) });
+    const runSecurityProfile = effectiveProfile(chat, runRoute.provider, { rootCaller, held: othersHeld });
     const isIsolatedRun = runSecurityProfile === SECURITY_ISOLATED;
     const usingClaudeCode = kindOf(runRoute.provider) === PROVIDER_CLAUDE && Boolean(claudeCode.claudeCode);
     const gitAuthor = fileAccess && !onHost ? await ownerGitAuthor() : null;
@@ -3037,7 +3270,7 @@ const runner = createRunner({
       sharedBlocks.push(`ابزارهای محلی \`Bash\`، \`Read\`، \`Write\`، \`Edit\`، \`Glob\` و \`Grep\` در مسیر کاری \`${workDir}\` در دسترس هستند؛ هر نیازی به اجرای دستور، تست یا ویرایش فایل محلی را مستقیم با همین ابزارها انجام بده.`);
     }
     const sharedContext = sharedBlocks.length ? `\n\n${sharedBlocks.join("\n\n")}` : "";
-    const rules = (repoContext ? `${buildRules(ruleOptions)}\n\n${repoRules(repoContext)}${sharedContext}` : `${buildRules(ruleOptions)}${sharedContext}`) + relatedRules(relatedOpen, channelOf(store, chat)) + (mother ? motherContext(mother.name) : desk ? globalContext() : "") + (inboxChat ? INBOX_PROMPT : "") + (ownerBypass ? BYPASS_NOTE : "") + (fullGrant ? fullAccessNote(fullGrant) : "") + (chatTrust.ownerRooted(chat.id) ? phone.promptLine() : "") + (access.asOwner && myBrowser.paired() && "chrome_tabs" in filtered ? myBrowser.promptLine() : "") + (shellHeldHere ? SHELL_HELD_NOTE : "");
+    const rules = (repoContext ? `${buildRules(ruleOptions)}\n\n${repoRules(repoContext)}${sharedContext}` : `${buildRules(ruleOptions)}${sharedContext}`) + relatedRules(relatedOpen, channelOf(store, chat)) + (mother ? motherContext(mother.name) : desk ? globalContext() : "") + (inboxChat ? INBOX_PROMPT : "") + (ownerBypass ? BYPASS_NOTE : "") + (fullGrant ? fullAccessNote(fullGrant) : "") + (chatTrust.ownerRooted(chat.id) ? phone.promptLine() : "") + (access.asOwner && myBrowser.paired() && "chrome_tabs" in filtered ? myBrowser.promptLine() : "") + (shellHeldHere ? SHELL_HELD_NOTE : "") + (RUN_WORKERS_TOOL in filtered ? ORCHESTRATOR_NOTE : "");
     const seedMessages = chat.agent_id ? null : seedTurns(chat);
     // «چرا؟»: what this session starts with, kept on the chat (manifest.mjs). Never fails the run.
     try {
@@ -3126,7 +3359,17 @@ const runner = createRunner({
   },
 });
 
-peersHolder.current = createPeers({ store, runner, consultAccounts });
+// A worker's model is picked by code (worker-pick.mjs): the light model of the orchestrator's own vendor, else the owner's list,
+// else the same model on low effort.
+peersHolder.current = createPeers({
+  store,
+  runner,
+  consultAccounts,
+  workerChoice: (parent) => {
+    const now = runModel(parent);
+    return pickWorker({ parent: { provider: now?.provider || parent.provider, model: String(now?.model || "").replace(/^[^:]+:/, "") || null }, engines: helperEngineList(), list: workerList() });
+  },
+});
 
 // A missing read-only tool is built on request (tool-builder.mjs): the owner says yes, a chat of his
 // own builds it on the Griffin repo in the container, the report returns to the chat that asked.
@@ -3774,8 +4017,10 @@ const accounting = createAccounting({
   supportHost: () => genv("SUPPORT_AGENT", ""),
   selfHost: () => urlHost(genv("PUBLIC_URL", "")),
   notify: (text) => integrations.notifyOwner(text),
+  notifyChat: (chatId, text, opts) => integrations.notifyChat(chatId, text, opts),
+  createTopic: (chatId, name) => integrations.createChatTopic(chatId, name),
   // The hourly company message goes from the owner's own account to his Saved Messages, with Premium emoji (a bot cannot send those).
-  notifyPremium: (text) => premiumSender.send(text),
+  notifyPremium: (text, chat) => premiumSender.send(text, chat),
   thresholds: () => ({
     weeklyWarn: Number(genv("ACCOUNTING_WEEKLY_WARN", "")) || undefined,
     sessionWarn: Number(genv("ACCOUNTING_SESSION_WARN", "")) || undefined,
@@ -3789,10 +4034,24 @@ const accounting = createAccounting({
         const p = a.enabled ? providers[a.id] : null;
         const claude = a.kind === PROVIDER_CLAUDE && !claudeEndpoint(a.id);
         const meta = engineMeta(a.id);
-        const [quota, who] = await Promise.all([
+        let [quota, who] = await Promise.all([
           a.enabled && p?.usage ? withinTime(p.usage(), 8_000, () => null).catch(() => null) : null,
           claude && typeof p?.account === "function" ? withinTime(p.account(), 8_000, () => null).catch(() => null) : null,
         ]);
+        // The plan's exact windows (the data behind /usage, read every 15 min by account-load.mjs) beat the ones a run last
+        // reported: those are as old as the account's last run on THIS install, so a window that had since reset still read
+        // 100% (owner 2026-12-06: «میگه ۵۰ درصده، گریفین ۱۰۰ نشون میده»). A reading older than 10 minutes is taken again now.
+        if (claude && a.enabled && plainClaude(a.id)) {
+          try {
+            if (Date.now() - (accountLoads.usageOf(a.id)?.updatedAt || 0) > 10 * 60_000) await withinTime(accountLoads.refreshOne(a.id), 8_000, () => null).catch(() => null);
+            const u = accountLoads.usageOf(a.id);
+            const names = { five_hour: "۵ ساعته", seven_day: "هفتگی", seven_day_opus: "هفتگی Opus", seven_day_sonnet: "هفتگی Sonnet" };
+            const rows = (u?.rows || []).filter((r) => names[r.id] && Number.isFinite(Number(r.percent)));
+            if (rows.length) quota = { windows: rows.map((r) => ({ label: names[r.id], percentage: Number(r.percent), resetAt: r.resetsAt ? Date.parse(r.resetsAt) : null })), seenAt: new Date(u.updatedAt || Date.now()).toISOString() };
+          } catch {
+            /* the run-reported windows below stand */
+          }
+        }
         let limit = null;
         try {
           limit = parseStoredKv(store.getKv(`limitseen:${a.id}`));
@@ -4060,6 +4319,7 @@ setInterval(() => peerTasks.sweep().catch(() => {}), 5 * 60_000).unref();
 setInterval(() => peerTasks.checkpoint().catch((error) => console.error(`[peer] checkpoint: ${error.message}`)), 30_000).unref();
 // A run stuck on an opaque tool call (e.g. the native `task` subagent) never emits another event
 // and would otherwise block that chat — and activeRuns-gated deploys — forever.
+setInterval(() => runner.sweepLimitResumes().catch((error) => console.error(`[runner] sweepLimitResumes: ${error.message}`)), 15_000).unref();
 setInterval(() => runner.sweepStale().catch((error) => console.error(`[runner] sweepStale: ${error.message}`)), 2 * 60_000).unref();
 const mcp = createMcpHandler({
   tasks: peerTasks,
@@ -4094,6 +4354,29 @@ function trustedProxies() {
 const updates = createUpdates({ dir: path.join(DATA, "update"), current: readBuildCommit(), translate: (prompt) => titleText(prompt) });
 if (genv("DEMO") !== "1") createUpdateCheck({ dir: path.join(DATA, "update"), current: readBuildCommit() }).start();
 const app = createApp({
+  // «جستجوی توصیفی» (describe-search.mjs): the lightest model of the first engine that answers.
+  describeSearch: (prompt) => helperText(prompt, { task: "title", timeoutMs: 45_000, strict: true }),
+  // A new chat is never pinned on a model that no account can serve now (app.mjs newChatSettings): the
+  // account named and its same-pool / same-plan siblings that list the model are all limited, refused
+  // or signed out. A bare account counts the account (and its pool) alone.
+  modelUnavailable: (value) => {
+    const split = splitModel(value);
+    const provider = split?.provider || String(value || "");
+    if (!kindOf(provider)) return false;
+    const model = split?.model || null;
+    const plan = planAccount(provider)?.id || null;
+    const runs = (id) =>
+      id === provider ||
+      sameModelPool(provider, id) ||
+      Boolean(model && plan && planAccount(id)?.id === plan && (!(modelCache.byProvider[id] || []).length || modelCache.byProvider[id].some((m) => String(m.id).toLowerCase() === model.toLowerCase())));
+    return !accounts().some((a) => !a.removed && runs(a.id) && usableAccount(a.id));
+  },
+  // Choosing «بدون پرسیدن»/«خودکار» in a chat that holds someone else's words is his yes for its shell
+  // (the way back from the automatic «دستی»): the mode menu is the one place that manages access.
+  onClientError: (body) => sentry().captureClient(body),
+  onModeChosen: (chat, mode) => {
+    if ((chat.caller || "owner") === "owner" && ["agent", "auto"].includes(mode) && chatTrust.heldReason(chat.id)) chatTrust.allowShell(chat.id);
+  },
   memberSpaces,
   // The engine-neutral «/» list: the chat's repo folder, for reading its command files (app.mjs).
   repoDirOf: chatDir,
@@ -4246,7 +4529,13 @@ const app = createApp({
       return c.json({
         engines: list
           .filter((a) => a.enabled)
-          .map((a) => ({ id: a.id, name: nameOf(a), ...stateOf(a.id), ...(agyLicenseRequired(a.id) ? { licenseRequired: true } : {}) }))
+          .map((a) => ({
+            id: a.id,
+            name: nameOf(a),
+            ...stateOf(a.id),
+            ...(agyLicenseRequired(a.id) ? { licenseRequired: true } : {}),
+            ...(planAccount(a.id)?.id === "antigravity" && authFinal(a.id) && !agyLicenseRequired(a.id) ? { blocked: true } : {}),
+          }))
           .filter((a) => a.state === "limited" || a.state === "credit" || a.state === "auth"),
         usable: list.some((a) => usableAccount(a.id)),
         meanwhile: now ? nameOf(now) : null,
@@ -4284,29 +4573,143 @@ const app = createApp({
       return c.json({ usage: accountLoads.usageOf(id) });
     });
     // A new engine account: a second Claude subscription, an OpenRouter key next to Z.ai, …
-    // The official ACP registry: which agents can become an engine (id, name, version, licence, how it is distributed).
+    // The official ACP registry: which agents can become an engine (id, name, version, licence, icon, repo, distribution).
     api.get("/api/acp-registry", async (c) => {
       try {
         const r = await loadAcpRegistry({ dataDir: DATA, force: c.req.query("refresh") === "1" });
-        return c.json({ stale: Boolean(r.stale), agents: r.agents.map((a) => ({ id: a.id, name: a.name, version: a.version, description: a.description, license: a.license, licenseUrl: a.licenseUrl, website: a.website, usable: Boolean(pickAcpDistribution(a)) })) });
+        return c.json({
+          stale: Boolean(r.stale),
+          agents: r.agents.map((a) => {
+            const dist = pickAcpDistribution(a);
+            return {
+              id: a.id,
+              name: a.name,
+              version: a.version,
+              description: a.description,
+              license: a.license,
+              licenseUrl: a.licenseUrl,
+              website: a.website,
+              repository: a.repository || null,
+              icon: a.icon || null,
+              distKind: dist?.kind || null,
+              usable: Boolean(dist),
+            };
+          }),
+        });
       } catch (error) {
         return c.json({ error: `رجیستری ACP در دسترس نیست (${String(error?.message || error).slice(0, 160)})` }, 502);
+      }
+    });
+    // Live model discovery before or during account creation: queries /models through the account's or draft's proxyUrl without persisting any key.
+    api.post("/api/providers/probe-models", async (c) => {
+      const body = await c.req.json().catch(() => ({}));
+      const accountId = typeof body.accountId === "string" && accounts().some((a) => a.id === body.accountId && !a.removed) ? body.accountId : "";
+      const acctCfg = accountId ? providerConfig(accountId) : {};
+      const presetObj = typeof body.preset === "string" && body.preset ? OPENAI_PRESETS.find((p) => p.id === body.preset) : accountId ? openaiPresetOf(accountId, acctCfg) : null;
+      const rawBase = typeof body.baseUrl === "string" && body.baseUrl.trim() ? body.baseUrl.trim() : presetObj?.baseUrl || acctCfg.baseUrl || "";
+      if (!rawBase || !/^https?:\/\/[^\s]+$/i.test(rawBase)) {
+        return c.json({ ok: false, error: "آدرس سرویس (Base URL) معتبر نیست؛ آدرس کامل http(s):// را وارد کنید." }, 400);
+      }
+      const proxyUrl = typeof body.proxyUrl === "string" ? body.proxyUrl.trim() : acctCfg.proxyUrl || "";
+      if (proxyUrl && !/^(https?|socks5h?):\/\/[^\s/]+/i.test(proxyUrl)) {
+        return c.json({ ok: false, error: "آدرس پروکسی باید با http:// یا socks5:// شروع شود." }, 400);
+      }
+      const rawApiKey = typeof body.apiKey === "string" && body.apiKey.trim() ? body.apiKey.trim() : accountId ? rawKey(accountId) : "";
+      const firstKey = rawApiKey ? rawApiKey.split(/[\r\n,]+/).map((s) => s.trim()).filter(Boolean)[0] || "" : "";
+      const f = proxyUrl ? createEgressFetch({ proxyUrl }) : fetch;
+      const modelsUrl = `${rawBase.replace(/\/+$/, "")}/models`;
+      try {
+        const res = await f(modelsUrl, {
+          method: "GET",
+          headers: {
+            Accept: "application/json",
+            ...(presetObj?.headers || {}),
+            ...(firstKey ? { Authorization: `Bearer ${firstKey}` } : {}),
+          },
+          signal: AbortSignal.timeout(12_000),
+        });
+        const text = await res.text();
+        if (text.length > 2_097_152) return c.json({ ok: false, error: "پاسخ فهرست مدل‌ها بیش از حد بزرگ بود." }, 502);
+        let parsed = null;
+        try {
+          parsed = text ? JSON.parse(text) : null;
+        } catch {
+          parsed = null;
+        }
+        if (!res.ok) {
+          const msg = parsed?.error?.message || parsed?.message || `HTTP ${res.status}`;
+          return c.json({ ok: false, status: res.status, error: `خواندن مدل‌ها ناموفق بود (${String(msg).slice(0, 180)})` });
+        }
+        const rawList = Array.isArray(parsed?.data) ? parsed.data : Array.isArray(parsed?.models) ? parsed.models : Array.isArray(parsed) ? parsed : [];
+        const seen = new Set();
+        const list = [];
+        for (const item of rawList) {
+          const mId = typeof item === "string" ? item.trim() : String(item?.id || item?.name || "").trim();
+          if (!mId || seen.has(mId)) continue;
+          seen.add(mId);
+          const mName = typeof item === "object" && item?.name ? String(item.name).trim() : mId;
+          list.push({ id: mId, name: mName });
+          if (list.length >= 300) break;
+        }
+        return c.json({ ok: true, models: list });
+      } catch (err) {
+        return c.json({ ok: false, error: `اتصال به سرویس ناموفق بود (${String(err?.message || err).slice(0, 180)})` });
       }
     });
     api.post("/api/providers", async (c) => {
       const body = await c.req.json().catch(() => ({}));
       const kind = String(body.kind || "");
       if (!ACCOUNT_KINDS.includes(kind)) return c.json({ error: "kind must be cursor, claude, openai, qoder or opencode" }, 400);
+      let cleanProxy = "";
+      if (typeof body.proxyUrl === "string" && body.proxyUrl.trim()) {
+        cleanProxy = body.proxyUrl.trim();
+        if (!/^(https?|socks5h?):\/\/[^\s/]+/i.test(cleanProxy)) {
+          return c.json({ error: "آدرس پروکسی باید با http:// یا socks5:// شروع شود" }, 400);
+        }
+      }
+      let cleanTz = "";
+      if (typeof body.timezone === "string" && body.timezone.trim()) {
+        cleanTz = body.timezone.trim();
+        try {
+          new Intl.DateTimeFormat("en-US", { timeZone: cleanTz });
+        } catch {
+          return c.json({ error: `منطقهٔ زمانی نامعتبر: ${cleanTz}` }, 400);
+        }
+      }
+      let claudeEp = null;
+      let customClaudeCfg = null;
+      if (body.endpoint !== undefined && body.endpoint !== null && String(body.endpoint).trim() !== "") {
+        if (kind !== PROVIDER_CLAUDE) return c.json({ error: "endpoint is only for claude accounts" }, 400);
+        const epId = String(body.endpoint).trim();
+        claudeEp = CLAUDE_ENDPOINTS.find((e) => e.id === epId) || null;
+        if (!claudeEp) return c.json({ error: "unknown claude endpoint" }, 400);
+        if (epId === "custom") {
+          const checked = checkCustomEndpoint(body);
+          if (checked.error) return c.json({ error: checked.error }, 400);
+          customClaudeCfg = checked.config;
+        }
+      }
       // A subscription engine: an openai-* account named after its plan, signed in afterwards.
       const plan = body.plan ? planOf(body.plan) : null;
-      if (body.plan && (!plan || kind !== PROVIDER_OPENAI)) return c.json({ error: "plan must be codex, antigravity or mimo on an openai account" }, 400);
-      // An agent of the official ACP registry (Kimi Code, Qwen Code, Kiro…): signed in with its own login, run isolated.
+      if (body.plan && (!plan || kind !== PROVIDER_OPENAI)) return c.json({ error: "unknown subscription plan on an openai account" }, 400);
+      // An agent of the official ACP registry (Kimi Code, Qwen Code, Kiro…): signed in with its own login or acpEnv keys.
       let acp = null;
       if (body.acpAgent !== undefined) {
         if (kind !== PROVIDER_OPENAI || plan) return c.json({ error: "acpAgent is for an openai account without a plan" }, 400);
         const registry = await loadAcpRegistry({ dataDir: DATA }).catch((error) => ({ error }));
         acp = registry.agents?.find((a) => a.id === String(body.acpAgent));
         if (!acp) return c.json({ error: registry.error ? `رجیستری ACP در دسترس نیست (${String(registry.error.message || registry.error).slice(0, 120)})` : "ایجنت در رجیستری ACP نیست" }, registry.error ? 502 : 400);
+        if (body.acpEnv !== undefined) {
+          if (!body.acpEnv || typeof body.acpEnv !== "object" || Array.isArray(body.acpEnv)) {
+            return c.json({ error: "acpEnv must be an object" }, 400);
+          }
+          for (const rawKeyName of Object.keys(body.acpEnv)) {
+            const keyName = String(rawKeyName || "").trim();
+            if (keyName && !/^[A-Z_][A-Z0-9_]{0,127}$/.test(keyName)) {
+              return c.json({ error: `نام متغیر محیطی نامعتبر است: ${keyName} (فقط حروف بزرگ انگلیسی، عدد و _)` }, 400);
+            }
+          }
+        }
       }
       const preset = kind === PROVIDER_OPENAI && body.preset ? OPENAI_PRESETS.find((p) => p.id === body.preset) : null;
       const customBaseUrl = typeof body.baseUrl === "string" ? body.baseUrl.trim() : "";
@@ -4314,35 +4717,55 @@ const app = createApp({
         return c.json({ error: "baseUrl must be http(s)://" }, 400);
       }
       let chosenBase = customBaseUrl || preset?.baseUrl || "";
-      if (preset?.id === GEMINI_WEB_PRESET) {
+      if (preset && isGeminiWebPreset(preset.id)) {
         // The cookie is the key; the account gets its own port on this machine for its copy of the program.
         // The wizard makes the account first and sends the cookie with the next PATCH; a cookie given now is checked now.
         const problem = typeof body.apiKey === "string" && body.apiKey.trim() ? geminiWebCookieProblem(body.apiKey.trim()) : null;
         if (problem) return c.json({ error: `کوکی Gemini Web درست نیست: ${problem}` }, 400);
         const port = geminiWebNextPort(accounts().map((a) => geminiWebPort(providerConfig(a.id).baseUrl)).filter(Boolean));
         if (!port) return c.json({ error: "جای پورت برای حساب Gemini Web دیگر نیست" }, 400);
-        chosenBase = geminiWebBaseUrl(port);
+        chosenBase = geminiWebBaseUrl(port, preset.id);
       }
       const chosenModel = typeof body.model === "string" && body.model.trim() ? body.model.trim() : preset?.defaultModel || "";
       // codexCli: a site that sells OpenAI-compatible access only to Codex — run the official codex binary against baseUrl with the key.
       if (body.codexCli === true && (kind !== PROVIDER_OPENAI || plan || acp || !customBaseUrl || typeof body.apiKey !== "string" || !body.apiKey.trim())) {
         return c.json({ error: "codexCli needs an openai account with baseUrl and apiKey" }, 400);
       }
-      const config = body.codexCli === true
-        ? { codexCli: true, baseUrl: customBaseUrl, model: chosenModel || "gpt-5.4", securityProfile: SECURITY_TRUSTED }
+      const baseConfig = claudeEp
+        ? {
+            ...(endpointSettings({}, claudeEp.id).next || {}),
+            ...(customClaudeCfg || {}),
+            ...(!customClaudeCfg && chosenModel ? { model: chosenModel } : {}),
+          }
+        : body.codexCli === true
+        ? { codexCli: true, baseUrl: customBaseUrl, model: chosenModel || "gpt-5.4", securityProfile: body.securityProfile === SECURITY_ISOLATED ? SECURITY_ISOLATED : SECURITY_TRUSTED }
         : acp
-        ? { acpAgent: acp.id, acpLabel: acp.name, securityProfile: SECURITY_TRUSTED }
+        ? {
+            acpAgent: acp.id,
+            acpLabel: acp.name,
+            ...(acp.icon ? { acpIcon: acp.icon } : {}),
+            securityProfile: body.securityProfile === SECURITY_ISOLATED ? SECURITY_ISOLATED : SECURITY_TRUSTED,
+          }
         : plan
-        ? { plan: plan.id, model: plan.model }
+        ? {
+            plan: plan.id,
+            model: chosenModel || plan.model,
+            ...(plan.id === "codex" && body.transport === "cli" ? { transport: "cli" } : {}),
+            ...(plan.id !== "mimo" && body.securityProfile === SECURITY_ISOLATED ? { securityProfile: SECURITY_ISOLATED } : {}),
+          }
         : preset
           ? {
               preset: preset.id,
               baseUrl: chosenBase,
               ...(preset.keyFile ? { keyFile: preset.keyFile } : {}),
-              ...(preset.securityProfile ? { securityProfile: preset.securityProfile } : {}),
+              ...(body.securityProfile === SECURITY_ISOLATED
+                ? { securityProfile: SECURITY_ISOLATED }
+                : preset.securityProfile
+                  ? { securityProfile: preset.securityProfile }
+                  : {}),
               ...(preset.allowAnonymous || body.allowAnonymous ? { allowAnonymous: true } : {}),
               ...(preset.allowXhigh ? { allowXhigh: true } : {}),
-              ...(preset.id === GEMINI_WEB_PRESET && geminiWebAuthUser(body.authUser) ? { authUser: geminiWebAuthUser(body.authUser) } : {}),
+              ...(isGeminiWebPreset(preset.id) && geminiWebAuthUser(body.authUser) ? { authUser: geminiWebAuthUser(body.authUser) } : {}),
               ...(chosenModel ? { model: chosenModel } : {}),
             }
           : kind === PROVIDER_OPENCODE
@@ -4356,7 +4779,23 @@ const app = createApp({
                   ...(body.allowXhigh === true ? { allowXhigh: true } : {}),
                 }
               : null;
-      const id = addAccount(kind, { slug: String(body.slug || acp?.id || plan?.id || body.preset || ""), label: body.label ?? acp?.name ?? preset?.label ?? (kind === PROVIDER_OPENCODE ? "OpenCode" : ""), config });
+      const egressCfg = {
+        ...(cleanProxy ? { proxyUrl: cleanProxy } : {}),
+        ...(cleanTz ? { timezone: cleanTz } : {}),
+      };
+      const config = Object.keys(egressCfg).length ? { ...(baseConfig || {}), ...egressCfg } : baseConfig;
+      const id = addAccount(kind, {
+        slug: String(body.slug || acp?.id || plan?.id || claudeEp?.id || body.preset || ""),
+        label: body.label ?? acp?.name ?? claudeEp?.label ?? preset?.label ?? (kind === PROVIDER_OPENCODE ? "OpenCode" : ""),
+        config,
+      });
+      if (id && acp && body.acpEnv && typeof body.acpEnv === "object") {
+        const patched = applyAcpEnvPatch(id, body.acpEnv, { replace: true });
+        if (!patched.error && patched.keys.length) {
+          store.setKv(`provider:${id}`, JSON.stringify({ ...providerConfig(id), acpEnvKeys: patched.keys }));
+          reconfigureProviders();
+        }
+      }
       if (id && typeof body.apiKey === "string" && body.apiKey.trim()) {
         secrets.set(`engine/${id}`, body.apiKey.trim(), { note: `engine ${id}` });
         reconfigureProviders();
@@ -4496,8 +4935,10 @@ const app = createApp({
         claudeAccounts: () => accounts().filter((a) => a.kind === PROVIDER_CLAUDE && !a.removed && !claudeEndpoint(a.id)).map((a) => ({ id: a.id, label: a.label, hasKey: Boolean(providerKey(a.id)) })),
         addAccount,
         removeAccount: (id) => {
+          oauthMint.cancel(id);
           saveAccounts(accounts().filter((a) => a.id !== id));
           secrets.delete(`engine/${id}`);
+          secrets.delete(`engine-acp-env/${id}`);
           removeLoginDir(DATA, id);
           store.deleteKv(`provider:${id}`);
           if (store.getKv("claude-active") === id) store.deleteKv("claude-active");
@@ -4582,14 +5023,18 @@ const app = createApp({
     api.get("/api/providers/:id/plan-signin", (c) => {
       const id = planOr404(c);
       if (!id) return noPlan(c);
-      return c.json({ ...signin(id).status(id), signedInAs: signin(id).identity(id) });
+      const st = signin(id).status(id);
+      if (st?.status === "ready") syncConnectedLabel(id);
+      return c.json({ ...st, signedInAs: signin(id).identity(id) });
     });
     api.post("/api/providers/:id/plan-signin/code", async (c) => {
       const id = planOr404(c);
       if (!id) return noPlan(c);
       const body = await c.req.json().catch(() => ({}));
       try {
-        return c.json(await signin(id).submit(id, String(body?.code || "")));
+        const st = await signin(id).submit(id, String(body?.code || ""));
+        if (st?.status === "ready") syncConnectedLabel(id);
+        return c.json(st);
       } catch (error) {
         return c.json({ error: String(error?.message || error).slice(0, 300) }, 400);
       }
@@ -4598,6 +5043,63 @@ const app = createApp({
       const id = planOr404(c);
       if (!id) return noPlan(c);
       signin(id).cancel(id);
+      return c.json({ ok: true });
+    });
+    // Key-minting & Qoder OAuth sign-in flows (oauth-mint.mjs): ZCode (Z.ai / BigModel), StepCode (CN / Global), OpenRouter PKCE, Qoder (.com / .cn).
+    const mintAccountOr404 = (c) => {
+      const id = c.req.param("id");
+      if (!kindOf(id)) return null;
+      return accounts().some((a) => a.id === id) ? id : null;
+    };
+    api.post("/api/providers/:id/oauth-mint", async (c) => {
+      const id = mintAccountOr404(c);
+      if (!id) return c.json({ error: "این حساب موتور پیدا نشد." }, 404);
+      const body = await c.req.json().catch(() => ({}));
+      const method = String(body?.method || "").trim();
+      const spec = oauthMintMethodOf(method);
+      if (!spec) return c.json({ error: "روش ورود OAuth نامعتبر است." }, 400);
+      const kind = kindOf(id);
+      if (spec.target === "qoder" && kind !== PROVIDER_QODER) {
+        return c.json({ error: "ورود Qoder فقط برای حساب‌های از نوع Qoder است." }, 400);
+      }
+      if (spec.target === "key") {
+        if (planAccount(id)) return c.json({ error: "این حساب ورود اشتراکی دارد و کلید API نمی‌پذیرد." }, 400);
+        if (kind === PROVIDER_CLAUDE && !claudeEndpoint(id)) {
+          return c.json({ error: "صدور کلید با OAuth فقط برای پایانه‌های سازگار با Claude (مثل ZCode، StepCode یا OpenRouter) است، نه حساب اصلی Claude." }, 400);
+        }
+        if (![PROVIDER_OPENAI, PROVIDER_CLAUDE].includes(kind)) {
+          return c.json({ error: "این نوع حساب از صدور کلید با OAuth پشتیبانی نمی‌کند." }, 400);
+        }
+      }
+      if (accounts().some((a) => a.id === id && a.removed)) {
+        saveAccounts(accounts().map((a) => (a.id === id ? { ...a, removed: false, enabled: true } : a)));
+      }
+      try {
+        return c.json(await oauthMint.start(id, method));
+      } catch (error) {
+        return c.json({ error: `شروع ورود ناموفق بود (${String(error?.message || error).slice(0, 220)})` }, 502);
+      }
+    });
+    api.get("/api/providers/:id/oauth-mint", (c) => {
+      const id = mintAccountOr404(c);
+      if (!id) return c.json({ error: "این حساب موتور پیدا نشد." }, 404);
+      return c.json({ ...oauthMint.status(id), hasKey: keyedAccount(id) });
+    });
+    api.post("/api/providers/:id/oauth-mint/code", async (c) => {
+      const id = mintAccountOr404(c);
+      if (!id) return c.json({ error: "این حساب موتور پیدا نشد." }, 404);
+      const body = await c.req.json().catch(() => ({}));
+      try {
+        const st = await oauthMint.submit(id, String(body?.code || ""));
+        return c.json({ ...st, hasKey: keyedAccount(id) });
+      } catch (error) {
+        return c.json({ error: String(error?.message || error).slice(0, 260) }, 400);
+      }
+    });
+    api.delete("/api/providers/:id/oauth-mint", (c) => {
+      const id = mintAccountOr404(c);
+      if (!id) return c.json({ error: "این حساب موتور پیدا نشد." }, 404);
+      oauthMint.cancel(id);
       return c.json({ ok: true });
     });
     api.patch("/api/providers/:id", async (c) => {
@@ -4766,12 +5268,14 @@ const app = createApp({
         return "";
       }
     };
+    let triage = null;
     const feedback = createFeedback({
       dataDir: DATA,
       network,
       supportHost: () => genv("SUPPORT_AGENT", ""),
       selfHost: () => hostOfUrl(genv("PUBLIC_URL", "")),
       context: () => ({ commit: readBuildCommit() || null, owner: liveOwnerName(OWNER.nameFa || ""), install: hostOfUrl(genv("PUBLIC_URL", "")), serverErrors: recentErrors() }),
+      onReceived: () => triage?.tick(),
       notifyOwner: async (text, shot) => {
         const client = integrations.accountClient();
         if (!client) throw new Error("Telegram account is not connected");
@@ -4783,6 +5287,15 @@ const app = createApp({
       },
     });
     feedback.routes(api, peerAuth);
+    // Each report in the inbox gets a chat that looks into it (feedback-triage.mjs); only this install's inbox, so only the maintainer's.
+    triage = createFeedbackTriage({
+      store,
+      runner,
+      feedback,
+      enabled: () => genv("FEEDBACK_AUTO_CHAT", "on") !== "off" && genv("DEMO") !== "1",
+      repo: () => (isValidRepoName(REPOS_ROOT, "griffin-private") ? "griffin-private" : null),
+    });
+    if (genv("DEMO") !== "1") setInterval(() => triage.tick().catch((error) => console.error(`[feedback-triage] ${error.message}`)), 5 * 60_000).unref();
     // «نقشهٔ کلیک‌ها» (ui-clicks.mjs): what was clicked on this install's pages, to the maintainer's install hourly.
     const clicks = createClicks({
       store,
@@ -4801,7 +5314,7 @@ const app = createApp({
       return c.json(r, r.ok ? 200 : 400);
     });
     // Settings → «بازخوردها»: what colleagues' installs (and this one) sent here.
-    api.get("/api/feedback/inbox", (c) => c.json({ items: feedback.inbox() }));
+    api.get("/api/feedback/inbox", (c) => c.json({ items: feedback.inbox().map((f) => ({ ...f, triage: triage?.state(f.id) || null })) }));
     api.get("/api/feedback/inbox/:id/shot", (c) => {
       const shot = feedback.shotFile(c.req.param("id"));
       if (!shot) return c.json({ error: "not found" }, 404);
@@ -5554,6 +6067,7 @@ setTimeout(() => {
 // when someone opened the model picker. A fresh install whose first run came before that fell on the
 // retired model every time (owner 2026-11-28: «مدل gemini-3.1-pro روی این حساب آنتی‌گریویتی نیست»
 // on 21 of 30 runs). A failed read logs and leaves the cache empty — the route then drops nothing.
+for (const a of accounts()) if (!a.removed && planAccount(a.id)) syncConnectedLabel(a.id);
 warmModels(15_000);
 
 // Errors go to Sentry only where GRIFFIN_SENTRY_DSN is set (Infisical erfan-khanizadeh/prod/sentry/SENTRY_DSN_GRIFFIN).

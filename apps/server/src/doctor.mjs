@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import { CLAUDE_CODE_LOGIN } from "./providers/claude.mjs";
 import { parseApiKeys } from "./providers/openai.mjs";
-import { AGY_LICENSE_TEXT, isCreditError } from "./engine-state.mjs";
+import { AGY_ACCESS_BLOCKED, AGY_LICENSE_TEXT, isCreditError } from "./engine-state.mjs";
 import { resetFromText } from "./plan-fallback.mjs";
 import { maskText } from "./redact.mjs";
 
@@ -79,6 +79,7 @@ export const recentErrors = () => RECENT_ERRORS.slice();
 export function classifyEngineError({ status = 0, text = "", network = false } = {}) {
   const t = String(text);
   if (AGY_LICENSE_TEXT.test(t)) return "license";
+  if (AGY_ACCESS_BLOCKED.test(t)) return "blocked";
   if (network || /timeout|ENOTFOUND|ECONNREFUSED|ECONNRESET|EAI_AGAIN|fetch failed|socket hang up|certificate/i.test(t)) return "network";
   if (/region|country|territor|not available in your|unsupported_country|sanction/i.test(t)) return "region";
   // Z.ai's spent plan can also arrive as a 429: «Usage limit reached for 5 hour» (1308) or
@@ -103,6 +104,7 @@ export function classifyEngineError({ status = 0, text = "", network = false } =
 export const CAUSE_ADVICE = {
   no_key: "کلیدی برای این موتور نیست",
   bad_key: "کلید رد شد (نامعتبر یا منقضی)",
+  blocked: "دسترسی این حساب به‌دلیل نقض شرایط استفاده مسدود شده است",
   license: "سرویس مجوز استفادهٔ این حساب را تأیید نکرد (#3501)",
   region: "سرویس از این کشور/IP جواب نمی‌دهد — یک پراکسی خروجی لازم است",
   network: "سرور به این موتور نمی‌رسد (شبکه/DNS/فیلتر) — پراکسی خروجی را چک کن",
@@ -114,7 +116,7 @@ export const CAUSE_ADVICE = {
   other: "خطای ناشناخته",
 };
 // Causes that do not go away by waiting: an agent on such an engine is moved without asking.
-const PERSISTENT = new Set(["no_key", "bad_key", "region", "model"]);
+const PERSISTENT = new Set(["no_key", "bad_key", "blocked", "license", "region", "model"]);
 
 const isOAuth = (key) => String(key || "").startsWith("sk-ant-oat");
 
@@ -188,7 +190,13 @@ export function createDoctor({ store, runner, providers, providerKey, providerCo
         r = { ok: false, status: planProbe.status || 0, text: String(planProbe.detail || "no answer") };
       } else {
         const h = await providers[id].health().catch((error) => ({ ok: false, error: String(error?.message || error) }));
-        if (h?.ok) return done({ ok: true, status: h.status || 200, plan: providers[id].plan, ...(providers[id].mode === "agy-acp" ? { passive: true } : {}) });
+        if (h?.ok) {
+          if (providers[id].mode === "agy-acp") {
+            if (store.getKv(`agy-license:${id}`) === "1") return done({ ok: false, passive: true, status: 401, cause: "license", detail: CAUSE_ADVICE.license });
+            if (store.getKv(`authfinal:${id}`) === "1") return done({ ok: false, passive: true, status: 401, cause: "blocked", detail: CAUSE_ADVICE.blocked });
+          }
+          return done({ ok: true, status: h.status || 200, plan: providers[id].plan, ...(providers[id].mode === "agy-acp" ? { passive: true } : {}) });
+        }
         const status = Number(h?.status) || (h?.error === "http_401" ? 401 : Number(String(h?.error || "").match(/^http_(\d+)$/)?.[1]) || 0);
         r = { ok: false, status, text: String(h?.error || "no answer") };
       }
@@ -316,7 +324,7 @@ export function createDoctor({ store, runner, providers, providerKey, providerCo
     // «claude-7 (x@y، اکانت شرکت)»: the slot named by its account.
     const engineName = (id) => (company.names[id] ? `${id} (${company.names[id]})` : id);
     for (const e of engines) {
-      if (e.passive) add({ id: `engine:${e.id}`, title: "موتور {engine}: ورود سالم است؛ بررسی زنده خاموش است (با «تست» یک پیام واقعی می‌رود)", vars: { engine: engineName(e.id) } });
+      if (e.ok && e.passive) add({ id: `engine:${e.id}`, title: "موتور {engine}: ورود سالم است؛ بررسی زنده خاموش است (با «تست» یک پیام واقعی می‌رود)", vars: { engine: engineName(e.id) } });
       else if (e.ok) add({ id: `engine:${e.id}`, title: "موتور {engine} سالم است", vars: { engine: engineName(e.id) } });
       else if (e.cause !== "no_key") add({ id: `engine:${e.id}`, level: "error", title: "موتور {engine}: {why}", vars: { engine: engineName(e.id), why: CAUSE_ADVICE[e.cause] || e.cause }, detail: e.detail, cause: e.cause });
     }

@@ -25,6 +25,7 @@ import { join } from "node:path";
 import { maskText } from "./redact.mjs";
 import { watchChat } from "./viewers.mjs";
 import { Hono } from "hono";
+import { bodyLimit } from "hono/body-limit";
 import { compress } from "hono/compress";
 import { streamSSE } from "hono/streaming";
 import { BusyError, fastWanted, keptIds, ownerTyped, setFastWanted } from "./runner.mjs";
@@ -37,9 +38,9 @@ import { isOwnersMessage } from "./owner-chat-tools.mjs";
 import { materializeTaskChat } from "./tasks.mjs";
 import { buildInbox, removeOwnerTask } from "./inbox.mjs";
 import { currentProduct } from "./identity.mjs";
-import { PERSONA } from "./persona.mjs";
+import { OWNER, PERSONA } from "./persona.mjs";
 import { explainRun } from "./why.mjs";
-import { aggregateTokenUsage, ownerTimeZone, tokenUsageSince, TOKEN_USAGE_MAX_DAYS } from "./token-usage.mjs";
+import { aggregateTokenUsage, chatsByDay, dayWindowUtc, isDateKey, ownerTimeZone, tokenUsageSince, TOKEN_USAGE_MAX_DAYS } from "./token-usage.mjs";
 import { registerGuestRoutes, registerOwnerShareRoutes } from "./private-share.mjs";
 import { createUploads, registerUploadRoutes } from "./uploads.mjs";
 import { promptSha, publicSuggestion, setSideAllowEdits, settleSuggestion, sideAllowsEdits, SUGGEST_NOTE_MAX } from "./chat-tools.mjs";
@@ -47,6 +48,7 @@ import { fitPdfBudget, MAX_FILES, notePdfs, parseFiles, pdfKey, unnotePdfs } fro
 import { noteOwnerOrder, ownerLabel } from "./guard.mjs";
 import { isReminder, reminderMessage } from "./later.mjs";
 import { runsFree } from "./providers/claude.mjs";
+import { buildPrompt, parseAnswer, wordFallback, DIGEST_CHATS, DIGEST_LINE } from "./describe-search.mjs";
 
 // A chat's mode: «agent» and «plan», and for Claude the permission modes of providers/claude.mjs.
 const CHAT_MODES = new Set(["agent", "plan", "auto", "ask", "edits"]);
@@ -116,7 +118,7 @@ let live = null;
 let bootCommit;
 const runningCommit = () => (bootCommit === undefined ? (bootCommit = readBuildCommit()) : bootCommit);
 
-export function createApp({ store, runner, heldToDefaults = () => false, timelines = createTimelineCache({ store }), isValidRepo = () => false, defaultRepo = () => null, folderSwitch = null, asks, models = async () => [], usage = async () => ({ providers: [] }), contextWindowOf = () => null, extraRoutes, auth, version = "dev", uploadsDir = join(tmpdir(), `griffin-uploads-${process.pid}`), movedHosts = [], publicUrl = "", onNoteRun = null, sideChat = () => true, privateShare = () => false, guestTelegram = null, onGuestActivity = null, nextStepReturns = () => false, enterKey = () => "enter", searchMessages = () => false, iconVersion = () => "", buildCommit = runningCommit(), sessionRecheckMs = 60_000, updates = null, previews = null, mentionNote = () => "", repoDirOf = null, memberSpaces = null }) {
+export function createApp({ store, runner, heldToDefaults = () => false, modelUnavailable = () => false, describeSearch = null, timelines = createTimelineCache({ store }), isValidRepo = () => false, defaultRepo = () => null, folderSwitch = null, asks, models = async () => [], usage = async () => ({ providers: [] }), contextWindowOf = () => null, extraRoutes, auth, version = "dev", uploadsDir = join(tmpdir(), `griffin-uploads-${process.pid}`), movedHosts = [], publicUrl = "", onNoteRun = null, sideChat = () => true, privateShare = () => false, guestTelegram = null, onGuestActivity = null, nextStepReturns = () => false, enterKey = () => "enter", searchMessages = () => false, iconVersion = () => "", buildCommit = runningCommit(), sessionRecheckMs = 60_000, updates = null, previews = null, mentionNote = () => "", repoDirOf = null, memberSpaces = null, onModeChosen = () => {}, onClientError = () => {} }) {
   const app = new Hono();
   const sendingByClientId = new Map(); // "<chatId>:<clientId>" -> the send still in flight
   const uploads = createUploads(uploadsDir);
@@ -307,7 +309,7 @@ export function createApp({ store, runner, heldToDefaults = () => false, timelin
     const authUser = c.get?.("authUser");
     if (!authUser) return next();
     const id = c.req.param("id");
-    if (!id || id === "search" || id === "delete-archived") return next();
+    if (!id || id === "search" || id === "describe-search" || id === "delete-archived") return next();
     if (!canUserAccessChat(store, authUser, id)) return c.json({ error: "chat not found" }, 404);
     return next();
   };
@@ -368,6 +370,33 @@ export function createApp({ store, runner, heldToDefaults = () => false, timelin
     const authUser = c.get?.("authUser") || null;
     const hits = store.searchChatHits(String(c.req.query("q") || "").slice(0, 200), { userId: authUser?.id || null });
     return c.json({ ids: hits.map((h) => h.id), hits, on: true });
+  });
+
+  // «جستجوی توصیفی»: a cheap model picks the chat the person describes out of a digest of the newest
+  // ones (describe-search.mjs). Behind the same switch as the message search; a person's own chats only.
+  app.post("/api/chats/describe-search", async (c) => {
+    if (!searchMessages() || !describeSearch) return c.json({ hits: [], on: false });
+    const authUser = c.get?.("authUser") || null;
+    const body = await readJson(c);
+    const description = String(body?.q || "").trim().slice(0, 300);
+    if ([...description].length < 3) return c.json({ error: "describe the chat in a few words" }, 400);
+    const rows = store
+      .listChatsBySource({ archived: body?.archived === true, userId: authUser?.id || null })
+      .sort((a, b) => String(b.updated_at || "").localeCompare(String(a.updated_at || "")))
+      .slice(0, DIGEST_CHATS);
+    const firsts = store.firstUserTexts(rows.map((r) => r.id), DIGEST_LINE * 2);
+    const chats = rows.map((r) => ({ id: r.id, title: r.title, updated_at: r.updated_at, first: firsts.get(r.id) || "" }));
+    const shape = (list) => list.map((h) => ({ id: h.id, snippet: h.reason }));
+    try {
+      const answer = await describeSearch(buildPrompt(description, chats));
+      const picks = parseAnswer(answer, chats);
+      return c.json({ hits: shape(picks), on: true });
+    } catch (error) {
+      // No engine answered: the chats that share the most words, so the button still gives something.
+      const why = String(error?.message || error).slice(0, 200);
+      console.error(`[describe-search] ${why}`);
+      return c.json({ hits: shape(wordFallback(description, chats)), on: true, degraded: why });
+    }
   });
 
   // Everything waiting for the owner, from every chain, for the main page (inbox.mjs).
@@ -463,7 +492,12 @@ export function createApp({ store, runner, heldToDefaults = () => false, timelin
     const asked = typeof body.model === "string" && body.model ? body.model : null;
     if (asked && !engineAllowed(asked, userId)) return { error: "این موتور برای شما باز نیست" };
     const heavyOk = body.confirm === true;
-    const model = asked && (heavyOk || !isHeavyModel(asked)) ? asked : isHeavyModel(profile?.model) ? null : profile?.model || null;
+    const picked = asked && (heavyOk || !isHeavyModel(asked)) ? asked : isHeavyModel(profile?.model) ? null : profile?.model || null;
+    // A chat never opens pinned on a model no account can serve right now (every account that runs it is
+    // at its plan limit, refused or signed out; owner 2026-12-12: «نباید چت تازه‌ای بتونه با مدلی که در
+    // دسترس نیست شروع بشه»): it opens unpinned and the automatic route picks a working engine.
+    const unavailable = Boolean(picked) && modelUnavailable(picked);
+    const model = unavailable ? null : picked;
     const effort = effortOf(body.effort);
     return {
       heavyOk: { model: Boolean(asked) && heavyOk && isHeavyModel(asked), effort: heavyOk && isHeavyEffort(effort) },
@@ -472,7 +506,7 @@ export function createApp({ store, runner, heldToDefaults = () => false, timelin
         // Default «خودکار» (owner 2026-10-21): «بدون پرسیدن» now really has no limits, so it is a choice.
         mode: CHAT_MODES.has(body.mode) ? body.mode : "auto",
         agent,
-        provider: normalizeProvider(splitModel(body.model)?.provider || profile?.provider),
+        provider: normalizeProvider((unavailable ? null : splitModel(body.model)?.provider) || profile?.provider),
         sim,
         caller: userId ? userCaller(userId) : sim && body.caller === COVERAGE_CALLER ? COVERAGE_CALLER : "owner",
         ...(userId ? { userId } : {}),
@@ -813,6 +847,18 @@ export function createApp({ store, runner, heldToDefaults = () => false, timelin
     return c.json({ deleted, skipped });
   });
 
+  // Browser errors, forwarded to Sentry by index.mjs (apps/web/src/error-report.js).
+  // Rate-limit reports and cap the bytes read before parsing.
+  let clientErrorWindow = { at: 0, n: 0 };
+  app.post("/api/client-error", bodyLimit({ maxSize: 4096 }), async (c) => {
+    const now = Date.now();
+    if (now - clientErrorWindow.at > 60_000) clientErrorWindow = { at: now, n: 0 };
+    if (++clientErrorWindow.n > 30) return c.json({ ok: false }, 429);
+    const body = await c.req.json().catch(() => null);
+    if (!body || typeof body !== "object" || Array.isArray(body)) return c.json({ ok: false }, 400);
+    try { onClientError(body); } catch { /* reporting never breaks the page */ }
+    return c.json({ ok: true });
+  });
   app.patch("/api/chats/:id", async (c) => {
     const chat = store.getChat(c.req.param("id"));
     if (!chat) return c.json({ error: "not found" }, 404);
@@ -828,6 +874,13 @@ export function createApp({ store, runner, heldToDefaults = () => false, timelin
       patch.groupId = body.groupId;
     }
     if (CHAT_MODES.has(body.mode)) patch.mode = body.mode;
+    // The person chose the mode: Griffin stops moving it by itself (settleHeldMode in index.mjs) until he changes it again.
+    // Also when the same mode is picked again: that is his yes for a shell closed by someone else's words.
+    if (patch.mode) {
+      store.setKv(`mode-user:${chat.id}`, true);
+      store.deleteKv?.(`mode-auto:${chat.id}`);
+      onModeChosen(chat, patch.mode);
+    }
     // A colleague's conversation: his «بدون پرسیدن» on the page is the full-access grant, any other
     // mode ends it (colleague-access.mjs).
     let pageGrant = false;
@@ -1685,10 +1738,23 @@ export function createApp({ store, runner, heldToDefaults = () => false, timelin
   // owner-only like the rest of /api/*.
   app.get("/api/usage/tokens", (c) => {
     const asked = Number(c.req.query("days"));
-    const days = Number.isInteger(asked) && asked >= 1 ? Math.min(asked, TOKEN_USAGE_MAX_DAYS) : 30;
+    const date = c.req.query("date");
+    // Trial: the per-chat day breakdown is shown only on Mohammad's install until it is rolled out.
+    // GRIFFIN_DAY_BREAKDOWN=on|off overrides; otherwise it follows the owner identity of this install.
+    const dayBreakdown = process.env.GRIFFIN_DAY_BREAKDOWN ? process.env.GRIFFIN_DAY_BREAKDOWN === "on" : OWNER.fullName === "SeyedMohammad Mohammadi";
+    if (date !== undefined && !dayBreakdown) return c.json({ error: "not available" }, 404);
+    if (date !== undefined && !isDateKey(date)) return c.json({ error: "date must be YYYY-MM-DD" }, 400);
     const now = new Date();
     const timeZone = ownerTimeZone();
-    return c.json({ range: days, timeZone, ...aggregateTokenUsage(store.usageRows(tokenUsageSince({ days, now })), { days, now, timeZone }) });
+    // ?date= alone: only that day's window is read (not the 30–90 days behind the usual answer).
+    let day;
+    if (date !== undefined) {
+      const { since, until } = dayWindowUtc(date);
+      day = chatsByDay(store.usageRows(since, until), { date, timeZone });
+      if (c.req.query("days") === undefined) return c.json({ timeZone, day });
+    }
+    const days = Number.isInteger(asked) && asked >= 1 ? Math.min(asked, TOKEN_USAGE_MAX_DAYS) : 30;
+    return c.json({ range: days, timeZone, dayBreakdown, ...aggregateTokenUsage(store.usageRows(tokenUsageSince({ days, now })), { days, now, timeZone }), ...(day ? { day } : {}) });
   });
 
   app.onError((error, c) => {

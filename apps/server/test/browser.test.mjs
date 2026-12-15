@@ -158,3 +158,15 @@ test("browser_open passes userAgent to the daemon and its schema keeps it printa
   assert.ok(pattern.test(ua));
   assert.ok(!pattern.test("a\nb"));
 });
+
+test("a look (peek) never starts the daemon: no sandbox shell step while it is down, and it answers once it is up", async () => {
+  const { browser, calls } = setup();
+  assert.deepEqual(await browser.peek("chat-1"), { exists: false });
+  assert.deepEqual(await browser.peek("chat-1"), { exists: false });
+  assert.equal(calls.length, 0, "polling alone must not touch the sandbox");
+  await browser.tools("chat-1", { scope: "owner" }).browser_open.execute({ url: "https://example.com" });
+  const before = calls.length;
+  const seen = await browser.peek("chat-1");
+  assert.equal(seen.exists === false, false, "the running daemon answers");
+  assert.equal(calls.length, before, "and still no shell step");
+});

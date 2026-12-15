@@ -1,10 +1,11 @@
 import { useEffect, useRef, useState } from "react";
 import { Popover } from "radix-ui";
 import { AnimatePresence, motion } from "motion/react";
-import { Check, Copy, Globe, Link2, Loader2, Lock, Search, Send, Share2, UserLock, X } from "lucide-react";
+import { Check, Copy, Download, Globe, Link2, Loader2, Lock, Search, Send, Share2, UserLock, X } from "lucide-react";
 import { toast } from "sonner";
 import { api } from "../api.js";
 import { BRAND } from "../brand.js";
+import { chatToMarkdown, exportName } from "../chat-export.js";
 import { isRtl, locale, num, t } from "../i18n.js";
 import { afterRefusal, confirmMatches, failedInviteNotes, needsConfirm, sourceLabel } from "../share-confirm.js";
 
@@ -52,6 +53,25 @@ export function SharePanel({ chatId, privateShare = false }) {
     }
   };
 
+  // «دانلود به‌صورت Markdown»: the whole timeline (not only the page held in the open chat) as a .md file.
+  const exportMd = async () => {
+    setBusy(true);
+    try {
+      const [{ chat }, tl] = await Promise.all([api(`/api/chats/${chatId}`), api(`/api/chats/${chatId}/timeline`)]);
+      const text = chatToMarkdown(chat?.title, tl?.messages || []);
+      const url = URL.createObjectURL(new Blob([text], { type: "text/markdown;charset=utf-8" }));
+      const a = Object.assign(document.createElement("a"), { href: url, download: exportName(chat?.title) });
+      document.body.append(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 10_000);
+    } catch (error) {
+      toast.error(t("خطا: {message}", { message: error.message }));
+    } finally {
+      setBusy(false);
+    }
+  };
+
   if (!chatId) return null;
   return (
     <div className="text-sm">
@@ -82,6 +102,9 @@ export function SharePanel({ chatId, privateShare = false }) {
         {t("خروجی ابزارها، فایل‌ها و نمودارهای همین گفتگو هم دیده می‌شوند؛ پیام‌های بعدی هم در لینک می‌آیند.")}
       </p>
       <div className="mt-3 flex justify-end gap-2">
+        <button type="button" disabled={busy} onClick={exportMd} className="press me-auto flex items-center gap-1.5 rounded-lg border px-3 py-1.5 hover:bg-muted disabled:opacity-50">
+          <Download className="size-3.5" /> {t("دانلود Markdown")}
+        </button>
         {share === undefined ? <Loader2 className="size-4 animate-spin text-muted-foreground" /> : share ? (
           <button type="button" disabled={busy} onClick={() => act("DELETE")} className="press rounded-lg px-3 py-1.5 text-bad hover:bg-bad/10 disabled:opacity-50">
             {t("غیرفعال کردن لینک")}

@@ -52,3 +52,13 @@ test("a session still held by another process (not this agent's own) is retried 
   assert.equal(result.status, "finished");
   assert.deepEqual(fake.calls.map((c) => c.split(":")[0]), ["new", "resume", "resume"]);
 });
+
+test("a session id Claude Code refuses outright (another engine's id) is tagged as gone", async () => {
+  const queryImpl = ({ options }) => (async function* () {
+    throw new Error(`Claude Code returned an error result: Error: --resume requires a valid session ID or session title when used with --print. Usage: claude -p --resume <session-id|title>. Provided value "${options.resume}" is not a UUID and does not match any session title.`);
+  })();
+  const agent = createClaudeProvider({ apiKey: "sk-ant-api-test", queryImpl }).resume("agent-5e441720-1b51-4ce6-93d9-739324228073", { cwd: "/tmp" });
+  const result = await (await agent.send("سلام")).wait();
+  assert.equal(result.status, "error");
+  assert.equal(result.error.code, "agent_not_found");
+});

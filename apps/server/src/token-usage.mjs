@@ -105,3 +105,58 @@ export function aggregateTokenUsage(rows, { days = 30, now = new Date(), timeZon
     chatCount: chats.size,
   };
 }
+
+const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
+
+/** True for a real calendar date written YYYY-MM-DD. */
+export const isDateKey = (s) => {
+  if (typeof s !== "string" || !DATE_RE.test(s)) return false;
+  const t = Date.parse(`${s}T00:00:00Z`);
+  return Number.isFinite(t) && new Date(t).toISOString().slice(0, 10) === s;
+};
+
+/**
+ * UTC window [since, until) that surely holds the whole owner's calendar day `date`, whatever the zone
+ * (±1 day around the date's UTC midnight). The exact day is cut afterwards by chatsByDay with dayKey,
+ * so the first hours after local midnight (Tehran 00:00–03:30 = the previous UTC day) are never lost.
+ */
+export function dayWindowUtc(date) {
+  const start = Date.parse(`${date}T00:00:00Z`);
+  return { since: new Date(start - 86_400_000).toISOString(), until: new Date(start + 2 * 86_400_000).toISOString() };
+}
+
+/**
+ * One owner's calendar day, per chat. rows: store.usageRows() ({ at, chatId, title, model, usage }).
+ * -> { date, totals, chats } — totals and chats are built in the same loop, so Σ chats === totals.
+ * sharePct (0–100) is the chat's share of the day by cost (the quota a token burns is price-weighted);
+ * with no priced model it falls back to fresh, then total, and is 0 on an empty day (never NaN).
+ * chats: biggest first by cost, then fresh, then total.
+ */
+export function chatsByDay(rows, { date, timeZone = "UTC" } = {}) {
+  const zero = () => ({ ...empty(), fresh: 0, cost: 0, turns: 0 });
+  const totals = zero();
+  const chats = new Map();
+  for (const row of rows || []) {
+    const at = new Date(row.at);
+    if (Number.isNaN(at.getTime()) || dayKey(at, timeZone) !== date) continue;
+    const p = usageParts(row.usage);
+    if (!p.total) continue;
+    const model = row.model || "unknown";
+    const fresh = p.input + p.output + p.cacheWrite;
+    const cost = costOf(p, model);
+    if (!chats.has(row.chatId)) chats.set(row.chatId, { chatId: row.chatId, title: row.title || "", ...zero(), models: [], lastAt: null });
+    const c = chats.get(row.chatId);
+    for (const target of [totals, c]) {
+      add(target, p);
+      target.fresh += fresh;
+      target.cost += cost;
+      target.turns += 1;
+    }
+    if (!c.models.includes(model)) c.models.push(model);
+    if (!c.lastAt || at.toISOString() > c.lastAt) c.lastAt = at.toISOString();
+  }
+  const basis = totals.cost > 0 ? "cost" : totals.fresh > 0 ? "fresh" : "total";
+  const list = [...chats.values()].map((c) => ({ ...c, sharePct: totals[basis] > 0 ? (c[basis] / totals[basis]) * 100 : 0 }));
+  list.sort((a, b) => b.cost - a.cost || b.fresh - a.fresh || b.total - a.total);
+  return { date, totals, chats: list };
+}

@@ -16,6 +16,10 @@ test("the sidebar says which engine is at its limit (and until when), out of cre
   assert.equal(lines[1].text, "یکی از اکانت‌های شما به سقف مصرف رسیده است");
   assert.match(lines[1].detail, /حساب Claude به سقف مصرف ۵ ساعته رسیده/);
   assert.match(lines[2].detail, /اعتبار \(Credit\) حساب Claude · 2 تمام شده/);
+  const blockedLines = engineAlerts({ usable: true, meanwhile: "ekhani1331", engines: [{ id: "openai-antigravity3", name: "pllusin404", state: "auth", blocked: true }] }, NOW);
+  assert.equal(blockedLines[0].sig, "engine:openai-antigravity3:blocked");
+  assert.equal(blockedLines[0].text, "دسترسی یکی از اکانت‌های شما مسدود شده است");
+  assert.match(blockedLines[0].detail, /pllusin404/);
 });
 
 test("a feedback report carries the page, the open chat, the browser and this page's last errors", () => {
@@ -69,6 +73,10 @@ test("an alert whose cause is over is forgotten, so its next occurrence shows ag
   assert.deepEqual(gone.dismissed, []);
   assert.deepEqual(gone.seen, {});
   assert.equal(unseenAlerts(engineAlerts(engines("limited"), NOW), gone.dismissed).length, 1, "limited again: shown again");
+  // An expired login holds for a day, not half an hour.
+  const authSeen = dismissAlerts(engineAlerts(engines("auth"), NOW), []);
+  const authBlip = pruneDismissed(authSeen, { engines: none, seen: { [authSeen[0]]: NOW }, now: NOW + ENGINE_GRACE_MS + 1 });
+  assert.deepEqual(authBlip.dismissed, authSeen, "auth alert: kept past the short grace");
   // Dismissed before the clock was kept: it starts at the first look.
   const old = pruneDismissed(seen, { engines: none, seen: {}, now: NOW });
   assert.deepEqual(old.dismissed, seen);
@@ -78,4 +86,32 @@ test("an alert whose cause is over is forgotten, so its next occurrence shows ag
   assert.deepEqual(pruneDismissed(seenHost, { host: host(84, 88) }).dismissed, seenHost, "84٪ disk / 88٪ memory are still close: kept");
   assert.deepEqual(pruneDismissed(seenHost, { host: host(60, 50) }).dismissed, [], "both well below: forgotten");
   assert.deepEqual(pruneDismissed(seenHost, { host: null }).dismissed, seenHost, "host not read yet: kept");
+});
+
+test("dismissed alerts re-read on the same-page event and relevant storage events, then stop", async () => {
+  const { listenForDismissed } = await import("../src/host-health.js");
+  const listeners = new Map();
+  const win = {
+    addEventListener: (name, fn) => listeners.set(name, fn),
+    removeEventListener: (name, fn) => listeners.get(name) === fn && listeners.delete(name),
+  };
+  const emit = (type, event = {}) => listeners.get(type)?.({ type, ...event });
+  let current = ["one"];
+  const updates = [];
+  const stop = listenForDismissed(win, {
+    storageKey: "dismissed",
+    eventName: "sync",
+    read: () => current,
+    update: (value) => updates.push(value),
+  });
+  emit("storage", { key: "other" });
+  emit("sync");
+  current = ["two"];
+  emit("storage", { key: "dismissed" });
+  current = [];
+  emit("storage", { key: null });
+  stop();
+  emit("sync");
+  assert.deepEqual(updates, [["one"], ["two"], []]);
+  assert.equal(listeners.size, 0);
 });

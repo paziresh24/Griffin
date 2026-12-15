@@ -71,6 +71,7 @@ const RESUME_GAP_MS = 15_000;
 // after the reset time — at most MAX_LIMIT_RESUMES tries in a row. Kept in the store's kv so a
 // restart does not forget the wait; any message of the owner or a Stop ends it.
 export const MAX_LIMIT_RESUMES = 3;
+export const MAX_LIMIT_HOPS = 64;
 const LIMIT_RESUME_SLACK_MS = 60_000;
 // A reset further away than this (a weekly limit) is not waited for: days later is a surprise.
 const LIMIT_RESUME_MAX_WAIT_MS = 6 * 60 * 60_000;
@@ -119,7 +120,14 @@ export class BusyError extends Error {
 
 const RETRYABLE = /network request failed|fetch failed|ECONNRESET|ETIMEDOUT|UND_ERR|socket hang up/i;
 const AGENT_BUSY = /already has active run|AgentBusyError/i;
+// Claude Code on a vendor's endpoint (Synthetic, Z.ai …) is not Anthropic: its API rejects the `document`
+// block of a PDF with a 400 on every send (2026-12-12), so such an engine gets the text notice instead.
+const pdfKind = (provider) => (provider?.endpoint ? "claude-endpoint" : provider?.kind);
 const AGENT_GONE = /agent_not_found|AgentNotFoundError|not found/i;
+// The engine refused the resumed session's own history (a session another provider/account wrote:
+// thinking/document/tool blocks this endpoint's schema does not know). A fresh session seeded with
+// the conversation's text goes on (owner 2026-12-12: changing the model after a provider error).
+export const HISTORY_REJECTED = /Request failed validation|did not match any option in the schema|\.messages\[\d+\]\.content|Invalid [`'"]?signature[`'"]? in [`'"]?thinking|thinking[`'"]? blocks? .{0,40}cannot be modified|unexpected [`'"]?tool_use_id|tool_use. ids? were found without|tool_result.{0,40}(must|without)/i;
 
 // A run producing no event for this long is treated as stuck — most commonly a native SDK
 // subagent tool call (e.g. `task`) that gives us zero progress signal for as long as it runs and
@@ -199,6 +207,7 @@ export function createRunner({
   // ownerClaimCheck(chat, tail) -> { nudge, note } when the answer a colleague is about to get says
   // the owner was told or decides, and nothing reached him (owner-reach.mjs); null = deliver it.
   ownerClaimCheck = () => null,
+  explainEgress: explainEgressImpl = explainEgress,
   log = console,
 }) {
   const active = new Map(); // chatId -> { runId, run, cancelRequested, cancelRequestedAt, forcedDone, queue, lastEventAt }
@@ -321,14 +330,16 @@ export function createRunner({
     else if (event.type === "text") entry.tail = (entry.tail || "") + String(event.data?.text || "");
   }
   // A turn that closed on a promise with nothing left to wake it is sent on, once per message of
-  // the owner (nudged clears on the next send). The OpenAI-compatible engine does this in its loop.
+  // the owner (nudged clears on the next send). The OpenAI-compatible HTTP engine does this in its loop; the vendor-program engines
+  // (Codex, Antigravity, Kimi: provider.cli) are kind openai too but have no such loop, so they get it here (owner 2026-12-12:
+  // «جی پی تی خیلی متوقف میشه و کار رو تموم نمیکنه»).
   const nudged = new Set();
   const wakeRetried = new Set();
   const runAccount = new Map(); // chatId -> the account its latest run started its process on
   function followUp(chatId, entry, status) {
     if (status !== "finished" || entry.cancelRequested || nudged.has(chatId) || stopping) return false;
     const chat = store.getChat(chatId);
-    if (!chat || chat.archived || sdkFor(chat)?.kind === "openai" || !followThrough(chat)) return false;
+    if (!chat || chat.archived || (sdkFor(chat)?.kind === "openai" && !sdkFor(chat)?.cli) || !followThrough(chat)) return false;
     if (!leavesWorkOpen(entry.tail)) return false;
     if (Number(pendingWork(chatId)) > 0 || api.backgroundTasks(chatId).length || api.wakeups(chatId).length || isBlocked(chatId)) return false;
     nudged.add(chatId);
@@ -629,8 +640,9 @@ export function createRunner({
     limitTries.delete(chatId);
     const chat = store.getChat(chatId);
     if (!ownerTyped(store, chat) || chat.archived || !autoContinue()) return;
-    const resetsAt = Math.max(Number(limitResetAt(chat, error)) || 0, Date.now());
-    if (!limitResetAt(chat, error) || resetsAt - Date.now() > LIMIT_RESUME_MAX_WAIT_MS) return;
+    const rawResetAt = Number(limitResetAt(chat, error)) || 0;
+    const resetsAt = Math.max(rawResetAt, Date.now());
+    if (!rawResetAt || resetsAt - Date.now() > LIMIT_RESUME_MAX_WAIT_MS) return;
     if (tries >= MAX_LIMIT_RESUMES) {
       emit("note", { text: `سقف مصرف ${MAX_LIMIT_RESUMES} بار پشت هم دوباره پر شد؛ دیگر خودکار ادامه نمی‌دهد. هر وقت خواستید پیام بدهید.` });
       return;
@@ -834,7 +846,7 @@ export function createRunner({
     };
     try {
       // A PDF reaches only an engine that reads one; the others are told it is there.
-      message = forEngine(message, provider?.kind);
+      message = forEngine(message, pdfKind(provider));
       return await withRetry(() => send(agent));
     } catch (error) {
       if (!isAgentBusy(error) && !isAgentGone(error)) throw error;
@@ -896,8 +908,15 @@ export function createRunner({
       // «Connecting» can take long (a new engine, a fresh session) and has no run to cancel yet: Stop or
       // «فوری» wakes this race so the turn ends now instead of after the engine finally answers.
       const woken = new Promise((resolve) => (entry.wakeConnecting = () => resolve(null)));
+      // The pinned model rides along only when the run really goes to its own account: when the account is
+      // out (Kimi «not available») and the run moved to Cursor, «openai-kimicode:kimi-code/k3.1-pro» is not a
+      // Cursor model and the run died with «Cannot use this model» (a job's chat, 2026-12-08).
+      const pinnedFor = (l, c) => {
+        const m = /^((?:cursor|claude|openai|qoder|opencode)(?:-[a-z0-9]{1,24})?):/.exec(String(c.model || ""));
+        return !m || m[1] === l.provider ? c.model : null;
+      };
       const modelOptsOf = (l, c) => ({
-        ...(l.model && l.model !== "auto" ? { model: { id: l.model } } : c.model ? { model: { id: c.model } } : {}),
+        ...(l.model && l.model !== "auto" ? { model: { id: l.model } } : pinnedFor(l, c) ? { model: { id: pinnedFor(l, c) } } : {}),
         ...(l.effort ? { effort: l.effort } : {}),
       });
       const relabel = () => {
@@ -997,12 +1016,12 @@ export function createRunner({
         emit("note", { text: claim.note });
         const same = up
           ? { model: { id: up.model }, ...(up.effort ? { effort: up.effort } : {}) }
-          : { ...(label.model && label.model !== "auto" ? { model: { id: label.model } } : chat.model ? { model: { id: chat.model } } : {}), ...(label.effort ? { effort: label.effort } : {}) };
+          : { ...(label.model && label.model !== "auto" ? { model: { id: label.model } } : pinnedFor(label, chat) ? { model: { id: pinnedFor(label, chat) } } : {}), ...(label.effort ? { effort: label.effort } : {}) };
         result = await goOn(claim.nudge, same);
       }
       status = normalizeStatus(result.status, entry.cancelRequested);
       // A dead VPN is worded as a dead VPN, not as a refused login (and its account stays in routing).
-      if (status === "error" && result.error && !entry.produced) result = { ...result, error: await explainEgress(result.error, { provider: entry.provider }) };
+      if (status === "error" && result.error && !entry.produced) result = { ...result, error: await explainEgressImpl(result.error, { provider: entry.provider }) };
       if (status === "error") error = result.error?.message || "run failed";
       const limitCode = result.error?.code;
       const asking = status === "error" && askFallback(store.getChat(chatId));
@@ -1019,7 +1038,7 @@ export function createRunner({
         const nextProvider = runLabel(limitedChat)?.provider;
         // Walk across all accounts in a multi-account pool (e.g. 6 Gemini accounts) until one runs
         // or none are left; fall back to the single-retry guard when runLabel has no provider.
-        const canHop = moves && (!entry.retried || (Boolean(nextProvider) && !limitTried.has(nextProvider) && limitTried.size < 8));
+        const canHop = moves && (!entry.retried || (Boolean(nextProvider) && !limitTried.has(nextProvider) && limitTried.size < MAX_LIMIT_HOPS));
         // PLAN_FALLBACK=ask: never moves by itself; the owner is asked once the run has ended.
         if (askFallback(limitedChat)) {
           // Same model on another account: no card, the run moves (labelled); else ask.
@@ -1049,6 +1068,11 @@ export function createRunner({
         entry.retryOnFallback = true;
         entry.goneRetry = true;
       }
+      // The same for a 400 that rejects the resumed history: drop the session, reseed from the text.
+      if (status === "error" && HISTORY_REJECTED.test(String(result.error?.message || "")) && store.getChat(chatId)?.agent_id && !entry.retried && !entry.produced && !entry.cancelRequested) {
+        entry.retryOnFallback = true;
+        entry.goneRetry = true;
+      }
       // Another Claude Code process was renewing this account's token: wait for it, still holding the
       // chat (what arrives meanwhile queues behind), then the same turn once more on the same session.
       if (status === "error" && result.error?.code === "oauth_refresh_busy" && !entry.retried && !entry.produced && !entry.cancelRequested) {
@@ -1075,17 +1099,22 @@ export function createRunner({
           entry.hop = accountHop(chat) || null;
         }
       }
-      // A refused login (an expired OAuth that could not be renewed): the account leaves routing and
-      // the turn goes once to the next account, the session kept when it is the same model.
-      // A rerun that only started because the session was gone (resumed on another account's config
-      // folder) may still hop once more when its own account refuses the login.
-      const canRetryAuth = (!entry.retried || entry.afterGone) && !entry.produced;
-      if (status === "error" && !entry.cancelRequested &&
-          (result.error?.code === "license_required" || (canRetryAuth && ["auth_failed", "auth"].includes(result.error?.code)))) {
+      // A refused login (an expired OAuth that could not be renewed, or a blocked Antigravity account):
+      // the account leaves routing and the turn walks across the remaining accounts in the pool until one
+      // answers, keeping the session when it is the same model.
+      const authCode = result.error?.code;
+      const isAuthErr = authCode === "license_required" || ["auth_failed", "auth"].includes(authCode);
+      if (status === "error" && !entry.cancelRequested && isAuthErr) {
         const chat = store.getChat(chatId);
-        const moved = onAuthFailed(chat, result.error, entry.provider);
-        if (moved && canRetryAuth) {
+        const authTried = new Set(entry.authTried || []);
+        const usedProvider = entry.provider || runLabel(chat)?.provider;
+        if (usedProvider) authTried.add(usedProvider);
+        const moved = (authCode === "license_required" || !entry.produced) ? onAuthFailed(chat, result.error, entry.provider) : false;
+        const nextProvider = runLabel(chat)?.provider;
+        const canHopAuth = moved && !entry.produced && (!entry.retried || entry.afterGone || (Boolean(nextProvider) && !authTried.has(nextProvider) && authTried.size < 8));
+        if (canHopAuth) {
           entry.retryOnFallback = true;
+          entry.authTried = authTried;
           const hop = accountHop(chat);
           entry.hop = hop ? { ...hop, why: "auth" } : null;
         }
@@ -1177,6 +1206,7 @@ export function createRunner({
       if (next?.runId === retryId) {
         next.retried = true;
         if (entry.limitTried) next.limitTried = entry.limitTried;
+        if (entry.authTried) next.authTried = entry.authTried;
         if (entry.emptyRetry) next.afterEmpty = true;
         if (entry.goneRetry) next.afterGone = true;
       }
@@ -1341,7 +1371,7 @@ export function createRunner({
       // Only «وسط کار» steers. «فوری» never does: a steered message waits for the next round boundary of the
       // turn it should cut (a long tool, a slow round), which is what «فوری» exists to avoid.
       if (effective === "steer" && current.run?.steer) {
-        const outcome = await current.run.steer(forEngine(message, sdkFor(store.getChat(chatId))?.kind)).catch(() => "revert_to_followup");
+        const outcome = await current.run.steer(forEngine(message, pdfKind(sdkFor(store.getChat(chatId))))).catch(() => "revert_to_followup");
         if (outcome === "complete_delivered") {
           store.appendEvent(chatId, current.runId, "user", userData);
           return { runId: current.runId, delivered: "steered" };

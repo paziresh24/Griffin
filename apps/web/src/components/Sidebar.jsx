@@ -4,7 +4,7 @@ import { PushNudge } from "./PushNudge.jsx";
 import { readProfileCache, writeProfileCache } from "../profile.js";
 import { DropdownMenu, Popover } from "radix-ui";
 import {
-  Archive, ArchiveRestore, ArrowDownAZ, ArrowUpDown, Bot, Check, ChevronDown, ChevronRight,
+  Archive, ArchiveRestore, ArrowDownAZ, Loader2, Sparkles, ArrowUpDown, Bot, Check, ChevronDown, ChevronRight,
   BellRing, CircleHelp, ExternalLink, Filter, FolderInput, FolderPlus, FolderTree, ListFilter, Mail, MailOpen, MoreHorizontal, Pencil, Pin, PinOff, Plus, RotateCcw, Search,
   Box, ChevronLeft, Inbox, LayoutDashboard, Moon, PanelRightClose, Server, Settings2, Store, Sun, Trash2, Users, X,
 } from "lucide-react";
@@ -281,6 +281,25 @@ function TabList({ section, chats, archived, groups, looseAt, loading, failed, o
   // minute, so an install that keeps it off sends nothing per keystroke.
   const [bodyHits, setBodyHits] = useState({ q: "", hits: null });
   const searchOffUntil = useRef(0);
+  // «جستجوی توصیفی» (Ghane 2026-12-12): the person describes the chat in words and a cheap model picks it
+  // out of the newest ones; its answers take the place of the word hits, each with its reason as the snippet.
+  const [describing, setDescribing] = useState(false);
+  const canDescribe = query.trim().length >= 3 && section !== "telegram";
+  const describe = async () => {
+    const q = query.trim();
+    setDescribing(true);
+    try {
+      const out = await api("/api/chats/describe-search", { method: "POST", body: { q, archived: showArchived } });
+      const hits = out?.hits || [];
+      setBodyHits({ q, hits, described: q });
+      if (out?.degraded) toast(t("مدل جواب نداد؛ نتیجه فقط از روی کلمه‌های مشترک است"), { description: String(out.degraded).slice(0, 120) });
+      else if (!hits.length) toast(t("چتی با این توصیف پیدا نشد"));
+    } catch (error) {
+      toast.error(t("جستجوی توصیفی انجام نشد"), { description: String(error?.message || error) });
+    } finally {
+      setDescribing(false);
+    }
+  };
   useEffect(() => {
     const q = query.trim();
     if (q.length < 2 || Date.now() < searchOffUntil.current) return undefined;
@@ -365,11 +384,19 @@ function TabList({ section, chats, archived, groups, looseAt, loading, failed, o
             onChange={(e) => setQuery(e.target.value)}
             onKeyDown={(e) => {
               if (e.key === "Escape") setQuery("");
+              // Enter = «جستجوی توصیفی» (the words are searched as typed while typing; Enter describes).
+              else if (e.key === "Enter" && !nova && canDescribe && !describing) describe();
             }}
             placeholder={nova ? t("جستجو") : t("جستجوی گفتگوها")}
             className={`w-full min-w-0 bg-transparent py-1 text-sm outline-none placeholder:text-muted-foreground ${nova ? "cursor-pointer" : ""}`}
           />
           {nova ? <kbd className="g-nova-kbd shrink-0" dir="ltr">Ctrl K</kbd> : null}
+          {canDescribe && !nova ? (
+            <button type="button" onClick={describe} disabled={describing} aria-label={t("جستجوی توصیفی")} title={t("جستجوی توصیفی: چت را با توضیح بگویید تا یک مدل ارزان پیدایش کند (Enter)")} className={`press flex shrink-0 items-center gap-1 rounded-md px-1.5 py-1 text-[11px] font-medium disabled:opacity-60 ${bodyHits.described === query.trim() ? "bg-primary/15 text-primary" : "bg-background text-muted-foreground hover:text-foreground"}`}>
+              {describing ? <Loader2 className="size-3.5 animate-spin" /> : <Sparkles className="size-3.5" />}
+              <span>{t("توصیفی")}</span>
+            </button>
+          ) : null}
           {query ? (
             <button type="button" className="rounded p-0.5 text-muted-foreground hover:bg-background" aria-label={t("پاک کردن جستجو")} onClick={() => setQuery("")}>
               <X className="size-3.5" />

@@ -1,22 +1,57 @@
 // Engine brand marks (Settings → Engines, the engine wizard). From @lobehub/icons-static-svg (MIT);
 // the marks are the vendors' own. mono = drawn in currentColor (fits dark mode); color = the vendor's colours,
 // shown as an image so each copy keeps its own mask ids. Regenerate from the package, do not hand-edit paths.
-export const ACP_LOGO = { "kimi-code": "kimi", kimi: "kimi", kiro: "kiro", "qwen-code": "qwen", gemini: "geminicli" };
+export const ACP_LOGO = {
+  "kimi-code": "kimi",
+  kimi: "kimi",
+  kiro: "kiro",
+  "qwen-code": "qwen",
+  gemini: "geminicli",
+  "claude-acp": "claude",
+  "codex-acp": "codex",
+  "antigravity-acp": "antigravity",
+  "github-copilot-cli": "copilot",
+  "grok-build": "xai",
+  "glm-acp-agent": "zai",
+  "codebuddy-code": "workbuddy",
+  cursor: "cursor",
+  opencode: "opencode",
+};
+
+const PLAN_LOGO = {
+  "antigravity-oauth": "antigravity",
+  "gemini-cli": "geminicli",
+  "kimi-ai": "kimi",
+  "workbuddy-ai": "workbuddy",
+  "trae-cn": "trae",
+};
 
 /** Which brand an engine account is: its plan, its vendor endpoint, its base URL, else its kind. */
 export function engineLogoId(p) {
   if (!p) return null;
-  if (p.logo) return p.logo;
+  if (p.logo && Object.hasOwn(ENGINE_LOGOS, p.logo)) return p.logo;
   if (p.acpAgent) return ACP_LOGO[p.acpAgent] || null; // an agent of the ACP registry
-  if (p.plan) return p.plan; // codex | antigravity
-  if (p.preset && p.preset !== "openai" && Object.hasOwn(ENGINE_LOGOS, p.preset)) return p.preset;
+  if (p.plan) return PLAN_LOGO[p.plan] || (Object.hasOwn(ENGINE_LOGOS, p.plan) ? p.plan : null);
+  if (p.preset && p.preset !== "openai") {
+    if (p.preset === "bigmodel") return "zai";
+    if (p.preset === "stepcode-oversea") return "stepcode";
+    if (Object.hasOwn(ENGINE_LOGOS, p.preset)) return p.preset;
+  }
   if (p.kind === "cursor") return "cursor";
   if (p.kind === "opencode") return "opencode";
   if (p.kind === "qoder") return "qoder";
-  if (p.kind === "claude") return p.endpoint === "zai" ? "zai" : p.endpoint === "openrouter" ? "openrouter" : p.endpoint ? null : "claude";
+  if (p.kind === "claude") {
+    if (p.endpoint === "zai" || p.endpoint === "bigmodel") return "zai";
+    if (p.endpoint === "stepcode" || p.endpoint === "stepcode-oversea") return "stepcode";
+    if (p.endpoint === "openrouter") return "openrouter";
+    if (p.endpoint === "synthetic") return "synthetic";
+    return p.endpoint ? null : "claude";
+  }
   const url = String(p.baseUrl || "");
   if (/\bz\.ai\b|bigmodel\.cn/.test(url)) return "zai";
+  if (/stepfun\.(com|ai)/.test(url)) return "stepcode";
   if (/openrouter\.ai/.test(url)) return "openrouter";
+  if (/synthetic\.new/.test(url)) return "synthetic";
   if (/opencode\.ai/.test(url)) return "opencode";
   if (/api\.openai\.com/.test(url)) return "openai";
   if (/:11434\b|ollama/.test(url)) return "ollama";
@@ -24,9 +59,12 @@ export function engineLogoId(p) {
   return null;
 }
 
-/** The icon of a custom endpoint's own site, found and served by the app; an account with a brand mark has none. */
+/** The icon of an ACP registry entry or custom endpoint's own site; an account with a built-in brand mark uses that first. */
 export function engineIconSrc(p) {
-  if (!p?.id || !p?.baseUrl || engineLogoId(p)) return null;
+  if (!p) return null;
+  if (engineLogoId(p)) return null;
+  if (p.acpIcon) return p.acpIcon;
+  if (!p.id || !p.baseUrl) return null;
   return `/api/engines/${encodeURIComponent(p.id)}/icon`;
 }
 
@@ -52,4 +90,36 @@ export const ENGINE_LOGOS = {
   kiro: { kind: "mono", svg: "<svg fill=\"currentColor\" fill-rule=\"evenodd\" height=\"1em\" style=\"flex:none;line-height:1\" viewBox=\"0 0 24 24\" width=\"1em\" xmlns=\"http://www.w3.org/2000/svg\"><path d=\"M4.594 6.677C6.67-2.226 18.746-2.211 21.16 6.632c.353 1.297 1.725 7.582-1.673 13.747-1.545 2.797-5.841 5.49-6.99 1.883C8.6 25.477 3.315 24.1 5.789 18.609l-.318.143c-3.57 1.305-3.863-1.208-3.173-2.513.45-.84.727-1.335.937-1.897.353-.975.458-1.568.593-2.498.27-1.837.277-3.607.765-5.167zm8.37.01a.92.92 0 00-.81.428c-.217.323-.33.825-.33 1.462 0 .705.15 1.89 1.14 1.89h.008c.757 0 1.214-.705 1.214-1.89 0-.622-.127-1.125-.367-1.455a1.014 1.014 0 00-.855-.435zm4.08 0a.92.92 0 00-.81.428c-.217.323-.33.825-.33 1.462 0 .705.15 1.89 1.14 1.89h.008c.757 0 1.215-.705 1.215-1.89 0-.622-.128-1.125-.368-1.455a1.014 1.014 0 00-.855-.435z\"></path></svg>" },
   qwen: { kind: "color", svg: "<svg height=\"1em\" style=\"flex:none;line-height:1\" viewBox=\"0 0 24 24\" width=\"1em\" xmlns=\"http://www.w3.org/2000/svg\"><path d=\"M19.713 2.825h-5.907c0-.251-.066-.503-.196-.728L12.819.728A1.46 1.46 0 0 0 11.559 0h-1.58c-.52 0-1 .275-1.26.728l-2.42 4.19a1.45 1.45 0 0 0 0 1.453l.791 1.37c.26.448.74.727 1.26.727h11.36c.52 0 1-.275 1.26-.728l.79-1.37a1.45 1.45 0 0 0 0-1.451l-.79-1.37a1.46 1.46 0 0 0-1.26-.728zM.195 9.905l2.951 5.115a1.46 1.46 0 0 0-.531.531l-.791 1.37a1.45 1.45 0 0 0 0 1.452l.79 1.37c.26.448.74.727 1.26.727h4.84c.52 0 1-.275 1.26-.728l.79-1.37a1.45 1.45 0 0 0 0-1.451L5.086 7.083a1.46 1.46 0 0 0-1.26-.728h-1.58c-.52 0-1 .276-1.26.728l-.79 1.37a1.45 1.45 0 0 0 0 1.452m15.888 13.367 2.951-5.115c.217.125.469.196.728.196h1.582c.52 0 1-.275 1.26-.728l.79-1.37a1.45 1.45 0 0 0 0-1.451l-2.42-4.191a1.46 1.46 0 0 0-1.259-.728h-1.582c-.52 0-1 .276-1.259.728l-5.678 9.838a1.45 1.45 0 0 0 0 1.452l.79 1.37c.26.448.74.727 1.26.727h1.582c.52 0 1-.275 1.26-.728z\" fill=\"#082dff\"></path></svg>" },
   geminicli: { kind: "color", svg: "<svg height=\"1em\" style=\"flex:none;line-height:1\" viewBox=\"0 0 24 24\" width=\"1em\" xmlns=\"http://www.w3.org/2000/svg\"><path d=\"M0 4.391A4.391 4.391 0 014.391 0h15.217A4.391 4.391 0 0124 4.391v15.217A4.391 4.391 0 0119.608 24H4.391A4.391 4.391 0 010 19.608V4.391z\" fill=\"url(#lobe-icons-gemini-cli-_R_0_)\"></path><path clip-rule=\"evenodd\" d=\"M19.74 1.444a2.816 2.816 0 012.816 2.816v15.48a2.816 2.816 0 01-2.816 2.816H4.26a2.816 2.816 0 01-2.816-2.816V4.26A2.816 2.816 0 014.26 1.444h15.48zM7.236 8.564l7.752 3.728-7.752 3.727v2.802l9.557-4.596v-3.866L7.236 5.763v2.801z\" fill=\"#1E1E2E\" fill-rule=\"evenodd\"></path><defs><linearGradient gradientUnits=\"userSpaceOnUse\" id=\"lobe-icons-gemini-cli-_R_0_\" x1=\"24\" x2=\"0\" y1=\"6.587\" y2=\"16.494\"><stop stop-color=\"#EE4D5D\"></stop><stop offset=\".328\" stop-color=\"#B381DD\"></stop><stop offset=\".476\" stop-color=\"#207CFE\"></stop></linearGradient></defs></svg>" },
+  copilot: {
+    kind: "mono",
+    svg: '<svg viewBox="0 0 24 24" fill="currentColor"><path d="M12 2C7.8 2 4.7 4.4 4.1 8.1c-1.3.5-2.1 1.7-2.1 3.2v2.4c0 1.9 1.4 3.3 3.3 3.5.9 2.8 3.5 4.8 6.7 4.8s5.8-2 6.7-4.8c1.9-.2 3.3-1.6 3.3-3.5v-2.4c0-1.5-.8-2.7-2.1-3.2C19.3 4.4 16.2 2 12 2zm-3.2 4.5c1.3 0 2.4.8 2.8 2h.8c.4-1.2 1.5-2 2.8-2 1.7 0 3 1.2 3 2.8 0 1.5-1.3 2.7-3 2.7-1.4 0-2.5-.9-2.8-2.1h-.8c-.3 1.2-1.4 2.1-2.8 2.1-1.7 0-3-1.2-3-2.7 0-1.6 1.3-2.8 3-2.8zm.4 7.3v3.2h-1.8v-3.2h1.8zm7.4 0v3.2h-1.8v-3.2h1.8z"/></svg>',
+  },
+  meta: {
+    kind: "mono",
+    svg: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 12c-2-2.7-4.2-4.5-6.2-4.5C3.6 7.5 2 9.4 2 12s1.6 4.5 3.8 4.5c2 0 4.2-1.8 6.2-4.5zm0 0c2 2.7 4.2 4.5 6.2 4.5 2.2 0 3.8-1.9 3.8-4.5s-1.6-4.5-3.8-4.5c-2 0-4.2 1.8-6.2 4.5z"/></svg>',
+  },
+  xai: {
+    kind: "mono",
+    svg: '<svg viewBox="0 0 24 24" fill="currentColor"><path d="M3.5 4h3.9l5.1 7.1L17.9 4H21l-6.9 9.1L21.3 20h-3.9l-5.4-7.5L6.3 20H3.2l7.2-9.5L3.5 4z"/></svg>',
+  },
+  workbuddy: {
+    kind: "mono",
+    svg: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7l4 10 4-7 4 7 4-10"/><circle cx="12" cy="5" r="1.5" fill="currentColor"/></svg>',
+  },
+  trae: {
+    kind: "mono",
+    svg: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="12 2 21 7 21 17 12 22 3 17 3 7 12 2"/><path d="M12 22V12"/><path d="M21 7l-9 5-9-5"/></svg>',
+  },
+  doubaowork: {
+    kind: "mono",
+    svg: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3a8.5 8.5 0 0 0-8.5 8.5c0 2.4 1 4.6 2.6 6.1L5 21l3.7-1.1c1 .4 2.1.6 3.3.6a8.5 8.5 0 0 0 0-17.5z"/><circle cx="9" cy="11.5" r="1.2" fill="currentColor"/><circle cx="15" cy="11.5" r="1.2" fill="currentColor"/><path d="M9.5 15c.7.7 1.5 1 2.5 1s1.8-.3 2.5-1"/></svg>',
+  },
+  stepcode: {
+    kind: "mono",
+    svg: '<svg viewBox="0 0 24 24" fill="currentColor"><path d="M4 16h5v4H4v-4zm5-5h6v5H9v-5zm6-5h5v5h-5V6zM4 6h4v4H4V6z"/></svg>',
+  },
+  synthetic: {
+    kind: "mono",
+    svg: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2l3 6 6 3-6 3-3 6-3-6-6-3 6-3 3-6z"/></svg>',
+  },
 };

@@ -291,6 +291,10 @@ export function createBrowser({ store, exec, address, request = fetch, enabled =
     return { host: await address(), port: PORT, token, path: `/stream?session=${encodeURIComponent(safeName(chatId, "chat"))}&scope=${encodeURIComponent(safeName(scope, "owner"))}` };
   }
   async function peek(chatId, { scope = "owner" } = {}) {
+    // A look never starts anything: the panel polls this every 8 s per open chat, and call() would
+    // bring the daemon up (sandbox shell steps, minutes when the sandbox is down) for each poll. The
+    // click map showed GET /api/chats/:id/browser over 8 s and failing on three installs (2026-12-07).
+    if (!(await healthy())) return { exists: false };
     const out = await call({ action: "peek", session: safeName(chatId, "chat"), scope: safeName(scope, "owner") }, { retry: false }).catch(() => null);
     return out && !out.error ? out : { exists: false };
   }

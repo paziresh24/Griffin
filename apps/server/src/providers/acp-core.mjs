@@ -13,6 +13,18 @@ import { accountEgressEnv } from "../account-egress.mjs";
 import { maskText } from "../redact.mjs";
 import { createTurnGate, gateAgent, maxTurnsFromEnv } from "./turn-gate.mjs";
 
+// The chat so far as plain text for a fresh session (same shape as the Claude provider's seed).
+const ACP_SEED_MAX = 24_000;
+export function acpSeedPrompt(turns, text) {
+  const lines = (Array.isArray(turns) ? turns : [])
+    .filter((t) => t && (t.role === "user" || t.role === "assistant") && typeof t.content === "string" && t.content.trim())
+    .map((t) => `${t.role === "user" ? "User" : "You"}: ${t.content.trim()}`);
+  let out = "";
+  for (let i = lines.length - 1; i >= 0 && out.length + lines[i].length < ACP_SEED_MAX; i -= 1) out = `${lines[i]}\n\n${out}`;
+  if (!out.trim()) return text;
+  return `[This conversation started earlier; its session was lost, so here is the conversation so far. Continue from it — do not start over or say nothing has been asked.]\n${out.trim()}\n[End of earlier conversation. The new message follows.]\n\n${text}`;
+}
+
 // One Agent Client Protocol core for every agent that speaks ACP (JSON-RPC on the agent's stdio), the way
 // T3 Code (pingdotgg/t3code, packages/provider-acp) has one adapter and a small «flavor» per agent. The
 // agent's own program signs in, refreshes and talks to its backend; Griffin supplies prompts and its tools
@@ -296,6 +308,14 @@ export function createAcpAuth(flavor, { dataDir = "", binary = "", egressOf = ()
   const signedIn = new Map(); // id -> { value, at }
   const bin = () => resolveAcpBinary(flavor, { customBin: binary, env });
   const missing = `باینری ${flavor.binary?.name || flavor.key} نصب نیست؛ ${flavor.installHint || "آن را نصب کنید"}`;
+  const readExtra = (id) => {
+    try {
+      const info = flavor.readIdentity?.(id, runEnv);
+      return info && typeof info === "object" ? info : null;
+    } catch {
+      return null;
+    }
+  };
 
   async function probe(id) {
     const conn = connectionFor(flavor, id, { bin: bin(), egress: egressOf(id), spawnImpl, env: runEnv });
@@ -313,7 +333,8 @@ export function createAcpAuth(flavor, { dataDir = "", binary = "", egressOf = ()
           if (error?.rpc?.code === -32000 || /authentication required|not (logged|signed) in|log ?in/i.test(String(error?.message || ""))) throw error;
         }
       }
-      signedIn.set(id, { value: { email: null, plan: null, method: flavor.mode }, at: now() });
+      const extra = readExtra(id);
+      signedIn.set(id, { value: { email: extra?.email || null, plan: extra?.plan || null, method: flavor.mode }, at: now() });
       memory?.set(id, true);
     } catch (error) {
       // Only a refusal to sign in is a sign-out. A timeout or a failed start of the agent says nothing about the
@@ -381,10 +402,13 @@ export function createAcpAuth(flavor, { dataDir = "", binary = "", egressOf = ()
       proc.once("close", (code) => {
         if (flows.get(id) !== flow || flow.status !== "pending") return;
         if (code === 0) {
+          stopConnection(flavor, id);
+          const extra = readExtra(id);
+          if (extra) signedIn.set(id, { value: { email: extra.email || null, plan: extra.plan || null, method: flavor.mode }, at: 0 });
+          else signedIn.delete(id);
           flow.status = "ready";
           // A probe made while the person was still signing in left an agent running that never saw the new
           // login (it answered «not signed in»): start a fresh one so the check and the first turn see it.
-          stopConnection(flavor, id);
           probe(id).finally(() => {
             try { onConnected(id); } catch {}
           });
@@ -423,11 +447,18 @@ export function createAcpAuth(flavor, { dataDir = "", binary = "", egressOf = ()
       return { plan: flavor.plan, status: flow.status, ...(flow.url ? { url: flow.url } : {}), ...(flow.output && !flow.url ? { output: flow.output } : {}), ...(flow.error ? { error: flow.error } : {}), expiresAt: flow.expiresAt };
     },
     identity(id) {
-      if (!signedIn.has(id) && memory?.get(id)) signedIn.set(id, { value: { email: null, plan: null, method: flavor.mode }, at: 0 });
+      if (!signedIn.has(id) && (memory?.get(id) || readExtra(id))) {
+        const extra = readExtra(id);
+        signedIn.set(id, { value: { email: extra?.email || null, plan: extra?.plan || null, method: flavor.mode }, at: 0 });
+      }
       const cur = signedIn.get(id);
       if (!cur || now() - cur.at > (cur.value ? 10 * 60_000 : 60_000)) {
         signedIn.set(id, { value: cur?.value || null, at: now() });
         probe(id);
+      }
+      if (cur?.value && !cur.value.email) {
+        const extra = readExtra(id);
+        if (extra?.email) return { ...cur.value, email: extra.email };
       }
       return cur?.value || null;
     },
@@ -439,8 +470,16 @@ export function createAcpAuth(flavor, { dataDir = "", binary = "", egressOf = ()
     },
     async logout(id) {
       await connectionFor(flavor, id, { bin: bin(), egress: egressOf(id), spawnImpl, env: runEnv }).request("logout", {}).catch(() => {});
+      await flavor.clearLogin?.(id, runEnv);
+      stopConnection(flavor, id);
       signedIn.delete(id);
       memory?.set(id, false);
+    },
+    remove(id) {
+      flows.delete(id);
+      signedIn.delete(id);
+      memory?.set(id, false);
+      removeAcpState(flavor, id, runEnv);
     },
   };
 }
@@ -449,8 +488,50 @@ export function createAcpAuth(flavor, { dataDir = "", binary = "", egressOf = ()
 
 // ACP agents name a bridged tool "mcp__<server>__<tool>" (Kimi Code: mcp__griffin__http_check). The server is
 // always ours, so the chat shows the plain tool name every other engine shows.
-const plainToolName = (name) => String(name || "tool").replace(/^mcp__[A-Za-z0-9_-]+__/, "") || "tool";
+const plainToolName = (name) =>
+  String(name || "tool")
+    .replace(/^(?:Run |Call )?mcp__[A-Za-z0-9_-]+__/, "")
+    .replace(/^(?:Run |Call )?mcp_griffin_[0-9a-f]{4,}_/i, "") || "tool";
 const mcpTool = (name, args) => ({ type: "mcp", args: { providerIdentifier: "custom-user-tools", toolName: plainToolName(name), args: args && typeof args === "object" ? args : {} } });
+
+// What the chat shows for an agent's tool call, in the names every other engine shows (owner 2026-12-07:
+// Antigravity's rows read «Run mcp_griffin_85c278e9_tool_call» and «File ../workspace/…»). agy runs a
+// bridged Griffin tool through its tool_call proxy ({ name, arguments }): the row is that real tool. The
+// agent's own tools (kind read / edit / execute / search / fetch) get Claude's names and argument names.
+const PROXY_CALL = /^(?:(?:Run|Call) )?(?:mcp__[A-Za-z0-9_-]+__|mcp_griffin_[0-9a-f]{4,}_)?tool_call$/i;
+const PROXY_SEARCH = /^(?:(?:Run|Call) )?(?:mcp__[A-Za-z0-9_-]+__|mcp_griffin_[0-9a-f]{4,}_)?tool_search$/i;
+const strip = (title, prefix) => String(title || "").replace(new RegExp(`^${prefix}\\s+`, "i"), "").trim();
+const TURN_BUSY = /another turn is already in progress|turn (?:is )?already (?:running|in progress)/i;
+export function toolView(u = {}, prev = null) {
+  const title = String(u.title || prev?.title || "").trim();
+  const kind = String(u.kind || prev?.kind || "");
+  const raw = u.rawInput && typeof u.rawInput === "object" ? u.rawInput : prev?.raw && typeof prev.raw === "object" ? prev.raw : {};
+  const loc = (Array.isArray(u.locations) ? u.locations : prev?.locations)?.[0]?.path;
+  const base = { title, kind, raw, locations: u.locations || prev?.locations };
+  if (PROXY_CALL.test(title) && typeof raw.name === "string" && raw.name) {
+    const inner = raw.arguments ?? raw.args ?? raw.input;
+    return { ...base, name: raw.name, args: inner && typeof inner === "object" ? inner : {} };
+  }
+  if (PROXY_SEARCH.test(title)) return { ...base, name: "tool_search", args: raw };
+  if (/mcp_griffin_|mcp__/i.test(title) || kind === "mcp") return { ...base, name: plainToolName(title || kind), args: raw };
+  const path = raw.path || raw.file_path || raw.filePath || loc || strip(title, "(?:File|Read|Edit|Write)");
+  switch (kind) {
+    case "execute":
+      return { ...base, name: "Bash", args: { command: String(raw.command || raw.cmd || strip(title, "Run")), ...(raw.description ? { description: raw.description } : {}) } };
+    case "read":
+      return { ...base, name: "Read", args: { file_path: String(path) } };
+    case "edit":
+    case "delete":
+    case "move":
+      return { ...base, name: kind === "edit" ? "Edit" : kind === "delete" ? "Delete" : "Move", args: { ...raw, file_path: String(path) } };
+    case "search":
+      return { ...base, name: "Grep", args: { pattern: String(raw.pattern || raw.query || strip(title, "(?:Search|Grep)")), ...(raw.path ? { path: raw.path } : {}) } };
+    case "fetch":
+      return { ...base, name: "WebFetch", args: { url: String(raw.url || strip(title, "(?:Fetch|Get)")) } };
+    default:
+      return { ...base, name: plainToolName(title || kind), args: raw };
+  }
+}
 const contentText = (content) =>
   maskText(
     (Array.isArray(content) ? content : [])
@@ -559,6 +640,26 @@ export function createAcpProvider(flavor, { id, defaultModel = flavor.defaultMod
 
         (async () => {
           let off = () => {};
+          const calls = new Map();
+          let sawThought = false;
+          let pendingReply = "";
+          let replyFlushed = typeof flavor.replyError !== "function";
+          const flushPendingReply = () => {
+            if (replyFlushed) return;
+            replyFlushed = true;
+            if (pendingReply) {
+              emit({ type: "text-delta", text: pendingReply });
+              pendingReply = "";
+            }
+          };
+          const takeReplyError = (result = null) => {
+            if (replyFlushed || !pendingReply) return null;
+            const err = flavor.replyError(pendingReply, { sawThought, toolCalls: calls.size, result });
+            if (!err) return null;
+            pendingReply = "";
+            replyFlushed = true;
+            return err;
+          };
           try {
             const c = conn();
             await c.ensure();
@@ -595,49 +696,127 @@ export function createAcpProvider(flavor, { id, defaultModel = flavor.defaultMod
             sendOptions.onSessionId?.(sessionId);
             if (cancelled) return finish({ status: "cancelled" });
             const model = String(sendOptions.model?.id || options.model?.id || options.model || defaultModel || "");
-            if (model && model !== "auto") {
-              if (flavor.liveModels && modelOption?.id) {
-                if (model !== sessionModel) await c.request("session/set_config_option", { sessionId, configId: modelOption.id, value: model });
-              } else {
-                await c.request("session/set_model", { sessionId, modelId: model }).catch(() => {});
+            const applyModel = async () => {
+              if (model && model !== "auto") {
+                if (flavor.liveModels && modelOption?.id) {
+                  if (model !== sessionModel) await c.request("session/set_config_option", { sessionId, configId: modelOption.id, value: model });
+                } else {
+                  await c.request("session/set_model", { sessionId, modelId: model }).catch(() => {});
+                }
               }
-            }
+            };
+            await applyModel();
 
-            const calls = new Map();
             const watch = newSettleWatch(settleCfg.now);
+            // Silence watchdog state: when the agent last said anything, and the tools it started and has not finished.
+            let lastSeenAt = Date.now();
+            const openTools = new Set();
             const outcome = flavor.watchPromptOutcome ? await flavor.watchPromptOutcome({ sessionId, env: runEnv, id }) : null;
             off = c.onNotification((m) => {
               if (m.method !== "session/update" || m.params?.sessionId !== sessionId) return;
               const u = flavor.normalizeUpdate ? flavor.normalizeUpdate(m.params.update || {}) : m.params.update || {};
               watch.seen(u);
+              lastSeenAt = Date.now();
               switch (u.sessionUpdate) {
                 case "agent_message_chunk":
-                  if (u.content?.type === "text") emit({ type: "text-delta", text: String(u.content.text || "") });
+                  if (u.content?.type === "text") {
+                    const chunk = String(u.content.text || "");
+                    if (replyFlushed) emit({ type: "text-delta", text: chunk });
+                    else {
+                      pendingReply += chunk;
+                      if (sawThought || calls.size > 0 || pendingReply.length > 500) flushPendingReply();
+                    }
+                  }
                   break;
                 case "agent_thought_chunk":
-                  if (u.content?.type === "text") emit({ type: "thinking-delta", text: String(u.content.text || "") });
+                  if (u.content?.type === "text") {
+                    const chunk = String(u.content.text || "");
+                    if (chunk.trim()) {
+                      sawThought = true;
+                      flushPendingReply();
+                    }
+                    emit({ type: "thinking-delta", text: chunk });
+                  }
                   break;
                 case "tool_call": {
-                  calls.set(u.toolCallId, { title: u.title || u.kind, args: u.rawInput });
-                  emit({ type: "tool-call-started", callId: u.toolCallId, toolCall: mcpTool(u.title || u.kind, u.rawInput) });
-                  if (u.status === "completed" || u.status === "failed") emit({ type: "tool-call-completed", callId: u.toolCallId, toolCall: { ...mcpTool(u.title || u.kind, u.rawInput), result: toolResult(u) } });
+                  flushPendingReply();
+                  const view = toolView(u);
+                  calls.set(u.toolCallId, view);
+                  if (u.status !== "completed" && u.status !== "failed") openTools.add(u.toolCallId);
+                  emit({ type: "tool-call-started", callId: u.toolCallId, toolCall: mcpTool(view.name, view.args) });
+                  if (u.status === "completed" || u.status === "failed") emit({ type: "tool-call-completed", callId: u.toolCallId, toolCall: { ...mcpTool(view.name, view.args), result: toolResult(u) } });
                   break;
                 }
                 case "tool_call_update":
+                  if (u.status === "completed" || u.status === "failed") openTools.delete(u.toolCallId);
                   if ((u.status === "completed" || u.status === "failed") && calls.has(u.toolCallId)) {
-                    const call = calls.get(u.toolCallId);
-                    emit({ type: "tool-call-completed", callId: u.toolCallId, toolCall: { ...mcpTool(call.title, call.args), result: toolResult(u) } });
+                    // The update may carry what the first message lacked (the real input, the title).
+                    const view = toolView(u, calls.get(u.toolCallId));
+                    emit({ type: "tool-call-completed", callId: u.toolCallId, toolCall: { ...mcpTool(view.name, view.args), result: toolResult(u) } });
                   }
                   break;
               }
             });
 
-            const text = typeof message === "string" ? message : String(message?.text || "");
-            const result = await c.request("session/prompt", { sessionId, prompt: [{ type: "text", text }] }, 0);
+            let text = typeof message === "string" ? message : String(message?.text || "");
+            // A fresh session (account moved, session lost, rewind) knows nothing of the chat: seed it
+            // with the earlier turns, as the Claude and OpenAI providers do (2026-12-08: moving to the
+            // next Antigravity account lost the whole history).
+            if (!resuming) text = acpSeedPrompt(options.seedMessages, text);
+            // An agent that still holds the previous turn (Kimi Code: «Invalid request: another turn is already
+            // in progress», 2026-12-08, the chat died) is asked to cancel it and the message goes again, twice at most.
+            let result;
+            // A stalled turn (Kimi 2026-12-12, again and again: the model stream through the proxy is cut half-way, the agent
+            // waits for ever, no error, no cancel gets through): after STALL silent seconds with no tool running the agent
+            // process is closed, the session resumed and told to carry on. Twice at most, then the turn ends with an error.
+            const stallMs = settleCfg.stallMs ?? 180_000;
+            const guarded = (request) =>
+              stallMs <= 0
+                ? request
+                : new Promise((resolve, reject) => {
+                    const tick = setInterval(() => {
+                      if (!cancelled && openTools.size === 0 && Date.now() - lastSeenAt > stallMs) {
+                        clearInterval(tick);
+                        reject(Object.assign(new Error(`${flavor.key} went silent for ${Math.round(stallMs / 1000)} s`), { stalled: true }));
+                      }
+                    }, settleCfg.stallCheckMs ?? 5_000);
+                    request.then((v) => (clearInterval(tick), resolve(v)), (e) => (clearInterval(tick), reject(e)));
+                  });
+            let stalls = 0;
+            let promptText = text;
+            for (let attempt = 0; ; attempt += 1) {
+              try {
+                result = await guarded(c.request("session/prompt", { sessionId, prompt: [{ type: "text", text: promptText }] }, 0));
+                break;
+              } catch (promptError) {
+                if (promptError?.stalled && !cancelled && stalls < 2) {
+                  stalls += 1;
+                  attempt -= 1;
+                  try { c.notify("session/cancel", { sessionId }); } catch {}
+                  c.stop();
+                  await c.ensure();
+                  await c.request("session/resume", { sessionId, ...sessionParams }).catch(() => c.request("session/load", { sessionId, ...sessionParams }));
+                  mcp.remember(sessionId);
+                  await applyModel();
+                  promptText = "(سیستم) اتصال مدل وسط کار قطع شد و ساکت ماند. همان کار را از همان‌جا ادامه بده؛ کارهایی را که انجام شده تکرار نکن.";
+                  lastSeenAt = Date.now();
+                  continue;
+                }
+                if (attempt >= 2 || cancelled || !TURN_BUSY.test(String(promptError?.message || promptError))) throw promptError;
+                conn().notify("session/cancel", { sessionId });
+                await new Promise((resolve) => setTimeout(resolve, settleCfg.busyRetryMs ?? 2000 * (attempt + 1)));
+              }
+            }
             const stop = String(result?.stopReason || "end_turn");
             if (stop === "cancelled" || cancelled) return finish({ status: "cancelled" });
             if (stop === "end_turn" || stop === "max_turn_requests") {
+              const earlyErr = takeReplyError(result);
+              if (earlyErr) return finish({ status: "error", error: earlyErr });
+              if (pendingReply) flushPendingReply();
               if (flavor.settle !== false) await watch.settled({ ...settleCfg, ...(flavor.settle || {}), cancelled: () => cancelled });
+              const lateErr = takeReplyError(result);
+              if (lateErr) return finish({ status: "error", error: lateErr });
+              flushPendingReply();
               // An agent that reports a failed turn as end_turn: its own log says what happened.
               const failure = outcome ? await outcome(result) : undefined;
               if (failure) return finish({ status: "error", error: failure });
@@ -645,8 +824,16 @@ export function createAcpProvider(flavor, { id, defaultModel = flavor.defaultMod
               if (usage) emit({ type: "turn-ended", usage });
               return finish(cancelled ? { status: "cancelled" } : { status: "finished" });
             }
+            const stopErr = takeReplyError(result);
+            if (stopErr) return finish({ status: "error", error: stopErr });
+            flushPendingReply();
             return finish({ status: "error", error: { message: `${flavor.key} stopped: ${stop}` } });
           } catch (error) {
+            const bufferedErr = takeReplyError();
+            if (bufferedErr) {
+              return finish({ status: cancelled ? "cancelled" : "error", error: bufferedErr });
+            }
+            if (!cancelled) flushPendingReply();
             const msg = String(error?.message || error);
             const sessionGone = sessionId && /^session not found(?:\s*:|\s*$)/i.test(msg.trim());
             const code = error?.code || (sessionGone ? "agent_not_found"
@@ -669,6 +856,8 @@ export function createAcpProvider(flavor, { id, defaultModel = flavor.defaultMod
 
   return {
     kind: PROVIDER_OPENAI,
+    // The vendor's own program runs the turn: the OpenAI HTTP loop that nudges a promise never runs, so the runner must (follow-through.mjs).
+    cli: true,
     securityProfile,
     mode: flavor.mode,
     refreshToolsPerTurn: true,

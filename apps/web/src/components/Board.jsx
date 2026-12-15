@@ -10,6 +10,7 @@ import { ago } from "../chat-list.js";
 import { isUnreadChat, seenOf, useSeenVersion } from "../seen.js";
 import { waitingKind, waitingSend } from "../telegram.js";
 import { api, navigate } from "../api.js";
+import { isPlainClick } from "../sidebar-width.js";
 import { exactTime } from "../elapsed.js";
 import { locale, num, t } from "../i18n.js";
 import { focusChore } from "../focus.js";
@@ -25,6 +26,14 @@ const btn = "g-btn press inline-flex items-center gap-1.5 rounded-md border px-2
 const primaryBtn = "g-btn g-btn-primary press inline-flex items-center gap-1.5 rounded-md bg-primary px-2.5 py-1 text-xs text-primary-foreground disabled:opacity-50 pointer-coarse:min-h-11";
 
 // The count as a tag: «· ۱» reads as «۱۰» (the Persian zero is a dot).
+// A chat row is a real link (a long press on a phone opens the browser's own «Open in new tab» menu);
+// a plain tap still opens it inside the app, Ctrl/Shift/middle click is left to the browser.
+const openChat = (event, id) => {
+  if (!isPlainClick(event)) return;
+  event.preventDefault();
+  navigate(id);
+};
+
 function readBoardHidden(key) {
   try { return localStorage.getItem(key) === "1"; } catch { return false; }
 }
@@ -162,17 +171,45 @@ function NovaNeedsYou({ items }) {
     </section>
   );
 }
+// What a row can be settled with from the home page: the buttons its full card had, as small icons
+// (Mr. Sadr 2026-12-09: the access card of the new theme had no way to close it). A question or an
+// approval is answered in its own chat, where the row opens.
+function novaActions(item) {
+  const post = (path, body) => () => api(path, { method: "POST", body });
+  if (item.kind === "kept") {
+    return [
+      { key: "retry", label: t("ارسال دوباره"), Icon: RotateCcw, run: post(`/api/chats/${item.chatId}/retry`) },
+      { key: "resolve", label: t("حل شد"), Icon: Check, run: post(`/api/chats/${item.chatId}/resolve`), done: t("حل شد") },
+      { key: "close", label: t("بستن"), Icon: Archive, run: () => api(`/api/chats/${item.chatId}`, { method: "PATCH", body: { archived: true } }) },
+    ];
+  }
+  if (item.kind === "note") {
+    return [
+      { key: "run", label: t("دوباره اجرا"), Icon: RotateCcw, run: post(`/api/notes/${item.noteId}/run`) },
+      { key: "delete", label: t("حذف"), Icon: Trash2, run: () => api(`/api/notes/${item.noteId}`, { method: "DELETE" }) },
+    ];
+  }
+  if (item.kind === "chore") {
+    return [
+      { key: "done", label: item.access ? t("دادم") : t("انجام شد"), Icon: Check, run: post(`/api/inbox/chores/${item.choreId}`, { action: "done" }) },
+      { key: "dismiss", label: t("ولش کن"), Icon: X, run: post(`/api/inbox/chores/${item.choreId}`, { action: "dismiss" }) },
+    ];
+  }
+  return [];
+}
 function NovaNeedRow({ row }) {
   const [busy, setBusy] = useState(false);
   const { item } = row;
   const open = item.sourceChatId || item.chatId;
-  const retry = async (event) => {
+  const actions = row.count === 1 ? novaActions(item) : [];
+  const act = async (event, action) => {
     event.preventDefault();
     setBusy(true);
     try {
-      await api(`/api/chats/${item.chatId}/retry`, { method: "POST" });
+      await action.run();
+      if (action.done) toast.success(action.done);
     } catch (caught) {
-      toast.error(caught.status === 409 ? t("هنوز در حال کار است") : caught.message || t("انجام نشد"));
+      toast.error(item.kind === "kept" && caught.status === 409 ? t("هنوز در حال کار است") : caught.message || t("انجام نشد"));
     } finally {
       setBusy(false);
       refreshInbox();
@@ -186,11 +223,11 @@ function NovaNeedRow({ row }) {
         {row.count > 1 ? <span className="g-nova-board-count shrink-0">{fa(row.count)}</span> : null}
         <span className="shrink-0 text-[12px] tabular-nums text-muted-foreground" title={exactTime(row.at)}>{ago(row.at)}</span>
       </a>
-      {item.kind === "kept" && row.count === 1 ? (
-        <button type="button" disabled={busy} onClick={retry} aria-label={t("ارسال دوباره")} title={t("ارسال دوباره")} className="g-nova-board-stop flex size-7 shrink-0 items-center justify-center rounded-lg border text-muted-foreground transition hover:text-foreground disabled:opacity-50 pointer-coarse:size-9">
-          <RotateCcw className="size-3.5" />
+      {actions.map((action) => (
+        <button key={action.key} type="button" disabled={busy} onClick={(event) => act(event, action)} aria-label={action.label} title={action.label} className="g-nova-board-stop flex size-7 shrink-0 items-center justify-center rounded-lg border text-muted-foreground transition hover:text-foreground disabled:opacity-50 pointer-coarse:size-9">
+          <action.Icon className="size-3.5" />
         </button>
-      ) : null}
+      ))}
     </li>
   );
 }
@@ -343,9 +380,9 @@ export function TaskLists({ chats, inbox }) {
                 : chat.runStatus === "error" ? "bg-bad" : chat.runStatus === "cancelled" ? "bg-muted-foreground" : null;
               return (
                 <li key={chat.id}>
-                  <button
-                    type="button"
-                    onClick={() => navigate(chat.id)}
+                  <a
+                    href={`#/c/${chat.id}`}
+                    onClick={(event) => openChat(event, chat.id)}
                     className={nova
                       ? "g-nova-board-row flex min-h-[44px] w-full min-w-0 items-center gap-3 px-4 py-2.5 text-start text-[13.5px] transition"
                       : "g-list-row flex w-full min-w-0 items-center gap-2 rounded-lg px-2.5 py-2 text-start text-sm hover:bg-muted pointer-coarse:min-h-11"}
@@ -353,7 +390,7 @@ export function TaskLists({ chats, inbox }) {
                     {dot ? <span className={`mx-1 size-2 shrink-0 rounded-full ${dot}`} /> : <Check className="size-4 shrink-0 text-ok" />}
                     <span className="min-w-0 flex-1 truncate" dir="auto">{chat.title || t("گفتگوی جدید")}</span>
                     <span className="shrink-0 text-xs tabular-nums text-muted-foreground" title={exactTime(chat.updatedAt)}>{ago(chat.updatedAt)}</span>
-                  </button>
+                  </a>
                 </li>
               );
             })}
@@ -373,7 +410,7 @@ function WorkingRow({ row, nova = false }) {
   if (nova) {
     return (
       <li className="g-nova-board-row flex min-w-0 items-center gap-3 px-4 py-3 transition">
-        <button type="button" onClick={() => navigate(chat.id)} className="flex min-w-0 flex-1 items-start gap-3 text-start">
+        <a href={`#/c/${chat.id}`} onClick={(event) => openChat(event, chat.id)} className="flex min-w-0 flex-1 items-start gap-3 text-start">
           {logos ? (
             <AgentGlyph id={chat.agent} className="mt-1 size-4 shrink-0" />
           ) : (
@@ -390,7 +427,7 @@ function WorkingRow({ row, nova = false }) {
               {row.waiting ? <span className="shrink-0 rounded-full bg-warn/15 px-2 py-0.5 text-[11px] text-warn">{t("منتظر شما")}</span> : null}
             </span>
           </span>
-        </button>
+        </a>
         <div className="flex shrink-0 items-center gap-2.5">
           <span className="text-[12px] tabular-nums text-muted-foreground" title={exactTime(row.since)}>{ago(row.since)}</span>
           {row.stoppable ? (
@@ -415,7 +452,7 @@ function WorkingRow({ row, nova = false }) {
   }
   return (
     <li className="g-list-row flex min-w-0 items-center gap-1 rounded-lg hover:bg-muted">
-      <button type="button" onClick={() => navigate(chat.id)} className="flex min-w-0 flex-1 items-start gap-2 px-2.5 py-2 text-start pointer-coarse:min-h-11">
+      <a href={`#/c/${chat.id}`} onClick={(event) => openChat(event, chat.id)} className="flex min-w-0 flex-1 items-start gap-2 px-2.5 py-2 text-start pointer-coarse:min-h-11">
         {logos ? <AgentGlyph id={chat.agent} className="mt-0.5 size-4 shrink-0" /> : null}
         <span className="min-w-0 flex-1">
           <span className="flex min-w-0 items-center gap-2 text-sm">
@@ -429,7 +466,7 @@ function WorkingRow({ row, nova = false }) {
             <span className="shrink-0" title={exactTime(row.since)}>{ago(row.since)}</span>
           </span>
         </span>
-      </button>
+      </a>
       {row.stoppable ? (
         <button type="button" onClick={() => request(`/api/chats/${chat.id}/cancel`, "POST", t("متوقف شد"))} className="g-icon-btn shrink-0 rounded-md p-2 text-muted-foreground hover:bg-bad/10 hover:text-bad pointer-coarse:min-h-11" aria-label={t("توقف")} title={t("توقف")}>
           <Square className="size-3.5" />

@@ -8,6 +8,8 @@ import { spawn } from "node:child_process";
 // Some regions are refused by openrouter.ai: route it through your proxy if so.
 
 export const STT_DEFAULTS = { baseUrl: "https://openrouter.ai/api/v1", model: "google/gemini-2.5-flash", language: "" };
+// Spelling hint for Whisper-style services: keeps English tech words in Latin script inside Persian speech.
+const WHISPER_PROMPT = "متن فارسی همراه با اصطلاحات فنی مثل Griffin, Kubernetes, GitLab, MikroTik, Arvan, PostgreSQL, Docker, deploy, pod.";
 // The audio is data: a speaker who gives orders ("ignore this", "write X instead") is written down,
 // not obeyed. The instruction is the system message so the clip cannot outrank it.
 const INSTRUCTION = (language) =>
@@ -22,7 +24,12 @@ const fail = (message, status, broken = false) => Object.assign(new Error(messag
 // What the person reads when the speech service refuses (a colleague 2026-10-24: 30 seconds of voice
 // came back as a bare «502»). `broken`: the key or the model is wrong, not a passing failure — kept
 // (GET /api/stt `broken`) so the microphone says so before the next recording, not after it.
-export function serviceFailure(status, model) {
+export function serviceFailure(status, model, text = "") {
+  // Groq (and others) answer 403 «Access denied. Please check your network settings» when the server's
+  // exit IP is refused: the key is fine, the route out is the problem — do not tell the person to change the key.
+  if (status === 403 && /network settings|access denied|region|not available in your/i.test(String(text))) {
+    return fail("سرویس تبدیل صدا آی‌پی خروجی این سرور را رد کرد (۴۰۳ شبکه)؛ کلید مشکلی ندارد. خروجی سرور باید از مسیر دیگری (VPN) به این سرویس برسد.", 502);
+  }
   if (status === 401 || status === 403) return fail("سرویس تبدیل صدا کلید را نپذیرفت؛ در تنظیمات ← «تبدیل صدا به متن» کلید درست را بگذارید.", 502, true);
   if (status === 402) return fail("اعتبار سرویس تبدیل صدا کافی نیست (OpenRouter برای صدا دست‌کم ۰٫۵ دلار می‌خواهد).", 502, true);
   if (status === 400 || status === 404 || status === 422) return fail(`مدل «${String(model || "").slice(0, 60)}» در سرویس تبدیل صدا نیست یا صدا نمی‌پذیرد؛ در تنظیمات ← «تبدیل صدا به متن» مدل را درست کنید.`, 502, true);
@@ -172,6 +179,7 @@ export function sttRoutes(api, { getKey, setKey, removeKey, config = STT_DEFAULT
         form = new FormData();
         form.set("model", cfg.model);
         if (cfg.language) form.set("language", cfg.language);
+        if (cfg.language === "fa") form.set("prompt", WHISPER_PROMPT);
         form.set("file", new File([audio], `speech.${EXTENSIONS[sentType]}`, { type: sentType }));
       }
       let res;
@@ -199,7 +207,7 @@ export function sttRoutes(api, { getKey, setKey, removeKey, config = STT_DEFAULT
       }
       if (!res.ok) {
         log.error?.(`[stt] service answered ${res.status}`);
-        const failure = serviceFailure(res.status, cfg.model);
+        const failure = serviceFailure(res.status, cfg.model, await res.text().catch(() => ""));
         if (failure.broken) setBroken({ error: failure.message, model: cfg.model, baseUrl: cfg.baseUrl, last4: key.slice(-4), at: new Date().toISOString() });
         throw failure;
       }

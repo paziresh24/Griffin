@@ -1,0 +1,10 @@
+{
+  "APIهای کند": "Slow APIs",
+  "درخواست‌هایی که بیش از ۱٫۵ ثانیه برای شروع پاسخ طول کشیدند یا خطای سرور دادند (ستون دوم: چقدر کند، یا نوع خطا؛ «net» یعنی پاسخی نیامد). مسیرها بدون شناسه‌اند.": "Requests that took over 1.5 s to start answering or got a server error (second column: how slow, or the error kind; «net» = no answer). Paths carry no ids.",
+  "خطای صفحه": "Page error",
+  "نوع خطاهای مرورگر به‌ازای هر صفحه. جزئیات بیشتر در سنتری است.": "Browser error types by page. More detail is in Sentry.",
+  "سرعت صفحه": "Page speed",
+  "LCP، INP و CLS هر بار دیدن صفحه (good خوب، ni متوسط، poor بد) و کارهای بلندی که صفحه را چند صدم ثانیه قفل کردند.": "LCP, INP and CLS per page view (good, ni = needs improvement, poor) and long tasks that froze the page for a fraction of a second.",
+  "کند": "Slow",
+  "قفل صفحه": "Page freeze"
+}

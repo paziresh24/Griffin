@@ -142,5 +142,8 @@
   "تنظیمات گفتگو": "Chat settings",
   "ریپو و تسک": "Repository & task",
   "تلاش مدل": "Model effort",
-  "مصرف گفتگو": "Chat usage"
+  "مصرف گفتگو": "Chat usage",
+  "دوباره با": "Retry with",
+  "روی موتور تازه دوباره اجرا شد": "Retried on the new engine",
+  "{what} از سهمیهٔ پلن بیشتر مصرف می‌کند. مطمئنی؟": "{what} uses more of the plan quota. Are you sure?"
 }

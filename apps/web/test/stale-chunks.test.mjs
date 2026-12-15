@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { isStaleChunk, reloadOnce } from "../src/stale-chunks.js";
+import { isStaleChunk, reloadOnce, watchStaleChunks } from "../src/stale-chunks.js";
 
 test("a lazy piece gone after an update reloads the page once a minute at most", () => {
   assert.ok(isStaleChunk("Failed to fetch dynamically imported module: https://x/assets/a-1.js"));
@@ -12,4 +12,28 @@ test("a lazy piece gone after an update reloads the page once a minute at most",
   assert.equal(reloadOnce(storage, 1_030_000, () => reloads++), false);
   assert.equal(reloadOnce(storage, 1_100_000, () => reloads++), true);
   assert.equal(reloads, 2);
+});
+
+
+test("Vite keeps a failed import rejected while scheduling a reload", () => {
+  const events = new EventTarget();
+  let reloads = 0;
+  let at;
+  const previousStorage = Object.getOwnPropertyDescriptor(globalThis, "sessionStorage");
+  const previousLocation = Object.getOwnPropertyDescriptor(globalThis, "location");
+  Object.defineProperty(globalThis, "sessionStorage", { configurable: true, value: {
+    getItem: () => at, setItem: (_key, value) => { at = value; },
+  } });
+  Object.defineProperty(globalThis, "location", { configurable: true, value: { reload: () => reloads++ } });
+  try {
+    watchStaleChunks(events);
+    assert.equal(events.dispatchEvent(new Event("vite:preloadError", { cancelable: true })), true);
+    assert.equal(events.dispatchEvent(new Event("vite:preloadError", { cancelable: true })), true);
+    assert.equal(reloads, 1);
+  } finally {
+    if (previousStorage) Object.defineProperty(globalThis, "sessionStorage", previousStorage);
+    else delete globalThis.sessionStorage;
+    if (previousLocation) Object.defineProperty(globalThis, "location", previousLocation);
+    else delete globalThis.location;
+  }
 });

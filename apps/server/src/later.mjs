@@ -13,29 +13,61 @@ export function parseIn(text) {
   return m ? Math.round(Number(m[1]) * UNITS[m[2].toLowerCase()]) : NaN;
 }
 
+const err = (text) => ({ isError: true, content: [{ type: "text", text }] });
+const ok = (value) => ({ content: [{ type: "text", text: JSON.stringify(value) }] });
+
+/** The agent's reminders of one chat, newest time first — open ones and failed ones. */
+function chatReminders(store, chatId) {
+  const rows = store.listChatNotes ? store.listChatNotes(chatId) : (store.listNotes?.({ limit: 500 }) || []);
+  return rows.filter((row) => row.chat_id === chatId && isReminder(row) && (row.status === "open" || row.status === "failed"));
+}
+
 export function laterTool({ store, chatId, now = () => Date.now() }) {
   return {
     description:
-      "Wake THIS chat later with a reminder you write now: a promise to someone («خبرتان می‌کنم»), a check after CI/a backup/a deploy, a follow-up tomorrow. Survives restarts. Give `in` (\"30m\", \"2h\", \"1d\") or `at` (ISO time); `text` = what to do then, in Persian, with enough context (who, what, where). At that time the chat runs with it as your own reminder. Use this instead of sleeping in Bash or a one-off job.",
+      "Wake THIS chat later with a reminder you write now (action \"set\", the default): a promise to someone («خبرتان می‌کنم»), a check after CI/a backup/a deploy, a follow-up tomorrow. Survives restarts. Give `in` (\"30m\", \"2h\", \"1d\") or `at` (ISO time); `text` = what to do then, in Persian, with enough context (who, what, where). At that time the chat runs with it as your own reminder. Use this instead of sleeping in Bash or a one-off job. action \"list\" shows this chat's pending reminders (id, runAt, status, text) and action \"cancel\" with the reminder's `id` removes one that is no longer needed.",
     inputSchema: {
       type: "object",
       properties: {
+        action: { type: "string", enum: ["set", "list", "cancel"], description: "set (default): schedule a reminder; list: this chat's pending reminders; cancel: remove one by id" },
         in: { type: "string", description: "delay like 30m, 2h, 1d (max 30d)" },
         at: { type: "string", description: "ISO time instead of in" },
         text: { type: "string", description: "what to do when it fires" },
+        id: { type: "string", description: "the reminder to cancel (action cancel)" },
       },
-      required: ["text"],
       additionalProperties: false,
     },
     async execute(args) {
+      const action = args?.action || "set";
+      if (action === "list") {
+        const items = chatReminders(store, chatId).map((row) => {
+          const { setAt } = noteOptions(row);
+          const item = { id: row.id, runAt: row.run_at, status: row.status, setAt: setAt || null, text: row.text };
+          if (row.error) item.error = row.error;
+          return item;
+        });
+        // Earliest first; a failed one whose time is past keeps its old time, so it sorts before the rest.
+        items.sort((a, b) => String(a.runAt || "").localeCompare(String(b.runAt || "")));
+        return ok({ ok: true, count: items.length, reminders: items });
+      }
+      if (action === "cancel") {
+        const id = String(args?.id || "").trim();
+        if (!id) return err("give the reminder id to cancel");
+        const row = store.getNote(id);
+        if (!row || row.chat_id !== chatId || !isReminder(row)) return err("no such reminder in this chat");
+        if (row.status === "started") return err("that reminder is running right now and cannot be cancelled");
+        if (!store.deleteNote(row.id)) return err("that reminder could not be cancelled");
+        return ok({ ok: true, id: row.id, cancelled: true, runAt: row.run_at });
+      }
+      if (action !== "set") return err("action must be set, list or cancel");
       const text = String(args?.text || "").trim();
-      if (!text) return { isError: true, content: [{ type: "text", text: "text is empty" }] };
+      if (!text) return err("text is empty");
       const t = args?.at ? Date.parse(args.at) : now() + parseIn(args?.in);
-      if (!Number.isFinite(t) || t <= now() || t - now() > MAX_MS) return { isError: true, content: [{ type: "text", text: "give in (30m/2h/1d, up to 30d) or a future ISO at" }] };
-      const open = (store.listNotes?.({ limit: 500 }) || []).filter((n) => n.chat_id === chatId && n.status === "open").length;
-      if (open >= MAX_OPEN) return { isError: true, content: [{ type: "text", text: `this chat already has ${open} pending reminders` }] };
+      if (!Number.isFinite(t) || t <= now() || t - now() > MAX_MS) return err("give in (30m/2h/1d, up to 30d) or a future ISO at");
+      const open = chatReminders(store, chatId).filter((n) => n.status === "open").length;
+      if (open >= MAX_OPEN) return err(`this chat already has ${open} pending reminders`);
       const note = store.createNote({ text, chatId, options: { reminder: true, setAt: new Date(now()).toISOString() }, runAt: new Date(t).toISOString() });
-      return { content: [{ type: "text", text: JSON.stringify({ ok: true, id: note.id, runAt: note.run_at }) }] };
+      return ok({ ok: true, id: note.id, runAt: note.run_at });
     },
   };
 }

@@ -295,7 +295,12 @@ const TOOLS = {
   // Cluster and GitLab, Infisical, git repos of this chat.
   kube_create: { icon: Boxes, label: t("ساختن آبجکت در کلاستر"), subtitle: (a) => [a.cluster, a.namespace, a.manifest?.kind, a.manifest?.metadata?.name].filter(Boolean).join(" / "), open: true },
   kube_delete: { icon: Trash2, label: t("حذف آبجکت از کلاستر"), subtitle: (a) => [a.cluster, a.namespace, a.kind, a.name].filter(Boolean).join(" / "), open: true },
-  later: { icon: CalendarClock, label: t("یادآوری برای بعد"), subtitle: (a) => [a.in || a.at, String(a.text || "").slice(0, 60)].filter(Boolean).join(" — ") },
+  later: {
+    icon: CalendarClock,
+    label: t("یادآوری برای بعد"),
+    // action list/cancel (owner's ask 2026-12-05): label stays a string — it is rendered raw in three places.
+    subtitle: (a) => (a?.action === "list" ? t("فهرست یادآورهای در انتظار همین چت") : a?.action === "cancel" ? t("لغو یادآور {id}", { id: String(a.id || "").trim() }) : [a.in || a.at, String(a.text || "").slice(0, 60)].filter(Boolean).join(" — ")),
+  },
   kube_copy_secret: { icon: KeyRound, label: t("کپی Secret بین کلاسترها"), subtitle: (a) => [a.fromCluster, a.toCluster, a.namespace, a.name].filter(Boolean).join(" / "), open: true },
   cnpg_retry_bootstrap: { icon: Database, label: t("تلاش دوباره برای ساخت دیتابیس"), subtitle: (a) => [a.cluster, a.namespace, a.name].filter(Boolean).join(" / "), open: true },
   gitlab_commits: { icon: GitBranch, label: t("کامیت‌های GitLab"), subtitle: (a) => [a.project, a.path].filter(Boolean).join(" / ") },
@@ -330,6 +335,11 @@ const TOOLS = {
 const Ring = () => <DotsSpinner label={t("در حال اجرا")} shape="grid" />;
 
 // A file path shortened to its last two segments, so the one-line row stays readable (Karsara).
+// The icon a tool wears (the work log's timeline puts it where the dot was).
+export function toolIcon(name) {
+  return (TOOLS[name] || {}).icon || Server;
+}
+
 export function shortTarget(value) {
   const text = String(value ?? "").replace(/\s+/g, " ").trim();
   if (/^[A-Za-z]:[\\/]|^\//.test(text) && !text.includes(" ")) return text.split(/[\\/]/).filter(Boolean).slice(-2).join("/");

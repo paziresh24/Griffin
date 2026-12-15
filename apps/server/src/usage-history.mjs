@@ -121,6 +121,26 @@ export function createUsageHistory(db) {
       .map((r) => ({ ...r }));
   }
 
+  /**
+   * Models are kept per UTC day, so the day a window opens in holds hours from before it. The hourly rows know how much of that day
+   * (by cost, else by tokens) falls at or after `sinceIso`: { day, share: Map install → 0..1 }. The model rows of that day are scaled by it
+   * (assuming the mix of the day is even), so a reset late in the UTC day no longer counts the hours before it
+   * (2026-12-13: Mr. Beigi's «Opus ۴۸٪» counted all of the reset day).
+   */
+  function boundaryShare(match, sinceIso) {
+    const w = whose(match);
+    const day = String(sinceIso).slice(0, 10);
+    const from = String(sinceIso).slice(0, 13);
+    const rows = db
+      .prepare(
+        `SELECT install, SUM(CASE WHEN hour >= ? THEN usd ELSE 0 END) afterUsd, SUM(usd) wholeUsd, SUM(CASE WHEN hour >= ? THEN total ELSE 0 END) afterTotal, SUM(total) wholeTotal
+         FROM usage_hourly WHERE substr(hour, 1, 10) = ? AND ${w.sql} GROUP BY install`,
+      )
+      .all(from, from, day, ...w.args);
+    const share = new Map(rows.map((r) => [r.install, r.wholeUsd > 0 ? r.afterUsd / r.wholeUsd : r.wholeTotal > 0 ? r.afterTotal / r.wholeTotal : 1]));
+    return { day, share };
+  }
+
   /** What an account spent on each model since the UTC day `sinceDay` (YYYY-MM-DD), per install, day and model: [{ install, day, model, input…usd }]. Models are kept per day, so the first day is whole. */
   function modelsSince(match, sinceDay) {
     const w = whose(match);
@@ -163,5 +183,5 @@ export function createUsageHistory(db) {
     return { first: h.first || null, last: h.last || null, hourRows: Number(h.rows), modelRows: Number(db.prepare("SELECT COUNT(*) c FROM usage_daily_model").get().c), installs: perInstall.map((r) => ({ ...r })) };
   }
 
-  return { ingest, sinceByInstall, modelsSince, daily, models, coverage };
+  return { ingest, sinceByInstall, modelsSince, boundaryShare, daily, models, coverage };
 }

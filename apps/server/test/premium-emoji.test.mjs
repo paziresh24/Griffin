@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { createPremiumSender, discoverEmojiIds, emojiEntities } from "../src/premium-emoji.mjs";
+import { createPremiumSender, discoverEmojiIds, emojiEntities, KNOWN_PREMIUM_EMOJI, premiumMarkdown } from "../src/premium-emoji.mjs";
 
 // A stand-in for teleproto's Api: every class just keeps its arguments.
 const cls = (name) => class { constructor(a = {}) { Object.assign(this, a); this.className = name; } };
@@ -27,7 +27,7 @@ const fakeClient = (log = []) => ({
 });
 
 test("discover: the pack with most of our emoji wins, the rest fill from the other packs", async () => {
-  const ids = await discoverEmojiIds(fakeClient(), Api);
+  const ids = await discoverEmojiIds(fakeClient(), Api, ["🟢", "🟡", "🔴", "👤", "📊"]);
   assert.equal(ids.get("🟢"), "201", "from the big pack, not the small one");
   assert.equal(ids.get("🔴"), "202");
   assert.equal(ids.get("👤"), "203");
@@ -36,7 +36,7 @@ test("discover: the pack with most of our emoji wins, the rest fill from the oth
 });
 
 test("a client that fails everywhere finds nothing, without throwing", async () => {
-  const ids = await discoverEmojiIds({ invoke: async () => { throw new Error("FLOOD_WAIT"); } }, Api);
+  const ids = await discoverEmojiIds({ invoke: async () => { throw new Error("FLOOD_WAIT"); } }, Api, ["🟢", "🔴"]);
   assert.equal(ids.size, 0);
 });
 
@@ -56,19 +56,26 @@ test("the sender: ids are cached, Saved Messages is the target, no client means 
   let kv = null;
   const client = { ...fakeClient(log), getMe: async () => ({ id: "me-entity" }), sendMessage: async (entity, opts) => (sent.push({ entity, opts }), { id: 77 }) };
   const marked = [];
-  const sender = createPremiumSender({ getClient: () => client, cache: { get: () => kv, set: (v) => (kv = v) }, loadApi: async () => Api, markSent: (id) => marked.push(id) });
-  assert.equal(await sender.send("🟢 hi"), true);
+  const Rich = { markdown: (md, o) => ({ md, o }) };
+  const sender = createPremiumSender({ getClient: () => client, loadRich: async () => Rich, cache: { get: () => kv, set: (v) => (kv = v) }, loadApi: async () => Api, markSent: (id) => marked.push(id) });
+  assert.equal(await sender.send("✅ hi"), true);
   assert.equal(sent[0].entity.id, "me-entity");
-  assert.equal(sent[0].opts.formattingEntities.length, 1);
-  assert.equal(sent[0].opts.formattingEntities[0].documentId, 201n);
+  assert.equal(sent[0].opts.richMessage.md, `![✅](tg://emoji?id=${KNOWN_PREMIUM_EMOJI["✅"]}) hi`, "the listed id goes in as a custom-emoji image, no search needed");
   assert.deepEqual(marked, [77]);
-  const calls = log.length;
-  assert.equal(await sender.send("🔴 again"), true);
-  assert.equal(log.length, calls, "the second message reads no packs: the ids are cached");
+  assert.equal(log.length, 0, "every emoji we use has a listed id: nothing is searched");
+  assert.equal(await sender.send("‼️ ❗️ again"), true);
+  assert.equal((sent[1].opts.richMessage.md.match(/tg:\/\/emoji/g) || []).length, 2, "‼️ and ❗️ are both replaced");
+  assert.equal(sent[1].opts.richMessage.o.rtl, false, "no Persian: left to right");
+  await sender.send("## عنوان");
+  assert.equal(sent[2].opts.richMessage.o.rtl, true, "Persian: right to left");
   assert.equal(await createPremiumSender({ getClient: () => null, loadApi: async () => Api }).send("x"), false);
+  // an emoji the search does not find still gets Telegram's own listed Premium one
+  const ids = await sender.ids(client, Api);
+  assert.equal(ids.get("🔥"), KNOWN_PREMIUM_EMOJI["🔥"]);
   // nothing found: not sent here (the caller falls back to the bot), and it is not retried for an hour
-  const empty = createPremiumSender({ getClient: () => ({ invoke: async () => { throw new Error("x"); }, sendMessage: async () => assert.fail("must not send") }), loadApi: async () => Api });
-  assert.equal(await empty.send("🟢"), false);
+  // (with only the built-in list, an emoji of it still goes; one outside it does not)
+  const empty = createPremiumSender({ loadRich: async () => ({ markdown: (m) => m }), getClient: () => ({ invoke: async () => { throw new Error("x"); }, getMe: async () => ({}), sendMessage: async () => ({ id: 1 }) }), loadApi: async () => Api });
+  assert.equal(await empty.send("🔥 x"), true);
 });
 
 test("discover asks Telegram for each emoji directly and keeps the pack that covers most", async () => {
@@ -86,4 +93,8 @@ test("discover asks Telegram for each emoji directly and keeps the pack that cov
   assert.equal(ids.get("🟢"), "2", "pack 20 has all three: its green circle, not the first one found");
   assert.equal(ids.get("🔴"), "3");
   assert.equal(ids.get("👤"), "4");
+});
+
+test("premiumMarkdown replaces only the emoji it has an id for", () => {
+  assert.equal(premiumMarkdown("🔥 a 🙂", new Map([["🔥", "9"]])), "![🔥](tg://emoji?id=9) a 🙂");
 });

@@ -2,7 +2,7 @@ import { useAuthMe } from "./auth-me.js";
 import { Suspense, lazy, memo, useCallback, useEffect, useMemo, useReducer, useRef, useState } from "react";
 import { Archive, ChevronDown, ChevronLeft, ChevronRight, GitCompare, Globe, ListChecks, Menu, MessagesSquare, Network, PanelRightOpen, Pencil, Pin, PinOff, Share2, Square, SquareTerminal, Trash2, Wifi, WifiOff, Zap } from "lucide-react";
 import { Dialog, Popover } from "radix-ui";
-import { api, navigate, preloadPolls, useBrowserRoute, useChats, usePageRoute, useRoute, useTelegramPerson, useTimeline } from "./api.js";
+import { api, navigate, preloadPolls, usePolling, useBrowserRoute, useChats, usePageRoute, useRoute, useTelegramPerson, useTimeline } from "./api.js";
 import { connectionNotice } from "./timeline-memo.js";
 import { lastRun } from "@griffin/timeline";
 import { tabTitle } from "./tab-title.js";
@@ -22,7 +22,8 @@ import { GriffinRuntime, unwrapResult } from "./runtime.jsx";
 import { Sidebar } from "./components/Sidebar.jsx";
 import { ServerDown } from "./components/ServerDown.jsx";
 import { PageSkeleton } from "./components/Skeleton.jsx";
-import { AgentGlyph, ThemeToggle } from "./components/Controls.jsx";
+import { AgentGlyph, ThemeToggle, familyOf } from "./components/Controls.jsx";
+import { modelRunnable } from "./model-runnable.js";
 import { ShareButton, SharePanel } from "./components/Share.jsx";
 import { ModuleChatActions } from "./components/ModuleChatActions.jsx";
 import { Toaster, toast } from "sonner";
@@ -299,6 +300,14 @@ export default function App() {
     repo: null, // null = the server's default repo; "" = none
     groupId: "", // the owner's group a chat from a group's «+» goes into; that one new chat only
   }));
+
+  // A new chat never opens pinned on a model no account can serve right now: the remembered pick is dropped
+  // from the draft (not from storage — it comes back once an account serves it again, on the next load).
+  const engineAccounts = usePolling("/api/providers", 60_000)?.providers;
+  useEffect(() => {
+    if (chat || !draft.model) return;
+    if (!modelRunnable(draft.model, engineAccounts, familyOf)) setDraft((d) => (d.model === draft.model ? { ...d, model: "" } : d));
+  }, [draft.model, engineAccounts, Boolean(chat)]);
 
   // «پیش‌فرض کن» on an engine: new chats stop carrying the model last picked here (Providers.jsx).
   useEffect(() => {

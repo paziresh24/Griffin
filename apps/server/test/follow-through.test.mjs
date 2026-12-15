@@ -90,6 +90,23 @@ test("runner: nothing is sent on where something will wake it, or where it is no
   }
 });
 
+// 2026-12-12 (owner: «جی پی تی خیلی متوقف میشه و کار رو تموم نمیکنه»): Codex, Antigravity and Kimi are kind "openai" too, but their turn
+// runs in the vendor's program: the OpenAI HTTP loop that nudges a promise is not there, so the runner must. The HTTP engine still
+// nudges itself and is skipped here.
+test("runner: a vendor-program engine (kind openai, cli) is nudged on a promise; the HTTP openai engine is not", async () => {
+  for (const [label, extra, wantSends] of [["cli engine", { cli: true }, 2], ["http engine", {}, 1]]) {
+    const store = tmpStore("griffin-ft-");
+    const { sdk, sends } = scriptedSdk(["پوش شد. بعد از سبز شدن CI ایمیج را می‌سازم.", "انجام شد."]);
+    const runner = createRunner({ store, sdk: { ...sdk, kind: "openai", ...extra }, agentOptions: async () => ({}), followThrough: () => true, log: { error() {} } });
+    const chat = store.createChat({ title: "t" });
+    await runner.send(chat.id, { text: "بساز و نصب کن", ownerText: true });
+    await until(() => events(store, chat.id, "run.finished").length >= 1);
+    await new Promise((resolve) => setTimeout(resolve, 80));
+    assert.equal(sends.length, wantSends, label);
+    if (wantSends === 2) assert.equal(sends[1], FOLLOW_THROUGH_NUDGE);
+  }
+});
+
 // Claude Code answers a background task that ended (the watcher «sleep 200» before checking CI) in a
 // turn of its own. That turn is a run of the chat now: seen, and «در حال کار» until it ends.
 function fakeClaude() {

@@ -51,4 +51,44 @@ describe("sentry", () => {
     const f = frames("Error: x\n    at foo (/a/apps/server/src/b.mjs:10:5)\n    at /a/apps/server/src/c.mjs:3:1\n    at /private/customer.mjs:9:1");
     assert.deepEqual(f.map((x) => x.lineno), [3, 10]);
   });
+
+  it("sends a browser error in a fixed shape, bundle frames only, and throttles repeats", async () => {
+    const posts = [];
+    let t = 0;
+    const s = createSentry({ dsn: DSN, release: "abc", install: "h", now: () => t, fetchImpl: async (url, init) => { posts.push(JSON.parse(init.body.split("\n")[2])); return { ok: true }; } });
+    const err = { type: "TypeError", message: "x is undefined", frames: [{ file: "index-abc12345.js", line: 10, col: 5 }, { file: "vendor-xyz12345.js", line: 2, col: 1 }], route: "chat" };
+    assert.equal(await s.captureClient(err), true);
+    assert.equal(await s.captureClient(err), false, "same error inside a minute");
+    const ev = posts[0];
+    assert.equal(ev.tags.kind, "frontend");
+    assert.equal(ev.tags.route, "chat");
+    assert.equal(ev.exception.values[0].type, "TypeError");
+    assert.deepEqual(ev.exception.values[0].stacktrace.frames.map((f) => f.filename), ["vendor-xyz12345.js", "index-abc12345.js"]);
+    assert.equal(await s.captureClient({ type: "Weird", message: "m".repeat(500), frames: [], route: "home" }), true);
+    assert.equal(posts[1].exception.values[0].type, "Error", "an unknown type is the generic one");
+    assert.equal(ev.platform, "javascript");
+    assert.equal(posts[1].exception.values[0].value, undefined);
+    assert.ok(!JSON.stringify(ev).includes("x is undefined"));
+    await s.captureClient({ route: "private-page", frames: [{ file: "private-data.js", line: 1, col: 1 }] });
+    assert.equal(posts[2].tags.route, "other");
+    assert.deepEqual(posts[2].exception.values[0].stacktrace.frames, []);
+  });
+});
+
+it("validates browser failure metadata and separates API and console events", async () => {
+  const events = [];
+  const s = createSentry({ dsn: DSN, fetchImpl: async (_, init) => {
+    events.push(JSON.parse(init.body.split("\n")[2]));
+    return { ok: true };
+  } });
+  const api = { source: "api", endpoint: "chats", method: "POST", status: 503, message: "private" };
+  assert.equal(await s.captureClient(api), true);
+  assert.equal(await s.captureClient(api), false);
+  assert.equal(await s.captureClient({ ...api, status: 200 }), false);
+  assert.equal(await s.captureClient({ ...api, endpoint: "private", method: "private", status: "network" }), true);
+  assert.equal(await s.captureClient({ source: "console", type: "Error", message: "private" }), true);
+  assert.equal(events[0].message.formatted, "API POST /api/chats (503)");
+  assert.equal(events[1].tags.endpoint, "other");
+  assert.equal(events[2].tags.source, "console");
+  assert.doesNotMatch(JSON.stringify(events), /private/);
 });

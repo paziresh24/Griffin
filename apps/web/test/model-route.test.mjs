@@ -84,3 +84,11 @@ test("every new Persian string has an English translation", () => {
     for (const k of keys) assert.ok(k in en, `${file} lacks: ${k}`);
   }
 });
+
+test("blocked, license-refused, auth-expired and credit-empty accounts show red in the model picker instead of green", () => {
+  assert.match(controls, /\["bad_key", "blocked", "license"\]\.includes\(e\.cause\)/);
+  assert.match(controls, /const brokenInfo = \(info\) => Boolean\(info\?\.blocked \|\| info\?\.licenseRequired \|\| info\?\.state === "auth" \|\| info\?\.state === "credit"\)/);
+  assert.match(controls, /const usable = \(id\) => ready\(id\) && !isBroken\(id\) && !limitedNow\(infoOf\(id\)\)/);
+  assert.match(controls, /const dot = \(id\) => \(isBroken\(id\) \? "bg-red-500"/);
+  assert.match(controls, /accountIssueTag\(info\)/);
+});

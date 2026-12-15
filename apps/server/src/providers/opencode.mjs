@@ -17,6 +17,10 @@ const execFileAsync = promisify(nodeExecFile);
 export const OPENCODE_ZEN_URL = "https://opencode.ai/zen/v1";
 export const OPENCODE_MODELS_URL = "https://opencode.ai/zen/v1/models";
 export const OPENCODE_CLI_MARKER = "opencode-cli";
+// opencode.ai/docs/go: a client of the OpenCode gateway names itself and sends one stable session id per
+// conversation. Both are harmless on zen and required for a Go key (see index.mjs OPENAI_PRESETS).
+export const OPENCODE_CLIENT_HEADERS = { "user-agent": "griffin/1.0" };
+export const OPENCODE_SESSION_HEADER = "x-opencode-session";
 export const DEFAULT_OPENCODE_MODEL = "big-pickle";
 
 export const OPENCODE_FREE_MODELS = [
@@ -85,6 +89,10 @@ export function createOpenCodeProvider({
         defaultModel: defaultModel || DEFAULT_OPENCODE_MODEL,
         reasoningEffort,
         securityProfile: SECURITY_ISOLATED,
+        // The OpenCode gateway asks every client to identify itself and to send a stable session id per
+        // conversation; a Go key pasted in this card otherwise answers «MissingSessionID» (2026-12-15).
+        headers: OPENCODE_CLIENT_HEADERS,
+        sessionHeader: OPENCODE_SESSION_HEADER,
         fetchImpl,
         log,
       })
@@ -97,7 +105,9 @@ export function createOpenCodeProvider({
     }
     try {
       const res = await fetchImpl(OPENCODE_MODELS_URL, {
-        headers: realKey ? { authorization: `Bearer ${realKey}` } : {},
+        headers: realKey
+          ? { authorization: `Bearer ${realKey}`, ...OPENCODE_CLIENT_HEADERS, [OPENCODE_SESSION_HEADER]: `griffin-probe-${randomUUID().slice(0, 8)}` }
+          : {},
         signal: AbortSignal.timeout(10_000),
       });
       if (res.ok) {

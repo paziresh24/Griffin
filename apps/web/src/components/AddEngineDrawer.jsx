@@ -1,0 +1,1633 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { AnimatePresence, motion } from "motion/react";
+import {
+  ArrowRight,
+  Boxes,
+  Check,
+  ExternalLink,
+  Globe,
+  KeyRound,
+  Loader2,
+  Package,
+  Plus,
+  RefreshCw,
+  Search,
+  Shield,
+  ShieldAlert,
+  Sparkles,
+  Terminal,
+  X,
+} from "lucide-react";
+import { toast } from "sonner";
+import { api } from "../api.js";
+import { locale, t } from "../i18n.js";
+import { ACP_LOGO, EngineLogo } from "./EngineLogo.jsx";
+import { ProbeResult } from "./Setup.jsx";
+import { ClaudeSignin, OAuthMintSignin, PlanSignin } from "./Providers.jsx";
+
+const TABS = [
+  { id: "oauth", label: t("ورود با اکانت (OAuth)"), icon: KeyRound },
+  { id: "apikey", label: t("کلید API و سرویس‌ها"), icon: Globe },
+  { id: "acp", label: t("رجیستری رسمی ACP"), icon: Boxes },
+  { id: "free", label: t("رایگان و محلی"), icon: Sparkles },
+];
+
+const OAUTH_SAFE_ITEMS = [
+  {
+    id: "oauth-claude",
+    tab: "oauth",
+    group: "safe",
+    title: "Claude (Pro / Max / Team)",
+    subtitle: t("ورود رسمی با برنامهٔ Claude Code در پوشهٔ مجزای هر اکانت (همراه با سهمیه و نشست کامل)"),
+    badge: t("CLI رسمی"),
+    logo: "claude",
+    flowType: "claude",
+    kind: "claude",
+  },
+  {
+    id: "oauth-codex-cli",
+    tab: "oauth",
+    group: "safe",
+    title: t("ChatGPT — Codex CLI رسمی"),
+    subtitle: t("ورود و اجرای درخواست‌ها با باینری رسمی codex app-server شرکت OpenAI"),
+    badge: t("باینری رسمی"),
+    logo: "codex",
+    flowType: "plan",
+    kind: "openai",
+    plan: "codex",
+    transport: "cli",
+  },
+  {
+    id: "oauth-antigravity-agy",
+    tab: "oauth",
+    group: "safe",
+    title: t("Google Antigravity (باینری رسمی agy)"),
+    subtitle: t("ورود و اجرا از طریق برنامهٔ رسمی ACP گوگل (نیازمند اشتراک Google AI Pro/Ultra)"),
+    badge: t("ACP رسمی"),
+    logo: "antigravity",
+    flowType: "plan",
+    kind: "openai",
+    plan: "antigravity",
+  },
+  {
+    id: "oauth-zcode-zai",
+    tab: "oauth",
+    group: "safe",
+    title: t("ZCode — Z.ai (صدور خودکار کلید GLM)"),
+    subtitle: t("ورود OAuth به Z.ai، ساخت خودکار کلید API از پروژهٔ شخصی/تیمی و فعال‌سازی کارت‌های ریست سهمیه"),
+    badge: t("صدور کلید + ریست"),
+    logo: "zai",
+    flowType: "mint",
+    mintMethod: "zcode-zai",
+    supportsHarnessToggle: true,
+    defaultHarness: "claude",
+    claudeEndpoint: "zai",
+    openaiPreset: "zai",
+  },
+  {
+    id: "oauth-zcode-bigmodel",
+    tab: "oauth",
+    group: "safe",
+    title: t("ZCode — BigModel CN (GLM چین)"),
+    subtitle: t("ورود OAuth به حساب Zhipu BigModel چین و صدور خودکار کلید API کدنویسی"),
+    badge: t("صدور کلید"),
+    logo: "zai",
+    flowType: "mint",
+    mintMethod: "zcode-bigmodel",
+    supportsHarnessToggle: true,
+    defaultHarness: "claude",
+    claudeEndpoint: "bigmodel",
+    openaiPreset: "bigmodel",
+  },
+  {
+    id: "oauth-openrouter",
+    tab: "oauth",
+    group: "safe",
+    title: "OpenRouter (OAuth PKCE)",
+    subtitle: t("صدور مستقیم کلید API از OpenRouter با پروتکل استاندارد PKCE بدون کپی دستی کلید"),
+    badge: t("PKCE رسمی"),
+    logo: "openrouter",
+    flowType: "mint",
+    mintMethod: "openrouter",
+    supportsHarnessToggle: true,
+    defaultHarness: "openai",
+    claudeEndpoint: "openrouter",
+    openaiPreset: "openrouter",
+  },
+  {
+    id: "oauth-stepcode-oversea",
+    tab: "oauth",
+    group: "safe",
+    title: "StepCode Global (StepFun AI)",
+    subtitle: t("ورود CLI رسمی StepFun جهانی (platform.stepfun.ai) و دریافت خودکار کلید step_plan"),
+    badge: t("صدور کلید"),
+    logo: "stepcode",
+    flowType: "mint",
+    mintMethod: "stepcode-oversea",
+    supportsHarnessToggle: true,
+    defaultHarness: "claude",
+    claudeEndpoint: "stepcode-oversea",
+    openaiPreset: "stepcode-oversea",
+  },
+  {
+    id: "oauth-stepcode-cn",
+    tab: "oauth",
+    group: "safe",
+    title: t("StepCode CN (StepFun چین)"),
+    subtitle: t("ورود CLI رسمی StepFun چین (platform.stepfun.com) و دریافت خودکار کلید step_plan"),
+    badge: t("صدور کلید"),
+    logo: "stepcode",
+    flowType: "mint",
+    mintMethod: "stepcode",
+    supportsHarnessToggle: true,
+    defaultHarness: "claude",
+    claudeEndpoint: "stepcode",
+    openaiPreset: "stepcode",
+  },
+  {
+    id: "oauth-qoder",
+    tab: "oauth",
+    group: "safe",
+    title: t("Qoder OAuth (.com و .cn)"),
+    subtitle: t("ورود مستقیم مرورگری روی Qoder Agent SDK رسمی با jobToken و تمدید خودکار نشست"),
+    badge: t("SDK رسمی"),
+    logo: "qoder",
+    flowType: "mint",
+    kind: "qoder",
+    mintMethod: "qoder",
+    allowQoderSiteSwitch: true,
+  },
+];
+
+const OAUTH_DIRECT_ITEMS = [
+  {
+    id: "oauth-copilot",
+    tab: "oauth",
+    group: "direct",
+    title: "GitHub Copilot",
+    subtitle: t("ورود با کد دستگاه GitHub و تبدیل خودکار به توکن نشست Copilot (مدل‌های Claude، GPT و Gemini)"),
+    badge: "Device Code",
+    logo: "copilot",
+    flowType: "plan",
+    kind: "openai",
+    plan: "copilot",
+    riskNote: t("این روش کلاینت IDE گیت‌هاب کوپایلت را شبیه‌سازی می‌کند. استفادهٔ سنگین یا خودکار از آی‌پی دیتاسنتر ممکن است باعث محدودیت اشتراک Copilot شود؛ تنظیم پروکسی ثابت توصیه می‌شود."),
+  },
+  {
+    id: "oauth-kimi",
+    tab: "oauth",
+    group: "direct",
+    title: "Kimi Coding (.com)",
+    subtitle: t("ورود با کد دستگاه به اشتراک Kimi Coding (مدل‌های kimi-for-coding و k2.5)"),
+    badge: "Device Code",
+    logo: "kimi",
+    flowType: "plan",
+    kind: "openai",
+    plan: "kimi",
+    riskNote: t("اتصال مستقیم OAuth با شناسهٔ کلاینت Kimi CLI؛ در صورت استفاده از چند سرور مختلف، یک آی‌پی خروجی ثابت برای اکانت تعریف کنید."),
+  },
+  {
+    id: "oauth-kimi-ai",
+    tab: "oauth",
+    group: "direct",
+    title: "Kimi Coding Global (.ai)",
+    subtitle: t("ورود با کد دستگاه به نسخهٔ بین‌المللی Kimi (auth.kimi.ai)"),
+    badge: "Device Code",
+    logo: "kimi",
+    flowType: "plan",
+    kind: "openai",
+    plan: "kimi-ai",
+    riskNote: t("اتصال مستقیم OAuth نسخهٔ جهانی Kimi CLI؛ تنظیم آی‌پی ثابت برای پایداری نشست توصیه می‌شود."),
+  },
+  {
+    id: "oauth-codex-direct",
+    tab: "oauth",
+    group: "direct",
+    title: t("ChatGPT Codex (اتصال مستقیم OAuth)"),
+    subtitle: t("اتصال مستقیم HTTP به بک‌اند Codex بدون اجرای باینری codex app-server"),
+    badge: t("OAuth مستقیم"),
+    logo: "codex",
+    flowType: "plan",
+    kind: "openai",
+    plan: "codex",
+    transport: "",
+    riskNote: t("در این حالت درخواست‌ها مستقیماً بدون باینری رسمی OpenAI ارسال می‌شوند. اگر محدودیت خاصی ندارید، گزینهٔ «Codex CLI رسمی» در بخش بالا امن‌تر است."),
+  },
+  {
+    id: "oauth-antigravity-direct",
+    tab: "oauth",
+    group: "direct",
+    title: t("Google Antigravity (اتصال مستقیم OAuth)"),
+    subtitle: t("اتصال مستقیم به Cloud Code Assist گوگل بدون باینری agy (مشابه CLIProxyAPI)"),
+    badge: t("ریسک بالا"),
+    logo: "antigravity",
+    flowType: "plan",
+    kind: "openai",
+    plan: "antigravity-oauth",
+    riskNote: t("هشدار جدی: گوگل حساسیت بالایی روی کلاینت‌های مستقیم Cloud Code Assist دارد و ممکن است دسترسی اکانت را مسدود کند. فقط با آی‌پی ثابت تمیز و با پذیرش کامل ریسک استفاده کنید."),
+  },
+  {
+    id: "oauth-gemini-cli",
+    tab: "oauth",
+    group: "direct",
+    title: t("Google Gemini CLI (اتصال مستقیم OAuth)"),
+    subtitle: t("استفاده از سهمیهٔ OAuth کلاینت Gemini CLI به‌صورت مستقیم روی پروتکل Cloud Code"),
+    badge: t("OAuth مستقیم"),
+    logo: "geminicli",
+    flowType: "plan",
+    kind: "openai",
+    plan: "gemini-cli",
+    riskNote: t("ارسال درخواست مستقیم خارج از باینری رسمی Gemini CLI ممکن است خلاف شرایط استفادهٔ خودکار گوگل تلقی شود؛ پروکسی اختصاصی توصیه می‌شود."),
+  },
+  {
+    id: "oauth-xai",
+    tab: "oauth",
+    group: "direct",
+    title: "xAI Grok CLI",
+    subtitle: t("ورود با کد دستگاه xAI برای دسترسی اشتراکی به مدل‌های Grok-4 و Grok-4.20"),
+    badge: "Device Code",
+    logo: "xai",
+    flowType: "plan",
+    kind: "openai",
+    plan: "xai",
+    riskNote: t("اتصال مستقیم با شناسهٔ OAuth کلاینت Grok CLI؛ استفاده با آی‌پی ثابت و غیرمشترک توصیه می‌شود."),
+  },
+  {
+    id: "oauth-meta",
+    tab: "oauth",
+    group: "direct",
+    title: "Meta Muse (Llama)",
+    subtitle: t("ورود دستگاهی Meta AI برای استفاده از مدل‌های Muse Spark و Llama"),
+    badge: "Device Code",
+    logo: "meta",
+    flowType: "plan",
+    kind: "openai",
+    plan: "meta",
+    riskNote: t("اتصال از طریق جریان OAuth دستگاهی Meta؛ آی‌پی ایران فیلتر است و باید از پروکسی ثابت خارج از کشور عبور کند."),
+  },
+  {
+    id: "oauth-trae",
+    tab: "oauth",
+    group: "direct",
+    title: t("ByteDance Trae (.ai جهانی)"),
+    subtitle: t("ورود مرورگری به اشتراک IDE Trae با تولید خودکار گواهی دستگاه ECDSA P-256"),
+    badge: "Trae Wire",
+    logo: "trae",
+    flowType: "plan",
+    kind: "openai",
+    plan: "trae",
+    riskNote: t("این روش پروتکل داخلی IDE Trae را شبیه‌سازی می‌کند و ممکن است حساب Trae شما را در معرض محدودیت یا مسدودی قرار دهد."),
+  },
+  {
+    id: "oauth-trae-cn",
+    tab: "oauth",
+    group: "direct",
+    title: t("ByteDance Trae CN (.cn چین)"),
+    subtitle: t("ورود مرورگری به نسخهٔ چین IDE Trae (trae.cn)"),
+    badge: "Trae CN",
+    logo: "trae",
+    flowType: "plan",
+    kind: "openai",
+    plan: "trae-cn",
+    riskNote: t("شبیه‌سازی پروتکل داخلی IDE Trae نسخهٔ چین؛ با مسئولیت کاربر و ترجیحاً با آی‌پی ثابت استفاده شود."),
+  },
+  {
+    id: "oauth-doubaowork",
+    tab: "oauth",
+    group: "direct",
+    title: "ByteDance Doubao Work",
+    subtitle: t("ورود با اسکن کد QR در اپلیکیشن Doubao و اجرای مدل‌های Seed از طریق پروتکل Samantha"),
+    badge: t("اسکن QR"),
+    logo: "doubaowork",
+    flowType: "plan",
+    kind: "openai",
+    plan: "doubaowork",
+    riskNote: t("متصل به نشست وب Doubao Work؛ تغییر آی‌پی یا استفادهٔ هم‌زمان سنگین ممکن است نشست را باطل یا حساب را محدود کند."),
+  },
+  {
+    id: "oauth-workbuddy",
+    tab: "oauth",
+    group: "direct",
+    title: "Tencent WorkBuddy (CN)",
+    subtitle: t("ورود مرورگری به اشتراک Tencent Copilot نسخهٔ چین (copilot.tencent.com)"),
+    badge: t("ورود مرورگر"),
+    logo: "workbuddy",
+    flowType: "plan",
+    kind: "openai",
+    plan: "workbuddy",
+    riskNote: t("شبیه‌سازی پلاگین کدنویسی Tencent WorkBuddy؛ ممکن است مشمول محدودیت‌های استفادهٔ غیررسمی شود."),
+  },
+  {
+    id: "oauth-workbuddy-ai",
+    tab: "oauth",
+    group: "direct",
+    title: "Tencent CodeBuddy Global (.ai)",
+    subtitle: t("ورود مرورگری به نسخهٔ جهانی CodeBuddy (codebuddy.ai)"),
+    badge: t("ورود مرورگر"),
+    logo: "workbuddy",
+    flowType: "plan",
+    kind: "openai",
+    plan: "workbuddy-ai",
+    riskNote: t("شبیه‌سازی پلاگین CodeBuddy Global؛ استفاده با پروکسی ثابت توصیه می‌شود."),
+  },
+  {
+    id: "oauth-mimo",
+    tab: "oauth",
+    group: "direct",
+    title: "Xiaomi MiMo",
+    subtitle: t("ورود با حساب یا اسکن QR شیائومی (مدل‌های ۱ میلیون توکنی در پروفایل ایزوله)"),
+    badge: t("QR · ایزوله"),
+    logo: "mimo",
+    flowType: "plan",
+    kind: "openai",
+    plan: "mimo",
+    forcedIsolated: true,
+    riskNote: t("نشست وب Xiaomi MiMo همیشه در حالت ایزوله (بدون دسترسی به شل و اسرار سرور) اجرا می‌شود."),
+  },
+];
+
+const API_KEY_ITEMS = [
+  {
+    id: "key-claude",
+    tab: "apikey",
+    title: t("Anthropic Claude (کلید رسمی API)"),
+    subtitle: t("اجرای کامل Claude Code با کلید sk-ant-api03 (پرداخت به‌ازای مصرف، بدون محدودیت هم‌زمانی اشتراک)"),
+    logo: "claude",
+    kind: "claude",
+    placeholder: "sk-ant-api03-...",
+  },
+  {
+    id: "key-zai-claude",
+    tab: "apikey",
+    title: t("Z.ai — GLM Coding Plan (روی موتور Claude Code)"),
+    subtitle: t("اجرای GLM-5.4 / 5.3 با تمام ابزارها، مهارت‌ها و حافظهٔ Claude Code روی پایانهٔ Anthropic-compatible"),
+    badge: t("پیشنهادی برای GLM"),
+    logo: "zai",
+    kind: "claude",
+    endpoint: "zai",
+    placeholder: t("کلید API از z.ai..."),
+  },
+  {
+    id: "key-zai-openai",
+    tab: "apikey",
+    title: t("Z.ai — GLM Coding Plan (سازگار با OpenAI)"),
+    subtitle: t("اتصال سبک OpenAI-compatible به api.z.ai/api/coding/paas/v4 با امکان چرخش کلید"),
+    logo: "zai",
+    kind: "openai",
+    preset: "zai",
+    defaultModel: "glm-5.4",
+  },
+  {
+    id: "key-bigmodel-claude",
+    tab: "apikey",
+    title: t("BigModel CN — GLM (روی موتور Claude Code)"),
+    subtitle: t("پایانهٔ open.bigmodel.cn/api/anthropic روی موتور کامل Claude Code"),
+    logo: "zai",
+    kind: "claude",
+    endpoint: "bigmodel",
+  },
+  {
+    id: "key-stepcode-claude",
+    tab: "apikey",
+    title: t("StepCode Global / CN (کلید API)"),
+    subtitle: t("اتصال به StepFun StepCode روی موتور Claude Code یا OpenAI-compatible"),
+    logo: "stepcode",
+    kind: "claude",
+    endpoint: "stepcode-oversea",
+    allowStepRegionToggle: true,
+  },
+  {
+    id: "key-openai",
+    tab: "apikey",
+    title: t("OpenAI (کلید رسمی API)"),
+    subtitle: t("اتصال مستقیم به api.openai.com/v1 برای مدل‌های GPT-5.4، o3 و GPT-4.1"),
+    logo: "openai",
+    kind: "openai",
+    preset: "openai",
+    defaultModel: "gpt-5.4",
+    placeholder: "sk-proj-...",
+  },
+  {
+    id: "key-openrouter",
+    tab: "apikey",
+    title: t("OpenRouter (کلید API)"),
+    subtitle: t("دسترسی به صدها مدل (Claude، Gemini، DeepSeek، Qwen) با یک کلید sk-or-v1"),
+    logo: "openrouter",
+    kind: "openai",
+    preset: "openrouter",
+    placeholder: "sk-or-v1-...",
+  },
+  {
+    id: "key-synthetic",
+    tab: "apikey",
+    title: t("Synthetic.new (روی موتور Claude Code)"),
+    subtitle: t("پایانهٔ Anthropic-compatible سرویس Synthetic با قفل خودکار سهمیهٔ هفتگی"),
+    logo: "synthetic",
+    kind: "claude",
+    endpoint: "synthetic",
+  },
+  {
+    id: "key-opencode-go",
+    tab: "apikey",
+    title: "OpenCode Go",
+    subtitle: t("اشتراک مدل‌های کدنویسی باز (opencode.ai/inference/go/v1) با هدر نشست پایدار"),
+    logo: "opencode",
+    kind: "openai",
+    preset: "opencode-go",
+    defaultModel: "kimi-k3.1-pro",
+  },
+  {
+    id: "key-qoder-pat",
+    tab: "apikey",
+    title: t("Qoder (توکن دسترسی شخصی PAT)"),
+    subtitle: t("اتصال با Personal Access Token از qoder.com/account/integrations"),
+    logo: "qoder",
+    kind: "qoder",
+    helpUrl: "https://qoder.com/account/integrations",
+    helpLabel: t("ساخت توکن در qoder.com"),
+  },
+  {
+    id: "key-cursor",
+    tab: "apikey",
+    title: t("Cursor (کلید API)"),
+    subtitle: t("اجرای ایجنت Cursor با کلید حساب (نیازمند مسیر خروجی بدون تحریم)"),
+    logo: "cursor",
+    kind: "cursor",
+  },
+  {
+    id: "key-codex-custom",
+    tab: "apikey",
+    title: t("Codex CLI با آدرس و کلید سفارشی"),
+    subtitle: t("اجرای باینری رسمی codex در برابر سرویس‌های سازگار با Responses API"),
+    logo: "codex",
+    kind: "openai",
+    codexCli: true,
+    customUrl: true,
+    defaultModel: "gpt-5.4",
+  },
+  {
+    id: "key-custom-openai",
+    tab: "apikey",
+    title: t("سرویس دلخواه OpenAI-Compatible"),
+    subtitle: t("هر درگاه سازگار با /v1/chat/completions (vLLM، LiteLLM، گیت‌وی سازمانی و …) با کشف زندهٔ مدل‌ها"),
+    logo: "openai",
+    kind: "openai",
+    customUrl: true,
+  },
+  {
+    id: "key-custom-claude",
+    tab: "apikey",
+    title: t("سرویس دلخواه Anthropic-Compatible"),
+    subtitle: t("اجرای Claude Code روی هر آدرس سازگار با /v1/messages با تنظیم مدل اصلی و کوچک"),
+    logo: "claude",
+    kind: "claude",
+    endpoint: "custom",
+    customClaude: true,
+  },
+];
+
+const FREE_ITEMS = [
+  {
+    id: "free-ollama",
+    tab: "free",
+    title: t("Ollama (مدل‌های محلی سرور)"),
+    subtitle: t("اتصال به Ollama روی همین سرور یا شبکهٔ داخلی بدون نیاز به کلید واقعی"),
+    badge: t("محلی"),
+    logo: "ollama",
+    kind: "openai",
+    preset: "ollama",
+    defaultBaseUrl: "http://host.docker.internal:11434/v1",
+    keyOptional: true,
+    defaultKeyIfEmpty: "ollama",
+  },
+  {
+    id: "free-opencode-cli",
+    tab: "free",
+    title: t("OpenCode CLI (رایگان)"),
+    subtitle: t("اجرای مستقیم باینری OpenCode بدون نیاز به کلید API یا ثبت‌نام (ایزوله)"),
+    badge: t("بدون کلید"),
+    logo: "opencode",
+    kind: "opencode",
+    keyOptional: true,
+    forcedIsolated: true,
+  },
+  {
+    id: "free-kilo",
+    tab: "free",
+    title: t("Kilo Gateway (رایگان)"),
+    subtitle: t("درگاه رایگان Kilo بدون نیاز به کلید API (پروفایل ایزوله)"),
+    badge: t("بدون کلید"),
+    logo: "openai",
+    kind: "openai",
+    preset: "kilo-free",
+    keyOptional: true,
+    forcedIsolated: true,
+  },
+  {
+    id: "free-aistudio",
+    tab: "free",
+    title: t("Google AI Studio (کلید رایگان Gemini)"),
+    subtitle: t("پایدارترین روش رایگان گوگل؛ پشتیبانی از چرخش خودکار بین چند کلید روی خطای ۴۲۹"),
+    badge: t("پیشنهادی رایگان"),
+    logo: "geminicli",
+    kind: "openai",
+    preset: "gemini-aistudio",
+    multiKeyDefault: true,
+    forcedIsolated: true,
+    helpUrl: "https://aistudio.google.com/apikey",
+    helpLabel: t("دریافت کلید از AI Studio"),
+  },
+  {
+    id: "free-groq",
+    tab: "free",
+    title: t("Groq (سریع و رایگان)"),
+    subtitle: t("اجرای فوق‌سریع مدل‌های باز با کلید رایگان console.groq.com و چرخش چندکلیدی"),
+    badge: t("چندکلیدی"),
+    logo: "openai",
+    kind: "openai",
+    preset: "groq",
+    multiKeyDefault: true,
+    forcedIsolated: true,
+  },
+  {
+    id: "free-nvidia",
+    tab: "free",
+    title: t("NVIDIA NIM (رایگان)"),
+    subtitle: t("کاتالوگ مدل‌های کدنویسی NVIDIA با پشتیبانی از چند کلید هم‌زمان"),
+    badge: t("چندکلیدی"),
+    logo: "openai",
+    kind: "openai",
+    preset: "nvidia-nim",
+    multiKeyDefault: true,
+    forcedIsolated: true,
+  },
+  {
+    id: "free-openrouter",
+    tab: "free",
+    title: t("OpenRouter Free (فقط مدل‌های رایگان)"),
+    subtitle: t("فیلتر خودکار روی مدل‌های :free در OpenRouter تا هیچ هزینه‌ای کسر نشود"),
+    badge: t("ایزوله"),
+    logo: "openrouter",
+    kind: "openai",
+    preset: "openrouter-free",
+    multiKeyDefault: true,
+    forcedIsolated: true,
+  },
+  {
+    id: "free-mistral",
+    tab: "free",
+    title: "Mistral Free (Codestral / Devstral)",
+    subtitle: t("طرح رایگان Mistral La Plateforme با پشتیبانی از چرخش کلید"),
+    badge: t("چندکلیدی"),
+    logo: "openai",
+    kind: "openai",
+    preset: "mistral-free",
+    multiKeyDefault: true,
+    forcedIsolated: true,
+  },
+  {
+    id: "free-github-models",
+    tab: "free",
+    title: t("GitHub Models (رایگان)"),
+    subtitle: t("استفاده از مدل‌های GPT-4.1 و DeepSeek با یک Personal Access Token سادهٔ گیت‌هاب"),
+    badge: t("رایگان"),
+    logo: "copilot",
+    kind: "openai",
+    preset: "github-models",
+    multiKeyDefault: true,
+    forcedIsolated: true,
+  },
+  {
+    id: "free-gemini-web",
+    tab: "free",
+    title: t("Gemini Web (کوکی مرورگر — آزمایشی)"),
+    subtitle: t("اتصال با کوکی نشست gemini.google.com از طریق سایدکار داخلی (ایزوله)"),
+    badge: t("آزمایشی"),
+    logo: "geminicli",
+    kind: "openai",
+    preset: "gemini-web",
+    forcedIsolated: true,
+    riskNote: t("توجه: کوکی Gemini Web به آی‌پی مرورگر بسته است و معمولاً پس از چرخش ۶۰ دقیقه‌ای منقضی می‌شود. برای کار پایدار، «Google AI Studio» پیشنهاد می‌شود."),
+  },
+  {
+    id: "free-gemini-web2api",
+    tab: "free",
+    title: t("Gemini Web 2 (بدون کوکی)"),
+    subtitle: t("چت و ابزار با gemini.google.com از طریق gemini-web2api؛ بدون حساب و کوکی (کوکی اختیاری)"),
+    badge: t("آزمایشی"),
+    logo: "geminicli",
+    kind: "openai",
+    preset: "gemini-web2api",
+    forcedIsolated: true,
+    keyOptional: true,
+    riskNote: t("ساخت تصویر و ویدیو ندارد. گوگل ممکن است درخواست‌های زیاد را کند یا مسدود کند."),
+  },
+];
+
+const ACP_COMMON_ENV_KEYS = [
+  "ANTHROPIC_API_KEY",
+  "OPENAI_API_KEY",
+  "GEMINI_API_KEY",
+  "OPENROUTER_API_KEY",
+  "XAI_API_KEY",
+];
+
+export function AddEngineDrawer({ open, onClose, data, onAdded }) {
+  const [tab, setTab] = useState("oauth");
+  const [search, setSearch] = useState("");
+  const [selected, setSelected] = useState(null); // catalog item or { flowType: "acp", acp: agent }
+
+  // ACP registry state
+  const [acpList, setAcpList] = useState([]);
+  const [acpLoading, setAcpLoading] = useState(false);
+  const [acpError, setAcpError] = useState("");
+  const acpLoadedRef = useRef(false);
+
+  // Configuration form state for selected item
+  const [label, setLabel] = useState("");
+  const [proxyUrl, setProxyUrl] = useState("");
+  const [timezone, setTimezone] = useState("");
+  const [securityProfile, setSecurityProfile] = useState("trusted");
+  const [harnessMode, setHarnessMode] = useState("claude"); // "claude" | "openai" for ZCode/StepCode/OpenRouter
+  const [stepRegion, setStepRegion] = useState("stepcode-oversea");
+  const [baseUrl, setBaseUrl] = useState("");
+  const [model, setModel] = useState("");
+  const [smallModel, setSmallModel] = useState("");
+  const [contextWindow, setContextWindow] = useState("");
+  const [apiKey, setApiKey] = useState("");
+  const [multiKey, setMultiKey] = useState(false);
+  const [acpEnvRows, setAcpEnvRows] = useState([]);
+  const [probedModels, setProbedModels] = useState([]);
+  const [probing, setProbing] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [probeResult, setProbeResult] = useState(null);
+  const [createdId, setCreatedId] = useState(null);
+
+  const loadAcp = useCallback(async (force = false) => {
+    setAcpLoading(true);
+    setAcpError("");
+    try {
+      const r = await api(`/api/acp-registry${force ? "?refresh=1" : ""}`);
+      setAcpList(Array.isArray(r?.agents) ? r.agents : []);
+      acpLoadedRef.current = true;
+    } catch (e) {
+      setAcpError(e.message || t("رجیستری ACP بارگذاری نشد"));
+    }
+    setAcpLoading(false);
+  }, []);
+
+  useEffect(() => {
+    if (!open) return;
+    if (!acpLoadedRef.current) loadAcp(false);
+  }, [open, loadAcp]);
+
+  useEffect(() => {
+    if (!open) return undefined;
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    const onKey = (e) => {
+      if (e.key === "Escape" && !saving) onClose?.();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => {
+      document.body.style.overflow = prevOverflow;
+      window.removeEventListener("keydown", onKey);
+    };
+  }, [open, saving, onClose]);
+
+  const selectItem = (item) => {
+    setSelected(item);
+    setLabel("");
+    setProxyUrl("");
+    setTimezone("");
+    setSecurityProfile(item?.forcedIsolated ? "isolated" : "trusted");
+    setHarnessMode(item?.defaultHarness || "claude");
+    setStepRegion("stepcode-oversea");
+    const presetObj = item?.preset ? (data?.presets || []).find((p) => p.id === item.preset) : null;
+    setBaseUrl(item?.defaultBaseUrl || presetObj?.baseUrl || "");
+    setModel(item?.defaultModel || presetObj?.defaultModel || "");
+    setSmallModel("");
+    setContextWindow("");
+    setApiKey("");
+    setMultiKey(Boolean(item?.multiKeyDefault || presetObj?.multiKey));
+    setAcpEnvRows([]);
+    setProbedModels(Array.isArray(presetObj?.models) ? presetObj.models.map((m) => (typeof m === "string" ? { id: m, name: m } : m)) : []);
+    setProbeResult(null);
+    setCreatedId(null);
+  };
+
+  const resetAndClose = () => {
+    if (saving) return;
+    setSelected(null);
+    setSearch("");
+    onClose?.();
+  };
+
+  const buildCreateBody = () => {
+    if (!selected) return null;
+    const common = {
+      ...(label.trim() ? { label: label.trim() } : {}),
+      ...(proxyUrl.trim() ? { proxyUrl: proxyUrl.trim() } : {}),
+      ...(timezone.trim() ? { timezone: timezone.trim() } : {}),
+      ...(selected.forcedIsolated || securityProfile === "isolated" ? { securityProfile: "isolated" } : {}),
+    };
+    if (selected.flowType === "acp") {
+      const acpEnv = {};
+      for (const row of acpEnvRows) {
+        const k = String(row.key || "").trim().toUpperCase();
+        const v = String(row.value || "").trim();
+        if (k && v) acpEnv[k] = v;
+      }
+      return {
+        kind: "openai",
+        acpAgent: selected.acp.id,
+        ...(Object.keys(acpEnv).length ? { acpEnv } : {}),
+        ...common,
+      };
+    }
+    if (selected.flowType === "claude") {
+      return { kind: "claude", ...common };
+    }
+    if (selected.flowType === "plan") {
+      return {
+        kind: "openai",
+        plan: selected.plan,
+        ...(selected.transport ? { transport: selected.transport } : {}),
+        ...common,
+      };
+    }
+    if (selected.flowType === "mint") {
+      if (selected.kind === "qoder") {
+        return { kind: "qoder", ...common };
+      }
+      if (selected.supportsHarnessToggle && harnessMode === "claude") {
+        return { kind: "claude", endpoint: selected.claudeEndpoint, ...common };
+      }
+      return { kind: "openai", preset: selected.openaiPreset, ...common };
+    }
+    // API key or Free engine
+    const finalKey = apiKey.trim() || (selected.defaultKeyIfEmpty || "");
+    if (selected.allowStepRegionToggle) {
+      return {
+        kind: "claude",
+        endpoint: stepRegion,
+        ...(finalKey ? { apiKey: finalKey } : {}),
+        ...common,
+      };
+    }
+    if (selected.customClaude) {
+      return {
+        kind: "claude",
+        endpoint: "custom",
+        baseUrl: baseUrl.trim(),
+        model: model.trim(),
+        ...(smallModel.trim() ? { smallModel: smallModel.trim() } : {}),
+        ...(Number(contextWindow) > 0 ? { contextWindow: Number(contextWindow) } : {}),
+        ...(finalKey ? { apiKey: finalKey } : {}),
+        ...common,
+      };
+    }
+    return {
+      kind: selected.kind,
+      ...(selected.endpoint ? { endpoint: selected.endpoint } : {}),
+      ...(selected.preset ? { preset: selected.preset } : {}),
+      ...(selected.codexCli ? { codexCli: true } : {}),
+      ...((selected.customUrl || selected.preset === "ollama") && baseUrl.trim() ? { baseUrl: baseUrl.trim() } : {}),
+      ...(model.trim() ? { model: model.trim() } : {}),
+      ...(finalKey ? { apiKey: finalKey } : {}),
+      ...common,
+    };
+  };
+
+  // Lazy account creator passed into ClaudeSignin / PlanSignin / OAuthMintSignin:
+  // creates the account right when Sign In is clicked (with proxyUrl & timezone already saved!),
+  // or updates proxyUrl/timezone/label if the user tweaked them before retrying.
+  const ensureOAuthAccount = async () => {
+    const body = buildCreateBody();
+    if (createdId) {
+      await api(`/api/providers/${createdId}`, {
+        method: "PATCH",
+        body: {
+          ...(label.trim() ? { label: label.trim() } : {}),
+          proxyUrl: proxyUrl.trim(),
+          timezone: timezone.trim(),
+          ...(body?.acpEnv ? { acpEnv: body.acpEnv, acpEnvReplace: true } : {}),
+        },
+      });
+      return createdId;
+    }
+    const r = await api("/api/providers", { method: "POST", body });
+    setCreatedId(r.id);
+    await onAdded?.(null);
+    return r.id;
+  };
+
+  const probeDraftModels = async () => {
+    setProbing(true);
+    try {
+      const r = await api("/api/providers/probe-models", {
+        method: "POST",
+        body: {
+          baseUrl: baseUrl.trim(),
+          preset: selected?.preset || "",
+          apiKey: apiKey.trim(),
+          proxyUrl: proxyUrl.trim(),
+        },
+      });
+      if (!r?.ok) {
+        toast.error(r?.error || t("خواندن مدل‌ها ناموفق بود"));
+      } else if (!r.models?.length) {
+        toast.message(t("مدلی از این آدرس برنگشت؛ نام مدل را دستی بنویسید."));
+      } else {
+        setProbedModels(r.models);
+        if (!model && r.models[0]?.id) setModel(r.models[0].id);
+        toast.success(t("{n} مدل از سرویس خوانده شد", { n: r.models.length.toLocaleString(locale) }));
+      }
+    } catch (e) {
+      toast.error(e.message);
+    }
+    setProbing(false);
+  };
+
+  const saveDirectEngine = async () => {
+    if (!selected) return;
+    if (!selected.keyOptional && selected.flowType !== "acp" && !apiKey.trim()) {
+      toast.error(t("ابتدا کلید یا توکن دسترسی را وارد کنید."));
+      return;
+    }
+    if ((selected.customUrl || selected.customClaude) && !baseUrl.trim()) {
+      toast.error(t("آدرس سرویس (Base URL) را وارد کنید."));
+      return;
+    }
+    if (selected.customClaude && !model.trim()) {
+      toast.error(t("نام مدل اصلی را وارد کنید."));
+      return;
+    }
+    setSaving(true);
+    setProbeResult(null);
+    try {
+      let targetId = createdId;
+      const body = buildCreateBody();
+      if (!targetId) {
+        const created = await api("/api/providers", { method: "POST", body });
+        targetId = created.id;
+        setCreatedId(targetId);
+      } else {
+        await api(`/api/providers/${targetId}`, { method: "PATCH", body });
+      }
+      if (selected.flowType === "acp") {
+        await onAdded?.(targetId);
+        resetAndClose();
+        setSaving(false);
+        return;
+      }
+      const check = await api(`/api/doctor/engine/${targetId}?fresh=1`).catch((e) => ({ ok: false, detail: e.message }));
+      setProbeResult(check);
+      await onAdded?.(check?.ok ? targetId : null);
+      if (check?.ok) {
+        resetAndClose();
+      } else {
+        toast.error(t("موتور ساخته شد اما تست اتصال خطا داد؛ جزئیات را بررسی و اصلاح کنید."));
+      }
+    } catch (e) {
+      toast.error(e.message);
+    }
+    setSaving(false);
+  };
+
+  const query = search.trim().toLowerCase();
+  const matchItem = (it) =>
+    !query ||
+    [it.title, it.subtitle, it.badge, it.plan, it.preset, it.endpoint, it.mintMethod, it.id]
+      .filter(Boolean)
+      .some((s) => String(s).toLowerCase().includes(query));
+
+  const filteredAcp = useMemo(() => {
+    const sorted = [...acpList].sort((a, b) => Number(b.usable) - Number(a.usable) || String(a.name).localeCompare(String(b.name)));
+    if (!query) return sorted;
+    return sorted.filter((a) =>
+      [a.id, a.name, a.description, a.license, a.website].filter(Boolean).some((s) => String(s).toLowerCase().includes(query)),
+    );
+  }, [acpList, query]);
+
+  const hasAcpEnvFilled = acpEnvRows.some((r) => String(r.key || "").trim() && String(r.value || "").trim());
+  const field = "w-full rounded-xl border bg-background px-3 py-2 text-sm";
+  const labelCls = "mb-1 block text-xs font-medium text-muted-foreground";
+
+  const renderCatalogCard = (item) => (
+    <button
+      key={item.id}
+      type="button"
+      onClick={() => selectItem(item)}
+      className="press group flex w-full items-start gap-3 rounded-2xl border bg-card p-3.5 text-right transition-colors hover:border-primary/40 hover:bg-muted/30"
+    >
+      <div className="mt-0.5 flex size-10 shrink-0 items-center justify-center rounded-xl border bg-muted/40">
+        <EngineLogo id={item.logo} className="size-5" bare />
+      </div>
+      <div className="min-w-0 flex-1">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <span className="text-sm font-semibold text-foreground group-hover:text-primary">{item.title}</span>
+          <div className="flex items-center gap-1.5">
+            {item.riskNote ? (
+              <span className="inline-flex items-center gap-1 rounded-full bg-warn/12 px-2 py-0.5 text-[10px] font-medium text-warn">
+                <ShieldAlert className="size-3" /> {t("نیازمند احتیاط")}
+              </span>
+            ) : null}
+            {item.badge ? (
+              <span className="rounded-full bg-muted px-2 py-0.5 text-[10px] font-medium text-muted-foreground">
+                {item.badge}
+              </span>
+            ) : null}
+          </div>
+        </div>
+        <p className="mt-1 text-xs leading-5 text-muted-foreground">{item.subtitle}</p>
+      </div>
+    </button>
+  );
+
+  const renderAcpCard = (agent) => (
+    <div
+      key={agent.id}
+      className={`flex flex-col justify-between gap-3 rounded-2xl border bg-card p-3.5 transition-colors ${agent.usable ? "hover:border-primary/40" : "opacity-65"}`}
+    >
+      <div className="flex items-start gap-3">
+        <EngineLogo id={ACP_LOGO[agent.id]} iconSrc={agent.icon} className="size-10 shrink-0" />
+        <div className="min-w-0 flex-1">
+          <div className="flex flex-wrap items-center gap-1.5">
+            <span className="text-sm font-semibold text-foreground" dir="auto">{agent.name}</span>
+            {agent.version ? (
+              <span dir="ltr" className="rounded bg-muted px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground">
+                v{agent.version}
+              </span>
+            ) : null}
+            {agent.distKind ? (
+              <span dir="ltr" className="inline-flex items-center gap-1 rounded-full bg-primary/10 px-2 py-0.5 font-mono text-[10px] font-medium text-primary">
+                {agent.distKind === "npx" ? <Package className="size-2.5" /> : <Terminal className="size-2.5" />}
+                {agent.distKind}
+              </span>
+            ) : (
+              <span className="rounded-full bg-warn/12 px-2 py-0.5 text-[10px] text-warn">
+                {t("فاقد بستهٔ تاییدشده روی این سرور")}
+              </span>
+            )}
+          </div>
+          {agent.description ? (
+            <p className="mt-1 line-clamp-2 text-xs leading-5 text-muted-foreground" dir="auto">{agent.description}</p>
+          ) : null}
+        </div>
+      </div>
+
+      <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border/50 pt-2.5 text-[11px]">
+        <div className="flex flex-wrap items-center gap-2 text-muted-foreground">
+          {agent.license ? <span dir="ltr">{agent.license}</span> : null}
+          {agent.website ? (
+            <a href={agent.website} target="_blank" rel="noreferrer" className="inline-flex items-center gap-0.5 hover:text-foreground hover:underline">
+              {t("سایت")} <ExternalLink className="size-2.5" />
+            </a>
+          ) : null}
+          {agent.repository ? (
+            <a href={agent.repository} target="_blank" rel="noreferrer" className="inline-flex items-center gap-0.5 hover:text-foreground hover:underline">
+              {t("مخزن")} <ExternalLink className="size-2.5" />
+            </a>
+          ) : null}
+        </div>
+        <button
+          type="button"
+          disabled={!agent.usable}
+          onClick={() =>
+            selectItem({
+              id: `acp-${agent.id}`,
+              flowType: "acp",
+              acp: agent,
+              title: agent.name,
+              subtitle: agent.description || `ACP Registry · ${agent.id}`,
+              logo: ACP_LOGO[agent.id],
+              iconSrc: agent.icon,
+            })
+          }
+          className="press inline-flex items-center gap-1 rounded-xl bg-primary px-3 py-1.5 text-xs font-medium text-primary-foreground disabled:cursor-not-allowed disabled:opacity-40"
+        >
+          <Plus className="size-3.5" /> {t("انتخاب و اتصال")}
+        </button>
+      </div>
+    </div>
+  );
+
+  return (
+    <AnimatePresence>
+      {open ? (
+        <div className="fixed inset-0 z-50 flex justify-end" dir="rtl" role="dialog" aria-modal="true" aria-label={t("افزودن موتور هوش مصنوعی")}>
+          <motion.div
+            key="backdrop"
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            transition={{ duration: 0.18 }}
+            onClick={resetAndClose}
+            className="fixed inset-0 bg-black/50 backdrop-blur-[2px]"
+          />
+
+          <motion.div
+            key="drawer"
+            initial={{ x: "-100%", opacity: 0.6 }}
+            animate={{ x: 0, opacity: 1 }}
+            exit={{ x: "-100%", opacity: 0.6 }}
+            transition={{ type: "spring", damping: 30, stiffness: 320 }}
+            className="relative z-10 flex h-full w-full max-w-2xl flex-col border-s bg-background shadow-2xl"
+          >
+            {/* Sticky Header */}
+            <div className="flex items-center justify-between gap-3 border-b bg-card/80 px-5 py-4 backdrop-blur-md">
+              <div className="flex min-w-0 items-center gap-2.5">
+                {selected ? (
+                  <button
+                    type="button"
+                    onClick={() => setSelected(null)}
+                    disabled={saving}
+                    className="press inline-flex items-center gap-1 rounded-xl border bg-background px-2.5 py-1.5 text-xs font-medium hover:bg-muted"
+                  >
+                    <ArrowRight className="size-3.5" /> {t("بازگشت")}
+                  </button>
+                ) : null}
+                <div className="min-w-0">
+                  <h2 className="truncate text-base font-semibold">
+                    {selected ? selected.title : t("افزودن موتور یا پروایدر جدید")}
+                  </h2>
+                  <p className="truncate text-xs text-muted-foreground">
+                    {selected
+                      ? t("پیکربندی خروجی شبکه، امنیت و اتصال حساب")
+                      : t("ورود مستقیم با اکانت (OAuth)، کلید API، رجیستری رسمی ACP یا موتورهای رایگان")}
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={resetAndClose}
+                className="press rounded-xl border p-2 text-muted-foreground hover:bg-muted hover:text-foreground"
+                aria-label={t("بستن")}
+              >
+                <X className="size-4" />
+              </button>
+            </div>
+
+            {!selected ? (
+              <>
+                {/* Search & Category Tabs */}
+                <div className="space-y-3 border-b bg-card/40 px-5 py-3">
+                  <div className="relative">
+                    <Search className="pointer-events-none absolute start-3 top-2.5 size-4 text-muted-foreground" />
+                    <input
+                      value={search}
+                      onChange={(e) => setSearch(e.target.value)}
+                      placeholder={t("جستجوی موتور، سرویس یا ایجنت ACP (مثلاً Claude، Copilot، Kimi، Trae، StepCode، Goose)…")}
+                      className="w-full rounded-xl border bg-background py-2 ps-9 pe-8 text-xs focus:border-primary focus:outline-none"
+                    />
+                    {search ? (
+                      <button
+                        type="button"
+                        onClick={() => setSearch("")}
+                        className="absolute end-2.5 top-2 rounded p-0.5 text-muted-foreground hover:text-foreground"
+                      >
+                        <X className="size-3.5" />
+                      </button>
+                    ) : null}
+                  </div>
+
+                  {!query ? (
+                    <div className="flex flex-wrap gap-1.5">
+                      {TABS.map((tb) => {
+                        const Icon = tb.icon;
+                        const active = tab === tb.id;
+                        return (
+                          <button
+                            key={tb.id}
+                            type="button"
+                            onClick={() => setTab(tb.id)}
+                            className={`press inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-medium transition-colors ${
+                              active ? "bg-primary text-primary-foreground shadow-xs" : "border bg-background text-muted-foreground hover:bg-muted hover:text-foreground"
+                            }`}
+                          >
+                            <Icon className="size-3.5" />
+                            <span>{t(tb.label)}</span>
+                            {tb.id === "acp" && acpList.length ? (
+                              <span className={`rounded-full px-1.5 py-0.2 text-[10px] tabular-nums ${active ? "bg-primary-foreground/20 text-primary-foreground" : "bg-muted text-muted-foreground"}`}>
+                                {acpList.length.toLocaleString(locale)}
+                              </span>
+                            ) : null}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  ) : null}
+                </div>
+
+                {/* Catalog Body */}
+                <div className="flex-1 space-y-5 overflow-y-auto p-5">
+                  {query ? (
+                    <div className="space-y-4">
+                      {[...OAUTH_SAFE_ITEMS, ...OAUTH_DIRECT_ITEMS, ...API_KEY_ITEMS, ...FREE_ITEMS].filter(matchItem).length > 0 ? (
+                        <div className="space-y-2.5">
+                          <h3 className="text-xs font-semibold text-muted-foreground">{t("پروایدرها و سرویس‌ها")}</h3>
+                          {[...OAUTH_SAFE_ITEMS, ...OAUTH_DIRECT_ITEMS, ...API_KEY_ITEMS, ...FREE_ITEMS].filter(matchItem).map(renderCatalogCard)}
+                        </div>
+                      ) : null}
+                      {filteredAcp.length > 0 ? (
+                        <div className="space-y-2.5">
+                          <h3 className="text-xs font-semibold text-muted-foreground">{t("ایجنت‌های رجیستری رسمی ACP")}</h3>
+                          <div className="grid gap-2.5 sm:grid-cols-2">{filteredAcp.map(renderAcpCard)}</div>
+                        </div>
+                      ) : null}
+                      {[...OAUTH_SAFE_ITEMS, ...OAUTH_DIRECT_ITEMS, ...API_KEY_ITEMS, ...FREE_ITEMS].filter(matchItem).length === 0 && filteredAcp.length === 0 ? (
+                        <p className="py-12 text-center text-xs text-muted-foreground">{t("موتوری با این عبارت پیدا نشد.")}</p>
+                      ) : null}
+                    </div>
+                  ) : tab === "oauth" ? (
+                    <>
+                      <div className="space-y-2.5">
+                        <div className="flex items-center justify-between">
+                          <h3 className="text-xs font-semibold text-foreground">{t("رسمی و صدور کلید (پیشنهادی و کم‌ریسک)")}</h3>
+                          <span className="text-[11px] text-muted-foreground">{t("کلاینت رسمی یا کلید API استاندارد")}</span>
+                        </div>
+                        <div className="space-y-2">{OAUTH_SAFE_ITEMS.map(renderCatalogCard)}</div>
+                      </div>
+
+                      <div className="space-y-2.5 pt-2">
+                        <div className="rounded-2xl border border-warn/30 bg-warn/8 p-3 text-xs leading-6 text-warn">
+                          <div className="flex items-center gap-1.5 font-semibold">
+                            <ShieldAlert className="size-4 shrink-0" />
+                            <span>{t("ورود مستقیم اشتراک (آزادی انتخاب با آگاهی از ریسک مسدودی)")}</span>
+                          </div>
+                          <p className="mt-1 text-[11px] text-foreground/85">
+                            {t("روش‌های زیر پروتکل داخلی CLI یا IDE سرویس‌دهنده را مستقیماً اجرا می‌کنند (مشابه CLIProxyAPI و oh-my-cpa). برخی فروشندگان استفادهٔ خودکار یا اتصال از آی‌پی دیتاسنتر را خلاف شرایط استفاده می‌دانند؛ پیش از ورود حتماً در مرحلهٔ بعد «پروکسی اختصاصی ثابت» تنظیم کنید.")}
+                          </p>
+                        </div>
+                        <div className="space-y-2">{OAUTH_DIRECT_ITEMS.map(renderCatalogCard)}</div>
+                      </div>
+                    </>
+                  ) : tab === "apikey" ? (
+                    <div className="space-y-2">{API_KEY_ITEMS.map(renderCatalogCard)}</div>
+                  ) : tab === "free" ? (
+                    <div className="space-y-2">{FREE_ITEMS.map(renderCatalogCard)}</div>
+                  ) : (
+                    <div className="space-y-3">
+                      <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border bg-card p-3 text-xs">
+                        <div className="space-y-0.5">
+                          <p className="font-semibold text-foreground">{t("رجیستری رسمی Agent Client Protocol (ACP)")}</p>
+                          <p className="text-[11px] text-muted-foreground">
+                            {t("هر ایجنت به‌صورت خودکار دانلود، صحت‌سنجی (SHA-256 / npx) و در پوشهٔ مجزای خودش اجرا می‌شود.")}
+                          </p>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => loadAcp(true)}
+                          disabled={acpLoading}
+                          className="press inline-flex items-center gap-1.5 rounded-xl border bg-background px-3 py-1.5 text-xs font-medium hover:bg-muted disabled:opacity-50"
+                        >
+                          <RefreshCw className={`size-3.5 ${acpLoading ? "animate-spin" : ""}`} />
+                          {t("تازه‌سازی فهرست")}
+                        </button>
+                      </div>
+
+                      {acpLoading && !acpList.length ? (
+                        <div className="flex items-center justify-center gap-2 py-12 text-xs text-muted-foreground">
+                          <Loader2 className="size-4 animate-spin" /> {t("در حال دریافت فهرست رسمی ایجنت‌های ACP…")}
+                        </div>
+                      ) : acpError && !acpList.length ? (
+                        <div className="rounded-2xl border border-bad/25 bg-bad/8 p-4 text-center text-xs text-bad">
+                          <p>{acpError}</p>
+                          <button type="button" onClick={() => loadAcp(true)} className="mt-2 rounded-lg border bg-background px-3 py-1 text-foreground">
+                            {t("تلاش دوباره")}
+                          </button>
+                        </div>
+                      ) : (
+                        <div className="grid gap-2.5 sm:grid-cols-2">{filteredAcp.map(renderAcpCard)}</div>
+                      )}
+                    </div>
+                  )}
+                </div>
+              </>
+            ) : (
+              /* Selected Item Configuration & Connection View */
+              <div className="flex-1 space-y-4 overflow-y-auto p-5">
+                {/* Summary Banner */}
+                <div className="flex items-start gap-3 rounded-2xl border bg-card p-3.5">
+                  <EngineLogo id={selected.logo} iconSrc={selected.iconSrc} className="size-10 shrink-0" />
+                  <div className="min-w-0 flex-1">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <h3 className="text-sm font-semibold">{selected.title}</h3>
+                      {createdId ? (
+                        <span dir="ltr" className="rounded-md bg-ok/12 px-2 py-0.5 font-mono text-[10px] font-medium text-ok">
+                          {createdId}
+                        </span>
+                      ) : null}
+                    </div>
+                    <p className="mt-0.5 text-xs leading-5 text-muted-foreground">{selected.subtitle}</p>
+                  </div>
+                </div>
+
+                {/* Explicit Risk Warning Banner for Unofficial / Direct OAuth */}
+                {selected.riskNote ? (
+                  <div className="rounded-2xl border border-warn/35 bg-warn/10 p-3.5 text-xs leading-6">
+                    <div className="flex items-center gap-2 font-semibold text-warn">
+                      <ShieldAlert className="size-4 shrink-0" />
+                      <span>{t("هشدار ریسک حساب کاربری")}</span>
+                    </div>
+                    <p className="mt-1 text-foreground/90">{selected.riskNote}</p>
+                  </div>
+                ) : null}
+
+                {/* Harness toggle for ZCode / StepCode / OpenRouter OAuth */}
+                {selected.supportsHarnessToggle && !createdId ? (
+                  <div className="rounded-2xl border bg-card p-3.5">
+                    <span className={labelCls}>{t("موتور اجرای این حساب")}</span>
+                    <div className="mt-1.5 grid gap-2 sm:grid-cols-2">
+                      <button
+                        type="button"
+                        onClick={() => setHarnessMode("claude")}
+                        className={`rounded-xl border p-2.5 text-right text-xs transition-colors ${harnessMode === "claude" ? "border-primary bg-primary/8 text-foreground" : "bg-background text-muted-foreground hover:bg-muted/50"}`}
+                      >
+                        <div className="font-semibold">{t("موتور کامل Claude Code (پیشنهادی)")}</div>
+                        <div className="mt-0.5 text-[11px] opacity-80">{t("با تمام ابزارها، شل، مهارت‌ها و فشرده‌سازی خودکار کانتکست")}</div>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setHarnessMode("openai")}
+                        className={`rounded-xl border p-2.5 text-right text-xs transition-colors ${harnessMode === "openai" ? "border-primary bg-primary/8 text-foreground" : "bg-background text-muted-foreground hover:bg-muted/50"}`}
+                      >
+                        <div className="font-semibold">{t("موتور سبک OpenAI-Compatible")}</div>
+                        <div className="mt-0.5 text-[11px] opacity-80">{t("اتصال مستقیم REST با امکان انتخاب حالت ایزوله")}</div>
+                      </button>
+                    </div>
+                  </div>
+                ) : null}
+
+                {selected.allowStepRegionToggle && !createdId ? (
+                  <div className="rounded-2xl border bg-card p-3.5">
+                    <span className={labelCls}>{t("منطقهٔ حساب StepCode")}</span>
+                    <div className="mt-1.5 grid grid-cols-2 gap-2 text-xs">
+                      <button
+                        type="button"
+                        onClick={() => setStepRegion("stepcode-oversea")}
+                        className={`rounded-xl border p-2 font-medium ${stepRegion === "stepcode-oversea" ? "border-primary bg-primary/8 text-primary" : "bg-background text-muted-foreground"}`}
+                      >
+                        Global (api.stepfun.ai)
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setStepRegion("stepcode")}
+                        className={`rounded-xl border p-2 font-medium ${stepRegion === "stepcode" ? "border-primary bg-primary/8 text-primary" : "bg-background text-muted-foreground"}`}
+                      >
+                        China (api.stepfun.com)
+                      </button>
+                    </div>
+                  </div>
+                ) : null}
+
+                {/* Core Account Metadata + Pre-Auth Proxy & Security Profile */}
+                <div className="space-y-3 rounded-2xl border bg-card p-4">
+                  <div className="grid gap-3 sm:grid-cols-2">
+                    <label className="block">
+                      <span className={labelCls}>{t("نام نمایشی (اختیاری)")}</span>
+                      <input
+                        className={field}
+                        value={label}
+                        onChange={(e) => setLabel(e.target.value)}
+                        placeholder={t("مثلاً حساب شخصی یا نام همکار")}
+                      />
+                    </label>
+
+                    {(selected.kind === "openai" || selected.flowType === "acp" || (selected.supportsHarnessToggle && harnessMode === "openai")) && !selected.forcedIsolated ? (
+                      <label className="block">
+                        <span className={labelCls}>{t("سطح دسترسی پیش‌فرض")}</span>
+                        <select className={field} value={securityProfile} onChange={(e) => setSecurityProfile(e.target.value)}>
+                          <option value="trusted">{t("معتمد — دسترسی کامل به ترمینال و ابزارها")}</option>
+                          <option value="isolated">{t("ایزوله — بدون شل و با سانسور اسرار")}</option>
+                        </select>
+                      </label>
+                    ) : selected.forcedIsolated ? (
+                      <div className="flex items-end">
+                        <div className="flex w-full items-center gap-2 rounded-xl border border-amber-500/25 bg-amber-500/8 px-3 py-2 text-xs text-amber-600 dark:text-amber-400">
+                          <Shield className="size-4 shrink-0" />
+                          <span>{t("اجرا در پروفایل امنیتی ایزوله")}</span>
+                        </div>
+                      </div>
+                    ) : null}
+                  </div>
+
+                  {/* Pre-Auth Proxy & Timezone — open automatically when riskNote is present! */}
+                  <details open={Boolean(selected.riskNote || selected.flowType === "claude" || selected.preset === "gemini-web")} className="rounded-xl border bg-background px-3 py-2.5">
+                    <summary className="cursor-pointer text-xs font-medium text-foreground/90">
+                      {t("پروکسی اختصاصی و منطقهٔ زمانی (پیش از اولین اتصال / ورود)")}
+                    </summary>
+                    <div className="mt-2.5 grid gap-3 sm:grid-cols-2">
+                      <label className="block">
+                        <span className={labelCls}>{t("آدرس پروکسی (HTTP / SOCKS5)")}</span>
+                        <input
+                          className={field}
+                          dir="ltr"
+                          value={proxyUrl}
+                          onChange={(e) => setProxyUrl(e.target.value)}
+                          placeholder="socks5://user:pass@127.0.0.1:1080"
+                        />
+                      </label>
+                      <label className="block">
+                        <span className={labelCls}>{t("منطقهٔ زمانی (Timezone)")}</span>
+                        <input
+                          className={field}
+                          dir="ltr"
+                          value={timezone}
+                          onChange={(e) => setTimezone(e.target.value)}
+                          placeholder="America/Toronto"
+                        />
+                      </label>
+                    </div>
+                    <p className="mt-1.5 text-[11px] text-muted-foreground">
+                      {t("با پر کردن این بخش پیش از زدن «ورود»، حتی درخواست اول OAuth و دریافت توکن هم از همین آی‌پی عبور می‌کند و آی‌پی سرور لو نمی‌رود.")}
+                    </p>
+                  </details>
+                </div>
+
+                {/* API Key / Custom Endpoint Fields (when not an OAuth flow) */}
+                {!selected.flowType ? (
+                  <div className="space-y-3 rounded-2xl border bg-card p-4">
+                    {(selected.customUrl || selected.customClaude || selected.preset === "ollama") ? (
+                      <label className="block">
+                        <span className={labelCls}>{t("آدرس سرویس (Base URL)")}</span>
+                        <input
+                          className={field}
+                          dir="ltr"
+                          value={baseUrl}
+                          onChange={(e) => setBaseUrl(e.target.value)}
+                          placeholder={selected.customClaude ? "https://api.example.com/anthropic" : "https://api.example.com/v1"}
+                        />
+                      </label>
+                    ) : null}
+
+                    {!selected.keyOptional || selected.preset === "ollama" ? (
+                      <div className="space-y-1.5">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className={labelCls}>
+                            {selected.preset === "gemini-web"
+                              ? t("مقدار هدر Cookie از تب gemini.google.com")
+                              : multiKey
+                                ? t("کلیدهای API (هر خط یک کلید برای چرخش خودکار)")
+                                : t("کلید دسترسی (API Key)")}
+                          </span>
+                          <div className="flex items-center gap-3">
+                            {selected.helpUrl ? (
+                              <a href={selected.helpUrl} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 text-[11px] text-primary hover:underline">
+                                {t(selected.helpLabel || t("دریافت کلید"))} <ExternalLink className="size-3" />
+                              </a>
+                            ) : null}
+                            {selected.kind === "openai" && selected.preset !== "gemini-web" && !selected.codexCli ? (
+                              <button type="button" onClick={() => setMultiKey((v) => !v)} className="text-[11px] text-primary hover:underline">
+                                {multiKey ? t("حالت تک‌کلید") : t("چند کلید (چرخش ۴۲۹)")}
+                              </button>
+                            ) : null}
+                          </div>
+                        </div>
+                        {multiKey ? (
+                          <textarea
+                            className={field}
+                            rows={3}
+                            dir="ltr"
+                            value={apiKey}
+                            onChange={(e) => setApiKey(e.target.value)}
+                            placeholder={t("هر خط یک کلید API بچسبانید…")}
+                            autoComplete="off"
+                          />
+                        ) : (
+                          <input
+                            className={field}
+                            dir="ltr"
+                            type="password"
+                            value={apiKey}
+                            onChange={(e) => setApiKey(e.target.value)}
+                            placeholder={selected.keyOptional ? t("اختیاری") : (selected.placeholder || t("کلید را اینجا بچسبانید…"))}
+                            autoComplete="off"
+                          />
+                        )}
+                      </div>
+                    ) : null}
+
+                    {(selected.kind === "openai" || selected.customClaude) ? (
+                      <div className="grid gap-3 sm:grid-cols-2">
+                        <label className="block sm:col-span-2">
+                          <span className="mb-1 flex items-center justify-between gap-2 text-xs font-medium text-muted-foreground">
+                            <span>{selected.customClaude ? t("نام مدل اصلی") : t("مدل پیش‌فرض")}</span>
+                            {selected.kind === "openai" && selected.preset !== "gemini-web" ? (
+                              <button
+                                type="button"
+                                onClick={probeDraftModels}
+                                disabled={probing}
+                                className="inline-flex items-center gap-1 text-[11px] font-medium text-primary hover:underline disabled:opacity-50"
+                              >
+                                {probing ? <Loader2 className="size-3 animate-spin" /> : <RefreshCw className="size-3" />}
+                                {t("خواندن زندهٔ مدل‌ها از سرویس")}
+                              </button>
+                            ) : null}
+                          </span>
+                          {probedModels.length > 0 && !selected.customClaude ? (
+                            <div className="space-y-1.5">
+                              <select className={field} dir="ltr" value={model} onChange={(e) => setModel(e.target.value)}>
+                                <option value="">{t("خودکار (پیشنهادی)")}</option>
+                                {probedModels.map((m) => (
+                                  <option key={m.id} value={m.id}>{m.name && m.name !== m.id ? `${m.name} (${m.id})` : m.id}</option>
+                                ))}
+                              </select>
+                              <input
+                                className={`${field} text-xs`}
+                                dir="ltr"
+                                value={model}
+                                onChange={(e) => setModel(e.target.value)}
+                                placeholder={t("یا شناسهٔ دلخواه مدل را تایپ کنید…")}
+                              />
+                            </div>
+                          ) : (
+                            <input
+                              className={field}
+                              dir="ltr"
+                              value={model}
+                              onChange={(e) => setModel(e.target.value)}
+                              placeholder={selected.defaultModel || (selected.customClaude ? "claude-sonnet-4-5" : "gpt-4o")}
+                            />
+                          )}
+                        </label>
+
+                        {selected.customClaude ? (
+                          <>
+                            <label className="block">
+                              <span className={labelCls}>{t("مدل سریع/کوچک (اختیاری)")}</span>
+                              <input className={field} dir="ltr" value={smallModel} onChange={(e) => setSmallModel(e.target.value)} placeholder="claude-haiku-4-5" />
+                            </label>
+                            <label className="block">
+                              <span className={labelCls}>{t("پنجرهٔ کانتکست به توکن (اختیاری)")}</span>
+                              <input className={field} dir="ltr" inputMode="numeric" value={contextWindow} onChange={(e) => setContextWindow(e.target.value.replace(/[^\d]/g, ""))} placeholder="200000" />
+                            </label>
+                          </>
+                        ) : null}
+                      </div>
+                    ) : null}
+
+                    {probeResult ? <ProbeResult result={probeResult} /> : null}
+
+                    <div className="flex flex-wrap items-center gap-2 pt-1">
+                      <button
+                        type="button"
+                        onClick={saveDirectEngine}
+                        disabled={saving}
+                        className="press inline-flex items-center gap-1.5 rounded-xl bg-primary px-4 py-2.5 text-xs font-medium text-primary-foreground disabled:opacity-60"
+                      >
+                        {saving ? <Loader2 className="size-4 animate-spin" /> : <Check className="size-4" />}
+                        {t("ذخیره و آزمایش اتصال")}
+                      </button>
+                      {createdId && probeResult && !probeResult.ok ? (
+                        <button
+                          type="button"
+                          onClick={resetAndClose}
+                          className="press rounded-xl border bg-background px-3.5 py-2.5 text-xs text-muted-foreground hover:text-foreground"
+                        >
+                          {t("نگه داشتن و بستن")}
+                        </button>
+                      ) : null}
+                    </div>
+                  </div>
+                ) : null}
+
+                {/* ACP Agent Environment Variables + Interactive Login */}
+                {selected.flowType === "acp" ? (
+                  <div className="space-y-4">
+                    <div className="space-y-2.5 rounded-2xl border bg-card p-4">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div>
+                          <h4 className="text-xs font-semibold">{t("متغیرهای محیطی ایجنت (اختیاری — برای احراز هویت با کلید API)")}</h4>
+                          <p className="text-[11px] text-muted-foreground">
+                            {t("اگر این ایجنت با متغیر محیطی کار می‌کند، کلیدش را اینجا اضافه کنید؛ مقادیر در خزانهٔ رمزنگاری‌شده ذخیره می‌شوند.")}
+                          </p>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => setAcpEnvRows((r) => [...r, { key: "", value: "" }])}
+                          className="press rounded-lg border px-2.5 py-1 text-xs font-medium text-primary hover:bg-primary/5"
+                        >
+                          {t("+ افزودن متغیر")}
+                        </button>
+                      </div>
+
+                      <div className="flex flex-wrap gap-1.5">
+                        {ACP_COMMON_ENV_KEYS.map((presetKey) => (
+                          <button
+                            key={presetKey}
+                            type="button"
+                            onClick={() => {
+                              if (!acpEnvRows.some((r) => r.key === presetKey)) {
+                                setAcpEnvRows((r) => [...r, { key: presetKey, value: "" }]);
+                              }
+                            }}
+                            className="rounded-md border bg-muted/40 px-2 py-0.5 font-mono text-[10px] text-muted-foreground hover:border-primary/40 hover:text-foreground"
+                            dir="ltr"
+                          >
+                            + {presetKey}
+                          </button>
+                        ))}
+                      </div>
+
+                      {acpEnvRows.map((row, idx) => (
+                        <div key={idx} className="grid gap-2 sm:grid-cols-[200px_1fr_auto]">
+                          <input
+                            className={`${field} font-mono text-xs`}
+                            dir="ltr"
+                            value={row.key}
+                            onChange={(e) => setAcpEnvRows((arr) => arr.map((it, j) => (j === idx ? { ...it, key: e.target.value.toUpperCase().replace(/[^A-Z0-9_]/g, "") } : it)))}
+                            placeholder="OPENAI_API_KEY"
+                          />
+                          <input
+                            className={`${field} font-mono text-xs`}
+                            dir="ltr"
+                            type="password"
+                            autoComplete="off"
+                            value={row.value}
+                            onChange={(e) => setAcpEnvRows((arr) => arr.map((it, j) => (j === idx ? { ...it, value: e.target.value } : it)))}
+                            placeholder={t("مقدار کلید…")}
+                          />
+                          <button
+                            type="button"
+                            onClick={() => setAcpEnvRows((arr) => arr.filter((_, j) => j !== idx))}
+                            className="rounded-lg border px-2.5 py-1 text-xs text-bad hover:bg-bad/10"
+                          >
+                            {t("حذف")}
+                          </button>
+                        </div>
+                      ))}
+
+                      {hasAcpEnvFilled ? (
+                        <div className="pt-1">
+                          <button
+                            type="button"
+                            onClick={saveDirectEngine}
+                            disabled={saving}
+                            className="press inline-flex items-center gap-1.5 rounded-xl bg-primary px-4 py-2 text-xs font-medium text-primary-foreground disabled:opacity-60"
+                          >
+                            {saving ? <Loader2 className="size-3.5 animate-spin" /> : <Check className="size-3.5" />}
+                            {t("ساخت موتور با همین متغیرهای محیطی")}
+                          </button>
+                        </div>
+                      ) : null}
+                    </div>
+
+                    <div className="space-y-2">
+                      <span className="block px-1 text-xs font-semibold text-muted-foreground">
+                        {hasAcpEnvFilled ? t("یا ورود تعاملی از طریق برنامهٔ خود ایجنت:") : t("ورود تعاملی با اکانت ایجنت:")}
+                      </span>
+                      <PlanSignin
+                        id={ensureOAuthAccount}
+                        plan="acp"
+                        onDone={async (id) => {
+                          await onAdded?.(id);
+                          resetAndClose();
+                        }}
+                      />
+                    </div>
+                  </div>
+                ) : null}
+
+                {/* Interactive OAuth Flows */}
+                {selected.flowType === "claude" ? (
+                  <ClaudeSignin
+                    id={ensureOAuthAccount}
+                    onDone={async (id) => {
+                      await onAdded?.(id);
+                      resetAndClose();
+                    }}
+                  />
+                ) : null}
+
+                {selected.flowType === "plan" ? (
+                  <PlanSignin
+                    id={ensureOAuthAccount}
+                    plan={selected.plan}
+                    onDone={async (id) => {
+                      await onAdded?.(id);
+                      resetAndClose();
+                    }}
+                  />
+                ) : null}
+
+                {selected.flowType === "mint" ? (
+                  <OAuthMintSignin
+                    id={ensureOAuthAccount}
+                    method={selected.mintMethod}
+                    allowQoderSiteSwitch={Boolean(selected.allowQoderSiteSwitch)}
+                    onDone={async (id) => {
+                      await onAdded?.(id);
+                      resetAndClose();
+                    }}
+                  />
+                ) : null}
+              </div>
+            )}
+          </motion.div>
+        </div>
+      ) : null}
+    </AnimatePresence>
+  );
+}

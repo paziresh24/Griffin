@@ -186,7 +186,7 @@ export const saidWait = (selected) => Array.isArray(selected) && selected[0] ===
 // the chat stays on its own engine (and hits the limit again, which asks again) until the owner
 // says yes on the card, which pins the chat to the engine he chose.
 // broken(id): the account's login was refused — no waiting brings it back, so even ask mode moves on.
-export function pickRoute(list, { usable, enabled, keyed = () => true, ask = false, kindOf = (id) => id, sameGroup = null, broken = () => false, pinnedModel = null }) {
+export function pickRoute(list, { usable, enabled, keyed = () => true, ask = false, kindOf = (id) => id, sameGroup = null, broken = () => false, pinnedModel = null, equivalent = null }) {
   if (ask) {
     const home = list.find((c) => enabled(c.provider) && keyed(c.provider));
     // The same model on another usable account of the same pool is not a switch: taken without asking.
@@ -211,7 +211,13 @@ export function pickRoute(list, { usable, enabled, keyed = () => true, ask = fal
   const same = pinnedModelId ? list.filter((c) => c.model === pinnedModelId) : [];
   const waiting = same.filter((c) => enabled(c.provider) && keyed(c.provider) && !broken(c.provider));
   if (same.length && (same.some((c) => usable(c.provider)) || waiting.length)) {
-    return same.find((c) => usable(c.provider)) || waiting[0];
+    const free = same.find((c) => usable(c.provider));
+    if (free) return free;
+    // Every account of the chosen model is spent (owner 2026-12-12: jobs sat for 58h on «Individual
+    // quota reached»): a free account running a model of the SAME tier (model-tier.mjs) takes the run
+    // before the chat waits for a reset. Never a weaker or a heavier model.
+    const twin = equivalent && list.find((c) => !same.includes(c) && usable(c.provider) && equivalent(c, pinnedModelId));
+    return twin || waiting[0];
   }
   return list.find((c) => usable(c.provider)) || list.find((c) => enabled(c.provider)) || list[0] || null;
 }
@@ -254,4 +260,13 @@ export function pickFallback(list, current, { usable, nameOf, kindOf = (id) => i
 export function scopeSwitch(list, { home, auto, kind, sameKind }) {
   if (!home) return list;
   return list.filter((c) => c.provider === home.provider || (auto(c.provider) && (!sameKind || kind(c.provider) === kind(home.provider))));
+}
+
+export function soonestFutureReset(times, { errorResetAt = null, now = Date.now() } = {}) {
+  const future = (value) => {
+    const n = Number(value);
+    return Number.isFinite(n) && n > now ? n : null;
+  };
+  const resets = times.map(future).filter(Boolean);
+  return resets.length ? Math.min(...resets) : future(errorResetAt);
 }

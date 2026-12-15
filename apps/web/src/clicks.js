@@ -103,6 +103,15 @@ export function cellOf(x, y, width, height) {
   return `${clamp(x / width)},${clamp(y / height)}${width < 768 ? ",m" : ""}`;
 }
 
+// Rows other collectors count into the same tally (perf-report.js: slow or failed API calls, page speed;
+// error-report.js: uncaught errors). Held until the tally starts, at most 100.
+let activeTally = null;
+const waiting = [];
+export function countRow(row) {
+  if (activeTally) activeTally.add(row);
+  else if (waiting.length < 100) waiting.push(row);
+}
+
 const SEP = "\u0001";
 /** A tally of rows; rage = three clicks on one control within RAGE_MS. */
 export function createTally({ now = () => Date.now(), rageMs = 1500 } = {}) {
@@ -137,6 +146,8 @@ export function createTally({ now = () => Date.now(), rageMs = 1500 } = {}) {
 /** Starts counting on this page; returns a stop function. */
 export function startClicks({ win = window, doc = document, send, everyMs = 30_000, section = () => "" } = {}) {
   const tally = createTally();
+  activeTally = tally;
+  for (const row of waiting.splice(0)) tally.add(row);
   let stopped = false;
   const post =
     send ||
@@ -176,6 +187,7 @@ export function startClicks({ win = window, doc = document, send, everyMs = 30_0
   function stop() {
     if (stopped) return;
     stopped = true;
+    if (activeTally === tally) activeTally = null;
     doc.removeEventListener("click", onClick, { capture: true });
     doc.removeEventListener("pointerup", onPointerUp, { capture: true });
     doc.removeEventListener("visibilitychange", onHide);

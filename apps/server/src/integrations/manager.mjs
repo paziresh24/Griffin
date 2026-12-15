@@ -913,6 +913,29 @@ export function createIntegrations({ store, runner, timelines = null, asks, netw
     return true;
   }
 
+  // The same bot, to a chat the owner named (a group he made for a report): one quiet retry like notifyOwner. It does
+  // not pair the chat: what is said there never starts a run.
+  async function notifyChat(chatId, text, { threadId = null } = {}) {
+    const bot = preferOwnerBot();
+    if (!bot || !chatId) return false;
+    const message = { text: String(text), ...(threadId ? { threadId } : {}) };
+    try {
+      await bot.channel.deliver(String(chatId), message);
+    } catch (error) {
+      if (!/fetch failed|ECONNRESET|ETIMEDOUT|socket/i.test(String(error?.message || error))) throw error;
+      await new Promise((r) => setTimeout(r, 3000));
+      await bot.channel.deliver(String(chatId), message);
+    }
+    return true;
+  }
+
+  // A forum topic in a group, made by the bot (it must be an admin who may manage topics): the thread id, or throws.
+  async function createChatTopic(chatId, name) {
+    const bot = preferOwnerBot();
+    if (!bot?.channel?.createForumTopic) throw new Error("no bot that can make topics");
+    return bot.channel.createForumTopic(String(chatId), name);
+  }
+
   async function deliverRun(chatId, links, { heading = "" } = {}) {
     // A mother chat never speaks by itself (R1): its final text is a report for the owner, and only
     // send_to_person reaches the colleague (desk.mjs).
@@ -1249,6 +1272,8 @@ export function createIntegrations({ store, runner, timelines = null, asks, netw
     bridge,
     desk,
     notifyOwner,
+    notifyChat,
+    createChatTopic,
     channels,
     // Called (via asks.mjs's onSettled hook) the moment a question stops being open — deletes
     // the mirrored Telegram message so only open questions stay visible there.

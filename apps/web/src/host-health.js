@@ -55,6 +55,8 @@ export function engineAlerts(data, now = Date.now()) {
       out.push({ key: `engine:${e.id}`, sig: `engine:${e.id}:credit`, level: "warn", text: t("اعتبار یکی از اکانت‌های شما تمام شده است"), detail: t("اعتبار (Credit) حساب {name} تمام شده؛ تا شارژ نشود آخر صف می‌ماند. {replace}", { name: e.name, replace: meanwhile.replace(t("تا آن موقع"), t("فعلاً")) }) });
     } else if (e.state === "auth" && e.licenseRequired) {
       out.push({ key: `engine:${e.id}`, sig: `engine:${e.id}:license`, level: "warn", text: t("مجوز آنتی‌گرویتی تأیید نشد"), detail: t("گوگل مجوز استفادهٔ حساب {name} را تأیید نکرده است (#3501).", { name: e.name }) });
+    } else if (e.state === "auth" && e.blocked) {
+      out.push({ key: `engine:${e.id}`, sig: `engine:${e.id}:blocked`, level: "warn", text: t("دسترسی یکی از اکانت‌های شما مسدود شده است"), detail: t("دسترسی حساب {name} از سوی سرویس‌دهنده مسدود شده و کاری به آن نمی‌رود. {replace}", { name: e.name, replace: meanwhile.replace(t("تا آن موقع"), t("فعلاً")) }) });
     } else if (e.state === "auth") {
       out.push({ key: `engine:${e.id}`, sig: `engine:${e.id}:auth`, level: "warn", text: t("ورود یکی از اکانت‌های شما منقضی شده است"), detail: t("ورود یا کلید حساب {name} پذیرفته نشد و کاری به آن نمی‌رود؛ در تنظیمات ← موتورها دوباره وارد شوید. {replace}", { name: e.name, replace: meanwhile.replace(t("تا آن موقع"), t("فعلاً")) }) });
     }
@@ -85,6 +87,9 @@ const CLEARED = { cpu: 70, memory: 85, disk: 80 };
 // An engine's limit can lapse for a moment and come back (a passing test of a cheaper model clears the
 // mark, the next run on the dear one sets it again): it is forgotten only after this long without it.
 export const ENGINE_GRACE_MS = 30 * 60_000;
+// A login that expired / an account that is blocked stays so until a person acts: «متوجه شدم» holds for a day
+// (Ghane 2026-12-09: the same «ورود منقضی شده» line came back and had to be dismissed again and again).
+export const ENGINE_AUTH_GRACE_MS = 24 * 60 * 60_000;
 /** The dismissed list without what is over: an engine that has been usable for ENGINE_GRACE_MS, a load
  *  well below its level. Only a source that has been read counts (engines / host are null until their
  *  first answer). seen = when each dismissed engine alert was last active (sig -> ms), kept by the caller.
@@ -101,7 +106,7 @@ export function pruneDismissed(dismissed, { engines = null, host = null, seen = 
       }
       // Never seen active here (dismissed before this was kept): the clock starts now.
       marks[sig] ??= now;
-      if (now - marks[sig] < grace) return true;
+      if (now - marks[sig] < (/:(auth|blocked|license)$/.test(sig) ? Math.max(grace, ENGINE_AUTH_GRACE_MS) : grace)) return true;
       delete marks[sig];
       return false;
     }
@@ -115,4 +120,17 @@ export function pruneDismissed(dismissed, { engines = null, host = null, seen = 
   });
   for (const sig of Object.keys(marks)) if (!kept.includes(sig)) delete marks[sig];
   return { dismissed: kept, seen: marks };
+}
+
+export function listenForDismissed(win, { storageKey, eventName, read, update }) {
+  const sync = (event) => {
+    if (event?.type === "storage" && event.key !== null && event.key !== storageKey) return;
+    update(read());
+  };
+  win.addEventListener("storage", sync);
+  win.addEventListener(eventName, sync);
+  return () => {
+    win.removeEventListener("storage", sync);
+    win.removeEventListener(eventName, sync);
+  };
 }

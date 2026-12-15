@@ -7,12 +7,24 @@ import { ASK_TOOL, ASK_REQUESTER_TOOL } from "./asks.mjs";
 import { OWNER_TASK_TOOL } from "./todos.mjs";
 import { FORWARDING_TOOLS, peerReachable } from "./related.mjs";
 import { motherInfo, SHARED } from "./integrations/mother.mjs";
+import { genv } from "./env.mjs";
+import { compactReceipt, planWaves } from "./dag-lanes.mjs";
+import { WORKER_NOTE_KEY } from "./worker-tools.mjs";
 
 // ask_agent: free-text request to a peer agent. Runs in a child chat whose tools come from
 // the peer's profile (tools_json). Discovery is via list_agents / agent profiles in the DB.
 
 export const ASK_AGENT_TOOL = "ask_agent";
 export const DELEGATE_TOOL = "delegate";
+export const RUN_WORKERS_TOOL = "run_workers";
+const MAX_RUNNING_WORKERS = 6;
+const workerLimit = () => Math.max(1, Math.min(6, Number(genv("WORKERS_MAX", 3)) || 3));
+const textJson = (value) => ({ content: [{ type: "text", text: JSON.stringify(value) }] });
+
+// What a worker is told. Static (the same bytes for every worker: its prefix caches); the task follows.
+export function workerMessage(request) {
+  return `[کارگر خواندنی — یک orchestrator این کار کوچک را به تو سپرده؛ فقط می‌خوانی و جست‌وجو می‌کنی، هیچ‌چیز را عوض نمی‌کنی و از کسی نمی‌پرسی]\nجواب را کوتاه بده (حداکثر ~۱۵۰ کلمه): آنچه پیدا کردی با مسیر/شماره‌خط/شناسهٔ دقیق. اگر فرض درخواست غلط بود یا ابزارت کم بود، بنویس BLOCKED و دلیلش؛ حدس نزن.\n\n${request}`;
+}
 export const SUBTASKS_TOOL = "subtasks";
 const DELEGATE_KV = "delegate:"; // delegate:<childChatId> -> { parent, agent, state: running|done|reported, status }
 
@@ -136,6 +148,8 @@ export function createPeers({
   consultAccounts = async () => ({ error: "consult is not set up on this server" }),
   consultTimeoutMs = CONSULT_TIMEOUT_MS,
   consultPollMs = CONSULT_POLL_MS,
+  // workerChoice: (parentChat) -> { provider, model, effort, via } (worker-pick.mjs; index.mjs knows the engines).
+  workerChoice = () => null,
 }) {
   const childrenOf = new Map(); // parentChatId -> Set(childChatId)
   const askTail = new Map(); // parentChatId -> Promise — serialize parallel ask_agent calls
@@ -299,6 +313,11 @@ export function createPeers({
     const still = mine.filter((d) => d.state === "running");
     const parts = done.map((d) => {
       const env = buildEnvelope(store, d.childId, { status: d.status === "finished" ? "finished" : d.status, error: d.error });
+      // A worker leaves a bounded receipt; its tool list and failures come from its own events (dag-lanes.mjs).
+      if (d.worker) {
+        const failed = env.facts.filter((f) => f.result?.isError || /^\s*(error|خطا)\b|"error"\s*:/i.test(String(typeof f.result === "string" ? f.result : JSON.stringify(f.result ?? "")).slice(0, 200)));
+        return `${compactReceipt({ id: d.task || d.childId, status: env.status, summary: env.summary || env.brief || "", tools: env.facts.map((f) => f.tool), failures: failed.map((f) => f.tool), unknowns: env.unknowns }).text}\n`;
+      }
       const label = CALLER_LABELS[d.agent] || d.agent;
       return (
         `### ${label} — ${env.status} (subtask ${d.childId})\n` +
@@ -381,6 +400,87 @@ export function createPeers({
             text: JSON.stringify({ subtask: child.id, agent: target, state: "working", note: "نتیجه خودکار به همین چت گزارش می‌شود؛ منتظر نمان و نوبتت را تمام کن." }),
           }],
         };
+      },
+    };
+  }
+
+  // ---- run_workers (orchestrator mode, GRIFFIN_ORCHESTRATOR=on): a plan of small read-only tasks, one
+  // wave at a time, on light workers. Planning is code (dag-lanes.mjs), the model is code too
+  // (worker-pick.mjs, via workerChoice), and what comes back is a receipt the server builds.
+  const workerRunning = (parentChatId) => delegatesOf(parentChatId).filter((d) => d.worker && d.state === "running").length;
+
+  function workersTool(parentChatId) {
+    return {
+      description:
+        "Orchestrator mode: hand a plan of small READ-ONLY tasks (search, read, collect, compare) to light workers and keep your own thinking for planning and checking. tasks: [{id, request, deps?: [ids]}]; done?: ids of earlier tasks already reported. Only the first wave that is ready starts (at most " +
+        `${workerLimit()} at once); the rest is returned as deferred — submit it with done set once the receipts are in. Each worker reports a short receipt whose tool list comes from its run, not from its own words. Workers never write, send, ask a person or start agents: do those yourself, after you have read the receipts.`,
+      inputSchema: {
+        type: "object",
+        properties: {
+          tasks: {
+            type: "array",
+            items: {
+              type: "object",
+              properties: { id: { type: "string" }, request: { type: "string", description: "one atomic question with the exact paths/ids to read; say what to return" }, deps: { type: "array", items: { type: "string" } } },
+              required: ["id", "request"],
+              additionalProperties: false,
+            },
+          },
+          done: { type: "array", items: { type: "string" } },
+        },
+        required: ["tasks"],
+        additionalProperties: false,
+      },
+      async execute(args) {
+        const fail = (error) => ({ isError: true, content: [{ type: "text", text: error }] });
+        const parent = store.getChat(parentChatId);
+        if (!parent) return fail("parent chat missing");
+        if (store.getKv(`${WORKER_NOTE_KEY}${parentChatId}`)) return fail("a worker cannot start workers");
+        const tasks = Array.isArray(args?.tasks) ? args.tasks : [];
+        const done = new Set((args?.done || []).map((d) => String(d).trim()));
+        for (const task of tasks) {
+          if (!String(task?.request || "").trim()) return fail(`task ${task?.id ?? "?"} has no request`);
+          if (String(task.request).length > MAX_REQUEST) return fail(`task ${task.id} request too long`);
+        }
+        const plan = planWaves(tasks.map((t) => ({ id: t.id, deps: (t.deps || []).filter((d) => !done.has(String(d).trim())) })), { maxParallel: workerLimit() });
+        if (!plan.ok) return fail(plan.error);
+        const room = Math.max(0, MAX_RUNNING_WORKERS - workerRunning(parentChatId));
+        const now1 = plan.waves[0].slice(0, room);
+        if (!now1.length) return fail(`${MAX_RUNNING_WORKERS} workers are already running: wait for their receipts`);
+        const byId = new Map(tasks.map((t) => [String(t.id).trim(), t]));
+        const pick = workerChoice(parent) || { provider: parent.provider || null, model: null, effort: "low", via: "same-model-low" };
+        const callerAgent = parent.agent || DEFAULT_AGENT;
+        const prior = parseChain(parent.call_chain);
+        const started = [];
+        for (const id of now1) {
+          const task = byId.get(id);
+          const request = String(task.request).trim();
+          const child = store.createChat({
+            title: `⚙ ${id}: ${request.split("\n")[0].slice(0, 60)}`,
+            model: pick.model ? `${pick.provider}:${pick.model}` : parent.model,
+            mode: "agent",
+            caller: parent.caller || "owner",
+            agent: callerAgent,
+            parentChatId,
+            callChain: prior.concat(callerAgent),
+            provider: normalizeProvider(pick.provider || parent.provider),
+          });
+          if (pick.effort) store.updateChat(child.id, { effort: pick.effort });
+          // The worker's whole life on this model; index.mjs reads this to give it read-only tools.
+          store.setKv(`${WORKER_NOTE_KEY}${child.id}`, { parent: parentChatId, task: id, via: pick.via, model: pick.model, provider: pick.provider });
+          writeDelegate(child.id, { parent: parentChatId, agent: callerAgent, request, state: "running", at: now().toISOString(), worker: true, task: id });
+          watchChild(child.id);
+          started.push({ id, subtask: child.id });
+          try {
+            await runner.send(child.id, { text: workerMessage(request), images: [] });
+          } catch (error) {
+            childDone(child.id, "error", String(error?.message || error));
+          }
+        }
+        const later = plan.waves.slice(1).map((wave) => wave.slice());
+        const overflow = plan.waves[0].slice(now1.length);
+        if (overflow.length) later.unshift(overflow);
+        return textJson({ started, via: pick.via, model: pick.model ? `${pick.provider}:${pick.model}` : null, effort: pick.effort, deferred: later, note: "رسیدها خودکار می‌رسند؛ منتظر نمان. بعد از رسیدن، بخش deferred را با done=[idهای انجام‌شده] بفرست." });
       },
     };
   }
@@ -733,6 +833,7 @@ export function createPeers({
     tool,
     consultTool,
     delegateTool,
+    workersTool,
     subtasksTool,
     pendingDelegates,
     cancelChildren, hasChildren: (parentChatId) => (childrenOf.get(parentChatId)?.size || 0) > 0, buildEnvelope: (chatId, meta) => buildEnvelope(store, chatId, meta) };

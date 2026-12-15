@@ -1388,7 +1388,13 @@ export function openStore(file, { seedProvider, coalesceMs = Number(process.env.
     },
 
     _insertEventRow(chatId, runId, type, data = {}, at = now()) {
-      const info = q.insertEvent.run(chatId, runId, type, JSON.stringify(data), at);
+      let info;
+      try {
+        info = q.insertEvent.run(chatId, runId, type, JSON.stringify(data), at);
+      } catch (failure) {
+        if (failure?.errcode !== 787) throw failure;
+        return { id: 0, runId, type, data, at };
+      }
       const event = { id: Number(info.lastInsertRowid), runId, type, data, at };
       if (runId) {
         if (type === "usage") q.runUsage.run(usageTotal(data), runId);
@@ -1759,6 +1765,18 @@ export function openStore(file, { seedProvider, coalesceMs = Number(process.env.
       return store.searchChatHits(query, { ...options, snippets: 0 }).map((h) => h.id);
     },
 
+    // The opening of each chat's first user message (chat id -> text), for the descriptive search
+    // (describe-search.mjs): one query for the whole list.
+    firstUserTexts(ids, max = 200) {
+      const list = [...new Set((ids || []).map(String))].slice(0, 500);
+      if (!list.length) return new Map();
+      const marks = list.map(() => "?").join(",");
+      const rows = db
+        .prepare(`SELECT chat_id, substr(json_extract(data, '$.text'), 1, ?) AS t FROM events WHERE type = 'user' AND id IN (SELECT MIN(id) FROM events WHERE type = 'user' AND chat_id IN (${marks}) GROUP BY chat_id)`)
+        .all(max, ...list);
+      return new Map(rows.map((r) => [r.chat_id, String(r.t || "")]));
+    },
+
     // The chats whose messages hold `query`, newest hit first: the exact phrase first, then chats that
     // hold every word of it in one message (any order). The first `snippets` chats carry the text
     // around their newest hit (FTS5 snippet, the match between \u0002 and \u0003) so the sidebar
@@ -1978,6 +1996,14 @@ export function openStore(file, { seedProvider, coalesceMs = Number(process.env.
       else db.prepare("UPDATE notes SET started_chat_id = ?, updated_at = ? WHERE id = ? AND status = 'started'").run(startedChatId, now(), id);
       bus.emit("inbox", { type: "note" });
       return store.getNote(id);
+    },
+
+    /** Open and failed notes of ONE chat — timed ones by run_at, then untimed ones newest first. */
+    listChatNotes(chatId, { limit = 200 } = {}) {
+      return db
+        .prepare("SELECT n.*, c.title AS chat_title FROM notes n LEFT JOIN chats c ON c.id = n.chat_id WHERE n.chat_id = ? AND n.status IN ('open', 'failed') ORDER BY n.run_at IS NULL, n.run_at ASC, n.created_at DESC, n.rowid DESC LIMIT ?")
+        .all(String(chatId || ""), limit)
+        .map((row) => ({ ...row }));
     },
 
     deleteNote(id) {

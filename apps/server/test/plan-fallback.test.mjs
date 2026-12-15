@@ -25,6 +25,7 @@ import {
   pickAccountHop,
   pickFallback,
   pickRoute,
+  soonestFutureReset,
   accountMoveNote,
   planFallbackMode,
   waitLabel,
@@ -691,4 +692,68 @@ test("pickRoute and pickAccountHop switch across same-pool Gemini accounts in as
     })?.provider,
     "openai-antigravity3",
   );
+});
+
+test("soonestFutureReset ignores free and expired accounts instead of collapsing into now", () => {
+  const now = 1_700_000_000_000;
+  const twoHours = now + 2 * 3_600_000;
+  const threeHours = now + 3 * 3_600_000;
+  assert.equal(soonestFutureReset([0, threeHours, twoHours], { now }), twoHours);
+  assert.equal(soonestFutureReset([0, now - 1], { now, errorResetAt: twoHours }), twoHours);
+  assert.equal(soonestFutureReset([0, now - 1], { now }), null);
+});
+
+test("multi-account limit hopping goes past 8 accounts, schedules the real reset, and sweepLimitResumes continues", async () => {
+  const { store, done } = setup();
+  const base = Date.now();
+  const realReset = base + 2 * 3_600_000;
+  let current = "ag-1";
+  const tried = [];
+  const accounts = Array.from({ length: 10 }, (_, i) => `ag-${i + 1}`);
+  const limits = new Map();
+  const { sdk, sends } = fakeSdk((n) => {
+    if (n <= 10) {
+      tried.push(current);
+      return { status: "error", error: { message: "Individual quota reached. Resets in 2h0m0s.", code: "plan_limit", autoFallback: true, resetsAt: realReset } };
+    }
+    return { status: "finished" };
+  });
+  const runner = createRunner({
+    store,
+    sdk,
+    agentOptions: () => ({}),
+    log: {},
+    runLabel: () => ({ provider: current, model: "gemini-4-hydrogen" }),
+    onPlanLimit: (_chat, err, used) => {
+      const idx = accounts.indexOf(used || current);
+      limits.set(accounts[idx], err?.resetsAt || realReset);
+      if (idx + 1 < accounts.length) {
+        current = accounts[idx + 1];
+        return true;
+      }
+      current = accounts[0];
+      return true;
+    },
+    limitResetAt: (_chat, err) => soonestFutureReset(
+      accounts.map((provider) => limits.get(provider) || 0),
+      { errorResetAt: err?.resetsAt || null },
+    ),
+  });
+  try {
+    const chat = store.createChat({ title: "t" });
+    await runner.send(chat.id, { text: "ادامه بده" });
+    await until(() => runsDone(store, chat.id, 10));
+    await new Promise((r) => setTimeout(r, 30));
+    assert.equal(tried.length, 10, "hopped through all 10 accounts past the old cap of 8");
+    const scheduledAt = runner.limitResumeAt(chat.id);
+    assert.ok(scheduledAt >= realReset + 60_000, "scheduled after the real 2h reset, not 1 minute from now");
+
+    const resumed = await runner.sweepLimitResumes(scheduledAt);
+    assert.deepEqual(resumed, [chat.id]);
+    await until(() => runsDone(store, chat.id, 11));
+    assert.equal(sends.length, 11);
+    assert.equal(sends[10].message, "ادامه بده");
+  } finally {
+    done();
+  }
 });

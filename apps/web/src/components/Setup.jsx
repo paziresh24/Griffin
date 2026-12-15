@@ -145,6 +145,23 @@ const ENGINES = [
     extra: t("کوکی باید __Secure-1PSID و __Secure-1PSIDTS داشته باشد و فقط روی همین سرور می‌ماند. ممکن است گوگل شرایط استفاده را نقض‌شده بداند؛ ریسک حساب با خودتان است."),
   },
   {
+    id: "gemini-web2api",
+    provider: "openai",
+    preset: "gemini-web2api",
+    logo: "antigravity",
+    label: t("Gemini Web 2 (بدون کوکی)"),
+    blurb: t("چت و فراخوانی ابزار با Gemini وب، حتی بدون حساب گوگل"),
+    what: t("روی همین سرور برنامهٔ کوچک gemini-web2api بالا می‌آید و بدون ورود و بدون کوکی با gemini.google.com حرف می‌زند. اگر کوکی بدهید مدل‌های حساب خودتان (مثل Pro) هم در دسترس است."),
+    cost: t("رایگان؛ گوگل ممکن است درخواست‌های زیاد را کند یا مسدود کند."),
+    link: "https://github.com/Sophomoresty/gemini-web2api",
+    linkLabel: "gemini-web2api",
+    optionalKey: true,
+    placeholder: t("کل هدر Cookie (اختیاری؛ برای مدل‌های حساب)"),
+    model: "gemini-3.6-flash",
+    proxy: true,
+    extra: t("ساخت تصویر و ویدیو ندارد (فقط چت، ابزار و دیدن تصویر). با کوکی، ریسک حساب با خودتان است."),
+  },
+  {
     id: "kilo-free",
     provider: "openai",
     preset: "kilo-free",
@@ -263,6 +280,8 @@ const ENGINES = [
 const CAUSE = {
   no_key: t("کلیدی ذخیره نشد. کلید را در کادر بالا بگذار."),
   bad_key: t("کلید رد شد. دوباره از صفحهٔ کلیدها کپی کن (بدون فاصلهٔ اول و آخر). اگر کلید را تازه ساخته‌ای، یک دقیقه صبر کن."),
+  blocked: t("دسترسی این حساب به‌دلیل نقض شرایط استفاده مسدود شده است."),
+  license: t("سرویس مجوز استفادهٔ این حساب را تأیید نکرد (#3501)."),
   region: t("این سرویس IP این سرور را رد کرد (محدودیت کشور). یک پراکسی خروجی لازم است."),
   network: t("سرور اصلاً به این سرویس نرسید (فیلتر، DNS یا فایروال). یک پراکسی خروجی لازم است، یا اگر داری، خاموش است."),
   quota: t("کلید درست است ولی اعتبار یا سهمیه‌اش تمام شده. حساب را شارژ کن یا صبر کن سهمیه برگردد."),
@@ -644,7 +663,7 @@ function AppearanceStep({ onNext }) {
 const ROUTES = [
   { id: "sub", title: t("اشتراک (Claude، ChatGPT، Google یا Qoder)"), blurb: t("اگر اشتراک Claude (Pro/Max)، ChatGPT (برای Codex)، Google Antigravity یا Qoder دارید یا کسی اشتراکش را در اختیارتان می‌گذارد. برای Claude/ChatGPT/Google فقط وارد حساب می‌شوید؛ برای Qoder یک توکن از حسابش می‌گیرید و این‌جا می‌گذارید."), tag: t("ساده‌ترین راه"), services: ["claude-sub", "codex-sub", "antigravity-sub", "qoder", "mimo-sub", "acp-kimi-code", "acp-kiro", "acp-qwen-code", "acp-gemini"], logos: ["claude", "codex", "antigravity", "qoder", "mimo"] },
   { id: "key", title: t("کلید API"), blurb: t("از Claude، OpenAI، Z.ai، Synthetic، OpenRouter یا Cursor یک کلید می‌گیرید و این‌جا می‌گذارید."), services: ["claude-api", "zai", "opencode-go", "openai", "synthetic", "openrouter", "cursor"], logos: ["claude", "openai", "zai", "synthetic", "openrouter", "cursor"] },
-  { id: "other", title: t("مدل رایگان / سرور خودم یا سرویس دیگر"), blurb: t("Google AI Studio، Kilo، NVIDIA NIM، OpenCode، MiMo، Groq، OpenRouter Free، Mistral، GitHub Models یا استخر چندکلیدی."), services: ["gemini-aistudio", "gemini-web", "kilo-free", "nvidia-nim", "groq", "openrouter-free", "mistral-free", "github-models", "free-openai-pool", "opencode", "mimo-sub", "ollama", "custom"] },
+  { id: "other", title: t("مدل رایگان / سرور خودم یا سرویس دیگر"), blurb: t("Google AI Studio، Kilo، NVIDIA NIM، OpenCode، MiMo، Groq، OpenRouter Free، Mistral، GitHub Models یا استخر چندکلیدی."), services: ["gemini-aistudio", "gemini-web", "gemini-web2api", "kilo-free", "nvidia-nim", "groq", "openrouter-free", "mistral-free", "github-models", "free-openai-pool", "opencode", "mimo-sub", "ollama", "custom"] },
 ];
 
 function EngineStep({ onNext, moveDefault, goto }) {

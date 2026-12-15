@@ -209,3 +209,70 @@ export function limitsProblem(reason) {
   if (/not configured/.test(r)) return t("حساب Claude وصل نیست؛ در «موتورها» واردش شو.");
   return t("در دسترس نیست؛ کمی بعد دوباره باز کن.");
 }
+
+// ---- Daily per-chat breakdown (GET /api/usage/tokens?date=YYYY-MM-DD) ----
+
+export const formatUsd = (n) => `$${Number(n || 0).toFixed(n >= 100 ? 0 : n >= 10 ? 1 : 2)}`;
+
+// A calendar day as YYYY-MM-DD in the owner's zone (the server's `timeZone`), never the browser's UTC
+// slice: at 00:30 in Tehran toISOString() still says yesterday.
+export function dayKeyIn(date, timeZone) {
+  const opts = { year: "numeric", month: "2-digit", day: "2-digit" };
+  try {
+    return new Intl.DateTimeFormat("en-CA", { timeZone, ...opts }).format(date);
+  } catch {
+    return new Intl.DateTimeFormat("en-CA", { timeZone: "UTC", ...opts }).format(date);
+  }
+}
+
+// YYYY-MM-DD ± n calendar days (done on the key itself, so no zone or clock change can skip a day).
+export function addDaysToKey(key, n) {
+  const d = new Date(`${key}T12:00:00Z`);
+  d.setUTCDate(d.getUTCDate() + n);
+  return d.toISOString().slice(0, 10);
+}
+
+export function quickDays(now, timeZone) {
+  const today = dayKeyIn(now, timeZone);
+  return { today, yesterday: addDaysToKey(today, -1), dayBefore: addDaysToKey(today, -2) };
+}
+
+const pctLabel = (p) => (p > 0 && p < 1 ? "<1%" : `${Math.round(p || 0)}%`);
+
+// The day's report as plain lines for a messenger (a numbered list, not a Markdown table: tables fall
+// apart on a phone). `day` is the server's { date, totals, chats }, chats biggest first.
+export function dayReportText(day, { max = 30 } = {}) {
+  if (!day) return "";
+  const totals = day.totals || {};
+  const chats = day.chats || [];
+  const lines = [t("گزارش مصرف روز {date}", { date: day.date })];
+  if (!chats.length) {
+    lines.push(t("در این روز مصرفی ثبت نشده است."));
+    return lines.join("\n");
+  }
+  lines.push(
+    t("جمع روز — کل (با کش): {total} | خالص: {fresh} | کش: {cache} | هزینه: {cost} ({n} چت فعال)", {
+      total: formatTokens(totals.total),
+      fresh: formatTokens(totals.fresh),
+      cache: formatTokens(totals.cacheRead),
+      cost: formatUsd(totals.cost),
+      n: chats.length,
+    }),
+  );
+  chats.slice(0, max).forEach((c, i) => {
+    lines.push(
+      t("{i}. {title} — {pct} | خالص: {fresh} (کل: {total}) | {cost} | {models} ({turns} نوبت)", {
+        i: i + 1,
+        title: c.title || String(c.chatId || "").slice(0, 8) || t("چت بدون نام"),
+        pct: pctLabel(c.sharePct),
+        fresh: formatTokens(c.fresh),
+        total: formatTokens(c.total),
+        cost: formatUsd(c.cost),
+        models: (c.models || []).join(", ") || "—",
+        turns: c.turns,
+      }),
+    );
+  });
+  if (chats.length > max) lines.push(t("… و {n} چت دیگر", { n: chats.length - max }));
+  return lines.join("\n");
+}

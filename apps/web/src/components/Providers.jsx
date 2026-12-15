@@ -11,6 +11,7 @@ import {
   Cpu,
   ExternalLink,
   Gauge,
+  Globe,
   KeyRound,
   Loader2,
   Mail,
@@ -18,11 +19,14 @@ import {
   Plus,
   RefreshCw,
   RotateCcw,
+  Search,
   ShieldAlert,
   SlidersHorizontal,
   Star,
+  Terminal,
   Trash2,
   User,
+  X,
 } from "lucide-react";
 import { toast } from "sonner";
 import { api, peekPolled, refreshPolled } from "../api.js";
@@ -30,6 +34,7 @@ import { ProbeResult } from "./Setup.jsx";
 import { CustomEndpointCard, ZaiQuota } from "./PlanLimits.jsx";
 import { EngineLogo, engineLogoId, engineIconSrc } from "./EngineLogo.jsx";
 import { DEFAULT_ENGINE_EVENT } from "../engine-events.js";
+import { AddEngineDrawer } from "./AddEngineDrawer.jsx";
 
 const DEFAULT_ENGINE_LABELS = new Set([
   "google antigravity",
@@ -60,7 +65,24 @@ import { locale, t } from "../i18n.js";
 
 export const KIND_LABEL = { claude: "Claude", openai: "OpenAI-compatible", cursor: "Cursor", qoder: "Qoder", opencode: "OpenCode" };
 const KIND_NAME = { claude: "Claude", openai: "OpenAI", cursor: "Cursor", qoder: "Qoder", opencode: "OpenCode" };
-export const PLAN_LABEL = { codex: "Codex", antigravity: "Antigravity", mimo: "Xiaomi MiMo", acp: "ACP" };
+export const PLAN_LABEL = {
+  codex: "Codex",
+  antigravity: "Antigravity",
+  "antigravity-oauth": "Antigravity (OAuth)",
+  "gemini-cli": "Gemini CLI",
+  copilot: "GitHub Copilot",
+  kimi: "Kimi Coding",
+  "kimi-ai": "Kimi Global",
+  meta: "Meta Muse",
+  xai: "xAI Grok",
+  workbuddy: "WorkBuddy",
+  "workbuddy-ai": "CodeBuddy Global",
+  trae: "Trae",
+  "trae-cn": "Trae CN",
+  doubaowork: "Doubao Work",
+  mimo: "Xiaomi MiMo",
+  acp: "ACP",
+};
 const PROVIDER_LIMIT_MIN = 30;
 const BASE_MODEL_HINT = { claude: "claude-opus-4-6", openai: "gpt-4o", cursor: "auto", qoder: "auto", opencode: "big-pickle" };
 export { DEFAULT_ENGINE_EVENT };
@@ -93,7 +115,7 @@ function formatPlanLabel(plan, kind) {
 function formatAuthMethod(method) {
   if (!method) return null;
   const key = String(method).trim().toLowerCase();
-  if (key === "claude.ai" || key === "claudeai" || key === "oauth") return t("ورود با اکانت");
+  if (key === "claude.ai" || key === "claudeai" || key === "oauth" || key === "qoder-oauth") return t("ورود با اکانت");
   if (key === "oauth_token") return t("توکن اشتراک");
   if (key === "qoder") return t("توکن دسترسی شخصی");
   if (key === "apikey" || key === "api_key") return t("کلید API");
@@ -209,9 +231,11 @@ export function ProvidersSection() {
   const [failed, setFailed] = useState(null);
   const [editing, setEditing] = useState(null);
   const [showOff, setShowOff] = useState(false);
+  const [addingOpen, setAddingOpen] = useState(false);
 
   const load = useCallback((silent = false) => {
     if (!silent) setFailed(null);
+    else refreshPolled("/api/models?provider=all").catch(() => {});
     return refreshPolled("/api/providers").then((res) => {
       setData(res);
       setFailed(null);
@@ -241,7 +265,7 @@ export function ProvidersSection() {
   const off = providers.filter((p) => !p.enabled);
   const activeCount = on.filter((p) => p.hasKey && p.state === "ok").length;
   const defaultItem = providers.find((p) => p.isDefault);
-  const openWizard = () => { window.location.hash = "/setup/engine"; };
+  const openWizard = () => setAddingOpen(true);
 
   const toggleSameKind = async (sameKind) => {
     setData((d) => ({ ...d, switchSameKind: sameKind }));
@@ -386,6 +410,16 @@ export function ProvidersSection() {
           <ZaiQuota title={<h3 className="mb-2 text-sm font-semibold">{t("حساب Z.ai")}</h3>} />
         </section>
       ) : null}
+
+      <AddEngineDrawer
+        open={addingOpen}
+        onClose={() => setAddingOpen(false)}
+        data={data}
+        onAdded={async (createdId) => {
+          await load(true);
+          if (createdId) toast.success(t("موتور جدید به فهرست اضافه شد"));
+        }}
+      />
     </div>
   );
 }
@@ -541,11 +575,6 @@ function EngineCard({ p, groupSiblings = 0, presets, claudeEndpoints, editing, o
   };
 
   const toggle = (enabled) => run(() => api(`/api/providers/${p.id}`, { method: "PATCH", body: { enabled } }))();
-  const setProfile = run(async () => {
-    const next = p.securityProfile === "isolated" ? "trusted" : "isolated";
-    if (next === "trusted" && !window.confirm(t("«{name}» ترمینال و فایل‌های سرور را مثل کدکس داشته باشد؟", { name: accountLabel(p) }))) return;
-    await api(`/api/providers/${p.id}`, { method: "PATCH", body: { securityProfile: next } });
-  });
   const clearLimit = run(() => api(`/api/providers/${p.id}`, { method: "PATCH", body: { clearLimit: true } }));
   const remove = run(async () => {
     if (!window.confirm(t("حساب «{name}» و کلیدش حذف شود؟", { name: accountLabel(p) }))) return;
@@ -605,15 +634,12 @@ function EngineCard({ p, groupSiblings = 0, presets, claudeEndpoints, editing, o
               </span>
 
               {p.kind === "openai" ? (
-                <button
-                  type="button"
-                  disabled={busy}
-                  onClick={setProfile}
-                  className={`rounded-full px-2 py-0.5 text-[11px] font-medium transition-colors ${p.securityProfile === "isolated" ? "bg-amber-500/12 text-amber-600 hover:bg-amber-500/20 dark:text-amber-400" : "bg-emerald-500/12 text-emerald-600 hover:bg-emerald-500/20 dark:text-emerald-400"}`}
-                  title={p.securityProfile === "isolated" ? t("ایزوله: بدون ترمینال و فایل‌های سرور، بدون دسترسی به اسرار پروژه. برای معتمد کردن بزنید.") : t("معتمد: ترمینال و فایل‌های سرور را مثل کدکس دارد. برای ایزوله کردن بزنید.")}
+                <span
+                  className={`rounded-full px-2 py-0.5 text-[11px] font-medium ${p.securityProfile === "isolated" ? "bg-amber-500/12 text-amber-600 dark:text-amber-400" : "bg-emerald-500/12 text-emerald-600 dark:text-emerald-400"}`}
+                  title={p.securityProfile === "isolated" ? t("ایزوله به‌طور پیش‌فرض: در چت با حالت «بدون پرسیدن» دسترسی کامل می‌گیرد؛ حالت‌های دیگر ترمینال و فایل‌های سرور را ندارند.") : t("معتمد: ترمینال و فایل‌های سرور را مثل کدکس دارد.")}
                 >
                   {p.securityProfile === "isolated" ? t("ایزوله") : t("معتمد")}
-                </button>
+                </span>
               ) : p.securityProfile === "isolated" ? (
                 <span className="rounded-full bg-amber-500/12 px-2 py-0.5 text-[11px] font-medium text-amber-600 dark:text-amber-400" title={t("بدون دسترسی به اسرار پروژه و با سانسور خروجی پیش از مدل")}>
                   Isolated
@@ -639,6 +665,21 @@ function EngineCard({ p, groupSiblings = 0, presets, claudeEndpoints, editing, o
               {p.poolCount > 0 ? (
                 <span className="rounded-full border px-2 py-0.5 text-[10px] text-muted-foreground">
                   {t("{n} مسیر Fallback", { n: p.poolCount })}
+                </span>
+              ) : null}
+              {p.proxyUrl ? (
+                <span className="inline-flex items-center gap-1 rounded-full border border-primary/25 bg-primary/8 px-2 py-0.5 text-[10px] text-primary" title={t("این موتور از خروجی پراکسی اختصاصی خودش عبور می‌کند")}>
+                  <Globe className="size-2.5" /> {t("پروکسی اختصاصی")}
+                </span>
+              ) : null}
+              {p.acpEnvKeys?.length > 0 ? (
+                <span className="rounded-full bg-muted px-2 py-0.5 text-[10px] text-muted-foreground" title={p.acpEnvKeys.join(", ")}>
+                  {t("{n} متغیر محیطی", { n: p.acpEnvKeys.length.toLocaleString(locale) })}
+                </span>
+              ) : null}
+              {p.qoderAuth === "qoder" || p.qoderAuth === "qoder-cn" ? (
+                <span className="rounded-full bg-primary/10 px-2 py-0.5 text-[10px] text-primary">
+                  {p.qoderAuth === "qoder-cn" ? "Qoder CN OAuth" : "Qoder OAuth"}
                 </span>
               ) : null}
             </div>
@@ -972,10 +1013,63 @@ function ProviderEditor({ provider, groupSiblings = 0, presets, claudeEndpoints,
   const [clearKey, setClearKey] = useState(false);
   const [saving, setSaving] = useState(false);
   const [probe, setProbe] = useState(null);
+  const [probedModels, setProbedModels] = useState([]);
+  const [probingModels, setProbingModels] = useState(false);
+  const [savedAcpKeys, setSavedAcpKeys] = useState(() => (Array.isArray(provider.acpEnvKeys) ? provider.acpEnvKeys : []));
+  const [removedAcpKeys, setRemovedAcpKeys] = useState(() => new Set());
+  const [acpEnvRows, setAcpEnvRows] = useState([]);
 
   const presetOfUrl = selectedPreset || presets.find((p) => p.baseUrl === baseUrl)?.id || "";
   const isCustomClaude = provider.kind === "claude" && Boolean(endpoint);
   const needsTest = Boolean(apiKey.trim()) || baseUrl.trim() !== (provider.baseUrl || "") || endpoint !== (provider.endpoint || "");
+
+  const probeLiveModels = async () => {
+    setProbingModels(true);
+    try {
+      const r = await api("/api/providers/probe-models", {
+        method: "POST",
+        body: {
+          accountId: provider.id,
+          baseUrl: baseUrl.trim(),
+          preset: presetOfUrl,
+          apiKey: apiKey.trim(),
+          proxyUrl: proxyUrl.trim(),
+        },
+      });
+      if (!r?.ok) {
+        toast.error(r?.error || t("خواندن فهرست مدل‌ها ناموفق بود"));
+      } else if (!r.models?.length) {
+        toast.message(t("این سرویس فهرست مدلی برنگرداند؛ نام مدل را دستی بنویسید."));
+      } else {
+        setProbedModels(r.models);
+        if (!model && r.models[0]?.id) setModel(r.models[0].id);
+        toast.success(t("{n} مدل از سرویس خوانده شد", { n: r.models.length.toLocaleString(locale) }));
+      }
+    } catch (e) {
+      toast.error(e.message);
+    }
+    setProbingModels(false);
+  };
+
+  const mintMethodForEditor = (() => {
+    if (isPlan) return null;
+    if (provider.kind === "claude") {
+      if (endpoint === "zai") return "zcode-zai";
+      if (endpoint === "bigmodel") return "zcode-bigmodel";
+      if (endpoint === "stepcode") return "stepcode";
+      if (endpoint === "stepcode-oversea") return "stepcode-oversea";
+      if (endpoint === "openrouter") return "openrouter";
+      return null;
+    }
+    if (provider.kind === "openai") {
+      if (presetOfUrl === "zai" || /\bz\.ai\b/i.test(baseUrl)) return "zcode-zai";
+      if (presetOfUrl === "bigmodel" || /bigmodel\.cn/i.test(baseUrl)) return "zcode-bigmodel";
+      if (presetOfUrl === "stepcode" || /api\.stepfun\.com/i.test(baseUrl)) return "stepcode";
+      if (presetOfUrl === "stepcode-oversea" || /api\.stepfun\.ai/i.test(baseUrl)) return "stepcode-oversea";
+      if (presetOfUrl === "openrouter" || /openrouter\.ai/i.test(baseUrl)) return "openrouter";
+    }
+    return null;
+  })();
 
   const save = async () => {
     if (label.trim() && isDefaultEngineLabel(label)) {
@@ -985,13 +1079,23 @@ function ProviderEditor({ provider, groupSiblings = 0, presets, claudeEndpoints,
     setSaving(true);
     setProbe(null);
     try {
+      const acpEnvPatch = {};
+      for (const k of removedAcpKeys) acpEnvPatch[k] = null;
+      for (const row of acpEnvRows) {
+        const k = String(row.key || "").trim().toUpperCase();
+        const v = String(row.value || "").trim();
+        if (k && v) acpEnvPatch[k] = v;
+      }
       const body = {
         label: label.trim(),
         auto,
         model: model.trim(),
+        proxyUrl: proxyUrl.trim(),
+        timezone: timezone.trim(),
         ...(provider.models?.length || provider.offModels?.length ? { offModels: [...off], ...(applyToGroup ? { applyOffToGroup: true } : {}) } : {}),
         ...(provider.models?.length ? { contextWindows: Object.fromEntries(Object.entries(windows).filter(([k, v]) => String(v).trim() && provider.models.some((m) => String(m.id) === k))) } : {}),
-        ...(provider.kind === "claude" ? { endpoint, proxyUrl: proxyUrl.trim(), timezone: timezone.trim() } : {}),
+        ...(provider.kind === "claude" ? { endpoint } : {}),
+        ...(provider.acpAgent && Object.keys(acpEnvPatch).length ? { acpEnv: acpEnvPatch } : {}),
         ...(provider.kind === "openai" && !isPlan
           ? {
               baseUrl: baseUrl.trim(),
@@ -1039,11 +1143,33 @@ function ProviderEditor({ provider, groupSiblings = 0, presets, claudeEndpoints,
         </label>
 
         <label className="block">
-          <span className={labelText}>{t("مدل پیش‌فرض")}</span>
-          {provider.models?.length ? (
-            <select className={field} dir="ltr" value={model} onChange={(e) => { setModel(e.target.value); setOff((prev) => { const next = new Set(prev); next.delete(e.target.value.toLowerCase()); return next; }); }}>
+          <span className="mb-1 flex items-center justify-between gap-2 text-xs font-medium text-muted-foreground">
+            <span>{t("مدل پیش‌فرض")}</span>
+            {provider.kind === "openai" && !isPlan ? (
+              <button
+                type="button"
+                onClick={probeLiveModels}
+                disabled={probingModels}
+                className="inline-flex items-center gap-1 text-[11px] font-medium text-primary hover:underline disabled:opacity-50"
+              >
+                {probingModels ? <Loader2 className="size-3 animate-spin" /> : <RefreshCw className="size-3" />}
+                {t("خواندن مدل‌ها")}
+              </button>
+            ) : null}
+          </span>
+          {(probedModels.length || provider.models?.length) ? (
+            <select
+              className={field}
+              dir="ltr"
+              value={model}
+              onChange={(e) => {
+                setModel(e.target.value); setOff((prev) => { const next = new Set(prev); next.delete(e.target.value.toLowerCase()); return next; });
+              }}
+            >
               <option value="">{t("خودکار (پیشنهادی)")}</option>
-              {provider.models.map((m) => <option key={m.id} value={m.id}>{m.name || m.id}</option>)}
+              {(probedModels.length ? probedModels : provider.models).map((m) => (
+                <option key={m.id} value={m.id}>{m.name || m.id}</option>
+              ))}
             </select>
           ) : (
             <input className={field} dir="ltr" value={model} onChange={(e) => setModel(e.target.value)} placeholder={BASE_MODEL_HINT[provider.kind] || ""} />
@@ -1139,35 +1265,118 @@ function ProviderEditor({ provider, groupSiblings = 0, presets, claudeEndpoints,
           </label>
         ) : null}
 
-        {provider.kind === "claude" ? (
-          <>
-            <label className="block">
-              <span className={labelText}>{t("آی‌پی ثابت همین اکانت (پروکسی)")}</span>
-              <input
-                className={field}
-                dir="ltr"
-                value={proxyUrl}
-                onChange={(e) => setProxyUrl(e.target.value)}
-                placeholder="socks5://127.0.0.1:1080"
-              />
-              <span className="mt-1 block text-[11px] text-muted-foreground">
-                {t("خالی = مسیر مشترک نصب. پر شود، همهٔ درخواست‌های همین اکانت فقط از این خروجی می‌روند و اگر پروکسی قطع شود ارسال متوقف می‌شود، نه اینکه از آی‌پی سرور بیرون بزند.")}
-              </span>
-            </label>
-            <label className="block">
-              <span className={labelText}>{t("منطقهٔ زمانی هم‌راستا با همان آی‌پی")}</span>
-              <input
-                className={field}
-                dir="ltr"
-                value={timezone}
-                onChange={(e) => setTimezone(e.target.value)}
-                placeholder="America/Toronto"
-              />
-              <span className="mt-1 block text-[11px] text-muted-foreground">
-                {t("ساعت محیط اجرا با لوکیشن همان خروجی یکی می‌شود؛ خالی = ساعت پیش‌فرض سرور.")}
-              </span>
-            </label>
-          </>
+        <div className="sm:col-span-2">
+          <details
+            open={Boolean(proxyUrl || timezone || provider.kind === "claude" || provider.preset === "gemini-web" || provider.preset === "gemini-web2api" || isPlan || provider.kind === "qoder")}
+            className="rounded-xl border bg-background px-3 py-2.5"
+          >
+            <summary className="cursor-pointer text-xs font-medium text-foreground/90">
+              {t("خروجی اختصاصی (پروکسی) و منطقهٔ زمانی همین اکانت")}
+            </summary>
+            <div className="mt-2.5 grid gap-3 sm:grid-cols-2">
+              <label className="block">
+                <span className={labelText}>{t("آدرس پروکسی اختصاصی (HTTP / SOCKS5)")}</span>
+                <input
+                  className={field}
+                  dir="ltr"
+                  value={proxyUrl}
+                  onChange={(e) => setProxyUrl(e.target.value)}
+                  placeholder="socks5://user:pass@127.0.0.1:1080"
+                />
+                <span className="mt-1 block text-[11px] text-muted-foreground">
+                  {provider.preset === "gemini-web" || provider.preset === "gemini-web2api"
+                    ? t("فقط برنامهٔ Gemini Web همین حساب از این خروجی می‌رود؛ با عوض‌کردن خروجی، کوکی تازه از همان آی‌پی بگیرید.")
+                    : t("خالی = مسیر مشترک سرور. در صورت تنظیم، ورود OAuth، تمدید توکن و همهٔ درخواست‌های این حساب فقط از این پروکسی عبور می‌کنند و هرگز به آی‌پی اصلی سرور نشت نمی‌کنند.")}
+                </span>
+              </label>
+              <label className="block">
+                <span className={labelText}>{t("منطقهٔ زمانی هم‌راستا با پروکسی (Timezone)")}</span>
+                <input
+                  className={field}
+                  dir="ltr"
+                  value={timezone}
+                  onChange={(e) => setTimezone(e.target.value)}
+                  placeholder="America/Toronto"
+                />
+                <span className="mt-1 block text-[11px] text-muted-foreground">
+                  {t("ساعت محیط اجرای این اکانت را با کشور آی‌پی پروکسی هماهنگ می‌کند؛ خالی = ساعت پیش‌فرض سرور.")}
+                </span>
+              </label>
+            </div>
+          </details>
+        </div>
+
+        {provider.acpAgent ? (
+          <div className="sm:col-span-2 space-y-2 rounded-xl border bg-background p-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <span className="block text-xs font-medium text-foreground">{t("متغیرهای محیطی ایجنت ACP (کلیدهای API اختیاری)")}</span>
+                <span className="text-[11px] text-muted-foreground">
+                  {t("برای ایجنت‌هایی که به‌جای ورود مرورگری با متغیر محیطی مثل OPENAI_API_KEY یا ANTHROPIC_API_KEY احراز هویت می‌شوند.")}
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setAcpEnvRows((rows) => [...rows, { key: "", value: "" }])}
+                className="press rounded-lg border px-2.5 py-1 text-xs font-medium text-primary hover:bg-primary/5"
+              >
+                {t("+ افزودن متغیر")}
+              </button>
+            </div>
+            {savedAcpKeys.filter((k) => !removedAcpKeys.has(k)).length > 0 ? (
+              <div className="flex flex-wrap items-center gap-1.5 pt-1">
+                {savedAcpKeys
+                  .filter((k) => !removedAcpKeys.has(k))
+                  .map((k) => (
+                    <span key={k} className="inline-flex items-center gap-1 rounded-lg border bg-muted/40 px-2 py-1 font-mono text-[11px]">
+                      <span dir="ltr">{k}</span>
+                      <span className="text-[10px] text-ok">({t("ذخیره‌شده")})</span>
+                      <button
+                        type="button"
+                        onClick={() => setRemovedAcpKeys((prev) => new Set([...prev, k]))}
+                        className="ms-0.5 rounded p-0.5 text-muted-foreground hover:bg-bad/15 hover:text-bad"
+                        title={t("حذف این متغیر در ذخیرهٔ بعدی")}
+                      >
+                        <X className="size-3" />
+                      </button>
+                    </span>
+                  ))}
+              </div>
+            ) : null}
+            {removedAcpKeys.size > 0 ? (
+              <p className="text-[11px] text-warn">
+                {t("متغیرهای حذف‌شده پس از زدن «ذخیره تغییرات» از خزانه پاک می‌شوند:")}{" "}
+                <bdi dir="ltr" className="font-mono">{[...removedAcpKeys].join(", ")}</bdi>
+              </p>
+            ) : null}
+            {acpEnvRows.map((row, idx) => (
+              <div key={idx} className="grid gap-2 sm:grid-cols-[200px_1fr_auto]">
+                <input
+                  className={`${field} font-mono text-xs`}
+                  dir="ltr"
+                  value={row.key}
+                  onChange={(e) => setAcpEnvRows((arr) => arr.map((it, j) => (j === idx ? { ...it, key: e.target.value.toUpperCase().replace(/[^A-Z0-9_]/g, "") } : it)))}
+                  placeholder="OPENAI_API_KEY"
+                />
+                <input
+                  className={`${field} font-mono text-xs`}
+                  dir="ltr"
+                  type="password"
+                  autoComplete="off"
+                  value={row.value}
+                  onChange={(e) => setAcpEnvRows((arr) => arr.map((it, j) => (j === idx ? { ...it, value: e.target.value } : it)))}
+                  placeholder={t("مقدار کلید…")}
+                />
+                <button
+                  type="button"
+                  onClick={() => setAcpEnvRows((arr) => arr.filter((_, j) => j !== idx))}
+                  className="rounded-lg border px-2.5 py-1 text-xs text-bad hover:bg-bad/10"
+                >
+                  {t("حذف")}
+                </button>
+              </div>
+            ))}
+          </div>
         ) : null}
 
         {provider.kind === "openai" && !isPlan ? (
@@ -1340,6 +1549,23 @@ function ProviderEditor({ provider, groupSiblings = 0, presets, claudeEndpoints,
       </label>
 
       {provider.kind === "claude" && !isCustomClaude ? <ClaudeSignin id={provider.id} onDone={onDone} /> : null}
+      {provider.kind === "qoder" ? (
+        <OAuthMintSignin
+          id={provider.id}
+          method={provider.qoderAuth === "qoder-cn" ? "qoder-cn" : "qoder"}
+          allowQoderSiteSwitch
+          signedIn={provider.qoderAuth === "qoder" || provider.qoderAuth === "qoder-cn"}
+          onDone={onDone}
+        />
+      ) : null}
+      {mintMethodForEditor ? (
+        <OAuthMintSignin
+          id={provider.id}
+          method={mintMethodForEditor}
+          signedIn={provider.hasKey}
+          onDone={onDone}
+        />
+      ) : null}
       {isPlan && provider.plan === "codex" ? <TransportToggle provider={provider} onDone={onDone} /> : null}
       {provider.mode === "agy-acp" ? <p className="text-xs text-muted-foreground" dir="ltr">ACP · agy</p> : null}
       {isPlan ? <PlanSignin id={provider.id} plan={provider.plan} signedIn={provider.hasKey} onDone={onDone} /> : null}
@@ -1452,8 +1678,86 @@ const PLAN_COPY = {
   codex: {
     button: t("ورود با حساب ChatGPT"),
     open: t("صفحهٔ ورود OpenAI را باز کنید"),
-    enter: t("وارد حساب ChatGPT شوید و این کد را بزنید"),
-    hint: t("اگر OpenAI گفت ورود با کد دستگاه بسته است: در ChatGPT به Settings ← Security بروید و «Device code authorization for Codex» را روشن کنید، بعد دوباره امتحان کنید."),
+    enter: t("وارد حساب ChatGPT شوید و این کد دستگاه را وارد کنید"),
+    hint: t("اگر OpenAI گفت ورود با کد دستگاه بسته است: در ChatGPT به Settings ← Security بروید و «Device code authorization for Codex» را روشن کنید."),
+  },
+  antigravity: {
+    button: t("ورود با حساب Google (باینری رسمی agy)"),
+    open: t("صفحهٔ ورود Google را باز کنید"),
+    enter: t("وارد حساب Google دارای اشتراک Antigravity شوید و «Allow» را بزنید"),
+    hint: t("ورود و اجرای درخواست‌ها از طریق باینری رسمی Antigravity ACP انجام می‌شود."),
+  },
+  "antigravity-oauth": {
+    button: t("ورود مستقیم Google Antigravity"),
+    open: t("صفحهٔ ورود Google را باز کنید"),
+    enter: t("وارد حساب Google شوید؛ در انتها آدرس کامل نوار مرورگر (localhost) یا کد را کپی کنید"),
+    hint: t("هشدار: اتصال مستقیم OAuth بدون باینری رسمی agy ریسک مسدودی اکانت گوگل دارد؛ حتماً از پروکسی ثابت اختصاصی استفاده کنید."),
+  },
+  "gemini-cli": {
+    button: t("ورود مستقیم Google Gemini CLI"),
+    open: t("صفحهٔ ورود Google را باز کنید"),
+    enter: t("وارد حساب Google شوید؛ پس از هدایت به localhost، آدرس کامل نوار مرورگر یا کد را کپی کنید"),
+    hint: t("این روش مستقیماً از سهمیهٔ OAuth کلاینت Gemini CLI استفاده می‌کند؛ تنظیم آی‌پی ثابت اختصاصی توصیه می‌شود."),
+  },
+  copilot: {
+    button: t("ورود با حساب GitHub Copilot"),
+    open: t("صفحهٔ تأیید دستگاه GitHub را باز کنید"),
+    enter: t("وارد GitHub شوید و کد ۸ رقمی زیر را وارد کنید"),
+    hint: t("نیازمند اشتراک فعال GitHub Copilot روی اکانت گیت‌هاب است."),
+  },
+  kimi: {
+    button: t("ورود با حساب Kimi (.com)"),
+    open: t("صفحهٔ ورود Kimi را باز کنید"),
+    enter: t("در صفحهٔ Kimi وارد شوید و کد دستگاه را تأیید کنید"),
+    hint: t("اتصال مستقیم به اشتراک Kimi Coding؛ پس از تأیید در مرورگر به‌طور خودکار وصل می‌شود."),
+  },
+  "kimi-ai": {
+    button: t("ورود با حساب Kimi Global (.ai)"),
+    open: t("صفحهٔ ورود Kimi Global را باز کنید"),
+    enter: t("در صفحهٔ Kimi.ai وارد شوید و کد دستگاه را تأیید کنید"),
+    hint: t("نسخهٔ بین‌المللی Kimi Coding (auth.kimi.ai)."),
+  },
+  meta: {
+    button: t("ورود با حساب Meta Muse"),
+    open: t("صفحهٔ تأیید دستگاه Meta AI را باز کنید"),
+    enter: t("وارد حساب Meta شوید و کد دستگاه زیر را ثبت کنید"),
+    hint: t("دسترسی به مدل‌های Llama / Muse از طریق احراز هویت دستگاهی Meta."),
+  },
+  xai: {
+    button: t("ورود با حساب xAI (Grok)"),
+    open: t("صفحهٔ ورود xAI را باز کنید"),
+    enter: t("وارد حساب xAI شوید و کد دستگاه را تأیید کنید"),
+    hint: t("احراز هویت OAuth کلاینت Grok CLI برای دسترسی به مدل‌های Grok-4."),
+  },
+  workbuddy: {
+    button: t("ورود با حساب Tencent WorkBuddy (CN)"),
+    open: t("صفحهٔ ورود Tencent Copilot را باز کنید"),
+    enter: t("در مرورگر وارد حساب خود شوید؛ اتصال خودکار کامل می‌شود"),
+    hint: t("نسخهٔ چین Tencent WorkBuddy (copilot.tencent.com)."),
+  },
+  "workbuddy-ai": {
+    button: t("ورود با حساب CodeBuddy Global (.ai)"),
+    open: t("صفحهٔ ورود CodeBuddy را باز کنید"),
+    enter: t("در مرورگر وارد حساب CodeBuddy شوید؛ اتصال خودکار کامل می‌شود"),
+    hint: t("نسخهٔ جهانی Tencent CodeBuddy (codebuddy.ai)."),
+  },
+  trae: {
+    button: t("ورود با حساب ByteDance Trae (.ai)"),
+    open: t("صفحهٔ ورود Trae را باز کنید"),
+    enter: t("وارد Trae شوید و پس از هدایت نهایی، آدرس کامل برگشتی (trae:// یا لینک حاوی token) را کپی کنید"),
+    hint: t("گواهی دستگاه ECDSA P-256 به‌صورت خودکار برای نشست Trae ساخته و ذخیره می‌شود."),
+  },
+  "trae-cn": {
+    button: t("ورود با حساب Trae CN (.cn)"),
+    open: t("صفحهٔ ورود Trae چین را باز کنید"),
+    enter: t("وارد Trae.cn شوید و لینک برگشتی نهایی را در مرحلهٔ سوم بچسبانید"),
+    hint: t("نسخهٔ چین ByteDance Trae (trae.cn)."),
+  },
+  doubaowork: {
+    button: t("دریافت کد QR ورود Doubao Work"),
+    open: t("کد QR ورود Doubao را بسازید"),
+    enter: t("کد QR زیر را با اپلیکیشن موبایل Doubao اسکن و تأیید کنید"),
+    hint: t("نشست Doubao Work با پروتکل Samantha متصل می‌شود؛ استفاده از پروکسی ثابت توصیه می‌شود."),
   },
   mimo: {
     button: t("ورود با حساب Xiaomi (MiMo)"),
@@ -1465,13 +1769,7 @@ const PLAN_COPY = {
     button: t("ورود با حساب ایجنت"),
     open: t("صفحهٔ ورود ایجنت را باز کنید"),
     enter: t("در صفحهٔ باز شده وارد حساب خودتان شوید و تأیید کنید؛ خودش وصل می‌شود"),
-    hint: t("این ایجنت از رجیستری رسمی ACP می‌آید و با برنامهٔ خودش وارد می‌شود. شرایط استفادهٔ فروشنده دربارهٔ استفادهٔ خودکار را پیش از اتصال حساب بخوانید؛ ایجنت به‌طور پیش‌فرض معتمد است (ترمینال و فایل‌های سرور را دارد)؛ با نشان «معتمد» روی کارتش می‌توانید ایزوله‌اش کنید."),
-  },
-  antigravity: {
-    button: t("ورود با حساب Google"),
-    open: t("صفحهٔ ورود Google را باز کنید"),
-    enter: t("وارد حسابی شوید که اشتراک Antigravity (Google AI Pro/Ultra) دارد و «Allow» را بزنید"),
-    hint: t("ورود با برنامهٔ رسمی Antigravity انجام می‌شود."),
+    hint: t("این ایجنت از رجیستری رسمی ACP می‌آید و با برنامهٔ خودش وارد می‌شود. شرایط استفادهٔ فروشنده دربارهٔ استفادهٔ خودکار را پیش از اتصال حساب بخوانید."),
   },
 };
 
@@ -1508,6 +1806,8 @@ function TransportToggle({ provider, onDone }) {
   );
 }
 
+const PASTE_PLANS = new Set(["antigravity", "antigravity-oauth", "gemini-cli", "trae", "trae-cn"]);
+
 export function PlanSignin({ id, plan, signedIn = false, onDone }) {
   const copy = PLAN_COPY[plan] || PLAN_COPY.codex;
   const [target, setTarget] = useState(null);
@@ -1530,13 +1830,15 @@ export function PlanSignin({ id, plan, signedIn = false, onDone }) {
       } else if (r.status === "failed") {
         setFlow(null);
         setProblem(r.error || t("ورود انجام نشد؛ دوباره شروع کنید."));
+      } else if (r.qrImage && r.qrImage !== flow?.qrImage) {
+        setFlow((prev) => ({ ...prev, ...r }));
       }
-    }, 3_000);
+    }, 2_800);
     return () => {
       live = false;
       clearInterval(timer);
     };
-  }, [plan, target, flow?.status]);
+  }, [plan, target, flow?.status, flow?.qrImage]);
 
   const start = async () => {
     setBusy(true);
@@ -1547,8 +1849,6 @@ export function PlanSignin({ id, plan, signedIn = false, onDone }) {
       setTarget(account);
       setFlow(r);
       setCode("");
-      // A program that is already signed in (Kimi: «Logged in to …», exit 0, no link) answers «ready» at once:
-      // nothing is left to poll, so finish here instead of waiting for a pending state that never comes.
       if (r?.status === "ready") {
         toast.success(t("حساب {name} وصل شد", { name }));
         onDone(account);
@@ -1585,6 +1885,7 @@ export function PlanSignin({ id, plan, signedIn = false, onDone }) {
   const copyText = (text, done) => navigator.clipboard?.writeText(text).then(() => toast.success(done), () => toast.error(t("کپی نشد؛ با دست انتخاب کنید")));
   const started = Boolean(flow && flow.status !== "idle");
   const link = flow?.verificationUrl || flow?.url || null;
+  const needsPaste = Boolean(flow?.needsCodePaste || PASTE_PLANS.has(plan));
   const field = "w-full rounded-xl border bg-background px-3 py-2 text-sm";
   const small = "press inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs hover:bg-muted";
   return (
@@ -1598,27 +1899,36 @@ export function PlanSignin({ id, plan, signedIn = false, onDone }) {
               <button type="button" onClick={() => copyText(link, t("لینک کپی شد"))} className={small}><Copy className="size-3.5" /> {t("کپی لینک")}</button>
               <button type="button" onClick={restart} className={`${small} text-muted-foreground`}>{t("شروع دوباره")}</button>
             </div>
+          ) : started ? (
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="text-xs text-ok">{t("نشست ورود آماده شد")}</span>
+              <button type="button" onClick={restart} className={`${small} text-muted-foreground`}>{t("شروع دوباره")}</button>
+            </div>
           ) : (
             <button type="button" onClick={start} disabled={busy} className="press inline-flex items-center gap-1.5 rounded-xl bg-primary px-4 py-2 text-xs font-medium text-primary-foreground disabled:opacity-60">
-              {busy ? <Loader2 className="size-4 animate-spin" /> : <EngineLogo id={plan} className="size-4" bare />} {copy.button}
+              {busy ? <Loader2 className="size-4 animate-spin" /> : <EngineLogo id={engineLogoId({ plan }) || plan} className="size-4" bare />} {copy.button}
             </button>
           )}
         </SigninStep>
         <SigninStep n={2} title={copy.enter} active={started}>
-          {plan === "codex" && flow?.userCode ? (
+          {flow?.userCode ? (
             <div className="flex flex-wrap items-center gap-2">
-              <span className="ltr rounded-lg border bg-muted/40 px-3 py-1.5 font-mono text-base font-semibold tracking-widest">{flow.userCode}</span>
+              <span dir="ltr" className="rounded-lg border bg-muted/40 px-3 py-1.5 font-mono text-base font-semibold tracking-widest">{flow.userCode}</span>
               <button type="button" onClick={() => copyText(flow.userCode, t("کد کپی شد"))} className={small}><Copy className="size-3.5" /> {t("کپی کد")}</button>
             </div>
+          ) : null}
+          {flow?.qrImage ? (
+            <div className="flex flex-col items-start gap-2">
+              <img src={flow.qrImage} alt="QR Code" className="size-44 rounded-xl border bg-white p-2 object-contain shadow-xs" />
+              {flow.hint ? <p className="text-xs text-muted-foreground">{flow.hint}</p> : null}
+            </div>
           ) : plan === "mimo" && started ? (
-            <p className="text-xs leading-6 text-muted-foreground">{t("در صفحهٔ شیائومی کد QR یا نام کاربری را تایید کنید؛ اتصال خودکار کامل می‌شود.")}</p>
+            <p className="text-xs leading-6 text-muted-foreground">{t("در صفحهٔ شیائومی کد QR یا نام کاربری را تأیید کنید؛ اتصال خودکار کامل می‌شود.")}</p>
+          ) : flow?.hint && !needsPaste ? (
+            <p className="text-xs leading-6 text-muted-foreground">{flow.hint}</p>
           ) : null}
         </SigninStep>
-        {plan === "codex" || plan === "mimo" ? (
-          <SigninStep n={3} title={plan === "mimo" ? t("منتظر تأیید حساب Xiaomi") : t("منتظر تأیید OpenAI")} active={started}>
-            {flow?.status === "pending" ? <p className="flex items-center gap-2 text-xs text-muted-foreground"><Loader2 className="size-3.5 animate-spin" /> {t("بعد از زدن کد، خودش وصل می‌شود؛ این کد ۱۵ دقیقه اعتبار دارد.")}</p> : null}
-          </SigninStep>
-        ) : plan === "acp" ? (
+        {plan === "acp" ? (
           <SigninStep n={3} title={flow?.status === "ready" ? t("وصل شد") : t("منتظر تأیید در صفحهٔ ورود")} active={started} done={flow?.status === "ready"}>
             {flow?.status === "pending" ? <p className="flex items-center gap-2 text-xs text-muted-foreground"><Loader2 className="size-3.5 animate-spin" /> {t("بعد از وارد شدن در صفحهٔ ورود، خودش وصل می‌شود؛ نیازی به کپی کردن لینک نیست.")}</p> : null}
             {flow?.status === "pending" ? (
@@ -1631,12 +1941,254 @@ export function PlanSignin({ id, plan, signedIn = false, onDone }) {
               </details>
             ) : null}
           </SigninStep>
-        ) : (
-          <SigninStep n={3} title={t("کد تأیید را از صفحهٔ Google کپی کنید و این‌جا بگذارید")} active={started}>
+        ) : needsPaste ? (
+          <SigninStep n={3} title={t("آدرس نهایی نوار مرورگر یا کد تأیید را اینجا بچسبانید")} active={started}>
+            {flow?.hint ? <p className="text-xs leading-6 text-muted-foreground">{flow.hint}</p> : null}
             <div className="flex gap-2">
-              <input className={field} dir="ltr" value={code} onChange={(e) => setCode(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter" && code.trim() && !busy) submit(); }} disabled={!started} autoComplete="off" aria-label={t("کد تأیید Google")} />
-              <button type="button" onClick={submit} disabled={!started || busy || !code.trim()} className="press shrink-0 rounded-xl bg-primary px-4 py-2 text-xs font-medium text-primary-foreground disabled:opacity-60">{busy && started ? <Loader2 className="size-4 animate-spin" /> : t("وصل کن")}</button>
+              <input
+                className={field}
+                dir="ltr"
+                value={code}
+                onChange={(e) => setCode(e.target.value)}
+                onKeyDown={(e) => { if (e.key === "Enter" && code.trim() && !busy) submit(); }}
+                disabled={!started}
+                placeholder={t("http://localhost:.../?code=... یا کد تأیید")}
+                autoComplete="off"
+                aria-label={t("کد یا لینک تأیید")}
+              />
+              <button type="button" onClick={submit} disabled={!started || busy || !code.trim()} className="press shrink-0 rounded-xl bg-primary px-4 py-2 text-xs font-medium text-primary-foreground disabled:opacity-60">
+                {busy && started ? <Loader2 className="size-4 animate-spin" /> : t("وصل کن")}
+              </button>
             </div>
+          </SigninStep>
+        ) : (
+          <SigninStep n={3} title={flow?.status === "ready" ? t("وصل شد") : t("منتظر تأیید حساب در مرورگر")} active={started} done={flow?.status === "ready"}>
+            {flow?.status === "pending" ? (
+              <p className="flex items-center gap-2 text-xs text-muted-foreground">
+                <Loader2 className="size-3.5 animate-spin" />
+                {t("به‌محض تأیید در صفحهٔ سرویس‌دهنده، اتصال به‌صورت خودکار کامل می‌شود.")}
+              </p>
+            ) : null}
+          </SigninStep>
+        )}
+      </ol>
+      {problem ? <p className="rounded-lg bg-bad/10 px-3 py-2 text-xs leading-6 text-bad" role="alert">{problem}</p> : null}
+      <p className="border-t pt-3 text-xs leading-6 text-muted-foreground">{copy.hint}</p>
+    </div>
+  );
+}
+
+const MINT_COPY = {
+  "zcode-zai": {
+    name: "ZCode (Z.ai)",
+    logo: "zai",
+    button: t("ورود با اکانت Z.ai و صدور خودکار کلید"),
+    open: t("صفحهٔ ورود ZCode (Z.ai) را باز کنید"),
+    enter: t("وارد حساب Z.ai شوید و اجازهٔ دسترسی بدهید؛ کلید API و سهمیهٔ ریست خودکار ثبت می‌شوند"),
+    hint: t("با یک بار ورود، کلید Coding Plan از پروژهٔ شخصی یا تیمی حساب شما صادر شده و کارت‌های ریست ۵ ساعته/هفتگی هم فعال می‌شوند."),
+  },
+  "zcode-bigmodel": {
+    name: "ZCode (BigModel CN)",
+    logo: "zai",
+    button: t("ورود با اکانت BigModel و صدور کلید"),
+    open: t("صفحهٔ ورود ZCode (BigModel) را باز کنید"),
+    enter: t("وارد حساب BigModel.cn شوید و تأیید کنید؛ کلید API خودکار ساخته و ذخیره می‌شود"),
+    hint: t("مخصوص حساب‌های Zhipu BigModel چین (bigmodel.cn)."),
+  },
+  stepcode: {
+    name: "StepCode (CN)",
+    logo: "stepcode",
+    button: t("ورود با اکانت StepFun CN و صدور کلید"),
+    open: t("صفحهٔ ورود StepCode چین را باز کنید"),
+    enter: t("در platform.stepfun.com وارد شوید و تأیید کنید"),
+    hint: t("کلید اختصاصی step_plan به‌صورت خودکار صادر و در خزانه ذخیره می‌شود."),
+  },
+  "stepcode-oversea": {
+    name: "StepCode Global",
+    logo: "stepcode",
+    button: t("ورود با اکانت StepFun Global و صدور کلید"),
+    open: t("صفحهٔ ورود StepCode Global را باز کنید"),
+    enter: t("در platform.stepfun.ai وارد شوید و تأیید کنید"),
+    hint: t("کلید اختصاصی step_plan_oversea به‌صورت خودکار صادر و در خزانه ذخیره می‌شود."),
+  },
+  openrouter: {
+    name: "OpenRouter",
+    logo: "openrouter",
+    button: t("ورود با اکانت OpenRouter (PKCE)"),
+    open: t("صفحهٔ ساخت کلید OpenRouter را باز کنید"),
+    enter: t("در OpenRouter اجازهٔ ساخت کلید بدهید و آدرس نهایی مرورگر (?code=...) را کپی کنید"),
+    hint: t("کلید API مستقیم از طریق پروتکل رسمی OAuth PKCE صادر می‌شود و نیازی به کپی دستی کلید از پنل نیست."),
+  },
+  qoder: {
+    name: "Qoder",
+    logo: "qoder",
+    button: t("ورود مستقیم با اکانت Qoder (.com)"),
+    open: t("صفحهٔ ورود Qoder را باز کنید"),
+    enter: t("در مرورگر حساب Qoder خود را انتخاب و تأیید کنید"),
+    hint: t("با استفاده از jobToken رسمی Qoder Agent SDK متصل می‌شود و توکن نشست را خودکار تمدید می‌کند (بدون نیاز به ساخت PAT دستی)."),
+  },
+  "qoder-cn": {
+    name: "Qoder CN",
+    logo: "qoder",
+    button: t("ورود مستقیم با اکانت Qoder CN (.cn)"),
+    open: t("صفحهٔ ورود Qoder.cn را باز کنید"),
+    enter: t("در مرورگر حساب Qoder چین خود را انتخاب و تأیید کنید"),
+    hint: t("مخصوص حساب‌های Qoder نسخهٔ چین (qoder.cn / openapi.qoder.com.cn)."),
+  },
+};
+
+export function OAuthMintSignin({ id, method: initialMethod = "zcode-zai", allowQoderSiteSwitch = false, signedIn = false, onDone }) {
+  const [method, setMethod] = useState(initialMethod);
+  const [target, setTarget] = useState(null);
+  const [flow, setFlow] = useState(null);
+  const [code, setCode] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [problem, setProblem] = useState("");
+
+  useEffect(() => {
+    if (!allowQoderSiteSwitch) setMethod(initialMethod);
+  }, [initialMethod, allowQoderSiteSwitch]);
+
+  const copy = MINT_COPY[method] || MINT_COPY["zcode-zai"];
+
+  useEffect(() => {
+    if (!target || flow?.status !== "pending") return undefined;
+    let live = true;
+    const timer = setInterval(async () => {
+      const r = await api(`/api/providers/${target}/oauth-mint`).catch(() => null);
+      if (!live || !r) return;
+      if (r.status === "ready") {
+        setFlow(r);
+        toast.success(t("حساب {name} با موفقیت متصل شد", { name: copy.name }));
+        onDone?.(target);
+      } else if (r.status === "failed") {
+        setFlow(null);
+        setProblem(r.error || t("ورود انجام نشد؛ دوباره تلاش کنید."));
+      }
+    }, 2_500);
+    return () => {
+      live = false;
+      clearInterval(timer);
+    };
+  }, [target, flow?.status, copy.name]);
+
+  const start = async () => {
+    setBusy(true);
+    setProblem("");
+    try {
+      const account = typeof id === "function" ? await id() : id;
+      const r = await api(`/api/providers/${account}/oauth-mint`, { method: "POST", body: { method } });
+      setTarget(account);
+      setFlow(r);
+      setCode("");
+      if (r?.status === "ready") {
+        toast.success(t("حساب {name} با موفقیت متصل شد", { name: copy.name }));
+        onDone?.(account);
+      }
+    } catch (e) {
+      setProblem(e.message);
+    }
+    setBusy(false);
+  };
+
+  const submit = async () => {
+    setBusy(true);
+    setProblem("");
+    try {
+      const r = await api(`/api/providers/${target}/oauth-mint/code`, { method: "POST", body: { code: code.trim() } });
+      setFlow(r);
+      if (r?.status === "ready") {
+        toast.success(t("حساب {name} با موفقیت متصل شد", { name: copy.name }));
+        onDone?.(target);
+      }
+    } catch (e) {
+      setProblem(e.message);
+    }
+    setBusy(false);
+  };
+
+  const restart = () => {
+    if (target) api(`/api/providers/${target}/oauth-mint`, { method: "DELETE" }).catch(() => {});
+    setFlow(null);
+    setCode("");
+    setProblem("");
+  };
+
+  const copyText = (text, done) => navigator.clipboard?.writeText(text).then(() => toast.success(done), () => toast.error(t("کپی نشد؛ با دست انتخاب کنید")));
+  const started = Boolean(flow && flow.status !== "idle");
+  const link = flow?.url || null;
+  const field = "w-full rounded-xl border bg-background px-3 py-2 text-sm";
+  const small = "press inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs hover:bg-muted";
+
+  return (
+    <div className="space-y-3 rounded-xl border bg-background p-4">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <span className="text-xs font-semibold text-foreground">{t("ورود سریع با اکانت ({name})", { name: copy.name })}</span>
+        {allowQoderSiteSwitch && !started ? (
+          <div className="inline-flex rounded-lg border bg-muted/40 p-0.5 text-[11px]">
+            <button
+              type="button"
+              onClick={() => setMethod("qoder")}
+              className={`rounded-md px-2.5 py-1 font-medium transition-colors ${method === "qoder" ? "bg-background text-foreground shadow-xs" : "text-muted-foreground hover:text-foreground"}`}
+            >
+              Qoder (.com)
+            </button>
+            <button
+              type="button"
+              onClick={() => setMethod("qoder-cn")}
+              className={`rounded-md px-2.5 py-1 font-medium transition-colors ${method === "qoder-cn" ? "bg-background text-foreground shadow-xs" : "text-muted-foreground hover:text-foreground"}`}
+            >
+              Qoder CN (.cn)
+            </button>
+          </div>
+        ) : null}
+      </div>
+      {signedIn && !started ? (
+        <p className="text-xs leading-6 text-muted-foreground">{t("کلید/نشست این حساب ذخیره شده است؛ در صورت نیاز به تمدید یا تعویض اکانت می‌توانید دوباره وارد شوید.")}</p>
+      ) : null}
+      <ol className="space-y-4">
+        <SigninStep n={1} title={copy.open} done={started}>
+          {started && link ? (
+            <div className="flex flex-wrap items-center gap-2">
+              <a href={link} target="_blank" rel="noreferrer" className={small}><ExternalLink className="size-3.5" /> {t("باز کردن لینک")}</a>
+              <button type="button" onClick={() => copyText(link, t("لینک کپی شد"))} className={small}><Copy className="size-3.5" /> {t("کپی لینک")}</button>
+              <button type="button" onClick={restart} className={`${small} text-muted-foreground`}>{t("شروع دوباره")}</button>
+            </div>
+          ) : (
+            <button type="button" onClick={start} disabled={busy} className="press inline-flex items-center gap-1.5 rounded-xl bg-primary px-4 py-2 text-xs font-medium text-primary-foreground disabled:opacity-60">
+              {busy ? <Loader2 className="size-4 animate-spin" /> : <EngineLogo id={copy.logo} className="size-4" bare />} {copy.button}
+            </button>
+          )}
+        </SigninStep>
+        <SigninStep n={2} title={copy.enter} active={started}>
+          {flow?.hint ? <p className="text-xs leading-6 text-muted-foreground">{flow.hint}</p> : null}
+        </SigninStep>
+        {flow?.needsCodePaste ? (
+          <SigninStep n={3} title={t("آدرس برگشتی مرورگر (حاوی ?code=...) یا کد را اینجا بگذارید")} active={started}>
+            <div className="flex gap-2">
+              <input
+                className={field}
+                dir="ltr"
+                value={code}
+                onChange={(e) => setCode(e.target.value)}
+                onKeyDown={(e) => { if (e.key === "Enter" && code.trim() && !busy) submit(); }}
+                disabled={!started}
+                placeholder="http://127.0.0.1:.../?code=..."
+                autoComplete="off"
+              />
+              <button type="button" onClick={submit} disabled={!started || busy || !code.trim()} className="press shrink-0 rounded-xl bg-primary px-4 py-2 text-xs font-medium text-primary-foreground disabled:opacity-60">
+                {busy && started ? <Loader2 className="size-4 animate-spin" /> : t("تأیید و ساخت کلید")}
+              </button>
+            </div>
+          </SigninStep>
+        ) : (
+          <SigninStep n={3} title={flow?.status === "ready" ? t("متصل شد") : t("منتظر تأیید در مرورگر")} active={started} done={flow?.status === "ready"}>
+            {flow?.status === "pending" ? (
+              <p className="flex items-center gap-2 text-xs text-muted-foreground">
+                <Loader2 className="size-3.5 animate-spin" />
+                {t("پس از تأیید در صفحهٔ بازشده، کلید یا توکن به‌صورت خودکار دریافت و ذخیره می‌شود.")}
+              </p>
+            ) : null}
           </SigninStep>
         )}
       </ol>

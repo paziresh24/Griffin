@@ -10,8 +10,12 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
-const VERSION = process.env.CODEX_VERSION || "0.172.0";
+const VERSION = process.env.CODEX_VERSION || "0.177.3";
 const SUMS = {
+  "0.177.3": {
+    x64: ["codex-x86_64-unknown-linux-musl.tar.gz", "bd983f2a0525cef736287e86eccc741b51867252eea891ecc2967ad6c83e191a"],
+    arm64: ["codex-aarch64-unknown-linux-musl.tar.gz", "88db59695c8cf9637ae9ac9978e037d969d11c1d862f7e26847af44803746080"],
+  },
   "0.172.0": {
     x64: ["codex-x86_64-unknown-linux-musl.tar.gz", "a2342a8f7f68f088be30620ccfe9cb84162c93a6b56177855961cda3ed6be392"],
     arm64: ["codex-aarch64-unknown-linux-musl.tar.gz", "0b99526c185a4425fe96a2214fb7b6a6a7f7c1471883b7afbebe97e15e83e79e"],
@@ -21,6 +25,10 @@ const SUMS = {
 // command or calls a tool. It must sit next to `codex`; without it every tool call fails with
 // «failed to spawn code-mode host /usr/local/bin/codex-code-mode-host: host executable was not found».
 const HOST_SUMS = {
+  "0.177.3": {
+    x64: ["codex-code-mode-host-x86_64-unknown-linux-musl.tar.gz", "f3a06d6cbb093796a7bb05e4fd5bf49830f4f4f7c1ad1370bf3d6a19132512ce"],
+    arm64: ["codex-code-mode-host-aarch64-unknown-linux-musl.tar.gz", "2e90adae0a2d48c4527bb0d66a6cd7cf7d9597ec6c84141777370033cd014dbe"],
+  },
   "0.172.0": {
     x64: ["codex-code-mode-host-x86_64-unknown-linux-musl.tar.gz", "20b0a4bcf332415a5997914c943d04af6c3627af0c379fdbf65400550e352bb4"],
     arm64: ["codex-code-mode-host-aarch64-unknown-linux-musl.tar.gz", "b6637ebaa353ea3a934d40e3751289a9a39ed81cf96fe3fa3afea11e3840dc68"],
@@ -28,6 +36,10 @@ const HOST_SUMS = {
 };
 const base = (process.env.CODEX_BASE || "https://github.com/openai/codex/releases/download").replace(/\/$/, "");
 const NPM_SUMS = {
+  "0.177.3": {
+    x64: ["x86_64", "1f073be2c74e5e2377e7e0590ba428b1638f38e22939bc1796f8d9040187c008"],
+    arm64: ["aarch64", "b0e25a0111b6302ede307ce9736daa7623c88cfe174dab345d0a94f6840a91dd"],
+  },
   "0.172.0": {
     x64: ["x86_64", "48a5ee5dba98c7745a48b8d72af84f91880fec5856269627328fd564f60d41a7"],
     arm64: ["aarch64", "426f39a5b6200ae6706a137a141912c8ebbdbdfc62021999d681c1fd39928a2a"],

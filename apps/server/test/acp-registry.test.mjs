@@ -108,6 +108,7 @@ describe("registry-backed engine", () => {
     });
     ids.push(["acp-kimi-code", "openai-reg1"]);
     assert.equal(provider.flavorReady, false);
+    assert.equal(provider.cli, true, "registry agents run in the vendor CLI and need the runner's follow-through nudge");
     const events = [];
     const run = await provider.create({ cwd: tmp }).send("hello", { onDelta: (d) => events.push(d.update) });
     assert.deepEqual(await run.wait(), { status: "finished" });

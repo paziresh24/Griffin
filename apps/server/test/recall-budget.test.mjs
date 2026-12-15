@@ -86,6 +86,9 @@ function knowledgeRoot() {
   write("reviewed-c.md", "title: C\nreviewed: true\nat: 2026-01-01T00:00:00Z", "یادداشت سوم");
   write("untrusted.md", "title: U\nreviewed: false", "هرگز نباید بیاید");
   write("expired.md", "title: E\nreviewed: true\nexpires: 2020-01-01T00:00:00Z", "منقضی");
+  // injectableNotes orders by file time, newest first: left to the clock, the order depends on how fast the
+  // files were written (same millisecond: by name; else the last one first) and the budget test flips with it.
+  for (const name of fs.readdirSync(dir)) fs.utimesSync(path.join(dir, name), 1_700_000_000, 1_700_000_000);
   return root;
 }
 

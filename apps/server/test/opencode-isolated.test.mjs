@@ -188,6 +188,23 @@ describe("securityProfile isolation & OpenCode provider", () => {
     assert.ok(!isolatedContent.includes(fakeSecret), "isolated mode must redact secrets before model sees tool output");
   });
 
+  it("a key in the OpenCode card sends the gateway's client headers (a Go key otherwise answers MissingSessionID)", async () => {
+    const seen = [];
+    const fetchImpl = async (url, init = {}) => {
+      seen.push({ url: String(url), headers: init.headers || {} });
+      return { ok: true, status: 200, json: async () => ({ data: [{ id: "big-pickle" }] }) };
+    };
+    const provider = createOpenCodeProvider({ id: "opencode", apiKey: "sk-opencode-test", fetchImpl });
+    const models = await provider.listModels();
+    assert.ok(models.some((m) => m.id === "big-pickle"));
+    assert.ok(seen.length >= 1);
+    for (const request of seen) {
+      assert.equal(request.headers["user-agent"], "griffin/1.0");
+      assert.ok(request.headers["x-opencode-session"], "every request carries a session id");
+    }
+    assert.equal(new Set(seen.map((r) => r.headers["x-opencode-session"])).size, 1, "one stable id for the provider's own probes");
+  });
+
   it("opencode CLI adapter strips env, writes isolated tool-deny config, parses JSON stream & usage", async () => {
     const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "griffin-oc-test-"));
     try {

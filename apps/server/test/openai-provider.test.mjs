@@ -903,6 +903,19 @@ describe("context-leak guard retry", () => {
     assert.match(result.error?.message || "", /Permission denied for region/);
   });
 
+  it("marks a blocked account as a refused login instead of a busy engine", async () => {
+    mock.on(() => ({
+      status: 403,
+      body: { error: { message: "This service has been disabled in this account for violation of Terms of Service. Please submit an appeal to continue using this product." } },
+    }));
+    const provider = providerFor(baseUrl, { model: "gemini-4-hydrogen" });
+    const { result } = await runSend(provider.create({ cwd: tempWorkspace(), rules: "R" }), "تست حساب مسدود");
+    assert.equal(result.status, "error");
+    assert.equal(result.error?.code, "auth_failed");
+    assert.equal(result.error?.autoFallback, true);
+    assert.match(result.error?.message || "", /Terms of Service/);
+  });
+
   it("treats Antigravity capacity/exhausted 429 as immediate plan_limit with parsed resetsAt", async () => {
     let calls = 0;
     mock.on(() => {

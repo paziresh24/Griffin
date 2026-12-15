@@ -53,6 +53,9 @@ export function matchNetworkAgent(person, agents) {
 export function routeFor(person, agents) {
   if (!isAgentPerson(person)) return { route: "telegram" };
   const agent = matchNetworkAgent(person, agents);
+  // Owner 2026-12-07: the network is preferred, not mandatory. An agent that is offline/updating would
+  // only queue the message (it was dropped after ~6h and never reached the person): use Telegram then.
+  if (agent && !["ready", "unknown"].includes(agent.status?.state || "unknown")) return { route: "telegram" };
   if (agent) return { route: "network", agent };
   return person.access?.peerAgent?.user ? { route: "none" } : { route: "telegram" };
 }
