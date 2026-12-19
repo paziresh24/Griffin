@@ -5,26 +5,33 @@ import {
   ArrowRight,
   Check,
   ChevronsUpDown,
+  Copy,
   CornerDownLeft,
+  History,
   Loader2,
+  Plug,
+  Shuffle,
   X,
 } from "lucide-react";
 import { toast } from "sonner";
 import { api } from "../api.js";
 import { runAction, useAction } from "../action.js";
-import { AGENT_META, BRAND } from "../brand.js";
+import { AGENT_META, BRAND, applyAgentColor } from "../brand.js";
+import { PALETTES, findLogo, findPalette, renderLogo } from "../brand-presets.js";
+import { reloadBrandAssets } from "./BrandPicker.jsx";
+import { copyText as copyToClipboard } from "../copy.js";
 import { askConfirm } from "../dialog.jsx";
 import { t } from "../i18n.js";
 import { encodeQrMatrix } from "../lib/qr-svg.js";
+import { setUiPrefs, useLook } from "../ui-prefs.js";
 import { EngineLogo, engineLogoId } from "./EngineLogo.jsx";
 import { ClaudeSignin, PlanSignin } from "./Providers.jsx";
+import { AccountLogin } from "./Settings.jsx";
 import {
   AgentStep,
   ENGINES,
-  ImportStep,
   ProbeResult,
   ProxyStep,
-  TelegramStep,
 } from "./Setup.jsx";
 
 /** Crisp vector QR Code SVG for Telegram/Bale mobile pairing links. */
@@ -42,7 +49,7 @@ export function QrCodeSvg({ value, size = 148 }) {
     }
   }
   return (
-    <div className="relative inline-flex items-center justify-center rounded-2xl border border-white/15 bg-white p-2.5 shadow-md">
+    <div className="relative inline-flex items-center justify-center rounded-2xl border border-black/10 bg-white p-2.5 shadow-md dark:border-white/15">
       <svg
         viewBox={`0 0 ${total} ${total}`}
         width={size}
@@ -138,34 +145,93 @@ const WORK_ROLES = [
   },
 ];
 
+const SKIN_OPTIONS = [
+  { id: "nova", label: () => t("نُوا"), badge: () => t("جدید"), blurb: () => t("چیدمان خلوت و مدرن") },
+  { id: "griffin", label: () => t("گریفین"), badge: null, blurb: () => t("کلاسیک با گوشه‌های گرد") },
+  { id: "karsara", label: () => t("کارسرا"), badge: null, blurb: () => t("تخت و فشرده") },
+];
+
+const PACK_UNIX = "tar -czf claude-history.tgz -C ~/.claude projects";
+const PACK_WIN = "tar -czf claude-history.tgz -C $env:USERPROFILE\\.claude projects";
+const BOT_TOKEN_RE = /^\d{5,}:[\w-]{30,}$/;
+
 const PILL_PRIMARY =
   "press inline-flex h-11 items-center justify-center gap-2 rounded-full bg-[#3478F6] px-8 text-[14px] font-medium text-white shadow-sm transition hover:bg-[#2767E3] active:bg-[#1E58C8] disabled:pointer-events-none disabled:opacity-50";
 
-const DARK_INPUT =
-  "h-10 w-full min-w-0 rounded-xl border border-white/[0.1] bg-[#090B0E] px-3.5 text-[13.5px] text-[#F5F7FA] placeholder:text-[#636B78] outline-none transition focus:border-[#387FF5] focus:ring-2 focus:ring-[#387FF5]/20 disabled:opacity-60";
+function themeTokens(isDark) {
+  if (isDark) {
+    return {
+      canvas: "dark bg-black text-[#F5F7FA]",
+      glow: "radial-gradient(92% 52% at 50% 106%, rgba(35, 92, 168, 0.38) 0%, rgba(18, 50, 98, 0.19) 46%, rgba(0, 0, 0, 0) 80%)",
+      card: "border-white/[0.09] bg-[#101216]/90 shadow-[0_24px_64px_rgba(0,0,0,0.5)]",
+      cardPlain: "border-white/[0.09] bg-[#101216]/90 hover:border-white/[0.17] hover:bg-[#151820]",
+      cardActive: "border-[#387FF5] bg-[#131F35]/95 text-white shadow-[0_0_0_0.5px_#387FF5]",
+      iconBox: "border-white/[0.08] bg-[#0A0C0F]",
+      input:
+        "h-10 w-full min-w-0 rounded-xl border border-white/[0.11] bg-[#090B0E] px-3.5 text-[13.5px] text-[#F5F7FA] placeholder:text-[#636B78] outline-none transition focus:border-[#387FF5] focus:ring-2 focus:ring-[#387FF5]/20 disabled:opacity-60",
+      muted: "text-[#8B929E]",
+      subtle: "text-[#7D8590]",
+      heading: "text-[#F5F7FA]",
+      divider: "border-white/[0.08]",
+      divideY: "divide-white/[0.07]",
+      ghostBtn: "text-[#9AA1AC] hover:bg-white/[0.07] hover:text-white",
+      cornerBtn: "text-white/40 hover:bg-white/[0.07] hover:text-white/90",
+      tabWrap: "border-white/[0.08] bg-[#101216]",
+      tabActive: "bg-[#1B2A47] text-white shadow-2xs",
+      tabIdle: "text-[#8B929E] hover:text-[#E5E7EB]",
+      dotIdle: "bg-white/20 hover:bg-white/40",
+    };
+  }
+  return {
+    canvas: "bg-[#F8FAFC] text-[#0F172A]",
+    glow: "radial-gradient(92% 52% at 50% 106%, rgba(52, 120, 246, 0.14) 0%, rgba(52, 120, 246, 0.05) 46%, rgba(248, 250, 252, 0) 80%)",
+    card: "border-slate-200/90 bg-white/95 shadow-[0_16px_44px_rgba(15,23,42,0.07)]",
+    cardPlain: "border-slate-200/90 bg-white/95 hover:border-slate-300 hover:bg-white",
+    cardActive: "border-[#2563EB] bg-[#EFF6FF] text-[#0F172A] shadow-[0_0_0_0.5px_#2563EB]",
+    iconBox: "border-slate-200 bg-slate-50",
+    input:
+      "h-10 w-full min-w-0 rounded-xl border border-slate-200 bg-[#F8FAFC] px-3.5 text-[13.5px] text-[#0F172A] placeholder:text-slate-400 outline-none transition focus:border-[#2563EB] focus:ring-2 focus:ring-[#2563EB]/15 disabled:opacity-60",
+    muted: "text-slate-500",
+    subtle: "text-slate-500",
+    heading: "text-[#0F172A]",
+    divider: "border-slate-200",
+    divideY: "divide-slate-200/80",
+    ghostBtn: "text-slate-500 hover:bg-slate-200/60 hover:text-slate-900",
+    cornerBtn: "text-slate-400 hover:bg-slate-200/60 hover:text-slate-800",
+    tabWrap: "border-slate-200 bg-slate-100/90",
+    tabActive: "bg-white text-slate-900 shadow-2xs",
+    tabIdle: "text-slate-500 hover:text-slate-900",
+    dotIdle: "bg-slate-300 hover:bg-slate-400",
+  };
+}
 
-function SubHeader({ title, onBack }) {
+function SubHeader({ title, subtitle = null, onBack, ui }) {
   return (
-    <div className="mb-5 grid w-full grid-cols-[36px_1fr_36px] items-center">
-      <button
-        type="button"
-        onClick={onBack}
-        aria-label={t("برگشت")}
-        title={t("برگشت")}
-        className="press inline-flex size-9 items-center justify-center rounded-full text-[#9AA1AC] transition hover:bg-white/[0.07] hover:text-white"
-      >
-        <ArrowRight className="size-4.5 rtl:rotate-0 ltr:rotate-180" />
-      </button>
-      <h1 className="truncate text-center text-[21px] font-medium tracking-tight text-[#F5F7FA]">
-        {title}
-      </h1>
-      <span aria-hidden="true" />
+    <div className="mb-5 w-full">
+      <div className="grid w-full grid-cols-[36px_1fr_36px] items-center">
+        <button
+          type="button"
+          onClick={onBack}
+          aria-label={t("برگشت")}
+          title={t("برگشت")}
+          className={`press inline-flex size-9 items-center justify-center rounded-full transition ${ui.ghostBtn}`}
+        >
+          <ArrowRight className="size-4.5 rtl:rotate-0 ltr:rotate-180" />
+        </button>
+        <h1 className={`truncate text-center text-[21px] font-medium tracking-tight ${ui.heading}`}>
+          {title}
+        </h1>
+        <span aria-hidden="true" />
+      </div>
+      {subtitle ? (
+        <p className={`mt-2 text-center text-[13.5px] ${ui.muted}`}>{subtitle}</p>
+      ) : null}
     </div>
   );
 }
 
 /** Antigravity-native engine connection card (handles OAuth subscriptions, API keys, and local endpoints). */
-function EngineConnectPanel({ engine, onBack, onConnected, onOpenProxy }) {
+function EngineConnectPanel({ engine, ui, onBack, onConnected, onOpenProxy }) {
   const [key, setKey] = useState("");
   const [baseUrl, setBaseUrl] = useState(engine?.poolMode ? "https://api.kilo.ai/api/gateway" : "");
   const [poolText, setPoolText] = useState("");
@@ -298,12 +364,12 @@ function EngineConnectPanel({ engine, onBack, onConnected, onOpenProxy }) {
 
   return (
     <div className="w-full max-w-[520px]">
-      <SubHeader title={engine.label} onBack={onBack} />
+      <SubHeader title={engine.label} onBack={onBack} ui={ui} />
 
-      <div className="rounded-2xl border border-white/[0.09] bg-[#101216]/92 p-5 shadow-[0_24px_64px_rgba(0,0,0,0.55)] backdrop-blur-md">
+      <div className={`rounded-2xl border p-5 backdrop-blur-md ${ui.card}`}>
         {verified ? (
           <div className="space-y-4">
-            <div className="flex items-center gap-3 rounded-xl border border-[#387FF5]/45 bg-[#131F35]/80 px-4 py-3 text-[14px] font-medium text-white">
+            <div className={`flex items-center gap-3 rounded-xl border px-4 py-3 text-[14px] font-medium ${ui.cardActive}`}>
               <span className="flex size-6 shrink-0 items-center justify-center rounded-full bg-[#387FF5] text-white">
                 <Check className="size-3.5" />
               </span>
@@ -312,12 +378,12 @@ function EngineConnectPanel({ engine, onBack, onConnected, onOpenProxy }) {
 
             {models.length > 1 ? (
               <label className="block space-y-1.5">
-                <span className="text-[13px] text-[#9AA1AC]">{t("مدل پیش‌فرض")}</span>
+                <span className={`text-[13px] ${ui.muted}`}>{t("مدل پیش‌فرض")}</span>
                 <select
                   dir="ltr"
                   value={model}
                   onChange={(e) => saveModel(e.target.value)}
-                  className={DARK_INPUT}
+                  className={ui.input}
                 >
                   <option value="">{t("پیش‌فرض سرویس")}</option>
                   {models.map((m) => (
@@ -340,12 +406,12 @@ function EngineConnectPanel({ engine, onBack, onConnected, onOpenProxy }) {
         ) : (
           <div className="space-y-4">
             <div className="flex items-center gap-3 pb-1">
-              <span className="flex size-10 shrink-0 items-center justify-center rounded-xl border border-white/[0.08] bg-[#090B0E]">
+              <span className={`flex size-10 shrink-0 items-center justify-center rounded-xl border ${ui.iconBox}`}>
                 <EngineLogo id={engineLogoId(engine) || engine.logo || "openai"} bare className="size-5" />
               </span>
               <div className="min-w-0">
-                <p className="truncate text-[14px] font-medium text-[#F5F7FA]">{engine.label}</p>
-                <p className="truncate text-[12.5px] text-[#8B929E]">{engine.blurb}</p>
+                <p className={`truncate text-[14px] font-medium ${ui.heading}`}>{engine.label}</p>
+                <p className={`truncate text-[12.5px] ${ui.muted}`}>{engine.blurb}</p>
               </div>
             </div>
 
@@ -363,7 +429,7 @@ function EngineConnectPanel({ engine, onBack, onConnected, onOpenProxy }) {
             ) : (
               <div className="space-y-3.5">
                 {engine.link ? (
-                  <p className="text-[13px] text-[#9AA1AC]">
+                  <p className={`text-[13px] ${ui.muted}`}>
                     {engine.noKey && !engine.optionalKey
                       ? t("دریافت برنامه: ")
                       : t("دریافت کلید از: ")}
@@ -372,7 +438,7 @@ function EngineConnectPanel({ engine, onBack, onConnected, onOpenProxy }) {
                       target="_blank"
                       rel="noreferrer"
                       dir="ltr"
-                      className="font-medium text-[#5899FF] hover:underline"
+                      className="font-medium text-[#3478F6] hover:underline"
                     >
                       {engine.linkLabel}
                     </a>
@@ -386,13 +452,13 @@ function EngineConnectPanel({ engine, onBack, onConnected, onOpenProxy }) {
                     onChange={(e) => setBaseUrl(e.target.value)}
                     placeholder={t("آدرس سرویس، مثلاً https://api.example.com/v1")}
                     aria-label={t("آدرس سرویس")}
-                    className={DARK_INPUT}
+                    className={ui.input}
                   />
                 ) : null}
 
                 {engine.noKey && !engine.optionalKey ? null : (
                   <div className="space-y-1.5">
-                    <label className="block text-[12.5px] text-[#9AA1AC]">
+                    <label className={`block text-[12.5px] ${ui.muted}`}>
                       {engine.multiKey
                         ? t("کلید(های) API — هر خط یک کلید")
                         : engine.optionalKey
@@ -407,7 +473,7 @@ function EngineConnectPanel({ engine, onBack, onConnected, onOpenProxy }) {
                         value={key}
                         onChange={(e) => setKey(e.target.value)}
                         placeholder={engine.placeholder}
-                        className={`${DARK_INPUT} h-auto py-2.5 font-mono text-xs`}
+                        className={`${ui.input} h-auto py-2.5 font-mono text-xs`}
                       />
                     ) : (
                       <input
@@ -423,7 +489,7 @@ function EngineConnectPanel({ engine, onBack, onConnected, onOpenProxy }) {
                           }
                         }}
                         placeholder={engine.placeholder}
-                        className={DARK_INPUT}
+                        className={ui.input}
                       />
                     )}
                   </div>
@@ -431,7 +497,7 @@ function EngineConnectPanel({ engine, onBack, onConnected, onOpenProxy }) {
 
                 {engine.poolMode ? (
                   <div className="space-y-1.5">
-                    <label className="block text-[12.5px] text-[#9AA1AC]">
+                    <label className={`block text-[12.5px] ${ui.muted}`}>
                       {t("مسیرهای Fallback استخر (اختیاری — هر خط: URL | model | apiKey)")}
                     </label>
                     <textarea
@@ -441,12 +507,12 @@ function EngineConnectPanel({ engine, onBack, onConnected, onOpenProxy }) {
                       value={poolText}
                       onChange={(e) => setPoolText(e.target.value)}
                       placeholder="https://openrouter.ai/api/v1 | openrouter/free | sk-or-..."
-                      className={`${DARK_INPUT} h-auto py-2 font-mono text-xs`}
+                      className={`${ui.input} h-auto py-2 font-mono text-xs`}
                     />
                   </div>
                 ) : null}
 
-                {keyWarning ? <p className="text-xs text-amber-400">{keyWarning}</p> : null}
+                {keyWarning ? <p className="text-xs text-amber-500">{keyWarning}</p> : null}
 
                 <div className="pt-1">
                   <button
@@ -482,11 +548,558 @@ function EngineConnectPanel({ engine, onBack, onConnected, onOpenProxy }) {
   );
 }
 
+/** Step 4 (Dedicated Migration Step — Antigravity "Choose setup flow" style). */
+function MigrationStepPanel({ ui, onBack, onNext }) {
+  const [choice, setChoice] = useState("fresh"); // "fresh" | "claude" | "karsara"
+  const [info, setInfo] = useState(null);
+  const [where, setWhere] = useState("upload");
+  const [dir, setDir] = useState("");
+  const [upload, setUpload] = useState(null);
+  const [sent, setSent] = useState(null);
+  const [preview, setPreview] = useState(null);
+  const [done, setDone] = useState(null);
+  const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    api("/api/setup/import")
+      .then((r) => {
+        setInfo(r);
+        setDir(r.defaultPath || "");
+        if (r.found) setWhere("server");
+      })
+      .catch(() => {});
+  }, []);
+
+  const target = () => (where === "upload" ? { upload } : { path: dir.trim() });
+
+  const inspectArchive = async (body = target()) => {
+    setBusy(true);
+    setPreview(null);
+    setDone(null);
+    try {
+      setPreview(await api("/api/setup/import", { method: "POST", body: { ...body, dryRun: true } }));
+    } catch (e) {
+      toast.error(e.message);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const uploadArchive = (file) => {
+    if (!file) return;
+    setSent(0);
+    setPreview(null);
+    const xhr = new XMLHttpRequest();
+    xhr.open("POST", "/api/setup/import/upload");
+    xhr.upload.onprogress = (e) => e.lengthComputable && setSent(e.loaded / e.total);
+    xhr.onload = () => {
+      setSent(null);
+      let r = {};
+      try {
+        r = JSON.parse(xhr.responseText);
+      } catch {
+        r = {};
+      }
+      if (xhr.status !== 200) return toast.error(r.error || `http ${xhr.status}`);
+      setUpload(r.upload);
+      inspectArchive({ upload: r.upload });
+    };
+    xhr.onerror = () => {
+      setSent(null);
+      toast.error(t("فرستادن فایل قطع شد"));
+    };
+    xhr.send(file);
+  };
+
+  const runImport = async () => {
+    setBusy(true);
+    try {
+      const res = await api("/api/setup/import", { method: "POST", body: { ...target(), dryRun: false } });
+      setDone(res);
+      setPreview(null);
+      setUpload(null);
+      toast.success(t("گفتگوها منتقل شد"));
+    } catch (e) {
+      toast.error(e.message);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const copyCmd = async (cmd) => {
+    if (await copyToClipboard(cmd)) toast.success(t("کپی شد"));
+    else toast.error(t("کپی نشد"));
+  };
+
+  const FLOW_OPTIONS = [
+    {
+      id: "fresh",
+      title: t("شروع تازه"),
+      blurb: t("بدون انتقال تاریخچهٔ قبلی — شروع با فضای کار تمیز"),
+    },
+    {
+      id: "claude",
+      title: t("انتقال از Claude Code / دسکتاپ"),
+      blurb: t("آوردن جلسات و گفتگوهای قبلی Claude با حافظهٔ کامل"),
+    },
+    {
+      id: "karsara",
+      title: t("انتقال از نصب قبلی کارسرا"),
+      blurb: t("راهنمای انتقال کامل دیتابیس، جاب‌ها و گفتگوهای کارسرا"),
+    },
+  ];
+
+  return (
+    <div className="w-full max-w-[540px]">
+      <SubHeader
+        title={t("انتقال و شروع")}
+        subtitle={t("چطور می‌خواهید فضای کارتان را شروع کنید؟")}
+        onBack={onBack}
+        ui={ui}
+      />
+
+      <div className="space-y-2.5">
+        {FLOW_OPTIONS.map((opt) => {
+          const active = choice === opt.id;
+          return (
+            <button
+              key={opt.id}
+              type="button"
+              onClick={() => setChoice(opt.id)}
+              aria-pressed={active}
+              className={`press flex w-full items-center justify-between gap-3 rounded-2xl border px-4 py-3.5 text-start transition-all ${
+                active ? ui.cardActive : ui.cardPlain
+              }`}
+            >
+              <span className="min-w-0 flex-1">
+                <span className={`block text-[14px] font-medium ${ui.heading}`}>{opt.title}</span>
+                <span className={`mt-0.5 block text-[12.5px] ${ui.muted}`}>{opt.blurb}</span>
+              </span>
+              {active ? <Check className="size-4 shrink-0 text-[#387FF5]" /> : null}
+            </button>
+          );
+        })}
+      </div>
+
+      {choice === "claude" ? (
+        <div className={`mt-3.5 space-y-3 rounded-2xl border p-4 ${ui.card}`}>
+          <div className={`inline-flex rounded-full border p-0.5 ${ui.tabWrap}`}>
+            <button
+              type="button"
+              onClick={() => {
+                setWhere("upload");
+                setPreview(null);
+              }}
+              className={`press rounded-full px-3 py-1 text-xs font-medium transition ${
+                where === "upload" ? ui.tabActive : ui.tabIdle
+              }`}
+            >
+              {t("آپلود از کامپیوتر من")}
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setWhere("server");
+                setPreview(null);
+              }}
+              className={`press rounded-full px-3 py-1 text-xs font-medium transition ${
+                where === "server" ? ui.tabActive : ui.tabIdle
+              }`}
+            >
+              {t("پوشه‌ای روی همین سرور")}
+            </button>
+          </div>
+
+          {where === "upload" ? (
+            <div className="space-y-2 text-xs">
+              <p className={ui.muted}>
+                {t("در ترمینال سیستم قبلی این دستور را بزنید و فایل ساخته‌شده را انتخاب کنید:")}
+              </p>
+              {[PACK_UNIX, PACK_WIN].map((cmd) => (
+                <div key={cmd} className="flex items-center gap-2">
+                  <pre dir="ltr" className={`min-w-0 flex-1 overflow-x-auto rounded-xl border px-3 py-2 font-mono text-[11.5px] ${ui.iconBox}`}>
+                    {cmd}
+                  </pre>
+                  <button
+                    type="button"
+                    onClick={() => copyCmd(cmd)}
+                    aria-label={t("کپی")}
+                    className={`press inline-flex size-8 shrink-0 items-center justify-center rounded-xl border ${ui.iconBox}`}
+                  >
+                    <Copy className="size-3.5" />
+                  </button>
+                </div>
+              ))}
+              <input
+                type="file"
+                accept=".tgz,.gz,.tar,application/gzip,application/x-tar"
+                onChange={(e) => uploadArchive(e.target.files?.[0])}
+                className="block w-full pt-1 text-xs"
+              />
+              {sent !== null ? (
+                <p className="flex items-center gap-2 text-xs text-[#387FF5]">
+                  <Loader2 className="size-3.5 animate-spin" />
+                  {t("فرستادن… {round}٪", { round: Math.round(sent * 100) })}
+                </p>
+              ) : null}
+            </div>
+          ) : (
+            <div className="space-y-2">
+              <p className={`text-xs ${ui.muted}`}>
+                {info?.found ? t("در پوشهٔ پیش‌فرض تاریخچه پیدا شد.") : t("مسیر پوشهٔ ‎.claude‎ روی سرور:")}
+              </p>
+              <div className="flex gap-2">
+                <input
+                  dir="ltr"
+                  value={dir}
+                  onChange={(e) => setDir(e.target.value)}
+                  placeholder="~/.claude"
+                  className={ui.input}
+                />
+                <button
+                  type="button"
+                  onClick={() => inspectArchive()}
+                  disabled={busy || !dir.trim()}
+                  className={`${PILL_PRIMARY} h-10 shrink-0 px-5 text-[13px]`}
+                >
+                  {busy ? <Loader2 className="size-3.5 animate-spin" /> : null}
+                  <span>{t("بررسی")}</span>
+                </button>
+              </div>
+            </div>
+          )}
+
+          {preview ? (
+            <div className={`flex flex-wrap items-center justify-between gap-2 rounded-xl border px-3.5 py-2.5 text-xs ${ui.iconBox}`}>
+              <span>
+                {t("{sessions} گفتگو پیدا شد ({toImport} تازه)", {
+                  sessions: preview.sessions,
+                  toImport: preview.toImport,
+                })}
+              </span>
+              {preview.toImport ? (
+                <button
+                  type="button"
+                  onClick={runImport}
+                  disabled={busy}
+                  className={`${PILL_PRIMARY} h-8 px-4 text-xs`}
+                >
+                  {busy ? <Loader2 className="size-3.5 animate-spin" /> : <History className="size-3.5" />}
+                  <span>{t("انتقال {toImport} گفتگو", { toImport: preview.toImport })}</span>
+                </button>
+              ) : null}
+            </div>
+          ) : null}
+
+          {done ? (
+            <p className="flex items-center gap-2 text-xs font-medium text-emerald-500">
+              <Check className="size-4" />
+              {t("{imported} گفتگو با موفقیت منتقل شد.", { imported: done.imported })}
+            </p>
+          ) : null}
+        </div>
+      ) : null}
+
+      {choice === "karsara" ? (
+        <div className={`mt-3.5 space-y-2 rounded-2xl border p-4 text-xs ${ui.card}`}>
+          <p className={ui.muted}>
+            {t("برای انتقال کامل دیتابیس کارسرا، پیش از شروع کار این دستور را روی سرور اجرا کنید:")}
+          </p>
+          <div className="flex items-center gap-2">
+            <pre dir="ltr" className={`min-w-0 flex-1 overflow-x-auto rounded-xl border px-3 py-2 font-mono text-[11.5px] ${ui.iconBox}`}>
+              node apps/server/scripts/from-karsara.mjs karsara.sqlite griffin.sqlite --dry-run
+            </pre>
+            <button
+              type="button"
+              onClick={() => copyCmd("node apps/server/scripts/from-karsara.mjs karsara.sqlite griffin.sqlite --dry-run")}
+              aria-label={t("کپی")}
+              className={`press inline-flex size-8 shrink-0 items-center justify-center rounded-xl border ${ui.iconBox}`}
+            >
+              <Copy className="size-3.5" />
+            </button>
+          </div>
+        </div>
+      ) : null}
+
+      <div className="mt-7 flex items-center justify-center">
+        <button type="button" onClick={onNext} className={`${PILL_PRIMARY} min-w-[250px]`}>
+          <span>{t("ادامه")}</span>
+        </button>
+      </div>
+    </div>
+  );
+}
+
+/** Step 5 (Dedicated Connections & Mobile Pairing Step). */
+function ConnectionsStepPanel({ ui, existingIntegrations, finishing, onBack, onFinish, onRefreshIntegrations }) {
+  const [kind, setKind] = useState(null); // null | "telegram_bot" | "bale_bot" | "telegram_account"
+  const [token, setToken] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [bot, setBot] = useState(null);
+  const [accountDone, setAccountDone] = useState(false);
+
+  const CHANNELS = [
+    {
+      id: "telegram_bot",
+      title: t("ربات تلگرام"),
+      blurb: t("ساخت ربات اختصاصی از BotFather و اتصال سریع با اسکن QR"),
+      link: "https://t.me/BotFather",
+      linkText: "t.me/BotFather",
+    },
+    {
+      id: "bale_bot",
+      title: t("ربات بله"),
+      blurb: t("کارکرد مستقیم در شبکهٔ ایران بدون نیاز به پراکسی"),
+      link: "https://ble.ir/botfather",
+      linkText: "ble.ir/botfather",
+    },
+    {
+      id: "telegram_account",
+      title: t("اکانت تلگرام شخصی"),
+      blurb: t("گفتگو در Saved Messages و مدیریت گروه‌ها با تأیید شما"),
+    },
+  ];
+
+  const activeChannel = CHANNELS.find((c) => c.id === kind) || null;
+  const tokenInvalid = token.trim() && !BOT_TOKEN_RE.test(token.trim());
+
+  const connectBot = async () => {
+    setBusy(true);
+    try {
+      const r = await api("/api/integrations", {
+        method: "POST",
+        body: { kind, token: token.trim(), name: kind === "bale_bot" ? "Bale" : "Telegram" },
+      });
+      setBot(r.integration);
+      onRefreshIntegrations?.();
+    } catch (e) {
+      toast.error(
+        t("{message} — توکن را چک کنید یا در صورت فیلتر بودن، پراکسی شبکه را تنظیم کنید.", {
+          message: e.message,
+        }),
+      );
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  useEffect(() => {
+    if (!bot || bot.paired?.length) return undefined;
+    const timer = setInterval(() => {
+      api("/api/integrations")
+        .then((r) => {
+          const now = (r.integrations || []).find((i) => i.id === bot.id);
+          if (now?.paired?.length) {
+            setBot(now);
+            onRefreshIntegrations?.();
+          }
+        })
+        .catch(() => {});
+    }, 2500);
+    return () => clearInterval(timer);
+  }, [bot, onRefreshIntegrations]);
+
+  const pairLink =
+    bot?.username && bot?.pairingCode
+      ? kind === "bale_bot"
+        ? `https://ble.ir/${bot.username}?start=${bot.pairingCode}`
+        : `https://t.me/${bot.username}?start=${bot.pairingCode}`
+      : null;
+
+  const connectedList = (existingIntegrations || []).filter((i) => /telegram|bale/.test(i.kind || ""));
+
+  return (
+    <div className="w-full max-w-[540px]">
+      <SubHeader
+        title={t("اتصال‌ها و پیام‌رسان")}
+        subtitle={t("برای گفتگو و تأیید درخواست‌ها از موبایل، یک پیام‌رسان وصل کنید (اختیاری).")}
+        onBack={onBack}
+        ui={ui}
+      />
+
+      {connectedList.length > 0 ? (
+        <div className="mb-3 space-y-2">
+          {connectedList.map((item) => (
+            <div
+              key={item.id}
+              className={`flex items-center justify-between gap-3 rounded-xl border px-3.5 py-2.5 text-[13px] ${ui.cardActive}`}
+            >
+              <span className="flex min-w-0 items-center gap-2.5">
+                <span className="flex size-5 shrink-0 items-center justify-center rounded-full bg-[#387FF5] text-white">
+                  <Check className="size-3" />
+                </span>
+                <span className="truncate font-medium">
+                  {item.name || item.kind}
+                  {item.username ? ` (@${item.username})` : ""}
+                </span>
+              </span>
+              <span className="shrink-0 text-xs text-[#387FF5]">{t("متصل")}</span>
+            </div>
+          ))}
+        </div>
+      ) : null}
+
+      <div className="space-y-2.5">
+        {CHANNELS.map((ch) => {
+          const active = kind === ch.id;
+          return (
+            <button
+              key={ch.id}
+              type="button"
+              onClick={() => {
+                setKind(active ? null : ch.id);
+                setBot(null);
+                setToken("");
+              }}
+              aria-pressed={active}
+              className={`press flex w-full items-center justify-between gap-3 rounded-2xl border px-4 py-3.5 text-start transition-all ${
+                active ? ui.cardActive : ui.cardPlain
+              }`}
+            >
+              <span className="min-w-0 flex-1">
+                <span className={`block text-[14px] font-medium ${ui.heading}`}>{ch.title}</span>
+                <span className={`mt-0.5 block text-[12.5px] ${ui.muted}`}>{ch.blurb}</span>
+              </span>
+              {active ? <Check className="size-4 shrink-0 text-[#387FF5]" /> : null}
+            </button>
+          );
+        })}
+      </div>
+
+      {activeChannel ? (
+        <div className={`mt-3.5 rounded-2xl border p-4 ${ui.card}`}>
+          {kind === "telegram_account" ? (
+            accountDone ? (
+              <p className="flex items-center gap-2 text-sm font-medium text-emerald-500">
+                <Check className="size-4" />
+                {t("اکانت تلگرام وصل شد.")}
+              </p>
+            ) : (
+              <AccountLogin
+                onDone={() => {
+                  setAccountDone(true);
+                  onRefreshIntegrations?.();
+                }}
+              />
+            )
+          ) : bot ? (
+            <div className="space-y-3 text-sm">
+              <p className="flex items-center gap-2 font-medium text-emerald-500">
+                <Check className="size-4" />
+                {t("ربات وصل شد{v}.", { v: bot.username ? ` (@${bot.username})` : "" })}
+              </p>
+              {bot.paired?.length ? (
+                <p className="flex items-center gap-2 text-xs text-emerald-500">
+                  <Check className="size-4" />
+                  {t("گوشی شما با موفقیت جفت شد.")}
+                </p>
+              ) : (
+                <div className="flex flex-col gap-3 sm:flex-row sm:items-center">
+                  {pairLink ? <QrCodeSvg value={pairLink} size={132} /> : null}
+                  <div className="min-w-0 flex-1 space-y-2 text-xs">
+                    <p className={ui.heading}>
+                      {t("کد QR را با گوشی اسکن کنید یا لینک زیر را باز کرده و Start بزنید:")}
+                    </p>
+                    {pairLink ? (
+                      <a
+                        href={pairLink}
+                        target="_blank"
+                        rel="noreferrer"
+                        dir="ltr"
+                        className="block break-all font-mono text-[#3478F6] hover:underline"
+                      >
+                        {pairLink}
+                      </a>
+                    ) : null}
+                    <p className={`flex items-center gap-1.5 ${ui.muted}`}>
+                      <Loader2 className="size-3.5 animate-spin text-[#387FF5]" />
+                      {t("منتظر زدن Start…")}
+                    </p>
+                  </div>
+                </div>
+              )}
+            </div>
+          ) : (
+            <div className="space-y-3 text-xs">
+              <p className={ui.muted}>
+                {t("۱. وارد")} {" "}
+                <a
+                  href={activeChannel.link}
+                  target="_blank"
+                  rel="noreferrer"
+                  dir="ltr"
+                  className="font-medium text-[#3478F6] hover:underline"
+                >
+                  {activeChannel.linkText}
+                </a>{" "}
+                {t("شوید، دستور")} <code dir="ltr">/newbot</code> {t("بفرستید و توکن ربات را این‌جا بگذارید:")}
+              </p>
+              <div className="flex gap-2">
+                <input
+                  dir="ltr"
+                  type="password"
+                  autoComplete="off"
+                  value={token}
+                  onChange={(e) => setToken(e.target.value)}
+                  placeholder="123456:ABC…"
+                  className={ui.input}
+                />
+                <button
+                  type="button"
+                  onClick={connectBot}
+                  disabled={busy || !token.trim() || Boolean(tokenInvalid)}
+                  className={`${PILL_PRIMARY} h-10 shrink-0 px-5 text-[13px]`}
+                >
+                  {busy ? <Loader2 className="size-3.5 animate-spin" /> : <Plug className="size-3.5" />}
+                  <span>{t("اتصال")}</span>
+                </button>
+              </div>
+              {tokenInvalid ? (
+                <p className="text-amber-500">
+                  {t("فرمت توکن معتبر نیست (باید شبیه 123456:ABC… باشد).")}
+                </p>
+              ) : null}
+            </div>
+          )}
+        </div>
+      ) : null}
+
+      <div className="mt-7 flex flex-col items-center gap-2.5">
+        <button
+          type="button"
+          disabled={finishing}
+          onClick={onFinish}
+          className={`${PILL_PRIMARY} min-w-[250px]`}
+        >
+          {finishing ? <Loader2 className="size-4 animate-spin" /> : null}
+          <span>{t("شروع کار")}</span>
+        </button>
+      </div>
+    </div>
+  );
+}
+
 export function SetupAwakening({ onClose, theme: propTheme, onTheme }) {
   const reduced = useReducedMotion();
+  const currentLook = useLook();
 
-  const [step, setStep] = useState(0); // 0: Welcome/Auth, 1: Role Tailoring, 2: Workspace Preferences
-  const [subView, setSubView] = useState(null); // null | "picker" | "connect" | "proxy" | "agent" | "import" | "telegram"
+  // 5 Dedicated Antigravity Steps:
+  // 0: Welcome & Engine, 1: Work Role, 2: Workspace Appearance & Name, 3: Migration, 4: Connections
+  const [step, setStep] = useState(0);
+  const [subView, setSubView] = useState(null); // null | "picker" | "connect" | "proxy" | "agent"
+
+  // Live Dark / Light Theme (drives both the app and the onboarding stage itself!)
+  const [darkChoice, setDarkChoice] = useState(() =>
+    propTheme
+      ? propTheme === "dark"
+      : typeof document !== "undefined"
+        ? document.documentElement.classList.contains("dark")
+        : true,
+  );
+  useEffect(() => {
+    if (propTheme) setDarkChoice(propTheme === "dark");
+  }, [propTheme]);
+  const ui = useMemo(() => themeTokens(darkChoice), [darkChoice]);
 
   // Engine picker state
   const [groupKey, setGroupKey] = useState("sub");
@@ -496,7 +1109,7 @@ export function SetupAwakening({ onClose, theme: propTheme, onTheme }) {
   const [connectedLabel, setConnectedLabel] = useState("");
   const [egressBlocked, setEgressBlocked] = useState(false);
 
-  // Step 1: Work role tailoring (Antigravity 3x2 grid)
+  // Step 1: Work role tailoring
   const [role, setRole] = useState(() => {
     try {
       return localStorage.getItem("griffin.work-role") || "engineering";
@@ -505,66 +1118,183 @@ export function SetupAwakening({ onClose, theme: propTheme, onTheme }) {
     }
   });
 
-  // Step 2: Workspace preferences
-  const [darkChoice, setDarkChoice] = useState(() =>
-    propTheme
-      ? propTheme === "dark"
-      : typeof document !== "undefined"
-        ? document.documentElement.classList.contains("dark")
-        : true,
-  );
+  // Step 2: Live Workspace Appearance, Brand Palette, Persona & Install Mode
+  const [paletteId, setPaletteId] = useState("griffin");
+  const [logoPreset, setLogoPreset] = useState("hub");
+  const [paletteBusy, setPaletteBusy] = useState(false);
+
   const [name, setName] = useState(BRAND.name || t("گریفین"));
   const [latin, setLatin] = useState(BRAND.nameEn || "Griffin");
   const [fromEnv, setFromEnv] = useState(false);
+  const [nameState, setNameState] = useState("idle"); // "idle" | "saving" | "saved"
   const typedRef = useRef(false);
+
   const [installMode, setInstallMode] = useState("personal");
-  const [importedDone, setImportedDone] = useState(false);
-  const [messengerDone, setMessengerDone] = useState(false);
+  const [modeBusy, setModeBusy] = useState(false);
+
+  // Step 4: Existing integrations
+  const [integrations, setIntegrations] = useState([]);
   const [finishing, setFinishing] = useState(false);
 
-  // Silent initial hydration & quiet egress check
+  const refreshIntegrations = useCallback(() => {
+    api("/api/integrations")
+      .then((r) => setIntegrations(r?.integrations || []))
+      .catch(() => {});
+  }, []);
+
+  // Fast hydration (< 50ms): NEVER blocked behind the slow /api/setup/egress probe!
   useEffect(() => {
     let alive = true;
-    Promise.all([
-      api("/api/setup").catch(() => null),
-      api("/api/integrations").catch(() => null),
-      api("/api/setup/proxy").catch(() => null),
-      api("/api/setup/egress").catch(() => null),
-    ]).then(([s, integ, proxyInfo, probe]) => {
-      if (!alive) return;
-      if (s) {
+    api("/api/setup")
+      .then((s) => {
+        if (!alive || !s) return;
         setInstallMode(s.mode || "personal");
-        setName((prev) => (typedRef.current ? prev : s.persona?.name || prev));
-        setLatin((prev) => (typedRef.current ? prev : s.persona?.latin || prev));
+        if (!typedRef.current) {
+          if (s.persona?.name) setName(s.persona.name);
+          if (s.persona?.latin) setLatin(s.persona.latin);
+        }
         setFromEnv(Boolean(s.personaFromEnv));
         setEngineReady(!s.needsEngine);
-      }
-      if (integ?.integrations?.some((i) => /telegram|bale/.test(i.kind || "") && i.paired?.length)) {
-        setMessengerDone(true);
-      }
-      const hasProxy = Boolean(proxyInfo?.url || proxyInfo?.fromEnv);
-      const direct = probe?.direct || [];
-      const viaOk = probe?.viaProxy?.some((r) => r.result === "ok");
-      const allDirect = direct.length > 0 && direct.every((r) => r.result === "ok");
-      if (direct.length > 0 && !allDirect && !viaOk && !hasProxy) {
-        setEgressBlocked(true);
-      }
-    });
+      })
+      .catch(() => {});
+
+    api("/api/setup/brand")
+      .then((b) => {
+        if (!alive || !b) return;
+        if (b.palette?.preset && findPalette(b.palette.preset)) setPaletteId(b.palette.preset);
+        if (b.logo?.preset && findLogo(b.logo.preset)) setLogoPreset(b.logo.preset);
+      })
+      .catch(() => {});
+
+    refreshIntegrations();
+
+    // Separate non-blocking background egress check
+    Promise.all([api("/api/setup/proxy").catch(() => null), api("/api/setup/egress").catch(() => null)]).then(
+      ([proxyInfo, probe]) => {
+        if (!alive) return;
+        const hasProxy = Boolean(proxyInfo?.url || proxyInfo?.fromEnv);
+        const direct = probe?.direct || [];
+        const viaOk = probe?.viaProxy?.some((r) => r.result === "ok");
+        const allDirect = direct.length > 0 && direct.every((r) => r.result === "ok");
+        if (direct.length > 0 && !allDirect && !viaOk && !hasProxy) {
+          setEgressBlocked(true);
+        }
+      },
+    );
+
     return () => {
       alive = false;
     };
-  }, []);
+  }, [refreshIntegrations]);
 
+  // Live theme toggle
   const pickTheme = (dark) => {
     setDarkChoice(dark);
     if (onTheme) onTheme(dark ? "dark" : "light");
     else if (typeof document !== "undefined") {
       document.documentElement.classList.toggle("dark", dark);
       try {
-        localStorage.setItem("griffin.theme", dark ? "dark" : "light");
+        localStorage.setItem("theme", dark ? "dark" : "light");
       } catch {
-        // ignore storage error
+        // ignore
       }
+    }
+  };
+
+  // Live skin / look toggle («نُوا» / «گریفین» / «کارسرا»)
+  const pickSkin = (lookId) => {
+    setUiPrefs({ look: lookId });
+  };
+
+  // Live brand palette save
+  const pickPalette = async (nextPaletteId) => {
+    const pal = findPalette(nextPaletteId);
+    if (!pal || paletteBusy) return;
+    setPaletteId(pal.id);
+    setPaletteBusy(true);
+    try {
+      const svg = renderLogo(logoPreset || "hub", pal, name || BRAND.name || t("گریفین"));
+      const saved = await api("/api/setup/brand", {
+        method: "PUT",
+        body: {
+          logo: { preset: logoPreset || "hub", svg },
+          palette: { preset: pal.id, light: pal.light, dark: pal.dark },
+        },
+      });
+      applyAgentColor(saved);
+      reloadBrandAssets();
+    } catch (e) {
+      toast.error(e.message);
+    } finally {
+      setPaletteBusy(false);
+    }
+  };
+
+  // Live persona save (works on blur, random shuffle, and step advance)
+  const savePersonaLive = useCallback(
+    async (nextName = name, nextLatin = latin, { quiet = false } = {}) => {
+      const cleanName = String(nextName || "").trim();
+      const cleanLatin = String(nextLatin || "").trim();
+      if (!cleanName) return false;
+      setNameState("saving");
+      try {
+        await api("/api/setup/persona", {
+          method: "POST",
+          body: { name: cleanName, latin: cleanLatin },
+        });
+        BRAND.name = AGENT_META.griffin.label = AGENT_META.griffin.short = cleanName;
+        if (cleanLatin) BRAND.nameEn = cleanLatin;
+        setNameState("saved");
+        return true;
+      } catch (e) {
+        setNameState("idle");
+        if (!quiet) toast.error(e.message);
+        return false;
+      }
+    },
+    [name, latin],
+  );
+
+  const shufflePersona = async () => {
+    try {
+      const r = await api(`/api/setup/random-name?not=${encodeURIComponent(name)}`);
+      if (r?.name) {
+        typedRef.current = true;
+        setName(r.name);
+        setLatin(r.latin || "");
+        await savePersonaLive(r.name, r.latin || "");
+      }
+    } catch (e) {
+      toast.error(e.message);
+    }
+  };
+
+  // Live install mode save («شخصی» / «تیمی»)
+  const pickInstallMode = async (nextMode) => {
+    if (modeBusy || nextMode === installMode) return;
+    const prev = installMode;
+    setInstallMode(nextMode);
+    setModeBusy(true);
+    try {
+      await api("/api/config", {
+        method: "PATCH",
+        body: { INSTALL_MODE: nextMode === "personal" ? "" : nextMode },
+      });
+      toast.success(nextMode === "central" ? t("حالت نصب تیمی فعال شد") : t("حالت نصب شخصی فعال شد"));
+    } catch (e) {
+      setInstallMode(prev);
+      toast.error(e.message);
+    } finally {
+      setModeBusy(false);
+    }
+  };
+
+  const selectRole = (nextRole) => {
+    setRole(nextRole);
+    try {
+      localStorage.setItem("griffin.work-role", nextRole);
+    } catch {
+      // ignore
     }
   };
 
@@ -599,6 +1329,11 @@ export function SetupAwakening({ onClose, theme: propTheme, onTheme }) {
 
   const activeRole = WORK_ROLES.find((r) => r.id === role) || WORK_ROLES[0];
 
+  const advanceFromWorkspace = async () => {
+    if (name.trim()) await savePersonaLive(name, latin, { quiet: true });
+    setStep(3);
+  };
+
   const completeOnboarding = useCallback(async () => {
     if (finishing) return;
     setFinishing(true);
@@ -606,21 +1341,11 @@ export function SetupAwakening({ onClose, theme: propTheme, onTheme }) {
       try {
         localStorage.setItem("griffin.work-role", role);
       } catch {
-        // ignore storage error
+        // ignore
       }
-      if (!fromEnv && name.trim()) {
-        await api("/api/setup/persona", {
-          method: "POST",
-          body: { name: name.trim(), latin: latin.trim() },
-        }).catch(() => {});
-        BRAND.name = AGENT_META.griffin.label = AGENT_META.griffin.short = name.trim();
-        if (latin.trim()) BRAND.nameEn = latin.trim();
+      if (name.trim()) {
+        await savePersonaLive(name, latin, { quiet: true });
       }
-      await api("/api/config", {
-        method: "PATCH",
-        body: { INSTALL_MODE: installMode === "personal" ? "" : installMode },
-      }).catch(() => {});
-
       const state = await api("/api/setup").catch(() => null);
       const stillNeedsEngine = state ? Boolean(state.needsEngine) : !engineReady;
       if (stillNeedsEngine) {
@@ -648,7 +1373,7 @@ export function SetupAwakening({ onClose, theme: propTheme, onTheme }) {
     } finally {
       setFinishing(false);
     }
-  }, [finishing, role, fromEnv, name, latin, installMode, engineReady, onClose]);
+  }, [finishing, role, name, latin, savePersonaLive, engineReady, onClose]);
 
   const [leave, leaving] = useAction(async () => {
     const state = await api("/api/setup").catch(() => null);
@@ -681,14 +1406,14 @@ export function SetupAwakening({ onClose, theme: propTheme, onTheme }) {
         setSubView(subView === "connect" ? "picker" : null);
         return;
       }
-      if (e.key === "Enter" && !e.shiftKey && !e.ctrlKey && !e.metaKey && !e.altKey) {
-        if (subView === "picker" && !inField && activeEngine) {
+      if (e.key === "Enter" && !e.shiftKey && !e.ctrlKey && !e.metaKey && !e.altKey && !inField) {
+        if (subView === "picker" && activeEngine) {
           e.preventDefault();
           setSubView("connect");
-        } else if (!subView && step === 0 && engineReady && !inField) {
+        } else if (!subView && step === 0 && engineReady) {
           e.preventDefault();
           setStep(1);
-        } else if (!subView && step === 1 && !inField) {
+        } else if (!subView && step === 1) {
           e.preventDefault();
           setStep(2);
         }
@@ -710,62 +1435,59 @@ export function SetupAwakening({ onClose, theme: propTheme, onTheme }) {
 
   return (
     <div
-      className="dark relative flex h-dvh min-w-0 flex-1 flex-col overflow-y-auto bg-black text-[#F5F7FA] selection:bg-[#3478F6]/30"
-      style={{ colorScheme: "dark" }}
+      className={`relative flex h-dvh min-w-0 flex-1 flex-col overflow-y-auto transition-colors duration-300 selection:bg-[#3478F6]/30 ${ui.canvas}`}
+      style={{ colorScheme: darkChoice ? "dark" : "light" }}
     >
       {/* Signature Antigravity Desktop bottom horizon radial glow */}
       <div
         aria-hidden="true"
-        className="pointer-events-none fixed inset-0 overflow-hidden"
-        style={{
-          background:
-            "radial-gradient(92% 52% at 50% 106%, rgba(35, 92, 168, 0.38) 0%, rgba(18, 50, 98, 0.19) 46%, rgba(0, 0, 0, 0) 80%)",
-        }}
+        className="pointer-events-none fixed inset-0 overflow-hidden transition-opacity duration-300"
+        style={{ background: ui.glow }}
       />
 
-      {/* Minimal top-corner close button (no top header bar) */}
+      {/* Minimal top-corner close button */}
       <button
         type="button"
         onClick={leave}
         disabled={leaving}
         aria-label={t("بستن")}
         title={t("بستن")}
-        className="press fixed end-5 top-5 z-20 inline-flex size-9 items-center justify-center rounded-full text-white/35 transition hover:bg-white/[0.07] hover:text-white/85 disabled:opacity-40"
+        className={`press fixed end-5 top-5 z-20 inline-flex size-9 items-center justify-center rounded-full transition disabled:opacity-40 ${ui.cornerBtn}`}
       >
         <X className="size-4.5" />
       </button>
 
-      {/* Top-start back button on Step 1 when no sub-view header is shown */}
+      {/* Top-start back button on Step 1 */}
       {!subView && step === 1 ? (
         <button
           type="button"
           onClick={() => setStep(0)}
           aria-label={t("برگشت")}
           title={t("برگشت")}
-          className="press fixed start-5 top-5 z-20 inline-flex size-9 items-center justify-center rounded-full text-white/40 transition hover:bg-white/[0.07] hover:text-white/90"
+          className={`press fixed start-5 top-5 z-20 inline-flex size-9 items-center justify-center rounded-full transition ${ui.cornerBtn}`}
         >
           <ArrowRight className="size-4.5 rtl:rotate-0 ltr:rotate-180" />
         </button>
       ) : null}
 
-      {/* Centered Single-Focus Stage */}
-      <main className="relative z-10 my-auto flex w-full flex-col items-center px-5 py-8 sm:px-8">
+      {/* Centered Single-Focus Stage (div[role=main] avoids [data-look="nova"] main background override) */}
+      <div role="main" className="relative z-10 my-auto flex w-full flex-col items-center px-5 py-7 sm:px-8">
         <AnimatePresence mode="wait" initial={false}>
           <motion.div
             key={viewKey}
             {...motionProps}
             className="flex w-full flex-col items-center"
           >
-            {/* ================= SUB-VIEW: ENGINE PICKER (Antigravity Select Plan style) ================= */}
+            {/* ================= SUB-VIEW: ENGINE PICKER ================= */}
             {subView === "picker" ? (
               <div className="w-full max-w-[540px]">
-                <SubHeader title={t("انتخاب موتور")} onBack={() => setSubView(null)} />
+                <SubHeader title={t("انتخاب موتور")} onBack={() => setSubView(null)} ui={ui} />
 
-                <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
-                  <span className="text-[13.5px] font-medium text-[#E6EDF3]">
+                <div className="mb-3.5 flex flex-wrap items-center justify-between gap-2">
+                  <span className={`text-[13.5px] font-medium ${ui.heading}`}>
                     {activeGroup.heading()}
                   </span>
-                  <div className="inline-flex rounded-full border border-white/[0.08] bg-[#101216] p-0.5">
+                  <div className={`inline-flex rounded-full border p-0.5 ${ui.tabWrap}`}>
                     {Object.entries(ENGINE_GROUPS).map(([id, g]) => {
                       const active = groupKey === id;
                       return (
@@ -774,9 +1496,7 @@ export function SetupAwakening({ onClose, theme: propTheme, onTheme }) {
                           type="button"
                           onClick={() => switchGroup(id)}
                           className={`press rounded-full px-3 py-1 text-[12px] font-medium transition ${
-                            active
-                              ? "bg-[#1B2A47] text-white shadow-2xs"
-                              : "text-[#8B929E] hover:text-[#E5E7EB]"
+                            active ? ui.tabActive : ui.tabIdle
                           }`}
                         >
                           {g.label()}
@@ -800,19 +1520,17 @@ export function SetupAwakening({ onClose, theme: propTheme, onTheme }) {
                         }}
                         aria-pressed={selected}
                         className={`press flex w-full items-center gap-3.5 rounded-2xl border px-4 py-3 text-start transition-all ${
-                          selected
-                            ? "border-[#387FF5] bg-[#131F35]/90 shadow-[0_0_0_0.5px_#387FF5]"
-                            : "border-white/[0.08] bg-[#101216]/90 hover:border-white/[0.16] hover:bg-[#151820]"
+                          selected ? ui.cardActive : ui.cardPlain
                         }`}
                       >
-                        <span className="flex size-10 shrink-0 items-center justify-center rounded-xl border border-white/[0.08] bg-[#0A0C0F]">
+                        <span className={`flex size-10 shrink-0 items-center justify-center rounded-xl border ${ui.iconBox}`}>
                           <EngineLogo id={engineLogoId(e) || e.logo || "openai"} bare className="size-5" />
                         </span>
                         <span className="min-w-0 flex-1">
-                          <span className="block truncate text-[14px] font-medium text-[#F5F7FA]">
+                          <span className={`block truncate text-[14px] font-medium ${ui.heading}`}>
                             {e.label}
                           </span>
-                          <span className="mt-0.5 block truncate text-[12.5px] text-[#8B929E]">
+                          <span className={`mt-0.5 block truncate text-[12.5px] ${ui.muted}`}>
                             {e.blurb}
                           </span>
                         </span>
@@ -823,21 +1541,21 @@ export function SetupAwakening({ onClose, theme: propTheme, onTheme }) {
                 </div>
 
                 {!showMoreEngines && extraEngines.length > 0 ? (
-                  <div className="mt-3 border-t border-white/[0.08] pt-2.5">
+                  <div className={`mt-3 border-t pt-2.5 ${ui.divider}`}>
                     <button
                       type="button"
                       onClick={() => setShowMoreEngines(true)}
-                      className="press flex w-full items-center justify-between rounded-xl px-2 py-2 text-start transition hover:bg-white/[0.04]"
+                      className="press flex w-full items-center justify-between rounded-xl px-2 py-2 text-start transition hover:bg-black/[0.03] dark:hover:bg-white/[0.04]"
                     >
                       <span>
-                        <span className="block text-[13.5px] font-medium text-[#E6EDF3]">
+                        <span className={`block text-[13.5px] font-medium ${ui.heading}`}>
                           {t("سایر گزینه‌ها")}
                         </span>
-                        <span className="mt-0.5 block text-[12px] text-[#7D8590]">
+                        <span className={`mt-0.5 block text-[12px] ${ui.subtle}`}>
                           {t("نمایش سرویس‌های بیشتر در این دسته")}
                         </span>
                       </span>
-                      <ArrowLeft className="size-4 shrink-0 text-[#8B929E] rtl:rotate-0 ltr:rotate-180" />
+                      <ArrowLeft className={`size-4 shrink-0 rtl:rotate-0 ltr:rotate-180 ${ui.muted}`} />
                     </button>
                   </div>
                 ) : null}
@@ -860,6 +1578,7 @@ export function SetupAwakening({ onClose, theme: propTheme, onTheme }) {
             {subView === "connect" ? (
               <EngineConnectPanel
                 engine={activeEngine}
+                ui={ui}
                 onBack={() => setSubView("picker")}
                 onOpenProxy={() => setSubView("proxy")}
                 onConnected={(eng) => {
@@ -874,8 +1593,8 @@ export function SetupAwakening({ onClose, theme: propTheme, onTheme }) {
             {/* ================= SUB-VIEW: NETWORK PROXY / VPN ================= */}
             {subView === "proxy" ? (
               <div className="w-full max-w-[540px]">
-                <SubHeader title={t("پراکسی و شبکه")} onBack={() => setSubView(null)} />
-                <div className="rounded-2xl border border-white/[0.09] bg-[#101216]/92 p-5 shadow-2xl">
+                <SubHeader title={t("پراکسی و شبکه")} onBack={() => setSubView(null)} ui={ui} />
+                <div className={`rounded-2xl border p-5 ${ui.card}`}>
                   <ProxyStep
                     heading={false}
                     onSaved={() => {
@@ -890,59 +1609,30 @@ export function SetupAwakening({ onClose, theme: propTheme, onTheme }) {
             {/* ================= SUB-VIEW: TERMINAL AGENT SETUP ================= */}
             {subView === "agent" ? (
               <div className="w-full max-w-[560px]">
-                <SubHeader title={t("راه‌اندازی با ایجنت ترمینال")} onBack={() => setSubView(null)} />
-                <div className="max-h-[72dvh] overflow-y-auto rounded-2xl border border-white/[0.09] bg-[#101216]/92 p-5 shadow-2xl">
+                <SubHeader title={t("راه‌اندازی با ایجنت ترمینال")} onBack={() => setSubView(null)} ui={ui} />
+                <div className={`max-h-[72dvh] overflow-y-auto rounded-2xl border p-5 ${ui.card}`}>
                   <AgentStep onNext={() => setSubView(null)} />
                 </div>
               </div>
             ) : null}
 
-            {/* ================= SUB-VIEW: IMPORT FROM CLAUDE CODE ================= */}
-            {subView === "import" ? (
-              <div className="w-full max-w-[560px]">
-                <SubHeader title={t("انتقال از ابزار قبلی")} onBack={() => setSubView(null)} />
-                <div className="rounded-2xl border border-white/[0.09] bg-[#101216]/92 p-5 shadow-2xl">
-                  <ImportStep
-                    onNext={() => {
-                      setImportedDone(true);
-                      setSubView(null);
-                    }}
-                  />
-                </div>
-              </div>
-            ) : null}
-
-            {/* ================= SUB-VIEW: TELEGRAM / BALE PAIRING ================= */}
-            {subView === "telegram" ? (
-              <div className="w-full max-w-[540px]">
-                <SubHeader title={t("اتصال موبایل (تلگرام یا بله)")} onBack={() => setSubView(null)} />
-                <div className="rounded-2xl border border-white/[0.09] bg-[#101216]/92 p-5 shadow-2xl">
-                  <TelegramStep
-                    optional
-                    onPaired={() => setMessengerDone(true)}
-                    onNext={() => setSubView(null)}
-                  />
-                </div>
-              </div>
-            ) : null}
-
-            {/* ================= STEP 0: WELCOME TO GRIFFIN (1:1 Antigravity Sign-In) ================= */}
+            {/* ================= STEP 0: WELCOME TO GRIFFIN ================= */}
             {!subView && step === 0 ? (
               <div className="flex w-full max-w-[430px] flex-col items-center">
-                <GriffinMark className="mb-7 size-12 text-white" />
+                <GriffinMark className={`mb-7 size-12 ${ui.heading}`} />
 
-                <h1 className="mb-8 text-center text-[26px] font-medium tracking-tight text-[#F5F7FA] sm:text-[28px]">
+                <h1 className={`mb-8 text-center text-[26px] font-medium tracking-tight sm:text-[28px] ${ui.heading}`}>
                   {t("به گریفین خوش آمدید")}
                 </h1>
 
-                <div className="w-full rounded-2xl border border-white/[0.09] bg-[#101216]/90 p-4 shadow-[0_24px_64px_rgba(0,0,0,0.55)] backdrop-blur-md">
+                <div className={`w-full rounded-2xl border p-4 backdrop-blur-md ${ui.card}`}>
                   {engineReady ? (
                     <>
-                      <div className="mb-3.5 flex items-center gap-3 rounded-xl border border-[#387FF5]/45 bg-[#131F35]/80 px-3.5 py-2.5 text-[13.5px]">
+                      <div className={`mb-3.5 flex items-center gap-3 rounded-xl border px-3.5 py-2.5 text-[13.5px] ${ui.cardActive}`}>
                         <span className="flex size-5 shrink-0 items-center justify-center rounded-full bg-[#387FF5] text-white">
                           <Check className="size-3" />
                         </span>
-                        <span className="truncate font-medium text-white">
+                        <span className="truncate font-medium">
                           {connectedLabel || t("موتور هوش مصنوعی متصل است")}
                         </span>
                       </div>
@@ -956,7 +1646,7 @@ export function SetupAwakening({ onClose, theme: propTheme, onTheme }) {
                       <button
                         type="button"
                         onClick={() => openEnginePicker("sub")}
-                        className="press mt-2 flex w-full items-center justify-between rounded-xl px-3 py-2.5 text-[13px] text-[#9AA1AC] transition hover:bg-white/[0.04] hover:text-[#F3F4F6]"
+                        className={`press mt-2 flex w-full items-center justify-between rounded-xl px-3 py-2.5 text-[13px] transition ${ui.ghostBtn}`}
                       >
                         <span>{t("افزودن یا تغییر موتور هوش مصنوعی")}</span>
                         <ChevronsUpDown className="size-3.5 shrink-0 opacity-65" />
@@ -975,7 +1665,7 @@ export function SetupAwakening({ onClose, theme: propTheme, onTheme }) {
                       <button
                         type="button"
                         onClick={() => openEnginePicker("key")}
-                        className="press mt-2.5 flex w-full items-center justify-between rounded-xl px-3 py-2.5 text-[13.5px] text-[#9AA1AC] transition hover:bg-white/[0.04] hover:text-[#F3F4F6]"
+                        className={`press mt-2.5 flex w-full items-center justify-between rounded-xl px-3 py-2.5 text-[13.5px] transition ${ui.ghostBtn}`}
                       >
                         <span>{t("استفاده از کلید API یا مدل محلی")}</span>
                         <ChevronsUpDown className="size-3.5 shrink-0 opacity-65" />
@@ -984,11 +1674,11 @@ export function SetupAwakening({ onClose, theme: propTheme, onTheme }) {
                   )}
                 </div>
 
-                <div className="mt-5 flex flex-wrap items-center justify-center gap-x-3.5 gap-y-1.5 text-[12.5px] text-[#7D8590]">
+                <div className={`mt-5 flex flex-wrap items-center justify-center gap-x-3.5 gap-y-1.5 text-[12.5px] ${ui.subtle}`}>
                   <button
                     type="button"
                     onClick={() => setSubView("proxy")}
-                    className="press inline-flex items-center gap-1.5 transition hover:text-[#C9D1D9]"
+                    className={`press inline-flex items-center gap-1.5 transition hover:${ui.heading}`}
                   >
                     {egressBlocked ? <span className="size-1.5 rounded-full bg-amber-400" /> : null}
                     <span>{t("پراکسی شبکه")}</span>
@@ -997,7 +1687,7 @@ export function SetupAwakening({ onClose, theme: propTheme, onTheme }) {
                   <button
                     type="button"
                     onClick={() => setSubView("agent")}
-                    className="press transition hover:text-[#C9D1D9]"
+                    className="press transition hover:opacity-100"
                   >
                     {t("راه‌اندازی با ایجنت ترمینال")}
                   </button>
@@ -1007,7 +1697,7 @@ export function SetupAwakening({ onClose, theme: propTheme, onTheme }) {
                       <button
                         type="button"
                         onClick={() => setStep(1)}
-                        className="press transition hover:text-[#C9D1D9]"
+                        className="press transition hover:opacity-100"
                       >
                         {t("رد کردن")}
                       </button>
@@ -1017,15 +1707,15 @@ export function SetupAwakening({ onClose, theme: propTheme, onTheme }) {
               </div>
             ) : null}
 
-            {/* ================= STEP 1: TAILOR YOUR WORKSPACE (1:1 Antigravity 3x2 Role Grid) ================= */}
+            {/* ================= STEP 1: 3x2 WORK ROLE TAILORING ================= */}
             {!subView && step === 1 ? (
               <div className="flex w-full max-w-[650px] flex-col items-center">
-                <GriffinMark className="mb-6 size-12 text-white" />
+                <GriffinMark className={`mb-6 size-12 ${ui.heading}`} />
 
-                <h1 className="text-center text-[26px] font-medium tracking-tight text-[#F5F7FA] sm:text-[28px]">
+                <h1 className={`text-center text-[26px] font-medium tracking-tight sm:text-[28px] ${ui.heading}`}>
                   {t("سلام!")}
                 </h1>
-                <p className="mt-2.5 mb-8 max-w-lg text-center text-[14.5px] text-[#8B929E]">
+                <p className={`mt-2.5 mb-8 max-w-lg text-center text-[14.5px] ${ui.muted}`}>
                   {t("تجربهٔ گریفین را برایتان شخصی کنیم. کدام گزینه به کار شما نزدیک‌تر است؟")}
                 </p>
 
@@ -1036,12 +1726,10 @@ export function SetupAwakening({ onClose, theme: propTheme, onTheme }) {
                       <button
                         key={item.id}
                         type="button"
-                        onClick={() => setRole(item.id)}
+                        onClick={() => selectRole(item.id)}
                         aria-pressed={selected}
                         className={`press flex h-[54px] items-center justify-between rounded-xl border px-4 text-start text-[14px] font-medium transition-all ${
-                          selected
-                            ? "border-[#387FF5] bg-[#131F35]/95 text-white shadow-[0_0_0_0.5px_#387FF5]"
-                            : "border-white/[0.09] bg-[#101216]/90 text-[#E6EDF3] hover:border-white/[0.18] hover:bg-[#151820]"
+                          selected ? ui.cardActive : ui.cardPlain
                         }`}
                       >
                         <span className="truncate">{item.label()}</span>
@@ -1051,7 +1739,7 @@ export function SetupAwakening({ onClose, theme: propTheme, onTheme }) {
                   })}
                 </div>
 
-                <p className="mt-7 min-h-[22px] max-w-lg text-center text-[13.5px] text-[#7D8590]">
+                <p className={`mt-7 min-h-[22px] max-w-lg text-center text-[13.5px] ${ui.subtle}`}>
                   {activeRole.caption()}
                 </p>
 
@@ -1065,79 +1753,189 @@ export function SetupAwakening({ onClose, theme: propTheme, onTheme }) {
               </div>
             ) : null}
 
-            {/* ================= STEP 2: WORKSPACE PREFERENCES & OPTIONAL MIGRATION ================= */}
+            {/* ================= STEP 2: WORKSPACE APPEARANCE, SKIN, THEME & NAME ================= */}
             {!subView && step === 2 ? (
-              <div className="w-full max-w-[500px]">
-                <SubHeader title={t("تنظیم فضای کار")} onBack={() => setStep(1)} />
+              <div className="w-full max-w-[540px]">
+                <SubHeader
+                  title={t("تنظیم فضای کار")}
+                  subtitle={t("هر تغییر در لحظه روی برنامه ذخیره و اعمال می‌شود.")}
+                  onBack={() => setStep(1)}
+                  ui={ui}
+                />
 
-                <div className="space-y-4">
-                  {/* Visual Dark / Light Theme Cards */}
-                  <div className="grid grid-cols-2 gap-3">
-                    <button
-                      type="button"
-                      onClick={() => pickTheme(true)}
-                      aria-pressed={darkChoice}
-                      className={`press flex items-center gap-3 rounded-2xl border p-3.5 text-start transition-all ${
-                        darkChoice
-                          ? "border-[#387FF5] bg-[#131F35]/90 shadow-[0_0_0_0.5px_#387FF5]"
-                          : "border-white/[0.09] bg-[#101216]/90 hover:border-white/[0.16]"
-                      }`}
-                    >
-                      <span
-                        aria-hidden="true"
-                        className="flex size-9 shrink-0 flex-col justify-between rounded-lg border border-white/15 bg-[#090B0E] p-1.5"
-                      >
-                        <span className="h-1 w-4 rounded-full bg-white/70" />
-                        <span className="h-1.5 w-full rounded-sm bg-[#3478F6]/80" />
-                      </span>
-                      <span className="min-w-0 flex-1 text-[14px] font-medium text-[#F5F7FA]">
-                        {t("تم تیره")}
-                      </span>
-                      {darkChoice ? <Check className="size-4 shrink-0 text-[#387FF5]" /> : null}
-                    </button>
-
-                    <button
-                      type="button"
-                      onClick={() => pickTheme(false)}
-                      aria-pressed={!darkChoice}
-                      className={`press flex items-center gap-3 rounded-2xl border p-3.5 text-start transition-all ${
-                        !darkChoice
-                          ? "border-[#387FF5] bg-[#131F35]/90 shadow-[0_0_0_0.5px_#387FF5]"
-                          : "border-white/[0.09] bg-[#101216]/90 hover:border-white/[0.16]"
-                      }`}
-                    >
-                      <span
-                        aria-hidden="true"
-                        className="flex size-9 shrink-0 flex-col justify-between rounded-lg border border-black/15 bg-[#F4F6F9] p-1.5"
-                      >
-                        <span className="h-1 w-4 rounded-full bg-slate-700" />
-                        <span className="h-1.5 w-full rounded-sm bg-[#3478F6]" />
-                      </span>
-                      <span className="min-w-0 flex-1 text-[14px] font-medium text-[#F5F7FA]">
-                        {t("تم روشن")}
-                      </span>
-                      {!darkChoice ? <Check className="size-4 shrink-0 text-[#387FF5]" /> : null}
-                    </button>
+                <div className="space-y-3.5">
+                  {/* 1. Live UI Skin / Look («نُوا» جدید / «گریفین» / «کارسرا») */}
+                  <div className={`space-y-2 rounded-2xl border p-4 ${ui.card}`}>
+                    <span className={`block text-[12.5px] font-medium ${ui.muted}`}>
+                      {t("پوستهٔ محیط کار")}
+                    </span>
+                    <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+                      {SKIN_OPTIONS.map((sk) => {
+                        const active = currentLook === sk.id;
+                        return (
+                          <button
+                            key={sk.id}
+                            type="button"
+                            onClick={() => pickSkin(sk.id)}
+                            aria-pressed={active}
+                            className={`press flex flex-col justify-between rounded-xl border p-3 text-start transition-all ${
+                              active ? ui.cardActive : ui.cardPlain
+                            }`}
+                          >
+                            <span className="flex w-full items-center justify-between gap-1.5">
+                              <span className="flex items-center gap-1.5 text-[13.5px] font-semibold">
+                                {sk.label()}
+                                {sk.badge ? (
+                                  <span className="rounded-full bg-[#3478F6]/15 px-1.5 py-0.5 text-[10px] font-medium text-[#387FF5]">
+                                    {sk.badge()}
+                                  </span>
+                                ) : null}
+                              </span>
+                              {active ? <Check className="size-3.5 shrink-0 text-[#387FF5]" /> : null}
+                            </span>
+                            <span className={`mt-1 text-[11.5px] ${ui.muted}`}>{sk.blurb()}</span>
+                          </button>
+                        );
+                      })}
+                    </div>
                   </div>
 
-                  {/* Minimal Assistant Name + Personal/Team Mode Card */}
-                  <div className="space-y-3.5 rounded-2xl border border-white/[0.09] bg-[#101216]/90 p-4">
+                  {/* 2. Live Dark / Light Theme + Signature Brand Palette */}
+                  <div className={`space-y-3.5 rounded-2xl border p-4 ${ui.card}`}>
+                    <div className="grid grid-cols-2 gap-2.5">
+                      <button
+                        type="button"
+                        onClick={() => pickTheme(true)}
+                        aria-pressed={darkChoice}
+                        className={`press flex items-center gap-3 rounded-xl border p-3 text-start transition-all ${
+                          darkChoice ? ui.cardActive : ui.cardPlain
+                        }`}
+                      >
+                        <span
+                          aria-hidden="true"
+                          className="flex size-8 shrink-0 flex-col justify-between rounded-lg border border-white/15 bg-[#090B0E] p-1.5"
+                        >
+                          <span className="h-1 w-3.5 rounded-full bg-white/75" />
+                          <span className="h-1.5 w-full rounded-sm bg-[#3478F6]" />
+                        </span>
+                        <span className="min-w-0 flex-1 text-[13.5px] font-medium">{t("تم تیره")}</span>
+                        {darkChoice ? <Check className="size-4 shrink-0 text-[#387FF5]" /> : null}
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => pickTheme(false)}
+                        aria-pressed={!darkChoice}
+                        className={`press flex items-center gap-3 rounded-xl border p-3 text-start transition-all ${
+                          !darkChoice ? ui.cardActive : ui.cardPlain
+                        }`}
+                      >
+                        <span
+                          aria-hidden="true"
+                          className="flex size-8 shrink-0 flex-col justify-between rounded-lg border border-slate-300 bg-[#F8FAFC] p-1.5"
+                        >
+                          <span className="h-1 w-3.5 rounded-full bg-slate-700" />
+                          <span className="h-1.5 w-full rounded-sm bg-[#2563EB]" />
+                        </span>
+                        <span className="min-w-0 flex-1 text-[13.5px] font-medium">{t("تم روشن")}</span>
+                        {!darkChoice ? <Check className="size-4 shrink-0 text-[#387FF5]" /> : null}
+                      </button>
+                    </div>
+
+                    <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
+                      <span className={`text-[12.5px] ${ui.muted}`}>{t("رنگ امضا")}</span>
+                      <div className="flex flex-wrap items-center gap-2">
+                        {PALETTES.map((pal) => {
+                          const active = paletteId === pal.id;
+                          const color = darkChoice ? pal.dark.brand : pal.light.brand;
+                          return (
+                            <button
+                              key={pal.id}
+                              type="button"
+                              disabled={paletteBusy}
+                              onClick={() => pickPalette(pal.id)}
+                              aria-label={pal.label}
+                              title={pal.label}
+                              aria-pressed={active}
+                              className={`press relative flex size-6.5 items-center justify-center rounded-full transition-transform ${
+                                active ? "scale-110 ring-2 ring-[#387FF5] ring-offset-2 ring-offset-transparent" : "opacity-85 hover:scale-105 hover:opacity-100"
+                              }`}
+                              style={{ backgroundColor: color }}
+                            >
+                              {active ? <Check className="size-3.5 text-white drop-shadow-xs" /> : null}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* 3. Live Assistant Name (Persian + Latin + Shuffle) & Install Mode */}
+                  <div className={`space-y-3.5 rounded-2xl border p-4 ${ui.card}`}>
                     <div className="space-y-1.5">
-                      <label className="block text-[12.5px] text-[#8B929E]">{t("نام دستیار")}</label>
-                      <input
-                        value={name}
-                        disabled={fromEnv}
-                        onChange={(e) => {
-                          typedRef.current = true;
-                          setName(e.target.value);
-                        }}
-                        placeholder={t("گریفین")}
-                        className={DARK_INPUT}
-                      />
+                      <div className="flex items-center justify-between">
+                        <label className={`text-[12.5px] ${ui.muted}`}>{t("نام دستیار")}</label>
+                        {nameState === "saving" ? (
+                          <span className={`inline-flex items-center gap-1 text-[11.5px] ${ui.muted}`}>
+                            <Loader2 className="size-3 animate-spin" />
+                            {t("در حال ذخیره…")}
+                          </span>
+                        ) : nameState === "saved" ? (
+                          <span className="inline-flex items-center gap-1 text-[11.5px] text-emerald-500">
+                            <Check className="size-3" />
+                            {t("ذخیره شد")}
+                          </span>
+                        ) : null}
+                      </div>
+
+                      <div className="grid gap-2 sm:grid-cols-[minmax(0,1fr)_minmax(0,0.8fr)_auto]">
+                        <input
+                          value={name}
+                          onChange={(e) => {
+                            typedRef.current = true;
+                            setName(e.target.value);
+                            setNameState("idle");
+                          }}
+                          onBlur={() => {
+                            if (typedRef.current && name.trim()) savePersonaLive(name, latin);
+                          }}
+                          placeholder={t("مثلاً آوا")}
+                          className={ui.input}
+                        />
+                        <input
+                          dir="ltr"
+                          value={latin}
+                          onChange={(e) => {
+                            typedRef.current = true;
+                            setLatin(e.target.value);
+                            setNameState("idle");
+                          }}
+                          onBlur={() => {
+                            if (typedRef.current && name.trim()) savePersonaLive(name, latin);
+                          }}
+                          placeholder="Latin, e.g. Ava"
+                          className={ui.input}
+                        />
+                        <button
+                          type="button"
+                          onClick={shufflePersona}
+                          title={t("انتخاب یک نام تصادفی دیگر")}
+                          className={`press inline-flex h-10 shrink-0 items-center justify-center gap-1.5 rounded-xl border px-3 text-[12.5px] font-medium transition ${ui.cardPlain}`}
+                        >
+                          <Shuffle className="size-3.5" />
+                          <span>{t("تصادفی")}</span>
+                        </button>
+                      </div>
+
+                      {fromEnv ? (
+                        <p className={`text-[11.5px] ${ui.subtle}`}>
+                          {t("توجه: متغیر محیطی GRIFFIN_ASSISTANT_NAME روی سرور فعال است و تا وقتی ست باشد اولویت دارد.")}
+                        </p>
+                      ) : null}
                     </div>
 
                     <div className="space-y-1.5">
-                      <span className="block text-[12.5px] text-[#8B929E]">{t("حالت نصب")}</span>
+                      <span className={`block text-[12.5px] ${ui.muted}`}>{t("حالت نصب")}</span>
                       <div className="grid grid-cols-2 gap-2">
                         {[
                           { id: "personal", label: t("شخصی (تک‌نفره)") },
@@ -1148,12 +1946,11 @@ export function SetupAwakening({ onClose, theme: propTheme, onTheme }) {
                             <button
                               key={m.id}
                               type="button"
-                              onClick={() => setInstallMode(m.id)}
+                              disabled={modeBusy}
+                              onClick={() => pickInstallMode(m.id)}
                               aria-pressed={on}
                               className={`press flex h-10 items-center justify-between rounded-xl border px-3 text-[13px] font-medium transition ${
-                                on
-                                  ? "border-[#387FF5] bg-[#131F35]/90 text-white"
-                                  : "border-white/[0.08] bg-[#090B0E]/80 text-[#9AA1AC] hover:border-white/[0.16] hover:text-white"
+                                on ? ui.cardActive : ui.cardPlain
                               }`}
                             >
                               <span className="truncate">{m.label}</span>
@@ -1164,79 +1961,51 @@ export function SetupAwakening({ onClose, theme: propTheme, onTheme }) {
                       </div>
                     </div>
                   </div>
-
-                  {/* Optional Single-Line Rows (Antigravity divider list style) */}
-                  <div className="divide-y divide-white/[0.07] border-t border-white/[0.08] pt-2">
-                    <button
-                      type="button"
-                      onClick={() => setSubView("import")}
-                      className="press flex w-full items-center justify-between rounded-xl px-2 py-3 text-start transition hover:bg-white/[0.04]"
-                    >
-                      <span>
-                        <span className="block text-[13.5px] font-medium text-[#E6EDF3]">
-                          {t("انتقال تنظیمات و گفتگوها از Claude Code")}
-                        </span>
-                        <span className="mt-0.5 block text-[12px] text-[#7D8590]">
-                          {importedDone
-                            ? t("انجام شد")
-                            : t("اختیاری — آوردن تاریخچهٔ جلسات قبلی با حافظهٔ کامل")}
-                        </span>
-                      </span>
-                      {importedDone ? (
-                        <Check className="size-4 shrink-0 text-[#387FF5]" />
-                      ) : (
-                        <ArrowLeft className="size-4 shrink-0 text-[#8B929E] rtl:rotate-0 ltr:rotate-180" />
-                      )}
-                    </button>
-
-                    <button
-                      type="button"
-                      onClick={() => setSubView("telegram")}
-                      className="press flex w-full items-center justify-between rounded-xl px-2 py-3 text-start transition hover:bg-white/[0.04]"
-                    >
-                      <span>
-                        <span className="block text-[13.5px] font-medium text-[#E6EDF3]">
-                          {t("اتصال ربات تلگرام یا بله")}
-                        </span>
-                        <span className="mt-0.5 block text-[12px] text-[#7D8590]">
-                          {messengerDone
-                            ? t("متصل شد")
-                            : t("اختیاری — دسترسی به دستیار از موبایل با اسکن QR")}
-                        </span>
-                      </span>
-                      {messengerDone ? (
-                        <Check className="size-4 shrink-0 text-[#387FF5]" />
-                      ) : (
-                        <ArrowLeft className="size-4 shrink-0 text-[#8B929E] rtl:rotate-0 ltr:rotate-180" />
-                      )}
-                    </button>
-                  </div>
                 </div>
 
-                <div className="mt-8 flex justify-center">
+                <div className="mt-6 flex justify-center">
                   <button
                     type="button"
-                    disabled={finishing}
-                    onClick={completeOnboarding}
+                    onClick={advanceFromWorkspace}
                     className={`${PILL_PRIMARY} min-w-[250px]`}
                   >
-                    {finishing ? <Loader2 className="size-4 animate-spin" /> : null}
-                    <span>{t("شروع کار")}</span>
+                    <span>{t("ادامه")}</span>
                   </button>
                 </div>
               </div>
             ) : null}
+
+            {/* ================= STEP 3: DEDICATED MIGRATION STEP ================= */}
+            {!subView && step === 3 ? (
+              <MigrationStepPanel
+                ui={ui}
+                onBack={() => setStep(2)}
+                onNext={() => setStep(4)}
+              />
+            ) : null}
+
+            {/* ================= STEP 4: DEDICATED CONNECTIONS & MOBILE PAIRING STEP ================= */}
+            {!subView && step === 4 ? (
+              <ConnectionsStepPanel
+                ui={ui}
+                existingIntegrations={integrations}
+                finishing={finishing}
+                onBack={() => setStep(3)}
+                onFinish={completeOnboarding}
+                onRefreshIntegrations={refreshIntegrations}
+              />
+            ) : null}
           </motion.div>
         </AnimatePresence>
-      </main>
+      </div>
 
-      {/* Subtle Antigravity step dots at bottom */}
+      {/* 5 Subtle Antigravity Step Dots at Bottom */}
       {!subView ? (
         <nav
           aria-label={t("قدم‌ها")}
-          className="relative z-10 flex items-center justify-center gap-2.5 pb-7 pt-2"
+          className="relative z-10 flex items-center justify-center gap-2.5 pb-6 pt-2"
         >
-          {[0, 1, 2].map((idx) => {
+          {[0, 1, 2, 3, 4].map((idx) => {
             const active = step === idx;
             const past = idx < step;
             return (
@@ -1248,10 +2017,10 @@ export function SetupAwakening({ onClose, theme: propTheme, onTheme }) {
                 aria-current={active ? "step" : undefined}
                 className={`press size-2 rounded-full transition-all duration-300 ${
                   active
-                    ? "bg-[#387FF5] scale-110"
+                    ? "scale-110 bg-[#387FF5]"
                     : past
-                      ? "bg-[#387FF5]/45 hover:bg-[#387FF5]/70"
-                      : "bg-white/20 hover:bg-white/40"
+                      ? "bg-[#387FF5]/45 hover:bg-[#387FF5]/75"
+                      : ui.dotIdle
                 }`}
               />
             );

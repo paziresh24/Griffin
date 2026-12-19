@@ -109,7 +109,7 @@ test("the lane is wired where routing builds candidates and where run.started is
   const claude = await readFile(new URL("providers/claude.mjs", here), "utf8");
   assert.match(index, /import \{ laneOf \} from "\.\/work-lanes\.mjs"/);
   assert.match(index, /const \{ lane \} = laneOf\(chat\)/); // destructured: laneOf returns { lane, reason }
-  assert.match(index, /call: \(prompt, model, effort = "low"\) => claudeOneShot\(\{[^}]*effort/);
+  assert.match(index, /call: \(prompt, model, effort = "low"(?:, timeoutMs)?\) => claudeOneShot\(\{[^}]*effort/);
   assert.match(runner, /label\.lane && label\.lane !== "standard"/);
   assert.match(claude, /\.\.\.\(effort \? \{ effort \} : \{\}\)/);
 });

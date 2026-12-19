@@ -588,8 +588,15 @@ function helperEngineOf(id) {
   const key = providerKey(id);
   if (!key) return null;
   if (plainClaude(id)) {
+    const egress = cfg.proxyUrl || cfg.timezone ? { proxyUrl: cfg.proxyUrl, timezone: cfg.timezone } : null;
     // The third argument is the helper's effort ("low", the auxiliary lane — helperText sends it; it used to be dropped here).
-    return { id, family: "claude", label: "Claude", call: (prompt, model, effort = "low") => claudeOneShot({ apiKey: key, model: model || "sonnet", prompt, effort }) };
+    return {
+      id,
+      family: "claude",
+      label: "Claude",
+      directHttp: false,
+      call: (prompt, model, effort = "low", timeoutMs) => claudeOneShot({ apiKey: key, model: model || "sonnet", prompt, effort, egress, timeoutMs }),
+    };
   }
   const endpoint = claudeEndpoint(id);
   if (endpoint) {
@@ -599,6 +606,7 @@ function helperEngineOf(id) {
       id,
       family: endpoint.id,
       label: endpoint.label,
+      directHttp: true,
       call: (prompt, model, wanted, timeoutMs) => chatCompletion({ baseUrl, key, model, prompt, effort: ZAI_EFFORT[wanted] ?? null, timeoutMs }),
     };
   }
@@ -613,6 +621,7 @@ function helperEngineOf(id) {
     // The Z.ai OpenAI-compatible account and the GLM Claude-endpoint account are one vendor.
     family: HELPER_MODELS[preset?.id] ? preset.id : "openai",
     label: preset?.label || id,
+    directHttp: true,
     call: (prompt, m, wanted, timeoutMs) => chatCompletion({ baseUrl, key, model: m || model, prompt, effort: effort ? wanted || "low" : null, timeoutMs }),
   };
 }
@@ -743,13 +752,28 @@ async function sdkOneShot(prompt, { timeoutMs = 20_000 } = {}) {
 
 // One small answer from the first engine that gives one; "" when none does. The caller decides
 // whether that is «no title now, a later turn retries» or an error a person reads.
-async function helperText(prompt, { task, timeoutMs = 30_000, strict = false }) {
+// `timeoutMs` bounds the WHOLE helperText call (never per-attempt, which previously stacked 45s × N
+// engines past the reverse-proxy 30s/60s timeout and caused HTTP 502 on describe-search).
+async function helperText(prompt, { task, timeoutMs = 30_000, strict = false, preferHttp = false }) {
   if (genv("DEMO") === "1") return task === "suggest" ? "جزئیات بیشترش رو هم بررسی کن" : "گفتگوی نمایشی";
+  const deadline = Date.now() + timeoutMs;
+  let attempts = helperAttempts(helperEngineList(), task);
+  if (preferHttp && attempts.some((e) => e.directHttp)) {
+    attempts = [
+      ...attempts.filter((e) => e.directHttp),
+      ...attempts.filter((e) => !e.directHttp),
+    ];
+  }
   let last = null;
-  for (const e of helperAttempts(helperEngineList(), task)) {
+  for (let i = 0; i < attempts.length; i += 1) {
+    const left = deadline - Date.now();
+    if (left < 1_500) break;
+    const e = attempts[i];
+    const hasMore = i < attempts.length - 1;
+    const perTryMs = hasMore ? Math.min(left, Math.max(5_000, Math.floor(timeoutMs * 0.6))) : left;
     const model = task === "title" && e.family !== "claude" ? genv("TITLE_MODEL", "") || e.model : e.model;
     try {
-      const text = String((await e.call(prompt, model, "low", timeoutMs)) || "").trim();
+      const text = String((await e.call(prompt, model, "low", perTryMs)) || "").trim();
       if (text) return text;
       last = new Error("پاسخ خالی");
     } catch (error) {
@@ -757,8 +781,11 @@ async function helperText(prompt, { task, timeoutMs = 30_000, strict = false }) 
       last = error;
     }
   }
-  const viaSdk = await sdkOneShot(prompt, { timeoutMs: Math.min(timeoutMs, 20_000) });
-  if (viaSdk) return viaSdk;
+  const sdkLeft = deadline - Date.now();
+  if (sdkLeft >= 3_000) {
+    const viaSdk = await sdkOneShot(prompt, { timeoutMs: Math.min(sdkLeft, 15_000) });
+    if (viaSdk) return viaSdk;
+  }
   if (!strict) return "";
   throw new Error(`هیچ موتوری الان جواب نمی‌دهد (Claude، GLM و OpenAI-compatible خاموش، بی‌کلید یا سقف‌پرند)${last ? `: ${String(last.message || last).slice(0, 120)}` : ""}`);
 }
@@ -4835,7 +4862,9 @@ const app = createApp({
     };
   },
   // «جستجوی توصیفی» (describe-search.mjs): the lightest model of the first engine that answers.
-  describeSearch: (prompt) => helperText(prompt, { task: "title", timeoutMs: 45_000, strict: true }),
+  // Bounded strictly under 18s (preferring direct HTTP helpers over spawning CLI subprocesses) so no
+  // upstream reverse proxy / CDN ever cuts the connection with HTTP 502 before wordFallback responds.
+  describeSearch: (prompt) => helperText(prompt, { task: "title", timeoutMs: 18_000, preferHttp: true, strict: true }),
   // A new chat is never pinned on a model that no account can serve now (app.mjs newChatSettings): the
   // account named and its same-pool / same-plan siblings that list the model are all limited, refused
   // or signed out. A bare account counts the account (and its pool) alone.

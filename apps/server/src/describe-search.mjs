@@ -5,11 +5,11 @@
 // and the whole list stays under DIGEST_BUDGET characters, so a search costs a few thousand tokens on
 // the lightest model (helper-engine.mjs «title»).
 
-export const DIGEST_CHATS = 250; // newest chats offered to the model
+export const DIGEST_CHATS = 180; // newest chats offered to the model
 export const DIGEST_LINE = 110; // characters of a chat's first message
 export const DIGEST_LATEST = 120; // characters of its latest messages
 export const DIGEST_ANSWER = 120; // characters of the end of its latest answer
-export const DIGEST_BUDGET = 48_000; // characters for the whole list (≈ 12k tokens)
+export const DIGEST_BUDGET = 28_000; // characters for the whole list (≈ 7k tokens, fast & V2Ray-safe)
 export const MAX_PICKS = 8;
 
 const oneLine = (text, max) => String(text ?? "").replace(/\s+/g, " ").trim().slice(0, max);
