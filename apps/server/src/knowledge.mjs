@@ -1,6 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { AGENTS, DEFAULT_AGENT } from "./agents/registry.mjs";
 import { agentSlug } from "./persona.mjs";
 import { genv } from "./env.mjs";
@@ -17,11 +17,107 @@ export const KNOWLEDGE_DELETE = "knowledge_delete";
 
 const SLUG = /^[a-z0-9][a-z0-9-]{0,63}$/;
 const MAX_BODY = 32_000;
+const LIST_PAGE = 200;
 // Every character a regex with the m flag treats as a line end, plus other control characters:
 // none may sit in a title, or the title could forge a frontmatter line (`reviewed:`, `chat:`).
 const LINE_BREAKS = /[\u0000-\u001f\u007f\u0085\u2028\u2029]/g;
 const SECRET_RE =
   /(?:-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----)|(?:\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\b)|(?:\b(?:sk|pk|api)[_-]?[a-z0-9]{20,}\b)|(?:\b(?:ghp|gho|glpat|xox[baprs])-[A-Za-z0-9_-]{20,}\b)|(?:\bAKIA[0-9A-Z]{16}\b)/i;
+
+// ---- One read per changed file ------------------------------------------------------------------
+// A run read every note file four times (auto-approve sweep, the rules, the manifest, knowledge_list —
+// 550+ files on .46, audit 2026-12). The text of a note is kept by its mtime/ctime/size: a folder is
+// listed and stat'ed, and only a file that changed is read again.
+const noteCache = new Map(); // dir -> Map(name -> { key, text, front })
+const statKey = (st) => `${st.mtimeMs}:${st.ctimeMs}:${st.size}`;
+
+/** [{ name, text, front, mtimeMs }] of the *.md notes in dir, sorted by name; [] when there is none. */
+export function loadNotes(dir) {
+  let names;
+  try {
+    names = fs.readdirSync(dir).filter((n) => n.endsWith(".md")).sort();
+  } catch {
+    return [];
+  }
+  const cached = noteCache.get(dir) || new Map();
+  const next = new Map();
+  const out = [];
+  for (const name of names) {
+    let st;
+    try {
+      st = fs.statSync(path.join(dir, name));
+    } catch {
+      continue;
+    }
+    const key = statKey(st);
+    let row = cached.get(name);
+    if (!row || row.key !== key) {
+      let text;
+      try {
+        text = fs.readFileSync(path.join(dir, name), "utf8");
+      } catch {
+        continue;
+      }
+      row = { key, text, front: frontmatter(text), mtimeMs: st.mtimeMs };
+    }
+    next.set(name, row);
+    out.push({ name, text: row.text, front: row.front, mtimeMs: row.mtimeMs });
+  }
+  noteCache.set(dir, next);
+  return out;
+}
+
+/** The same without blocking the event loop (knowledge_list): files read in parallel batches. */
+export async function loadNotesAsync(dir) {
+  let names;
+  try {
+    names = (await fs.promises.readdir(dir)).filter((n) => n.endsWith(".md")).sort();
+  } catch {
+    return [];
+  }
+  const cached = noteCache.get(dir) || new Map();
+  const next = new Map();
+  const rows = new Array(names.length);
+  for (let i = 0; i < names.length; i += 32) {
+    await Promise.all(names.slice(i, i + 32).map(async (name, j) => {
+      try {
+        const st = await fs.promises.stat(path.join(dir, name));
+        const key = statKey(st);
+        let row = cached.get(name);
+        if (!row || row.key !== key) {
+          const text = await fs.promises.readFile(path.join(dir, name), "utf8");
+          row = { key, text, front: frontmatter(text), mtimeMs: st.mtimeMs };
+        }
+        next.set(name, row);
+        rows[i + j] = { name, text: row.text, front: row.front, mtimeMs: row.mtimeMs };
+      } catch {
+        /* gone meanwhile */
+      }
+    }));
+  }
+  noteCache.set(dir, next);
+  return rows.filter(Boolean);
+}
+
+// ---- Relevance to what is asked now -------------------------------------------------------------
+// Persian and English folded the same way: ي/ى→ی, ك→ک, half-space → space, lower case.
+const fold = (s) => String(s || "").toLowerCase().replace(/[يى]/g, "ی").replace(/ك/g, "ک").replace(/[‌‏]/g, " ");
+const STOP = new Set(("و در به از که را این آن با برای است هم یا تا می چه چی رو هست بود شد کن کنید کنم بکن من ما شما او یک های ها اینو اون نه " +
+  "the a an to of and in is are for on with it this that be at by or as from not do does can you your me my we our").split(" "));
+/** The words of a query worth matching (2+ letters, no stop words), folded. */
+export function queryWords(query) {
+  return [...new Set(fold(query).split(/[^\p{L}\p{N}_-]+/u).filter((w) => w.length >= 2 && !STOP.has(w)))].slice(0, 40);
+}
+/** How well a note matches the words: a title hit weighs 3, a file-name hit 2, a body hit 1. */
+export function scoreNote({ file = "", title = "", body = "" }, words) {
+  if (!words.length) return 0;
+  const t = fold(title);
+  const f = fold(file).replace(/[-_.]/g, " ");
+  const b = fold(body);
+  let score = 0;
+  for (const w of words) score += t.includes(w) ? 3 : f.includes(w) ? 2 : b.includes(w) ? 1 : 0;
+  return score;
+}
 
 const writeSchema = {
   type: "object",
@@ -31,6 +127,10 @@ const writeSchema = {
     ttlHours: {
       type: "number",
       description: "Optional TTL for live numbers (hours). Omit for durable notes.",
+    },
+    replaces: {
+      type: "string",
+      description: "File name of an older note this one corrects or replaces (from knowledge_list). The old one stops reaching prompts. Prefer knowledge_edit on the old note when you can.",
     },
   },
   required: ["title", "body"],
@@ -42,6 +142,8 @@ const listSchema = {
   properties: {
     agent: { type: "string", description: "Agent id whose knowledge to list (default: this chat's agent)" },
     file: { type: "string", description: "Read one note in full: a file name from the list or from the Playbook index in your rules" },
+    query: { type: "string", description: "Optional search keywords (Persian or English) to filter notes by title, filename, or body" },
+    offset: { type: "integer", minimum: 0, description: "Skip this many notes (the list comes 200 at a time, newest first; best match first with query)" },
   },
   additionalProperties: false,
 };
@@ -117,12 +219,24 @@ export function createKnowledge({
     return null;
   }
 
+  const FA_TRANSLIT = {
+    ا: "a", آ: "a", أ: "a", إ: "e", ب: "b", پ: "p", ت: "t", ث: "s", ج: "j", چ: "ch",
+    ح: "h", خ: "kh", د: "d", ذ: "z", ر: "r", ز: "z", ژ: "zh", س: "s", ش: "sh", ص: "s",
+    ض: "z", ط: "t", ظ: "z", ع: "a", غ: "gh", ف: "f", ق: "q", ک: "k", ك: "k", گ: "g",
+    ل: "l", م: "m", ن: "n", و: "v", ه: "h", ة: "h", ی: "y", ي: "y", ئ: "y", ء: "",
+    "۰": "0", "۱": "1", "۲": "2", "۳": "3", "۴": "4", "۵": "5", "۶": "6", "۷": "7", "۸": "8", "۹": "9",
+  };
   function slugify(title) {
-    const base = String(title || "")
-      .toLowerCase()
-      .replace(/[^a-z0-9]+/g, "-")
-      .replace(/^-+|-+$/g, "")
-      .slice(0, 40) || "note";
+    const raw = String(title || "").toLowerCase();
+    const ascii = raw.replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "");
+    // Keep clean ASCII slugs when meaningful (>= 4 chars); otherwise transliterate Persian so notes never collapse to note-92.md.
+    let base = ascii.length >= 4 && !/^\d+$/.test(ascii) ? ascii : "";
+    if (!base) {
+      let trans = "";
+      for (const ch of raw) trans += FA_TRANSLIT[ch] ?? ch;
+      base = trans.replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "");
+    }
+    base = (base || "note").slice(0, 48).replace(/-+$/g, "") || "note";
     return SLUG.test(base) ? base : `note-${Date.now().toString(36)}`;
   }
 
@@ -141,13 +255,21 @@ export function createKnowledge({
   }
 
   // null when the caller may change this note, else why not. A note that is live (owner-reviewed, or
-  // auto-trusted so it already reaches prompts) is the owner's: only his own chat may touch it. In an
-  // owner chat that is not clean (e.g. ran Bash/jobs_list/WebFetch, or holds someone else's words),
-  // «بدون پرسیدن» (bypass) lets it proceed and «بپرس»/held chats ask the owner once via confirm.
+  // auto-trusted so it already reaches prompts) is the owner's: only his own chat may touch it — EXCEPT
+  // the exact chat/root chain that created the note may always fix or remove its own mistake immediately.
   async function mayTouch(ctx, file, action = "edit") {
     const text = readAgentNote(root, ctx.agentId, file);
     if (text == null) return `no such note: ${file}`;
-    const reviewed = frontmatter(text).get("reviewed") === "true";
+    const fm = frontmatter(text);
+    const reviewed = fm.get("reviewed") === "true";
+    // The chain that wrote a note may fix or remove its own mistake — but not once the owner reviewed
+    // it: from then on it is his, and a chain that has since read third-party content must not be
+    // able to delete or rewrite it (audit 2026-12; the reviewed path below asks or refuses).
+    const noteChat = fm.get("chat") || "";
+    const rootOf = (id) => store?.rootChatId?.(id) || id;
+    if (!reviewed && noteChat && (noteChat === String(ctx.chatId) || rootOf(noteChat) === rootOf(String(ctx.chatId)))) {
+      return null;
+    }
     const live = reviewed || Boolean(autoTrust && trust?.isTrustedNote(ctx.agentId, file, text));
     if (!live) return null;
     if (!ctx.ownerChat) return `note ${file} is reviewed by the owner (or already reaches prompts): only the owner's own chat may change it; ask the owner`;
@@ -212,6 +334,14 @@ export function createKnowledge({
             ].join("\n");
             fs.writeFileSync(file, front, "utf8");
             trust?.recordNote(agentId, path.basename(file), chatId, front);
+            // «جایگزین X»: the older note it corrects leaves the prompts (superseded_by), when this chat
+            // may change it at all (mayTouch, as for a delete). 84 such pairs sat side by side (audit 2026-12).
+            const old = String(args?.replaces || "").trim() || replacedFile(`${title}\n${body}`);
+            let superseded = null;
+            if (old && old !== path.basename(file)) {
+              const denied = await mayTouch(actorOf(chatId), old, "delete");
+              superseded = denied ? { file: old, refused: denied } : markSuperseded(root, agentId, old, path.basename(file)) ? { file: old } : { file: old, refused: `no such note: ${old}` };
+            }
             writeDirectory(root);
             const committed = commit(root, git, `knowledge: ${agentId}/${slug}`);
             const rel = path.relative(root, file);
@@ -223,6 +353,7 @@ export function createKnowledge({
                   agent: agentId,
                   reviewed: approved,
                   committed,
+                  ...(superseded ? { superseded } : {}),
                   note: approved
                     ? "saved and approved automatically; it reaches later chats"
                     : autoTrust
@@ -261,34 +392,45 @@ export function createKnowledge({
               return { content: [{ type: "text", text }] };
             }
             const dir = agentDir(agentId);
-            let notes = fs.readdirSync(dir)
-              .filter((name) => name.endsWith(".md"))
-              .slice(0, 200)
-              .map((name) => {
-                const text = fs.readFileSync(path.join(dir, name), "utf8");
-                const front = frontmatter(text);
+            const qWords = queryWords(args?.query || "");
+            // Read without blocking, and only what changed since the last read (loadNotesAsync).
+            // A note another one replaced (superseded_by) is not listed; its file is still readable.
+            let notes = (await loadNotesAsync(dir))
+              .filter(({ front }) => !front.get("superseded_by"))
+              .map(({ name, text, front }) => {
+                const title = noteTitle(front, name);
+                const at = Date.parse(front.get("at") || "") || 0;
+                const score = qWords.length ? scoreNote({ file: name, title, body: noteBody(text) }, qWords) : 1;
                 return {
                   file: name,
-                  title: noteTitle(front, name),
+                  title,
                   reviewed: front.get("reviewed") === "true",
                   expires: front.get("expires") || null,
+                  at,
+                  score,
                   text,
                 };
-              });
+              })
+              .filter((n) => !qWords.length || n.score > 0)
+              .sort((a, b) => b.score - a.score || b.at - a.at);
             let unlisted = 0;
             if (autoTrust) {
               const listed = notes.filter((n) => trusted(n.file, n.text));
               unlisted = notes.length - listed.length;
               notes = listed;
             }
-            notes = notes.map(({ text: _text, ...note }) => note);
+            const totalMatched = notes.length;
+            const from = Math.max(0, Math.floor(Number(args?.offset)) || 0);
+            notes = notes.slice(from, from + LIST_PAGE).map(({ text: _text, at: _at, score: _score, ...note }) => note);
             return {
               content: [{
                 type: "text",
                 text: JSON.stringify({
                   agent: agentId,
                   notes,
-                  total: notes.length,
+                  total: totalMatched,
+                  ...(from + notes.length < totalMatched ? { next: from + notes.length } : {}),
+                  ...(qWords.length ? { query: args.query } : {}),
                   ...(autoTrust ? { unlisted, unlistedWhy: "notes from chats that read third-party content, waiting for the owner's review" } : {}),
                   source: "local-knowledge",
                 }),
@@ -384,57 +526,97 @@ function writeDirectory(root, store = null) {
   fs.writeFileSync(path.join(root, "agents", "directory.md"), lines.join("\n"), "utf8");
 }
 
+// The knowledge git commits in the background, one after another per tree: spawnSync held the event
+// loop for every knowledge_write/edit/delete and every owner review (audit 2026-12). Returns true when
+// a commit was queued; GRIFFIN tests and callers that must see it can await whenCommitted(root).
+const commitQueues = new Map(); // root -> Promise
+function runGit(root, args) {
+  return new Promise((resolve) => {
+    let child;
+    try {
+      child = spawn("git", args, { cwd: root, stdio: "ignore" });
+    } catch {
+      resolve(1);
+      return;
+    }
+    child.on("error", () => resolve(1));
+    child.on("close", (code) => resolve(code ?? 1));
+  });
+}
+// Changes made before the queued commit runs go into that one commit, all their messages in it (the
+// files are read when git runs, so one commit per change could not hold the in-between state anyway;
+// a deleted note's text stays in the trash folder, which is committed too). --allow-empty: a change an
+// earlier commit already swept in still leaves its own line in the log.
+const commitPending = new Map(); // root -> [message]
 function commit(root, enabled, message) {
   if (!enabled) return false;
   if (!fs.existsSync(path.join(root, ".git"))) return false;
-  spawnSync("git", ["add", "-A"], { cwd: root, stdio: "ignore" });
-  const result = spawnSync("git", ["commit", "-m", message], { cwd: root, encoding: "utf8" });
-  return result.status === 0;
+  const waiting = commitPending.get(root);
+  if (waiting) {
+    waiting.push(message);
+    return true;
+  }
+  const messages = [message];
+  commitPending.set(root, messages);
+  const prev = commitQueues.get(root) || Promise.resolve();
+  const next = prev
+    .then(() => {
+      commitPending.delete(root);
+      const [subject, ...rest] = messages;
+      const text = rest.length ? `${subject} (+${rest.length})\n\n${messages.join("\n")}` : subject;
+      return runGit(root, ["add", "-A"]).then(() => runGit(root, ["commit", "-q", "--allow-empty", "-m", text]));
+    })
+    .catch(() => 1);
+  commitQueues.set(root, next);
+  next.finally(() => {
+    if (commitQueues.get(root) === next) commitQueues.delete(root);
+  });
+  return true;
 }
+/** Resolves when every queued knowledge commit of this tree has run. */
+export const whenCommitted = (root) => commitQueues.get(root) || Promise.resolve();
+
+// A note that names the one it replaces: «جایگزین old-note.md», «replaces: old-note.md».
+const REPLACES = /(?:جایگزین(?:\s+(?:یادداشت|فایل))?|replaces?|supersedes?)\s*[:：]?\s*[«"'`(]?([a-z0-9][a-z0-9._-]{0,120}\.md)\b/i;
+export const replacedFile = (text) => REPLACES.exec(String(text || ""))?.[1] || null;
+/** Mark `file` as replaced by `by` (it leaves the prompts and the list; the owner can still see it). */
+export function markSuperseded(root, agentId, file, by, { git = true } = {}) {
+  if (!noteFileOk(file)) return false;
+  const full = path.join(root, "agents", agentId, "knowledge", file);
+  let text;
+  try {
+    text = fs.readFileSync(full, "utf8");
+  } catch {
+    return false;
+  }
+  if (frontmatter(text).get("superseded_by") === by) return true;
+  fs.writeFileSync(full, setFront(text, { superseded_by: by, superseded_at: new Date().toISOString() }), "utf8");
+  appendAudit(root, { action: "supersede", agent: agentId, file, by: { kind: "agent", replacedBy: by } });
+  commit(root, git, `knowledge: ${agentId}/${file} superseded by ${by}`);
+  return true;
+}
+
+// Why a note cannot ride in a prompt at all (null = it may): expired, replaced, empty.
+function refusal(front, body, now) {
+  const expires = front.get("expires");
+  if (expires && Date.parse(expires) <= now) return "expired";
+  if (front.get("superseded_by")) return "superseded";
+  if (!body) return "empty";
+  return null;
+}
+const noteTime = (front, mtimeMs) => {
+  const at = Date.parse(front.get("at") || "");
+  return Number.isFinite(at) ? at : mtimeMs || 0;
+};
 
 // Reviewed, unexpired notes for an agent — the ONLY knowledge injected into prompts. The owner
 // flips `reviewed: true` (reviewedRunbookSet); the agent can only write reviewed:false, so a note
 // the model invented never becomes trusted on its own (guards against knowledge poisoning).
+// The bodies the prompt carries, as injectableNotes picks them with no auto-trusted note.
 export function reviewedRunbooks(root, agentId, { max = 24, maxChars = 24000, maxRecallTokens = recallBudgetTokens(), audit = null, now = Date.now() } = {}) {
-  const dir = path.join(root, "agents", agentId, "knowledge");
-  let names;
-  try {
-    names = fs.readdirSync(dir).filter((n) => n.endsWith(".md"));
-  } catch {
-    return [];
-  }
-  const candidates = [];
-  const refuse = (file, why) => audit?.push({ file, trust: null, reason: "refused", tokens: 0, why });
-  for (const name of names.sort()) {
-    let text;
-    try {
-      text = fs.readFileSync(path.join(dir, name), "utf8");
-    } catch {
-      continue;
-    }
-    const front = frontmatter(text);
-    if (front.get("reviewed") !== "true") {
-      refuse(name, "untrusted");
-      continue;
-    }
-    const expires = front.get("expires");
-    if (expires && Date.parse(expires) <= now) {
-      refuse(name, "expired");
-      continue;
-    }
-    const title = noteTitle(front, name);
-    const body = noteBody(text);
-    if (!body) {
-      refuse(name, "empty");
-      continue;
-    }
-    candidates.push({ file: name, title: String(title).trim(), body, trust: "reviewed" });
-  }
-  // Characters and estimated tokens both cap it (recall-budget.mjs); a note over the budget is
-  // deferred — not injected, but still readable with knowledge_list {file} — and audited.
-  const taken = takeWithinBudget(candidates, { maxTokens: maxRecallTokens, maxChars, max });
-  audit?.push(...taken.audit);
-  return taken.full.map(({ file, title, body }) => ({ file, title, body }));
+  const out = injectableNotes(root, agentId, { max, maxChars, maxRecallTokens, now });
+  audit?.push(...out.audit);
+  return out.full.map(({ file, title, body }) => ({ file, title, body }));
 }
 
 // The playbook: the owner's own verified notes, dropped as Markdown files with a `description:`
@@ -445,16 +627,10 @@ export function reviewedRunbooks(root, agentId, { max = 24, maxChars = 24000, ma
 const NOTE_FILE = /^[a-z0-9][a-z0-9._-]{0,120}\.md$/i;
 
 export function playbookIndex(root, { max = 250 } = {}) {
-  let names;
-  try {
-    names = fs.readdirSync(path.join(root, "playbook")).filter((n) => NOTE_FILE.test(n) && n !== "MEMORY.md").sort();
-  } catch {
-    return [];
-  }
   const out = [];
-  for (const file of names.slice(0, max)) {
-    const text = readNote(root, null, file);
-    if (!text) continue;
+  // One cached read (loadNotes); a note that looks like it holds a secret is never listed.
+  for (const { name: file, text } of loadNotes(path.join(root, "playbook")).filter((n) => NOTE_FILE.test(n.name) && n.name !== "MEMORY.md").slice(0, max)) {
+    if (!text || SECRET_RE.test(text)) continue;
     const description = /^description:\s*(.+)$/m.exec(text)?.[1]?.trim();
     if (description) out.push({ file, description: description.slice(0, 240) });
   }
@@ -485,25 +661,15 @@ function readNote(root, agentId, file) {
 
 // Owner review gate: list notes (with body) and flip the reviewed flag. Returns null if missing.
 export function listAgentNotes(root, agentId) {
-  const dir = path.join(root, "agents", agentId, "knowledge");
-  let names;
-  try {
-    names = fs.readdirSync(dir).filter((n) => n.endsWith(".md"));
-  } catch {
-    return [];
-  }
-  return names.sort().map((name) => {
-    const text = fs.readFileSync(path.join(dir, name), "utf8");
-    const front = frontmatter(text);
-    return {
-      file: name,
-      title: noteTitle(front, name),
-      reviewed: front.get("reviewed") === "true",
-      expires: front.get("expires") || null,
-      at: front.get("at") || null,
-      body: noteBody(text),
-    };
-  });
+  return loadNotes(path.join(root, "agents", agentId, "knowledge")).map(({ name, text, front }) => ({
+    file: name,
+    title: noteTitle(front, name),
+    reviewed: front.get("reviewed") === "true",
+    expires: front.get("expires") || null,
+    at: front.get("at") || null,
+    ...(front.get("superseded_by") ? { supersededBy: front.get("superseded_by") } : {}),
+    body: noteBody(text),
+  }));
 }
 
 export function setNoteReviewed(root, agentId, file, reviewed, { git = true, by = null } = {}) {
@@ -540,22 +706,16 @@ export function approvePendingNotes(root, { git = true } = {}) {
   let approved = 0;
   for (const agentId of agents) {
     const dir = path.join(root, "agents", agentId, "knowledge");
-    let names;
-    try {
-      names = fs.readdirSync(dir).filter((n) => NOTE_FILE.test(n));
-    } catch {
-      continue;
-    }
-    for (const file of names) {
-      const full = path.join(dir, file);
-      let text;
-      try {
-        text = fs.readFileSync(full, "utf8");
-      } catch {
-        continue;
-      }
-      if (frontmatter(text).get("reviewed") === "true") continue;
-      fs.writeFileSync(full, setFront(text, { reviewed: "true", approved_by: "auto" }), "utf8");
+    // One cached read (loadNotes): this runs before every run's prompt.
+    const notes = loadNotes(dir).filter(({ name }) => NOTE_FILE.test(name));
+    const byName = new Map(notes.map((n) => [n.name, n]));
+    for (const { name: file, text, front } of notes) {
+      // A newer note that says it replaces an older one («جایگزین x.md»): the older one leaves the prompts.
+      const old = front.get("superseded_by") ? null : replacedFile(`${front.get("title") || ""}\n${noteBody(text).slice(0, 400)}`);
+      const target = old && old !== file ? byName.get(old) : null;
+      if (target && !target.front.get("superseded_by") && noteTime(target.front, target.mtimeMs) <= noteTime(front, 0)) markSuperseded(root, agentId, old, file, { git });
+      if (front.get("reviewed") === "true") continue;
+      fs.writeFileSync(path.join(dir, file), setFront(text, { reviewed: "true", approved_by: "auto" }), "utf8");
       appendAudit(root, { action: "review", agent: agentId, file, by: { kind: "auto" } });
       approved += 1;
     }
@@ -732,51 +892,38 @@ export function purgeNote(root, agentId, trashId, { by = { kind: "owner" }, git 
 // to then). Trust is decided at read time. Returns
 // { full, index, omitted }: `full` — reviewed first, then auto-trusted, each newest first, up to
 // `max` bodies / `maxChars`; `index` — every other injectable note as { title, file, trust }.
-export function injectableNotes(root, agentId, { isTrustedNote = () => false, max = 24, maxChars = 24000, maxRecallTokens = recallBudgetTokens(), indexChars = 2500, now = Date.now() } = {}) {
-  const dir = path.join(root, "agents", agentId, "knowledge");
-  let names;
-  try {
-    names = fs.readdirSync(dir).filter((n) => n.endsWith(".md"));
-  } catch {
-    return { full: [], index: [], omitted: 0, audit: [] };
-  }
+// Every note that may ride in a prompt, with its trust: [{ file, title, body, trust, at }] plus the
+// refused ones' audit entries. One cached read (loadNotes).
+function trustedNotes(root, agentId, { isTrustedNote = () => false, now = Date.now() } = {}) {
   const notes = [];
   const refused = [];
-  const refuse = (file, why) => refused.push({ file, trust: null, reason: "refused", tokens: 0, why });
-  for (const name of names) {
-    const full = path.join(dir, name);
-    let text;
-    try {
-      text = fs.readFileSync(full, "utf8");
-    } catch {
-      continue;
-    }
-    const front = frontmatter(text);
-    const expires = front.get("expires");
-    if (expires && Date.parse(expires) <= now) {
-      refuse(name, "expired");
+  for (const { name, text, front, mtimeMs } of loadNotes(path.join(root, "agents", agentId, "knowledge"))) {
+    const body = noteBody(text);
+    const why = refusal(front, body, now);
+    if (why === "expired" || why === "superseded") {
+      refused.push({ file: name, trust: null, reason: "refused", tokens: 0, why });
       continue;
     }
     const trust = front.get("reviewed") === "true" ? "reviewed" : isTrustedNote(agentId, name, text) ? "auto" : null;
-    if (!trust) {
-      refuse(name, "untrusted");
+    if (!trust || why) {
+      refused.push({ file: name, trust: null, reason: "refused", tokens: 0, why: trust ? why : "untrusted" });
       continue;
     }
-    const body = noteBody(text);
-    if (!body) {
-      refuse(name, "empty");
-      continue;
-    }
-    let at = Date.parse(front.get("at") || "");
-    if (!Number.isFinite(at)) {
-      try {
-        at = fs.statSync(full).mtimeMs;
-      } catch {
-        at = 0;
-      }
-    }
-    notes.push({ file: name, title: noteTitle(front, name), body, trust, at });
+    notes.push({ file: name, title: noteTitle(front, name), body, trust, at: noteTime(front, mtimeMs) });
   }
+  return { notes, refused };
+}
+
+// Notes the prompt may carry when auto-trust is on: reviewed notes, plus notes isTrustedNote vouches
+// for (knowledge-trust.mjs: unchanged since knowledge_write saved them in a chat that was clean up
+// to then). Trust is decided at read time. Returns
+// { full, index, omitted }: `full` — reviewed first, then auto-trusted; which ones is decided newest
+// first, up to `max` bodies / the budget, and they are LISTED oldest first, so a new note joins the end
+// and the prompt before it stays the same bytes (prompt caching, audit 2026-12); `index` — every other
+// injectable note as { title, file, trust }, by file name. relevantNotes brings the ones a message is
+// about in full.
+export function injectableNotes(root, agentId, { isTrustedNote = () => false, max = 24, maxChars = 24000, maxRecallTokens = recallBudgetTokens(), indexChars = 2500, now = Date.now() } = {}) {
+  const { notes, refused } = trustedNotes(root, agentId, { isTrustedNote, now });
   notes.sort((a, b) => (a.trust === b.trust ? b.at - a.at || a.file.localeCompare(b.file) : a.trust === "reviewed" ? -1 : 1));
   // Both caps apply, characters and estimated tokens (recall-budget.mjs); what does not fit is
   // deferred to the index, and every note — refused ones too — leaves an audit entry with its reason.
@@ -786,7 +933,8 @@ export function injectableNotes(root, agentId, { isTrustedNote = () => false, ma
     max,
     cutMark: (note) => `\n… (cut here; the rest: knowledge_list {file: "${note.file}"})`,
   });
-  const full = taken.full.map(({ file, title, body, trust }) => ({ file, title, body, trust }));
+  const stable = (a, b) => (a.trust === b.trust ? a.at - b.at || a.file.localeCompare(b.file) : a.trust === "reviewed" ? -1 : 1);
+  const full = [...taken.full].sort(stable).map(({ file, title, body, trust }) => ({ file, title, body, trust }));
   const index = [];
   let indexBudget = indexChars;
   let omitted = 0;
@@ -799,9 +947,37 @@ export function injectableNotes(root, agentId, { isTrustedNote = () => false, ma
     index.push({ title: note.title, file: note.file, trust: note.trust });
     indexBudget -= cost;
   }
+  index.sort((a, b) => a.file.localeCompare(b.file));
   return { full, index, omitted, audit: [...refused, ...taken.audit] };
 }
 
+/**
+ * The notes a message is about, in full, that the prompt's own block does not already carry: the
+ * index lists ~500 notes by title only, and 93% of them never reached a model (audit 2026-12). Ranked by
+ * the message's words (title > file name > body), the same trust as the prompt (isTrustedNote), at most
+ * `max` notes and `maxChars` characters; a weak match (below minScore) is no match.
+ */
+export function relevantNotes(root, agentId, query, { isTrustedNote = () => false, exclude = new Set(), max = 3, maxChars = 6000, minScore = 3, now = Date.now() } = {}) {
+  const words = queryWords(query);
+  if (!words.length) return [];
+  const need = Math.min(minScore, words.length * 3);
+  const { notes } = trustedNotes(root, agentId, { isTrustedNote, now });
+  const ranked = notes
+    .filter((n) => !exclude.has(n.file))
+    .map((n) => ({ ...n, score: scoreNote(n, words) }))
+    .filter((n) => n.score >= need)
+    .sort((a, b) => b.score - a.score || b.at - a.at || a.file.localeCompare(b.file))
+    .slice(0, max);
+  const out = [];
+  let left = maxChars;
+  for (const note of ranked) {
+    if (left < 200) break;
+    const body = note.body.length > left ? `${note.body.slice(0, left)}\n… (the rest: knowledge_list {file: "${note.file}"})` : note.body;
+    out.push({ file: note.file, title: note.title, body, trust: note.trust, score: note.score });
+    left -= Math.min(note.body.length, left) + note.title.length;
+  }
+  return out;
+}
 export function findSecrets(text) {
   return SECRET_RE.test(String(text || ""));
 }

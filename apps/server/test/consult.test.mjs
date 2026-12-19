@@ -10,6 +10,7 @@ import {
   CONSULT_MAX_PER_HOUR,
   CONSULT_MAX_RUNNING,
   CONSULT_MAX_PER_HOUR_ALL,
+  CONSULT_PROMPT_MAX,
   consultCandidates,
   consultOf,
   createPeers,
@@ -155,7 +156,7 @@ test("consult is refused outside the owner's own top-level chats and with no usa
   const unknown = await peers.consultTool(owner.id).execute({ ...args, provider: "gemini" });
   assert.equal(unknown.isError, true);
   assert.match(parse(unknown).error, /unknown engine account/);
-  const long = await peers.consultTool(owner.id).execute({ ...args, prompt: "x".repeat(4001) });
+  const long = await peers.consultTool(owner.id).execute({ ...args, prompt: "x".repeat(CONSULT_PROMPT_MAX + 1) });
   assert.equal(long.isError, true);
   assert.equal(runner.sent.length, 0);
   done();
@@ -262,6 +263,39 @@ test("a consult cannot hand work on, and its effort is the asking chat's", async
   const asked = await peers.tool(result.consultId).execute({ agent: "arvan-ban", request: "x" });
   assert.equal(asked.isError, true);
   assert.equal(store.db.prepare("SELECT COUNT(*) AS n FROM chats WHERE parent_chat_id = ?").get(result.consultId).n, 0);
+  done();
+});
+
+test("a consult never edits, runs a shell or commits in the tree it shares; its description lists the models usable now", () => {
+  for (const name of ["Bash", "Edit", "Write", "MultiEdit", "NotebookEdit", "repo_write", "repo_edit", "repo_git", "repo_push"]) assert.ok(CONSULT_WITHHELD.includes(name), name);
+  assert.ok(CONSULT_PROMPT_MAX >= 12_000, "a real question with its context fits");
+  const { store, done } = tempStore();
+  const parent = store.createChat({ title: "p", agent: "griffin", caller: "owner" });
+  const peers = createPeers({ store, runner: answeringRunner(store), consultAccounts: twoClaudes, consultModels: () => ["openai-codex:gpt-5-mini", "claude:sonnet", "claude:sonnet"] });
+  const description = peers.consultTool(parent.id).description;
+  assert.match(description, /Usable now \(provider:model\): claude:sonnet, openai-codex:gpt-5-mini\./, "sorted, deduplicated");
+  assert.match(description, /READ-ONLY/);
+  assert.ok(peers.consultTool(parent.id).inputSchema.properties.continue);
+  const index = fs.readFileSync(new URL("../src/index.mjs", import.meta.url), "utf8");
+  assert.match(index, /readOnlySide = sideIsReadOnly\(store, chat\) \|\| \(workerChat && !writeLane\) \|\| consultChat/, "no Claude Code built-ins or local writes in a consult");
+  done();
+});
+
+test("continue asks a follow-up in the same consult; another chat's consult or another model is refused", async () => {
+  const { store, done } = tempStore();
+  const parent = store.createChat({ title: "p", agent: "griffin", caller: "owner" });
+  const other = store.createChat({ title: "o", agent: "griffin", caller: "owner" });
+  const runner = answeringRunner(store, { reply: (_id, input) => (input.text.includes("ادامهٔ همین مشورت") ? "جواب دوم." : "جواب اول.") });
+  const peers = createPeers({ store, runner, consultAccounts: twoClaudes, consultPollMs: 5 });
+  const first = parse(await peers.consultTool(parent.id).execute({ provider: "claude", model: "m", prompt: "q1" }));
+  const second = parse(await peers.consultTool(parent.id).execute({ provider: "claude", model: "m", prompt: "q2", continue: first.consultId }));
+  assert.equal(second.consultId, first.consultId, "same sub-chat");
+  assert.equal(second.answer, "جواب دوم.");
+  assert.equal(store.db.prepare("SELECT COUNT(*) AS n FROM chats WHERE parent_chat_id = ?").get(parent.id).n, 1);
+  const foreign = await peers.consultTool(other.id).execute({ provider: "claude", model: "m", prompt: "q", continue: first.consultId });
+  assert.equal(foreign.isError, true);
+  const otherModel = await peers.consultTool(parent.id).execute({ provider: "claude", model: "n", prompt: "q", continue: first.consultId });
+  assert.equal(otherModel.isError, true);
   done();
 });
 

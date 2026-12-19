@@ -4,7 +4,7 @@ import { PushNudge } from "./PushNudge.jsx";
 import { readProfileCache, writeProfileCache } from "../profile.js";
 import { DropdownMenu, Popover } from "radix-ui";
 import {
-  Archive, ArchiveRestore, ArrowDownAZ, Loader2, Sparkles, ArrowUpDown, Bot, Check, ChevronDown, ChevronRight,
+  Archive, ArchiveRestore, ArrowDownAZ, ArrowUpDown, Bot, Check, ChevronDown, ChevronRight,
   BellRing, CircleHelp, ExternalLink, Filter, FolderInput, FolderPlus, FolderTree, ListFilter, Mail, MailOpen, MoreHorizontal, Pencil, Pin, PinOff, Plus, RotateCcw, Search,
   Box, ChevronLeft, Inbox, LayoutDashboard, Moon, PanelRightClose, Server, Settings2, Store, Sun, Trash2, Users, X,
 } from "lucide-react";
@@ -22,7 +22,8 @@ import { NovaMascot } from "./NovaMascot.jsx";
 import { NovaSheet, useIsMobile } from "./NovaSheet.jsx";
 import { PROFILE_EVENT, ownerView } from "../profile.js";
 import { textDir } from "../dir.js";
-import { FILTERS, GROUPS, SORTS, ago, chatState, filterChats, groupChats, reminderLabel, searchChats, sortChats } from "../chat-list.js";
+import { FILTERS, GROUPS, SORTS, ago, chatState, describedChats, filterChats, groupChats, reminderLabel, searchChats, searchPool, sortChats } from "../chat-list.js";
+import { DescribeButton, SearchOffer, useChatSearch } from "./ChatSearch.jsx";
 import { isUnreadChat, markSeen, markUnread, seenOf, useSeenOf, useSeenVersion } from "../seen.js";
 import { isPlainClick } from "../sidebar-width.js";
 import { setUiPrefs, useFlag, useUiPrefs } from "../ui-prefs.js";
@@ -48,6 +49,8 @@ import { chatDragProps, groupDragProps, useSectionDrop } from "./SidebarDrag.jsx
 import { NavLauncher, NavSlot, PaletteKey, PinnedRow, SectionMenuFoot, SectionMenuItems, navStyleOf, openSearchPalette, useSections } from "./SectionNav.jsx";
 import { locale, t, isRtl } from "../i18n.js";
 import { askConfirm, askPrompt } from "../dialog.jsx";
+import { goHash } from "../lib/back-stack.js";
+import { runAction } from "../action.js";
 
 const isUnread = (chat) => isUnreadChat(chat, seenOf(chat.id));
 
@@ -86,7 +89,7 @@ export function Sidebar({ chats, archived, groups = [], looseAt = null, loading 
     onClose?.();
   };
   const go = (hash) => {
-    window.location.hash = hash;
+    goHash(hash);
     onClose?.();
   };
   // «فضای کار» and the top sections (which sections: «بازارچه»; how: Settings → «ظاهر»), the same in both
@@ -124,9 +127,9 @@ export function Sidebar({ chats, archived, groups = [], looseAt = null, loading 
   };
 
   return (
-    <aside className={k ? "flex h-full w-full flex-col bg-background" : "g-sidebar flex h-full w-full flex-col bg-card"} data-nova={nova ? "" : undefined}>
+    <aside className={k ? "flex h-full w-full flex-col overflow-x-hidden bg-background" : "g-sidebar flex h-full w-full flex-col overflow-x-hidden bg-card"} data-nova={nova ? "" : undefined}>
       {nova ? (
-        <div className="g-nova-bar flex min-w-0 items-center gap-0.5 px-2.5 pb-1 pt-[max(env(safe-area-inset-top),0.5rem)]">
+        <div className="g-nova-bar flex min-w-0 items-center gap-1 px-2.5 pb-1 pt-[max(env(safe-area-inset-top),0.5rem)]">
           {onHide ? (
             <button type="button" onClick={onHide} className="g-nova-icon hidden md:inline-flex" aria-label={t("پنهان کردن فهرست گفتگوها")} title={t("پنهان کردن فهرست گفتگوها (Ctrl+B یا ⌘B)")}>
               <NovaSidebarIcon />
@@ -135,16 +138,11 @@ export function Sidebar({ chats, archived, groups = [], looseAt = null, loading 
           {onClose ? (
             <button type="button" onClick={onClose} className="g-nova-icon md:hidden" aria-label={t("بستن")}><X /></button>
           ) : null}
-          <button type="button" onClick={() => window.history.back()} className="g-nova-icon hidden md:inline-flex" aria-label={t("قبلی")} title={t("قبلی")}>
-            {isRtl ? <NovaChevronRight size={16} /> : <NovaChevronLeft size={16} />}
-          </button>
-          <button type="button" onClick={() => window.history.forward()} className="g-nova-icon hidden md:inline-flex" aria-label={t("بعدی")} title={t("بعدی")}>
-            {isRtl ? <NovaChevronLeft size={16} /> : <NovaChevronRight size={16} />}
-          </button>
-          <span className="flex-1" />
+          <AgentPicker agent={agent} onChange={(id) => (onAgentChange?.(id), onClose?.())} onAdd={member ? null : () => go("/agents/new")} className="min-w-0 flex-1" />
+          {navStyleOf(flags) === "launcher" ? <NavLauncher go={go} activeSection={oneList ? sectionOfPage(page) : section} /> : null}
         </div>
       ) : (
-      <div className={`flex min-w-0 items-center ${k ? "gap-2 px-2 pb-2 pt-[max(env(safe-area-inset-top),0.6rem)]" : "gap-3 px-3 pb-3 pt-[max(env(safe-area-inset-top),0.85rem)]"}`}>
+      <div className={`flex min-w-0 items-center ${k ? "gap-1.5 px-2 pb-2 pt-[max(env(safe-area-inset-top),0.6rem)]" : "gap-2 px-2.5 pb-2.5 pt-[max(env(safe-area-inset-top),0.85rem)]"}`}>
         {/* The logo goes home, to a new chat (a colleague 2026-10-24: «لوگوهای بالا به صفحهٔ جدید هدایت نمی‌کنند»). */}
         {k ? null : (
           <a
@@ -158,18 +156,18 @@ export function Sidebar({ chats, archived, groups = [], looseAt = null, loading 
             title={t("{name} — فضای کار", { name: BRAND.name })}
             aria-label={t("فضای کار")}
           >
-            <img src={iconUrl()} alt={BRAND.name} className="size-10 rounded-xl" />
+            <img src={iconUrl()} alt={BRAND.name} className="size-9 rounded-xl" />
           </a>
         )}
-        <AgentPicker agent={agent} onChange={(id) => (onAgentChange?.(id), onClose?.())} onAdd={member ? null : () => go("/agents/new")} className={k ? "min-w-[10rem]" : "min-w-[11rem]"} />
+        <AgentPicker agent={agent} onChange={(id) => (onAgentChange?.(id), onClose?.())} onAdd={member ? null : () => go("/agents/new")} className="min-w-0 flex-1" />
         {navStyleOf(flags) === "launcher" ? <NavLauncher go={go} activeSection={oneList ? sectionOfPage(page) : section} /> : null}
         {onHide ? (
-          <button type="button" onClick={onHide} className={k ? "kc-icon-btn ms-auto hidden shrink-0 md:inline-flex" : "ms-auto hidden shrink-0 rounded-lg p-2 text-muted-foreground hover:bg-muted hover:text-foreground md:inline-flex"} aria-label={t("پنهان کردن فهرست گفتگوها")} title={t("پنهان کردن فهرست گفتگوها (Ctrl+B یا ⌘B)")}>
+          <button type="button" onClick={onHide} className={k ? "kc-icon-btn hidden shrink-0 md:inline-flex" : "hidden size-8 shrink-0 items-center justify-center rounded-lg text-muted-foreground hover:bg-muted hover:text-foreground md:inline-flex"} aria-label={t("پنهان کردن فهرست گفتگوها")} title={t("پنهان کردن فهرست گفتگوها (Ctrl+B یا ⌘B)")}>
             <PanelRightClose className={k ? undefined : "size-4"} />
           </button>
         ) : null}
         {onClose ? (
-          <button type="button" onClick={onClose} className={k ? "kc-icon-btn md:hidden" : "rounded-lg p-2 hover:bg-muted md:hidden"} aria-label={t("بستن")}>
+          <button type="button" onClick={onClose} className={k ? "kc-icon-btn shrink-0 md:hidden" : "inline-flex size-8 shrink-0 items-center justify-center rounded-lg hover:bg-muted md:hidden"} aria-label={t("بستن")}>
             <X className={k ? undefined : "size-5"} />
           </button>
         ) : null}
@@ -227,7 +225,7 @@ function TabList({ section, chats, archived, groups, looseAt, loading, failed, o
   const setGroupBy = (value) => setGroupChoice((g) => {
     const next = { ...g, [section]: value };
     writeSetting("griffin.sidebar.groupBy", JSON.stringify(next));
-    api("/api/list-prefs", { method: "PUT", body: { groupBy: value, section } }).catch(() => {});
+    runAction(() => api("/api/list-prefs", { method: "PUT", body: { groupBy: value, section } }), [], { failText: t("گروه‌بندی روی سرور ذخیره نشد"), retry: false });
     return next;
   });
   // The server keeps the grouping so every device shows the same list (from Karsara).
@@ -275,51 +273,20 @@ function TabList({ section, chats, archived, groups, looseAt, loading, failed, o
   );
   const archivedHere = useMemo(() => archived.filter((c) => sourceOf(c) === section), [archived, section]);
 
-  // Words inside messages too, not only titles (from Karsara): the server's full-text index answers
-  // a third of a second after the last key; until then (or offline) the titles still match. With
-  // CHAT_SEARCH_MESSAGES off the server says so ({ on: false }) and the sidebar stops asking for a
-  // minute, so an install that keeps it off sends nothing per keystroke.
-  const [bodyHits, setBodyHits] = useState({ q: "", hits: null });
-  const searchOffUntil = useRef(0);
-  // «جستجوی توصیفی» (Ghane 2026-12-12): the person describes the chat in words and a cheap model picks it
-  // out of the newest ones; its answers take the place of the word hits, each with its reason as the snippet.
-  const [describing, setDescribing] = useState(false);
-  const canDescribe = query.trim().length >= 3 && section !== "telegram";
-  const describe = async () => {
-    const q = query.trim();
-    setDescribing(true);
-    try {
-      const out = await api("/api/chats/describe-search", { method: "POST", body: { q, archived: showArchived } });
-      const hits = out?.hits || [];
-      setBodyHits({ q, hits, described: q });
-      if (out?.degraded) toast(t("مدل جواب نداد؛ نتیجه فقط از روی کلمه‌های مشترک است"), { description: String(out.degraded).slice(0, 120) });
-      else if (!hits.length) toast(t("چتی با این توصیف پیدا نشد"));
-    } catch (error) {
-      toast.error(t("جستجوی توصیفی انجام نشد"), { description: String(error?.message || error) });
-    } finally {
-      setDescribing(false);
-    }
-  };
-  useEffect(() => {
-    const q = query.trim();
-    if (q.length < 2 || Date.now() < searchOffUntil.current) return undefined;
-    let alive = true;
-    const timer = setTimeout(() => {
-      api(`/api/chats/search?q=${encodeURIComponent(q)}`)
-        .then((out) => {
-          if (out?.on === false) searchOffUntil.current = Date.now() + 60_000;
-          if (alive) setBodyHits({ q, hits: out?.hits || (out?.ids || []).map((id) => ({ id })) });
-        })
-        .catch(() => {});
-    }, 300);
-    return () => {
-      alive = false;
-      clearTimeout(timer);
-    };
-  }, [query]);
+  // Words inside messages too, not only titles (from Karsara), and «جستجوی توصیفی» (Ghane 2026-12-12):
+  // ChatSearch.jsx. Message hits from other tabs (Telegram, colleagues, threads) are listed too, never
+  // dropped because this tab is another one (chat-list.js searchPool); the model's picks come in its
+  // order, each with its reason (describedChats).
+  const search = useChatSearch(query, { archived: showArchived });
+  const canDescribe = search.canDescribe && section !== "telegram";
+  const describe = search.describe;
+  const describing = search.describing;
   const prepared = useMemo(() => {
     const q = query.trim();
-    let items = searchChats(list, query, bodyHits.q === q ? bodyHits.hits : null);
+    const everything = showArchived ? archived : chats;
+    // The model's picks as they are: no filter or time range hides the chat that was described.
+    if (q && search.described) return describedChats(everything, search.hits);
+    let items = searchChats(q ? searchPool(list, everything, search.hits) : list, query, search.hits);
     if (nova && activityRange !== "all") {
       const now = Date.now();
       const cutoff = activityRange === "today" ? now - 86_400_000 : activityRange === "week" ? now - 7 * 86_400_000 : now - 30 * 86_400_000;
@@ -333,7 +300,7 @@ function TabList({ section, chats, archived, groups, looseAt, loading, failed, o
     if (q) return filterChats(items, section === "telegram" ? "all" : filter, isUnread, { keepId: activeId });
     // The Telegram tab has no sort/filter controls, so a choice made on another tab must not apply here.
     return sortChats(filterChats(items, section === "telegram" ? "all" : filter, isUnread, { keepId: activeId }), section === "telegram" ? "updated" : sort, isUnread);
-  }, [list, query, bodyHits, sort, filter, activeId, section, seenVersion, nova, activityRange]);
+  }, [list, chats, archived, showArchived, query, search.hits, search.described, sort, filter, activeId, section, seenVersion, nova, activityRange]);
 
   const sections = useMemo(
     () =>
@@ -352,11 +319,12 @@ function TabList({ section, chats, archived, groups, looseAt, loading, failed, o
   const groupCreated = useCallback(() => setGroupBy("custom"), [setGroupBy]);
   const open = useCallback((id) => {
     navigate(id);
-    // Found inside its messages: show where, in the chat itself.
+    // Found inside its messages: show where, in the chat itself (older pages fetched when needed). A
+    // description is not words of the chat: nothing to paint for it.
     const q = query.trim();
-    if (q && prepared.find((c) => c.id === id)?.searchSnippet) focusText(q);
+    if (q && !search.described && prepared.find((c) => c.id === id)?.searchSnippet) focusText(q);
     onClose?.();
-  }, [onClose, query, prepared]);
+  }, [onClose, query, prepared, search.described]);
   const order = useMemo(() => groupOrder(groups, looseAt), [groups, looseAt]); // drag and drop (drag.js)
   // The ungrouped sections (by repository, …) in the order they show, for dragging their headings.
   const sectionKeys = sections.filter((s) => s.loose).map((s) => s.key);
@@ -365,49 +333,54 @@ function TabList({ section, chats, archived, groups, looseAt, loading, failed, o
       ? { handle: null, slots: [] }
       : sectionDrag(item, { groupBy, groupsOrder: order, hasGroups: section === "manual" && groups.length > 0, sectionKeys, onOrder: (keys) => setSectionOrder(groupBy, keys) });
   const otherThreads = section === "telegram" ? prepared.filter((c) => !c.mother && !c.global) : [];
+  const showSortFilter = section !== "telegram" && !nova;
 
   return (
     <>
       <div className={nova ? "flex flex-col-reverse" : "contents"}>
       <div className="px-2">
-        <label
-          data-nova={nova ? "" : undefined}
-          onClick={nova ? (e) => { if (e.target.tagName !== "BUTTON" && !e.target.closest("button")) { e.preventDefault(); openSearchPalette(); } } : undefined}
-          className="g-sidebar-search flex cursor-pointer items-center gap-1 rounded-lg bg-muted py-0.5 pe-0.5 ps-2.5"
-        >
-          {nova ? <NovaSearchIcon className="size-[16px] shrink-0 text-muted-foreground" /> : <Search className="size-4 shrink-0 text-muted-foreground" />}
-          <input
-            data-reload-safe=""
-            value={query}
-            readOnly={nova}
-            onFocus={nova ? (e) => { e.target.blur(); openSearchPalette(); } : undefined}
-            onChange={(e) => setQuery(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === "Escape") setQuery("");
-              // Enter = «جستجوی توصیفی» (the words are searched as typed while typing; Enter describes).
-              else if (e.key === "Enter" && !nova && canDescribe && !describing) describe();
-            }}
-            placeholder={nova ? t("جستجو") : t("جستجوی گفتگوها")}
-            className={`w-full min-w-0 bg-transparent py-1 text-sm outline-none placeholder:text-muted-foreground ${nova ? "cursor-pointer" : ""}`}
-          />
-          {nova ? <kbd className="g-nova-kbd shrink-0" dir="ltr">Ctrl K</kbd> : null}
-          {canDescribe && !nova ? (
-            <button type="button" onClick={describe} disabled={describing} aria-label={t("جستجوی توصیفی")} title={t("جستجوی توصیفی: چت را با توضیح بگویید تا یک مدل ارزان پیدایش کند (Enter)")} className={`press flex shrink-0 items-center gap-1 rounded-md px-1.5 py-1 text-[11px] font-medium disabled:opacity-60 ${bodyHits.described === query.trim() ? "bg-primary/15 text-primary" : "bg-background text-muted-foreground hover:text-foreground"}`}>
-              {describing ? <Loader2 className="size-3.5 animate-spin" /> : <Sparkles className="size-3.5" />}
-              <span>{t("توصیفی")}</span>
-            </button>
+        <div className="flex min-w-0 items-center gap-1.5">
+          <label
+            data-nova={nova ? "" : undefined}
+            onClick={nova ? (e) => { if (e.target.tagName !== "BUTTON" && !e.target.closest("button")) { e.preventDefault(); openSearchPalette(); } } : undefined}
+            className={
+              nova
+                ? "g-sidebar-search flex min-w-0 flex-1 cursor-pointer items-center gap-1.5 rounded-lg bg-muted py-0.5 pe-1 ps-2.5"
+                : "g-sidebar-search flex h-9 min-w-0 flex-1 cursor-text items-center gap-2 rounded-xl border border-border/70 bg-background/80 px-2.5 shadow-2xs transition-all focus-within:border-primary/50 focus-within:bg-background focus-within:ring-2 focus-within:ring-primary/15"
+            }
+          >
+            {nova ? <NovaSearchIcon className="size-[16px] shrink-0 text-muted-foreground" /> : <Search className="size-4 shrink-0 text-muted-foreground" />}
+            <input
+              data-reload-safe=""
+              value={query}
+              readOnly={nova}
+              onFocus={nova ? (e) => { e.target.blur(); openSearchPalette(); } : undefined}
+              onChange={(e) => setQuery(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Escape") setQuery("");
+                else if (e.key === "Enter" && !nova && canDescribe && !describing) describe();
+              }}
+              placeholder={nova ? t("جستجو") : t("جستجوی گفتگوها")}
+              className={`w-full min-w-0 bg-transparent py-1 text-[13px] outline-none placeholder:text-muted-foreground ${nova ? "cursor-pointer" : ""}`}
+            />
+            {nova ? <kbd className="g-nova-kbd shrink-0" dir="ltr">Ctrl K</kbd> : null}
+            {query ? (
+              <button type="button" className="press inline-flex size-6 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground" aria-label={t("پاک کردن جستجو")} onClick={() => setQuery("")}>
+                <X className="size-3.5" />
+              </button>
+            ) : !nova ? (
+              <PaletteKey />
+            ) : null}
+          </label>
+          {showSortFilter ? (
+            <div className="flex h-9 shrink-0 items-center gap-0.5 rounded-xl border border-border/60 bg-background/60 px-1">
+              <SortMenu sort={sort} groupBy={groupBy} defaultGroupBy={defaultGroupBy} onSort={setSort} onGroupBy={setGroupBy} k={k} />
+              <FilterMenu filter={filter} onFilter={setFilter} k={k} />
+            </div>
           ) : null}
-          {query ? (
-            <button type="button" className="rounded p-0.5 text-muted-foreground hover:bg-background" aria-label={t("پاک کردن جستجو")} onClick={() => setQuery("")}>
-              <X className="size-3.5" />
-            </button>
-          ) : null}
-          {section === "telegram" ? null : <>
-            <PaletteKey />
-            <SortMenu sort={sort} groupBy={groupBy} defaultGroupBy={defaultGroupBy} onSort={setSort} onGroupBy={setGroupBy} k={k} />
-            <FilterMenu filter={filter} onFilter={setFilter} k={k} />
-          </>}
-        </label>
+        </div>
+        {canDescribe && !nova ? <DescribeButton search={search} fullWidth /> : null}
+        {nova ? null : <SearchOffer search={search} query={query} />}
       </div>
 
       {/* Only «جدید» and the search stay fixed; everything else scrolls with the chat list (from Karsara).
@@ -1048,6 +1021,9 @@ function UserBar({ onNavigate, k: karsara = false, nova = false, theme = "dark",
         </button>
         <NovaSheet open={menu} onOpenChange={setMenu} title={owner.name}>
           <div className="space-y-1">
+            {/* «جای بخش‌ها: منوی کاربر» on a phone too: without them here the sections had no way in
+                on «نوا» (audit 12-17). Nothing shows when the sections live elsewhere. */}
+            <SectionMenuItems onPick={() => { setMenu(false); onNavigate?.(); }} rowClass="flex min-h-[48px] w-full items-center gap-3 rounded-xl px-3.5 py-2.5 text-start text-[15px] active:bg-muted" iconClass="size-[18px] text-muted-foreground" />
             {onTheme ? (
               <div className="mb-1.5 flex items-center justify-between gap-2 rounded-xl bg-muted/40 px-3.5 py-2.5">
                 <span className="text-sm font-medium text-muted-foreground">{t("پوستهٔ رنگ")}</span>
@@ -1474,7 +1450,8 @@ const ChatItem = memo(function ChatItem({ chat, active, onOpen, groups = [], onG
   const unread = isUnread(chat);
   const state = chatState(chat, isUnread);
   const agents = chatAgents(chat);
-  const patch = (body) => api(`/api/chats/${chat.id}`, { method: "PATCH", body }).catch(() => {});
+  // Rename, move, pin…: a refusal is said, with «دوباره» (audit 12-17: these failed silently).
+  const patch = (body) => runAction(() => api(`/api/chats/${chat.id}`, { method: "PATCH", body }), [], { failText: t("تغییر گفتگو ذخیره نشد") });
   const moveTo = (groupId) => {
     closeMenu();
     if (groupId !== (chat.groupId || null)) patch({ groupId });
@@ -1569,7 +1546,7 @@ const ChatItem = memo(function ChatItem({ chat, active, onOpen, groups = [], onG
           type="button"
           onClick={() => (menu ? closeMenu() : setMenu(true))}
           data-no-drag=""
-          className="me-1 rounded p-1 text-muted-foreground opacity-100 hover:bg-background md:absolute md:end-2 md:top-1/2 md:me-0 md:-translate-y-1/2 md:opacity-0 md:focus-visible:opacity-100 md:group-hover:opacity-100"
+          className="me-1 rounded p-1 text-muted-foreground opacity-100 hover:bg-background md:absolute md:end-2 md:top-1/2 md:me-0 md:-translate-y-1/2 md:opacity-0 md:focus-visible:opacity-100 md:group-hover:opacity-100 md:pointer-coarse:opacity-100"
           aria-label={t("گزینه‌ها")}
         >
           <MoreHorizontal className="size-4" />
@@ -1704,7 +1681,7 @@ const ChatItem = memo(function ChatItem({ chat, active, onOpen, groups = [], onG
           )}
         </>
       ) : null}
-      {chat.searchSnippet ? <SearchSnippet chat={chat} onOpen={onOpen} /> : null}
+      {chat.searchSnippet || chat.searchWhy ? <SearchSnippet chat={chat} onOpen={onOpen} /> : null}
     </li>
   );
 });

@@ -85,3 +85,9 @@ test("three quick clicks on one control are one rage, counted once", () => {
   assert.equal(rows.find((r) => r.kind === "rage").n, 1);
   assert.equal(tally.size(), 0);
 });
+
+test("a div that reacts (pointer cursor, data-clickable) is a click, not a dead one", () => {
+  const el = { nodeType: 1, tagName: "DIV", classList: ["g-board-card"], parentElement: null, closest: () => null, getAttribute: () => null };
+  assert.equal(describeClick(el, { hash: "#/", reacts: () => true }).kind, "click");
+  assert.equal(describeClick(el, { hash: "#/", reacts: () => false }).kind, "dead");
+});

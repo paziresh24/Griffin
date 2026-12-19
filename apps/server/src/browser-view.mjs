@@ -1,5 +1,6 @@
 import crypto from "node:crypto";
 import net from "node:net";
+import { refuseForeignOrigin } from "./ws-origin.mjs";
 
 // Each chat's own browser beside the chat (owner 2026-10-31: «هر چتی اگر نیاز شد مرورگر‌های کوچولو بسازه
 // برای خودش و کلا اونتو کنترل بشه»): the chat's headless context in the sandbox (browser.mjs) streamed to
@@ -40,6 +41,7 @@ export function createBrowserView({ browser, mayView = () => true, now = () => D
     let url;
     try { url = new URL(req.url, "http://x"); } catch { return false; }
     if (url.pathname !== VIEW_PATH) return false;
+    if (refuseForeignOrigin(req, socket)) return true;
     const chatId = take(url.searchParams.get("t"));
     if (!chatId || !req.headers["sec-websocket-key"]) {
       socket.end("HTTP/1.1 403 Forbidden\r\nconnection: close\r\n\r\n");

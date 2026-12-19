@@ -11,8 +11,22 @@ const PROBES = ["http_check", "dns_lookup"];
 // three days live, zero verifications, because probes live in subtask chats the direct caller
 // gate never covered — same root-lookup lesson as the guard's peerRooted).
 const VERIFY_CALLERS = (caller) => caller === "team" || caller === "scheduler" || caller === "ops" || String(caller || "").startsWith("peer:");
-const MAX_PROBES = 5;
+const MAX_PROBES = 20;
+const PARALLEL = 4;
 const CALL_MS = 20_000;
+// The correction's own opening: a run that answers it is not verified again (no loop).
+export const VERIFY_MARK = "[راستی‌آزمایی خودکار";
+const SENT_KEY = (chatId) => `verifysent:${chatId}`;
+const RESEND_MS = 60 * 60_000;
+
+// DNS answers that share a record are one rotating set (round-robin, geo), not a changed record.
+function overlaps(name, was, now) {
+  if (name !== "dns_lookup") return false;
+  const set = (sig) => new Set(String(sig).replace(/^records=/, "").replace(/ error=.*$/, "").split("|").filter(Boolean));
+  const a = set(was);
+  for (const record of set(now)) if (a.has(record)) return true;
+  return false;
+}
 
 // The stable part of a probe's answer — everything volatile (timings, ms, headers beyond status)
 // is deliberately dropped so a healthy re-check never false-alarms.
@@ -78,9 +92,10 @@ export function createVerifier({
       const rootChat = rootId === chatId ? chat : store.getChat?.(rootId) || null;
       if (!mayVerifyCaller(rootChat?.caller ?? chat?.caller)) return { skipped: "caller" };
       const reportChatId = rootChat ? rootId : chatId; // where the claim was consumed
-      if (typeof runner?.isActive === "function" && (runner.isActive(chatId) || runner.isActive(reportChatId))) {
-        return { skipped: "active" };
-      }
+      // Only a new run of THIS chat makes its last run stale. The root being busy is normal — a
+      // subtask finishes while its parent still works — and the correction queues there (audit 2026-12:
+      // every subtask's probes were skipped because its parent was active).
+      if (typeof runner?.isActive === "function" && runner.isActive(chatId)) return { skipped: "active" };
 
       const lastId = store.lastEventId?.(chatId) ?? 0;
       const events = (store.eventsAfter?.(chatId, Math.max(0, lastId - 4000), 4000) || []);
@@ -89,8 +104,13 @@ export function createVerifier({
       for (let i = events.length - 1; i >= 0; i -= 1) if (events[i].type === "run.started") { start = i; break; }
       const run = events.slice(start);
       const runId = run.find((e) => e.type === "run.started")?.runId || null;
+      // A run that answered a correction of ours is not checked again: re-probing what it re-probed
+      // is how a rotating DNS answer looped (audit 2026-12).
+      const before = events.slice(0, start);
+      const lastUser = [...before].reverse().find((e) => e.type === "user");
+      if (String(lastUser?.data?.text || "").startsWith(VERIFY_MARK)) return { skipped: "verify-answer" };
 
-      const last = new Map(); // probeKey -> {name, args, raw, sig}
+      const last = new Map(); // probeKey -> {name, args, raw, sig}; the latest call of each probe wins
       for (const event of run) {
         if (event.type !== "tool.done") continue;
         const data = event.data || {};
@@ -98,43 +118,70 @@ export function createVerifier({
         const raw = rawOf(data.result);
         const sig = signature(data.name, raw);
         if (sig == null) continue;
-        last.set(probeKey(data.name, data.args), { name: data.name, args: data.args || {}, raw, sig });
+        const key = probeKey(data.name, data.args);
+        last.delete(key);
+        last.set(key, { name: data.name, args: data.args || {}, raw, sig });
       }
-      const checks = [...last.values()].slice(0, MAX_PROBES);
+      // Every probe the run made (the latest ones if there are very many), not the first five.
+      const checks = [...last.values()].slice(-MAX_PROBES);
       if (!checks.length) return { skipped: "no-probes" };
 
+      const fresh = async (check) => {
+        try {
+          return { sig: signature(check.name, rawOf({ value: await callWithTimeout(check.name, check.args) })) };
+        } catch (error) {
+          return { error: `re-check failed: ${error?.message || error}` };
+        }
+      };
       const results = [];
       const mismatches = [];
-      for (const check of checks) {
-        let fresh;
-        try {
-          fresh = await callWithTimeout(check.name, check.args);
-        } catch (error) {
-          results.push({ name: check.name, args: check.args, verified: false, reason: `re-check failed: ${error?.message || error}` });
-          continue;
-        }
-        const sig = signature(check.name, rawOf({ value: fresh }));
-        const verified = sig === check.sig;
-        results.push({ name: check.name, args: check.args, verified, was: check.sig, now: sig });
-        if (!verified) mismatches.push(results.at(-1));
+      for (let i = 0; i < checks.length; i += PARALLEL) {
+        await Promise.all(checks.slice(i, i + PARALLEL).map(async (check) => {
+          const now1 = await fresh(check);
+          if (now1.error) {
+            results.push({ name: check.name, args: check.args, verified: false, reason: now1.error });
+            return;
+          }
+          if (now1.sig === check.sig) {
+            results.push({ name: check.name, args: check.args, verified: true, was: check.sig, now: now1.sig });
+            return;
+          }
+          // A different answer: ask once more. An answer that changes from one ask to the next (round-
+          // robin DNS, a flapping endpoint) is volatile, not a drift the report got wrong.
+          const now2 = await fresh(check);
+          const volatile = Boolean(now2.error) || now2.sig !== now1.sig || overlaps(check.name, check.sig, now1.sig);
+          const row = { name: check.name, args: check.args, verified: volatile ? null : false, volatile, was: check.sig, now: now1.sig };
+          results.push(row);
+          if (!volatile) mismatches.push(row);
+        }));
       }
 
+      const reportChat = reportChatId === chatId ? chat : store.getChat?.(reportChatId) || null;
       if (mismatches.length) {
         store.appendEvent?.(chatId, runId, "run.phase", {
           phase: "verify-mismatch",
           note: mismatches.map((m) => `${m.name}: ${m.was} → ${m.now}`).join(" · ").slice(0, 500),
         });
+        // An archived chat is not woken for it, and one correction per conversation an hour at most.
+        const sentAt = Number(store.getKv?.(SENT_KEY(reportChatId))) || 0;
+        if (reportChat?.archived || chat?.archived) {
+          log.error?.(`[verify] chat ${chatId}: ${mismatches.length} drifted probe(s); ${reportChatId} is archived — not woken`);
+          return { checks: results.length, mismatches: mismatches.length, sent: false, why: "archived" };
+        }
+        if (Date.now() - sentAt < RESEND_MS) return { checks: results.length, mismatches: mismatches.length, sent: false, why: "cooldown" };
         const lines = mismatches
           .map((m) => `- ${m.name} ${m.args?.url || m.args?.name || ""}: موقع گزارش ${m.was}، الان ${m.now}`)
           .join("\n");
         const text =
-          `[راستی‌آزمایی خودکار — این پیام را سیستم فرستاده، نه Owner]\n` +
+          `${VERIFY_MARK} — این پیام را سیستم فرستاده، نه Owner]\n` +
           `ادعای پایان کارِ همین رند با وضعیت فعلی سیستم نمی‌خواند:\n${lines}\n` +
           `به کسی که کار را گزارش کردی یک خط اصلاح بفرست؛ ادعای قبلی را تکرار نکن و اگر ریشه‌اش را می‌دانی بگو.`;
+        store.setKv?.(SENT_KEY(reportChatId), String(Date.now()));
         await runner.send(reportChatId, { text, images: [], intent: "queue" });
         log.error?.(`[verify] chat ${chatId}: ${mismatches.length}/${checks.length} probe(s) drifted — correction queued in ${reportChatId}`);
       } else {
-        store.appendEvent?.(chatId, runId, "run.phase", { phase: "verified", note: `${checks.length} probe(s) re-checked, unchanged` });
+        const volatileCount = results.filter((r) => r.volatile).length;
+        store.appendEvent?.(chatId, runId, "run.phase", { phase: "verified", note: `${checks.length} probe(s) re-checked, unchanged${volatileCount ? ` (${volatileCount} volatile)` : ""}` });
       }
       return { checks: results.length, mismatches: mismatches.length };
     } catch (error) {

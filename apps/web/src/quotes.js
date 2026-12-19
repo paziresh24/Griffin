@@ -136,7 +136,21 @@ export function parseQuoted(message) {
     if (last && last.type === type) last.lines.push(line);
     else parts.push({ type, lines: [line] });
   };
+  // Inside a ``` / ~~~ code block a «>» is code (a shell prompt, a diff, a heredoc), never a quote
+  // (audit 12-17: a pasted block with «> » lines was broken into quote bubbles).
+  let fence = null;
   for (const line of lines) {
+    const opens = /^\s*(`{3,}|~{3,})/.exec(line);
+    if (fence) {
+      if (opens && opens[1][0] === fence[0] && opens[1].length >= fence.length && !line.trim().slice(opens[1].length).trim()) fence = null;
+      push("text", line);
+      continue;
+    }
+    if (opens) {
+      fence = opens[1];
+      push("text", line);
+      continue;
+    }
     const quoted = /^>\s?(.*)$/.exec(line);
     if (quoted) {
       found = true;

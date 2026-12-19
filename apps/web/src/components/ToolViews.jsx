@@ -6,7 +6,9 @@ import {
   changesTotals, clipLines, durationText, failureText, groupJobsByStage, jobsSummary, mrOutcome, projectName, refLabel,
   roleName, secondsBetween, shellOutput, shellPlace, shortSha, statusInfo, tailLines,
 } from "../tool-views.js";
-import { t } from "../i18n.js";
+import { locale, t } from "../i18n.js";
+import { copyText } from "../copy.js";
+import { toast } from "sonner";
 
 // Purpose-built bodies for the tool cards that were a «key: value» list or a raw dump: a shell step
 // reads like a terminal, a GitLab call like the merge request / pipeline / diff it is about.
@@ -42,7 +44,7 @@ function CopyButton({ text, label = t("کپی") }) {
       type="button"
       aria-label={label}
       title={label}
-      onClick={() => navigator.clipboard?.writeText(String(text)).then(() => { setCopied(true); setTimeout(() => setCopied(false), 1500); }, () => {})}
+      onClick={async () => { if (!(await copyText(String(text)))) return toast.error(t("کپی نشد")); setCopied(true); setTimeout(() => setCopied(false), 1500); }}
       className="press shrink-0 text-muted-foreground hover:text-foreground"
     >
       {copied ? <Check className="size-3.5 text-ok" /> : <Copy className="size-3.5" />}

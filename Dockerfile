@@ -101,6 +101,7 @@ FROM ${NODE_SLIM} AS app
 # openssh-client: config CLAUDE_HOST runs the owner's Claude Code on the host (providers/host-spawn.mjs).
 # python3: scripts and tools the chats run in Bash (the node user has no other interpreter).
 # ca-certificates: git/curl over HTTPS from the chats (--no-install-recommends drops it; without it "CAfile: none").
+# chromium: the "Gemini Web 3" engine drives a real browser (apps/server/src/gemini-browser.mjs), through playwright-core from node_modules.
 # adb: the person's phone plugged into their browser (phone-bridge.mjs) is an `adb connect 127.0.0.1:15555` here.
 # tini: PID 1 that reaps orphans — node as PID 1 does not, and every `git fetch` leaves a detached
 # `git gc/maintenance --auto` behind (2026-10-27: 8,160 zombie git filled the broker's pids limit on
@@ -114,7 +115,7 @@ ARG APT_MIRROR=
 RUN S=/etc/apt/sources.list.d/debian.sources && cp $S /tmp/debian.sources \
   && { [ -z "$APT_MIRROR" ] || sed -i "s#http://deb.debian.org#$APT_MIRROR#" $S; } \
   && apt-get -o Acquire::Retries=3 update \
-  && apt-get -o Acquire::Retries=3 install -y --no-install-recommends ca-certificates git openssh-client python3 python3-httpx python3-socksio adb tini restic curl jq dnsutils postgresql-client \
+  && apt-get -o Acquire::Retries=3 install -y --no-install-recommends ca-certificates git openssh-client python3 python3-httpx python3-socksio chromium adb tini restic curl jq dnsutils postgresql-client \
   && mv /tmp/debian.sources $S && rm -rf /var/lib/apt/lists/*
 # gemini-web2api (MIT, one Python file; the "Gemini Web 2" engine): pinned commit, run with the python3 + python3-httpx above.
 # A failed clone only leaves that engine unavailable, like the Go program's stage.

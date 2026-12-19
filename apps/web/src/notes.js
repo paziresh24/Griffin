@@ -124,24 +124,53 @@ export function createNotesStore(api) {
     for (const listener of listeners) listener();
   };
   const path = (id, tail = "") => `/api/notes/${encodeURIComponent(id)}${tail}`;
+  // One request at a time, whoever asks (two note panels each had a minute timer), and none while
+  // the tab is hidden; coming back asks once (audit 12-17: hidden-tab polling).
+  let asking = null;
+  let missed = false;
+  const hiddenNow = () => typeof document !== "undefined" && document.hidden;
+  let watching = false;
+  const watchVisible = () => {
+    if (watching || typeof document === "undefined") return;
+    watching = true;
+    document.addEventListener("visibilitychange", () => {
+      if (!hiddenNow() && missed && listeners.size) store.refresh();
+    });
+  };
   const store = {
     subscribe(listener) {
       listeners.add(listener);
+      watchVisible();
       return () => listeners.delete(listener);
     },
     getState: () => state,
-    async refresh() {
-      try {
-        const data = await api("/api/notes");
-        set({ items: Array.isArray(data?.notes) ? data.notes : [], loaded: true });
-      } catch {
-        // An older server without the endpoint: the section just stays empty.
-        set({ loaded: true });
+    refresh() {
+      if (hiddenNow() && state.loaded) {
+        missed = true;
+        return Promise.resolve();
       }
+      missed = false;
+      asking ||= (async () => {
+        try {
+          const data = await api("/api/notes");
+          set({ items: Array.isArray(data?.notes) ? data.notes : [], loaded: true });
+        } catch {
+          // An older server without the endpoint: the section just stays empty.
+          set({ loaded: true });
+        } finally {
+          asking = null;
+        }
+      })();
+      return asking;
+    },
+    // After a change of ours: a request already on its way may predate it, so ask once more after it.
+    async reload() {
+      if (asking) await asking;
+      return store.refresh();
     },
     async create(body) {
       const data = await api("/api/notes", { method: "POST", body });
-      await store.refresh();
+      await store.reload();
       return data?.note || null;
     },
     async act(id, run) {
@@ -152,7 +181,7 @@ export function createNotesStore(api) {
       } finally {
         const { [id]: _done, ...busy } = state.busy;
         set({ busy });
-        await store.refresh();
+        await store.reload();
       }
     },
     update: (id, patch) => store.act(id, () => api(path(id), { method: "PATCH", body: patch })),

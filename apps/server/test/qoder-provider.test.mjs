@@ -422,3 +422,50 @@ test("doctor checks qoder via providers[id].health() rather than listModels()", 
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("a spent Qoder plan (403 pricingUrl) reaches the runner as plan_limit, and zeroed usage is filled", async () => {
+  const { qoderResult, qoderLimitText } = await import("../src/providers/qoder.mjs");
+  const prev = process.env.GRIFFIN_DATA;
+  const dir = tmpDir();
+  process.env.GRIFFIN_DATA = dir;
+  try {
+    const limitText = 'inference.remoteChat.stream failed (403): {"pricingUrl":"https://qoder.com/pricing?client=qoder"}';
+    assert.match(qoderLimitText(limitText), /usage limit reached/);
+    assert.equal(qoderLimitText("other failure"), "other failure");
+    const filled = qoderResult({ type: "result", subtype: "success", usage: { input_tokens: 0, output_tokens: 0 }, modelUsage: { m: { inputTokens: 100, outputTokens: 7, cacheReadInputTokens: 20, cacheCreationInputTokens: 0 } } });
+    assert.deepEqual(filled.usage, { input_tokens: 100, output_tokens: 7, cache_read_input_tokens: 20, cache_creation_input_tokens: 0 });
+
+    const daemon = fakeDaemon();
+    let call = 0;
+    const queryImpl = () => {
+      call += 1;
+      const n = call;
+      async function* stream() {
+        yield { type: "system", subtype: "init", session_id: `q-${n}`, mcp_servers: [] };
+        if (n === 1) {
+          yield { type: "assistant", message: { id: "m1", content: [{ type: "text", text: "ok" }], usage: { input_tokens: 50, output_tokens: 5 } } };
+          yield { type: "result", subtype: "success", is_error: false, session_id: "q-1", result: "ok", usage: { input_tokens: 0, output_tokens: 0, cache_read_input_tokens: 0 } };
+        } else {
+          yield { type: "result", subtype: "success", is_error: true, session_id: `q-${n}`, result: limitText, usage: { input_tokens: 0, output_tokens: 0 } };
+        }
+      }
+      const gen = stream();
+      gen.supportedCommands = async () => [];
+      return gen;
+    };
+    const provider = createQoderProvider({ id: "qoder-limit", apiKey: "pat-1", defaultModel: "auto", startDaemonImpl: async () => daemon, queryImpl });
+    const updates = [];
+    const ok = await (await provider.create({ cwd: dir, mode: "agent" }).send("hi", { onDelta: ({ update }) => updates.push(update) })).wait();
+    assert.equal(ok.status, "finished");
+    const ended = updates.find((u) => u.type === "turn-ended");
+    assert.ok(ended && JSON.stringify(ended).includes("50"), `usage carried: ${JSON.stringify(updates.map((u) => u.type))} ${JSON.stringify(ended)}`);
+    const res = await (await provider.create({ cwd: dir, mode: "agent" }).send("hi", {})).wait();
+    assert.equal(res.status, "error");
+    assert.equal(res.error.code, "plan_limit");
+  } finally {
+    stopAllQoderDaemons();
+    if (prev === undefined) delete process.env.GRIFFIN_DATA;
+    else process.env.GRIFFIN_DATA = prev;
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});

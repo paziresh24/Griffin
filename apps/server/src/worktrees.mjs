@@ -911,6 +911,14 @@ export async function sweepChatWorktrees({
     const result = { id8, dir, repo: null, action: "kept", reason: null };
     results.push(result);
     try {
+      // Check the chat row before spawning git: the sweep ran on the server's own event loop and
+      // two git commands for every live chat's tree (350 dirs = ~700 spawns on .46) froze requests
+      // for minutes after a restart (2026-12-17). Live trees are never touched, so skip them here.
+      const state = chatState(id8, match[1]);
+      if (state !== "archived" && state !== "deleted") {
+        result.reason = "chat is live";
+        continue;
+      }
       if (!existsSync(path.join(dir, ".git"))) {
         result.reason = "not a git worktree";
         continue;
@@ -928,11 +936,6 @@ export async function sweepChatWorktrees({
         continue;
       }
       result.repo = repo;
-      const state = chatState(id8, match[1]);
-      if (state !== "archived" && state !== "deleted") {
-        result.reason = "chat is live";
-        continue;
-      }
       await worktreeCreationSettled(reposRoot, id8);
       const outcome = (await cleanupWorktreeSlot({ reposRoot, repo, chatId: id8, slot, execFn, existsSync, gitTimeoutMs })) || { action: "kept", reason: "not a git worktree" };
       if (outcome.action === "removed") {

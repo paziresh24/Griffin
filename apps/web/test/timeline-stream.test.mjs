@@ -137,6 +137,11 @@ test("no direct fetch before the history is in; a stream failing for an ended se
   t.clock.advance(1000);
   t.sources.at(-1).fail502();
   await flushPromises();
+  const asked = server.calls.filter((c) => c.endsWith("/api/auth/me")).length;
+  assert.equal(asked, 1, "a retry within 30s shares the last answer: no /api/auth/me storm");
+  t.clock.advance(31_000);
+  t.sources.at(-1).fail502();
+  await flushPromises();
   assert.equal(loggedOut, 1, "{authenticated:false} shows the login screen");
   t.handle.stop();
 });

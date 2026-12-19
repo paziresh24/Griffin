@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { promptUsage } from "./acp-core.mjs";
 
 // Kimi Code (kimi acp) answers a failed turn with `end_turn` and no error; its main agent's wire.jsonl records
 // the real outcome as a `turn.ended` line. This is T3 Code's makeKimiPromptOutcomeWatch (provider-acp-registry
@@ -85,9 +86,36 @@ export async function kimiPromptOutcomeWatch({ sessionId, env = process.env, sle
   };
 }
 
+/**
+ * Kimi's usage: its PromptResponse has no token counts, only the ACP `usage_update`
+ * ({ used, size, cost: { amount, currency } }) — `used` is the context the last request carried, a floor
+ * for what the turn read. 46/46 Kimi runs were stored with 0 tokens because only inputTokens was read.
+ */
+export function kimiUsage(u) {
+  const counted = promptUsage(u);
+  if (counted) return counted;
+  if (!u || typeof u !== "object") return null;
+  const used = Number(u.used);
+  if (!Number.isFinite(used) || used <= 0) return null;
+  const size = Number(u.size);
+  const amount = Number(u.cost?.amount);
+  return {
+    input: used,
+    output: 0,
+    cacheRead: 0,
+    cacheWrite: 0,
+    contextTokens: used,
+    ...(Number.isFinite(size) && size > 0 ? { contextWindow: size } : {}),
+    ...(Number.isFinite(amount) && amount > 0 ? { reportedCost: { amount, currency: String(u.cost.currency || "USD") } } : {}),
+  };
+}
+
 /** What Kimi does differently from a plain ACP agent. */
 export const KIMI_QUIRKS = {
   watchPromptOutcome: kimiPromptOutcomeWatch,
+  usage: kimiUsage,
+  // Kimi's MCP client ends a tool call after 60 s: ask_owner is answered before that (mcp-bridge.mjs).
+  mcpCallTimeoutMs: 60_000,
   // Kimi may retain its original MCP argv. Account-wide argv cannot be safely resumed.
   restartLegacyMcp: true,
 };

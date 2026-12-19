@@ -270,6 +270,8 @@ test("mr-explainer (the first real module): rows, the button, the overview tool,
   const act = await (await app.request("/api/modules/mr-explainer/actions/explain", { method: "POST", body: JSON.stringify({ row: mr }), headers: { "content-type": "application/json" } })).json();
   assert.equal(act.openChat.agent, "mr-explainer");
   assert.match(act.openChat.text, /7/);
+  // the board finds the chat again from any device (chat-refs), not one browser's storage
+  assert.equal(act.openChat.refs[0].kind, "mr-explain");
 
   const overview = JSON.parse((await host.customTools("c").mr_explainer_overview.execute({ project: "root/griffin-private", iid: 7 })).content[0].text);
   assert.equal(overview.fileCount, 3);

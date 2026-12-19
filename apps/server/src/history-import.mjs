@@ -49,6 +49,34 @@ export function resolveSource(input, roots) {
   return real;
 }
 
+// From a `tar -tvf` listing: the symlink / hard-link members whose target is absolute or climbs out
+// with «..» (a later member could be written through them while unpacking). -> [target, …]
+export function escapingLinks(listing) {
+  const out = [];
+  for (const line of String(listing || "").split("\n")) {
+    const type = line[0];
+    const target = type === "l" ? line.split(" -> ").slice(1).join(" -> ") : type === "h" ? line.split(" link to ").slice(1).join(" link to ") : null;
+    if (target == null) continue;
+    const t = target.trim();
+    if (!t || t.startsWith("/") || t.startsWith("~") || t.split("/").includes("..")) out.push(t);
+  }
+  return out;
+}
+
+// listing = `tar -tvf`, names = `tar -tf` (same order). True when a link escaping the folder is
+// followed by a member under its own path (that member would be written through the link).
+export function linkWrittenThrough(listing, names) {
+  const rows = String(listing || "").split("\n");
+  const list = String(names || "").split("\n");
+  for (let i = 0; i < rows.length; i++) {
+    if (!escapingLinks(rows[i]).length) continue;
+    const name = String(list[i] || "").replace(/\/+$/, "");
+    if (!name) return true;
+    if (list.slice(i + 1).some((n) => n.startsWith(name + "/"))) return true;
+  }
+  return false;
+}
+
 // An uploaded archive may hold links to anywhere: none survive unpacking.
 function dropLinks(dir) {
   for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
@@ -137,7 +165,14 @@ export function historyImportRoutes(api, { dataDir, roots, dbFile, claudeHome, w
       const { stdout } = await run("tar", ["-tvf", file], { maxBuffer: 256 * 1024 ** 2 });
       const total = stdout.split("\n").reduce((n, line) => n + (Number(line.trim().split(/\s+/)[2]) || 0), 0);
       if (total > MAX_UNPACKED) throw new Error("محتوای فایل بیش از ۴ گیگابایت است");
-      // GNU tar strips leading «/» and refuses «..» members; links are dropped right after.
+      // A link that points out of the folder is refused before anything is unpacked (audit High-5:
+      // dropLinks ran only after tar -xf, so a later member could be written through an earlier link).
+      // Only a link that a later member would be written through is dangerous: such an archive is
+      // refused; plain links (even absolute ones) are unpacked as links and dropped right after.
+      const { stdout: names } = await run("tar", ["-tf", file], { maxBuffer: 256 * 1024 ** 2 });
+      if (linkWrittenThrough(stdout, names)) throw new Error("فایل لینکی به بیرون از پوشهٔ خودش دارد که فایل دیگری از آن عبور می‌کند؛ پوشه را بدون symlink فشرده کن");
+      // GNU tar strips leading «/» and refuses «..» members; the links left (inside the folder) are
+      // dropped right after.
       await run("tar", ["-xf", file, "-C", path.join(dir, "files"), "--no-same-owner", "--no-same-permissions"], { maxBuffer: 16 * 1024 ** 2 });
       fs.rmSync(file, { force: true });
       dropLinks(path.join(dir, "files"));

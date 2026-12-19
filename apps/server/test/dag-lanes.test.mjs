@@ -78,6 +78,13 @@ test("a receipt takes its evidence from the tools list and the failures, and say
   assert.match(failed.text, /\(بدون متن\)/);
 });
 
+test("serialWrites: one writer per wave even on disjoint paths; readers still join it", () => {
+  const plan = planWaves([t("w1", [], ["src/a.mjs"]), t("w2", [], ["web/b.jsx"]), t("r1"), t("w3", [], [""])], { maxParallel: 4, serialWrites: true });
+  assert.deepEqual(plan.waves, [["w1", "r1"], ["w2"], ["w3"]]);
+  const loose = planWaves([t("w1", [], ["src/a.mjs"]), t("w2", [], ["web/b.jsx"])], { maxParallel: 4 });
+  assert.deepEqual(loose.waves, [["w1", "w2"]], "without it disjoint writers may share a wave (unchanged)");
+});
+
 test("a short receipt is kept whole", () => {
   const { text } = compactReceipt({ id: "t4", status: "finished", summary: "مسیر: apps/server/src/index.mjs:120", tools: ["repo_search"] });
   assert.match(text, /apps\/server\/src\/index\.mjs:120$/);

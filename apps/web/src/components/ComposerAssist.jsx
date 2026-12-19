@@ -14,6 +14,7 @@ import { MENU } from "./Controls.jsx";
 import { SECTION, mentionRows, ownAgents, recentChats } from "../mention-pick.js";
 import { MentionText } from "./Mention.jsx";
 import { LimitResetButton } from "./PlanLimits.jsx";
+import { useTouchPrimary } from "../touch.js";
 
 // The open chat's record (App provides it): suggestion, auto-continue time, fast mode.
 // A side chat's thread is outside it and gets none of this.
@@ -232,6 +233,7 @@ export function useNextStep() {
 export function ComposerAssist({ inputRef, next = null }) {
   const chat = useContext(ChatRecord);
   const nova = useLook() === "nova";
+  const touch = useTouchPrimary();
   const headerResume = useFlag("headerCounts"); // the auto-continue notice sits in the header instead
   const ghost = useFlag("nextGhost"); // the next step is ghost text in the box instead
   const { value: text, setText } = unstable_useComposerInput();
@@ -349,10 +351,16 @@ export function ComposerAssist({ inputRef, next = null }) {
               </div>
             ) : null}
             {nextShown ? (
-              <button type="button" onClick={() => { setText(next); inputRef.current?.focus(); }} className="flex items-center gap-1.5 rounded-lg px-2 py-1 text-start text-muted-foreground hover:bg-muted" title={t("Tab یا لمس: در کادر نوشته می‌شود؛ فقط با ارسال شما فرستاده می‌شود")}>
+              <button
+                type="button"
+                onPointerDown={(e) => { e.preventDefault(); e.stopPropagation(); }}
+                onClick={(e) => { e.stopPropagation(); setText(next); inputRef.current?.focus(); }}
+                className="flex min-h-8 items-center gap-1.5 rounded-lg px-2 py-1 text-start text-muted-foreground hover:bg-muted active:bg-muted"
+                title={t("Tab یا لمس: در کادر نوشته می‌شود؛ فقط با ارسال شما فرستاده می‌شود")}
+              >
                 <Sparkles className="size-3.5 shrink-0" />
                 <span className="min-w-0 flex-1 truncate" dir="auto">{next}</span>
-                <kbd className="shrink-0 rounded border px-1 text-[10px]">Tab</kbd>
+                {touch ? <span className="shrink-0 rounded-md border bg-background/70 px-2 py-0.5 text-[11px] font-medium text-foreground">{t("پذیرفتن")}</span> : <kbd className="shrink-0 rounded border px-1 text-[10px]">Tab</kbd>}
               </button>
             ) : null}
           </div>
@@ -393,10 +401,16 @@ export function ComposerAssist({ inputRef, next = null }) {
         </div>
       ) : null}
       {nextShown ? (
-        <button type="button" onClick={() => { setText(next); inputRef.current?.focus(); }} className="flex items-center gap-1.5 rounded-lg px-2 py-1 text-start text-muted-foreground hover:bg-muted" title={t("Tab یا لمس: در کادر نوشته می‌شود؛ فقط با ارسال شما فرستاده می‌شود")}>
+        <button
+          type="button"
+          onPointerDown={(e) => { e.preventDefault(); e.stopPropagation(); }}
+          onClick={(e) => { e.stopPropagation(); setText(next); inputRef.current?.focus(); }}
+          className="flex min-h-8 items-center gap-1.5 rounded-lg px-2 py-1 text-start text-muted-foreground hover:bg-muted active:bg-muted"
+          title={t("Tab یا لمس: در کادر نوشته می‌شود؛ فقط با ارسال شما فرستاده می‌شود")}
+        >
           <Sparkles className="size-3.5 shrink-0" />
           <span className="min-w-0 flex-1 truncate" dir="auto">{next}</span>
-          <kbd className="shrink-0 rounded border px-1 text-[10px]">Tab</kbd>
+          {touch ? <span className="shrink-0 rounded-md border bg-background/70 px-2 py-0.5 text-[11px] font-medium text-foreground">{t("پذیرفتن")}</span> : <kbd className="shrink-0 rounded border px-1 text-[10px]">Tab</kbd>}
         </button>
       ) : null}
     </div>
@@ -499,7 +513,7 @@ export function ForkButton({ run }) {
     }
   };
   return (
-    <button type="button" disabled={busy} onClick={fork} title={t("ادامه در گفتگوی تازه از اینجا")} aria-label={t("ادامه در گفتگوی تازه از اینجا")} className="g-icon-btn rounded-full p-1.5 text-muted-foreground transition-colors hover:bg-muted hover:text-foreground disabled:opacity-50">
+    <button type="button" disabled={busy} onClick={fork} title={t("ادامه در گفتگوی تازه از اینجا")} aria-label={t("ادامه در گفتگوی تازه از اینجا")} className="g-icon-btn inline-flex size-6 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-muted hover:text-foreground disabled:opacity-50">
       <GitFork className="size-3.5" />
     </button>
   );

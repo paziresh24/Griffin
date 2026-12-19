@@ -1,4 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
+import { toast } from "sonner";
 import { AppWindow, ExternalLink, Loader2, Maximize2, Monitor, RefreshCw, RotateCw, ScrollText, Smartphone, Square, Tablet, X } from "lucide-react";
 import { api } from "../api.js";
 import { useApiBase } from "../base.js";
@@ -29,6 +31,9 @@ export function PreviewCard({ args = {}, result, isError, status }) {
   const [logs, setLogs] = useState(null); // null = closed
   const [busy, setBusy] = useState(null);
   const [canvas, setCanvas] = useState(false);
+  // A failed restart/stop: said under the toolbar until the next action works (audit 12-17: the error
+  // went into `failed`, which only shows before the first answer — with a preview on screen it vanished).
+  const [actError, setActError] = useState(null);
   const timer = useRef(null);
 
   const refresh = useCallback(async () => {
@@ -75,9 +80,11 @@ export function PreviewCard({ args = {}, result, isError, status }) {
       const next = await api(`/api/previews/${id}/${name}`, { method: "POST" });
       setPreview(next.preview);
       if (name === "restart") setReload((n) => n + 1);
+      setActError(null);
       if (logs !== null) await loadLogs();
     } catch (error) {
-      setFailed(error.message);
+      setActError(error.message || t("انجام نشد"));
+      toast.error(name === "stop" ? t("پیش‌نمایش متوقف نشد: {message}", { message: error.message }) : t("پیش‌نمایش دوباره اجرا نشد: {message}", { message: error.message }));
     } finally {
       setBusy(null);
     }
@@ -154,6 +161,7 @@ export function PreviewCard({ args = {}, result, isError, status }) {
         </>
       ) : null}
       {canvas ? <Btn label={t("بستن")} onClick={() => setCanvas(false)}><X className="size-5" /></Btn> : null}
+      {actError ? <p role="alert" className="basis-full text-xs text-bad" dir="auto">{actError}</p> : null}
     </div>
   );
 
@@ -193,13 +201,15 @@ export function PreviewCard({ args = {}, result, isError, status }) {
     return (
       <>
         <div className="my-2 rounded-lg border bg-card px-3 py-2 text-sm text-muted-foreground">{t("{title} — در حالت تمام‌صفحه باز است", { title })}</div>
-        <div className="fixed inset-0 z-50 flex flex-col bg-background/95 p-2 backdrop-blur sm:p-4" role="dialog" aria-modal="true" aria-label={title}>
+        {/* On <body>, above every layer of the chat (audit 12-17: inside the thread it fell under
+            sticky bars and sheets that make their own stacking context). */}
+        {createPortal(<div className="fixed inset-0 z-50 flex flex-col bg-background/95 p-2 backdrop-blur sm:p-4" role="dialog" aria-modal="true" aria-label={title}>
           <div className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-xl border bg-card shadow-2xl">
             <div className="shrink-0 border-b">{toolbar}</div>
             {frame}
             {logPane}
           </div>
-        </div>
+        </div>, document.body)}
       </>
     );
   }

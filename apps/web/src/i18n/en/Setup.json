@@ -183,5 +183,9 @@
   "روی همین سرور برنامهٔ کوچک gemini-web2api بالا می‌آید و بدون ورود و بدون کوکی با gemini.google.com حرف می‌زند. اگر کوکی بدهید مدل‌های حساب خودتان (مثل Pro) هم در دسترس است.": "A small program, gemini-web2api, runs on this server and talks to gemini.google.com with no sign-in and no cookie. Give it a cookie and your own account's models (such as Pro) are available too.",
   "رایگان؛ گوگل ممکن است درخواست‌های زیاد را کند یا مسدود کند.": "Free; Google may slow down or block heavy use.",
   "کل هدر Cookie (اختیاری؛ برای مدل‌های حساب)": "The whole Cookie header (optional; for the account's models)",
-  "ساخت تصویر و ویدیو ندارد (فقط چت، ابزار و دیدن تصویر). با کوکی، ریسک حساب با خودتان است.": "No image or video generation (chat, tools and image input only). With a cookie, the account risk is yours."
+  "ساخت تصویر و ویدیو ندارد (فقط چت، ابزار و دیدن تصویر). با کوکی، ریسک حساب با خودتان است.": "No image or video generation (chat, tools and image input only). With a cookie, the account risk is yours.",
+  "اشتراک Google AI Ultra": "Google AI Ultra plan",
+  "Gemini 4 بدون Antigravity، با برنامهٔ رسمی OpenCode": "Gemini 4 without Antigravity, through the official OpenCode program",
+  "با حسابی که پلن Google AI Ultra دارد وارد می‌شوی و Gemini 4 (Hydrogen، Neon، Carbon) را از سهمیهٔ ماهانهٔ پلن به کار می‌گیری؛ کلید API لازم نیست. گوگل درخواست‌های این مسیر را نگه می‌دارد و ممکن است افراد آن‌ها را بخوانند.": "Sign in with an account that has a Google AI Ultra plan and use Gemini 4 (Hydrogen, Neon, Carbon) from the plan's monthly allowance; no API key needed. Google keeps requests on this path and people may read them.",
+  "هزینهٔ جدا ندارد، همان پلن Google AI Ultra است؛ سهمیهٔ ماهانه دارد.": "No extra cost: it is your Google AI Ultra plan, with a monthly allowance."
 }

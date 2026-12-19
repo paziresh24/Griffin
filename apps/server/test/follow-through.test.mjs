@@ -7,7 +7,7 @@ import { openStore } from "../src/db.mjs";
 import { createRunner } from "../src/runner.mjs";
 import { createClaudeProvider } from "../src/providers/claude.mjs";
 import { createToolBuilder } from "../src/tool-builder.mjs";
-import { FOLLOW_THROUGH_NUDGE, leavesWorkOpen } from "../src/follow-through.mjs";
+import { FOLLOW_THROUGH_NUDGE, followThroughNudge, leavesWorkOpen } from "../src/follow-through.mjs";
 import { addOwnerTask, buildInbox, listOwnerTasks } from "../src/inbox.mjs";
 import { openChoresLine, ownerTaskTool } from "../src/todos.mjs";
 
@@ -36,6 +36,59 @@ test("leavesWorkOpen: a promise for later, not an offer or a question", () => {
   assert.equal(leavesWorkOpen("اگر بخواهید بعد از ادغام نصبش می‌کنم."), false);
   assert.equal(leavesWorkOpen("همین امروز metabase را شروع کنم؟"), false);
   assert.equal(leavesWorkOpen(""), false);
+});
+
+test("leavesWorkOpen: no false positive on Persian description, knowing verbs or «let me know»", () => {
+  assert.equal(leavesWorkOpen("تا جایی که می‌دانم این سرویس از دیروز بالا است."), false);
+  assert.equal(leavesWorkOpen("وقتی لاگ را نگاه می‌کنم می‌بینم که خطا از DNS است."), false);
+  assert.equal(leavesWorkOpen("بعد از ری‌استارت دوباره می‌توانم وصل شوم و همه چیز درست است."), false);
+  assert.equal(leavesWorkOpen("Deployed and verified. Let me know if you want the old image kept."), false);
+  assert.equal(leavesWorkOpen("Let me know when the VPN is up and I'll run the migration."), false);
+  assert.equal(leavesWorkOpen("وقتی تأیید کردید اعمالش می‌کنم، خبرم کنید."), false);
+  // A real promise still counts.
+  assert.equal(leavesWorkOpen("بعد از تمام شدن بکاپ، دیتابیس را ری‌استارت می‌کنم."), true);
+});
+
+test("runner: the turn that is sent on says so on its run.finished (one answer reaches the messengers)", async () => {
+  const store = tmpStore("griffin-ft-");
+  const { sdk } = scriptedSdk(["پوش شد. بعد از سبز شدن CI ایمیج را می‌سازم.", "ایمیج ساخته و نصب شد."]);
+  const runner = createRunner({ store, sdk, agentOptions: async () => ({}), followThrough: () => true, log: { error() {} } });
+  const chat = store.createChat({ title: "t" });
+  await runner.send(chat.id, { text: "بساز و نصب کن", ownerText: true });
+  await until(() => events(store, chat.id, "run.finished").length === 2);
+  const [first, second] = events(store, chat.id, "run.finished").map(dataOf);
+  assert.equal(first.continues, true, "the promise turn is marked as going on");
+  assert.equal(second.continues, undefined, "the last turn is the answer");
+});
+
+test("runner: a turn that set its own wake-up (later, jobs_create) is not sent on", async () => {
+  for (const tool of ["later", "jobs_create"]) {
+    const store = tmpStore("griffin-ft-");
+    const sends = [];
+    const agent = {
+      agentId: "a1",
+      async send(message, options) {
+        sends.push(message);
+        return {
+          id: `r${sends.length}`,
+          supports: () => true,
+          async cancel() {},
+          async wait() {
+            await options.onDelta?.({ update: { type: "tool-call-started", callId: "c1", toolCall: { type: tool, args: {} } } });
+            await options.onDelta?.({ update: { type: "text-delta", text: "یادآوری گذاشتم. بعد از سبز شدن CI ایمیج را می‌سازم." } });
+            return { status: "finished" };
+          },
+        };
+      },
+      close() {},
+    };
+    const runner = createRunner({ store, sdk: { kind: "claude", create: async () => agent, resume: async () => agent }, agentOptions: async () => ({}), followThrough: () => true, log: { error() {} } });
+    const chat = store.createChat({ title: "t" });
+    await runner.send(chat.id, { text: "بساز", ownerText: true });
+    await until(() => events(store, chat.id, "run.finished").length === 1);
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    assert.equal(sends.length, 1, tool);
+  }
 });
 
 // A fake engine whose turn ends on the text it is given (one per send).
@@ -103,7 +156,12 @@ test("runner: a vendor-program engine (kind openai, cli) is nudged on a promise;
     await until(() => events(store, chat.id, "run.finished").length >= 1);
     await new Promise((resolve) => setTimeout(resolve, 80));
     assert.equal(sends.length, wantSends, label);
-    if (wantSends === 2) assert.equal(sends[1], FOLLOW_THROUGH_NUDGE);
+    if (wantSends === 2) {
+      // Not Claude Code: no «Bash run_in_background» to point at; the chat's own reminder instead.
+      assert.equal(sends[1], followThroughNudge({ claude: false }));
+      assert.doesNotMatch(sends[1], /run_in_background/);
+      assert.match(sends[1], /later/);
+    }
   }
 });
 

@@ -60,6 +60,12 @@ test("mostlyEnglish: an English answer yes; Persian with identifiers, code and s
   assert.equal(mostlyEnglish("خطای `katibe-adaptor` و patient-dr و p24vclinic رفع شد و hook0-output-worker هم سالم است."), false);
   assert.equal(mostlyEnglish("نتیجه:\n```\nThe quick brown fox jumps over the lazy dog again and again and again\n```"), false);
   assert.equal(mostlyEnglish("Done."), false);
+  // A Persian answer quoting a log or a stack trace outside backticks is not «English» (audit 2026-12).
+  assert.equal(
+    mostlyEnglish("خطای پاد این بود:\n2026-12-01T10:22:11Z ERROR connection refused while dialing upstream service at port 5432\n  at Pool.connect (/app/node_modules/pg/lib/pool.js:45:11)\nCaused by: ECONNREFUSED 10.0.3.4:5432 on the primary database host\nدیتابیس را ری‌استارت کردم و الان وصل است."),
+    false,
+  );
+  assert.equal(mostlyEnglish("ERROR: relation users does not exist at character 15 in the query that the job runs every night"), false);
 });
 
 test("the owner's chat: the turn's end sends an English answer back once", async () => {

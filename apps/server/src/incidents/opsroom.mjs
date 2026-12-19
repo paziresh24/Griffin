@@ -132,8 +132,41 @@ export function createOpsRoom({
     timer = { handle, ms };
   }
 
+  // The digest last sent, kept until its run is seen to have really worked: a run that failed (an engine
+  // banned for ToS, a spent plan) or ended with nothing shown used to take its alarms with it — 42 alarms
+  // were closed that way. Its changes go back in front of the queue, a few times at most.
+  let inFlight = null; // { chatId, sentAt, changes, bootstrap, tries }
+  const MAX_DIGEST_TRIES = 3;
+  function lastRunOf(chatId, sinceIso) {
+    try {
+      return store.db?.prepare?.("SELECT status, shown FROM runs WHERE chat_id = ? AND started_at >= ? ORDER BY started_at DESC LIMIT 1").get(chatId, sinceIso) || null;
+    } catch {
+      return null;
+    }
+  }
+  /** -> "wait" while the digest's run is still going, else settles inFlight (re-queues a failed digest). */
+  function settleInFlight() {
+    if (!inFlight) return "done";
+    if (runner.isActive(inFlight.chatId)) return "wait";
+    const run = lastRunOf(inFlight.chatId, inFlight.sentAt);
+    const failed = run && (run.status === "error" || run.status === "cancelled" || (run.status === "finished" && run.shown === 0));
+    const { changes, bootstrap, tries } = inFlight;
+    inFlight = null;
+    if (failed && tries < MAX_DIGEST_TRIES) {
+      pending = [...changes.map((c) => ({ ...c, tries })), ...pending].slice(-500);
+      if (bootstrap) bootstrapPending = true;
+      log.error?.(`[ops] digest run ${run.status}${run.shown === 0 ? " (nothing shown)" : ""} — ${changes.length} change(s) queued again`);
+    }
+    return "done";
+  }
+
   async function flush() {
-    if (!pending.length || !triaging) return null;
+    if (!triaging) return null;
+    if (settleInFlight() === "wait") {
+      schedule(60_000);
+      return null;
+    }
+    if (!pending.length) return null;
     const chat = room();
     if (runner.isActive(chat.id)) {
       schedule(60_000);
@@ -157,7 +190,11 @@ export function createOpsRoom({
     const text = charter + digestMessage(changes, { openCount: incidents.open().length, bootstrap });
     sent.push(now().getTime());
     store.setKv("ops_room_sent", sent);
+    const tries = Math.max(0, ...changes.map((c) => c.tries || 0)) + 1;
+    inFlight = { chatId: chat.id, sentAt: new Date(now().getTime() - 1000).toISOString(), changes: changes.map(({ tries: _t, ...c }) => c), bootstrap, tries };
     await runner.send(chat.id, { text, images: [] });
+    // Look again once the run should be over: a failed digest goes back in the queue.
+    schedule(5 * 60_000);
     return chat.id;
   }
 

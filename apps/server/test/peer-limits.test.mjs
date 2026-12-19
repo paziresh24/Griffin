@@ -159,10 +159,17 @@ test("models: a new context is pinned to the colleague's default, a model outsid
     const r = await tasks.send(peer, { message: "x", waitSec: 2 });
     assert.equal(store.getChat(r.contextId).model, "claude:haiku");
     assert.equal(store.getChat(r.contextId).provider, "claude");
-    // The owner narrows the list: the next follow-up moves to the default.
+    // Continuing a context keeps its model while it is still allowed…
+    setLimits({ models: ["claude:haiku", "openai:glm-5.3"], model: "openai:glm-5.3" });
+    const kept = await tasks.send(peer, { message: "y", contextId: r.contextId, waitSec: 2 });
+    assert.equal(kept.continuedFrom, r.contextId);
+    assert.equal(store.getChat(kept.contextId).model, "claude:haiku");
+    // …and once the owner narrows the list, the follow-up moves to the default.
     setLimits({ models: ["openai:glm-5.3"], model: "openai:glm-5.3" });
-    await tasks.send(peer, { message: "y", contextId: r.contextId, waitSec: 2 });
-    assert.equal(store.getChat(r.contextId).model, "openai:glm-5.3");
+    const r2 = await tasks.send(peer, { message: "z", contextId: kept.contextId, waitSec: 2 });
+    assert.equal(r2.continuedFrom, kept.contextId);
+    assert.equal(store.getChat(r2.contextId).model, "openai:glm-5.3");
+    assert.equal(store.getChat(r2.contextId).provider, "openai");
     await new Promise((r) => setTimeout(r, 30));
   } finally {
     cleanup();

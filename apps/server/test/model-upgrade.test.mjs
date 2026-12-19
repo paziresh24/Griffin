@@ -69,6 +69,7 @@ function setup({ ask = true, lightText = "" } = {}) {
             return { status: "finished" };
           }
           await options.onDelta?.({ update: { type: "text-delta", text: leg === 0 ? "light answer" : "strong answer" } });
+          await options.onDelta?.({ update: { type: "turn-ended", usage: { input: 100, output: 10 } } });
           return { status: "finished" };
         },
       };
@@ -99,6 +100,9 @@ test("runner: an upgrade asked on the light model goes on in the same run on the
   const run = lastRun(foldEvents(events).messages);
   assert.equal(finalText(run), "strong answer");
   assert.equal(upgrades.isUpgraded(chat.id), false, "the next message starts light");
+  // The strong leg's tokens are priced as the strong model, not the run's light one.
+  const legs = store.usageRows("2000-01-01T00:00:00.000Z").filter((r) => r.chatId === chat.id).map((r) => r.model);
+  assert.deepEqual(legs, ["opus"]);
 });
 
 test("runner: no upgrade asked = one engine send, as before", async () => {

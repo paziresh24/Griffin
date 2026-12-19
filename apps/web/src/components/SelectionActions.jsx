@@ -162,7 +162,9 @@ export function SelectionActions({ canSide = false }) {
   const x = target.rect.left + target.rect.width / 2;
   const threadTop = anchor.current?.closest("[data-griffin-chat]")?.querySelector("[data-griffin-thread]")?.getBoundingClientRect().top || 0;
   const below = target.rect.top - 44 < threadTop + 4; // not over the chat's header
-  const y = below ? target.rect.bottom + 8 : target.rect.top - 44;
+  // The bar's own height decides (translateY(-100%) above), not a guessed 44px; below it starts 8px
+  // under the selection (audit 12-17: «below» also moved it down by its own height — 46px off).
+  const y = below ? target.rect.bottom + 8 : target.rect.top - 8;
   const button = docked
     ? "inline-flex min-h-[38px] flex-1 items-center justify-center gap-1.5 whitespace-nowrap rounded-xl px-2.5 py-2 active:bg-muted"
     : "inline-flex items-center gap-1.5 whitespace-nowrap rounded-md px-2.5 py-1.5 hover:bg-muted";
@@ -179,7 +181,7 @@ export function SelectionActions({ canSide = false }) {
         className={docked
           ? "g-sel-actions fixed inset-x-3 bottom-[max(env(safe-area-inset-bottom),16px)] z-[65] mx-auto flex max-w-md items-center gap-1 rounded-2xl border bg-card/95 p-1 text-[13px] font-medium shadow-2xl backdrop-blur-md"
           : "g-sel-actions fixed z-50 flex items-center rounded-lg border bg-card p-0.5 text-xs shadow-lg"}
-        style={docked ? undefined : { left: x, top: y, transform: `translateX(-50%)${below ? " translateY(100%)" : ""}` }}
+        style={docked ? undefined : { left: x, top: y, transform: `translateX(-50%)${below ? "" : " translateY(-100%)"}` }}
         dir={isRtl ? "rtl" : "ltr"}
         onMouseDown={(e) => e.preventDefault()}
       >

@@ -6,5 +6,5 @@ export const STEP_TITLE = {
   type: "string",
   maxLength: 120,
   description:
-    "A short name for this step, 3–8 words of plain Persian, shown as the step's title in the chat — what it does for the person reading, not the command again. e.g. «بررسی فضای دیسک نود» or «پیدا کردن علت ریستارت پاد».",
+    "A short name for this step, 3–8 words of plain Persian as a verbal-noun phrase (never 3rd-person like «… را می‌خواند / بررسی می‌کند»), shown as the step's title in the chat — e.g. «بررسی فضای دیسک نود» or «پیدا کردن علت ریستارت پاد».",
 };

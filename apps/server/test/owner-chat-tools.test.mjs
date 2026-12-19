@@ -654,3 +654,46 @@ test("chat_inspect: model, route, last messages and last run error of an owner c
     cleanup();
   }
 });
+
+// 2026-12 audit: chat 1 of the owner sending to chat 2 of his held chat 2's shell like a colleague's text.
+test("chat_send between his own clean chats does not hold the receiver; from a held chat it does", async () => {
+  const { store, runner, a, b, c, cleanup } = setup();
+  try {
+    const trust = createChatTrust({ store });
+    const kit = createOwnerChatToolkit({ store, runner, heldOthersWords: (id) => trust.heldOthersWords(id) });
+    await kit.tools(a.id).chat_send.execute({ chatId: b.id, text: "MR آماده است" });
+    const got = [...store.allEvents(b.id)].filter((e) => e.type === "user").at(-1).data.text;
+    assert.match(got, /^پیام از چت خودتان «استقرار سفارش‌ها» \[hop 1\]: MR آماده است$/);
+    assert.equal(trust.heldOthersWords(b.id), false, "his own work moving between his chats");
+    assert.equal(trust.isCleanChat(b.id), false, "knowledge auto-trust still counts it");
+    // A chat that holds a colleague's message sends with the old head, which holds the receiver.
+    store.appendEvent(c.id, null, "user", { text: "سلام", from: { kind: "colleague", name: "x" } });
+    store.appendEvent(c.id, null, "user", { text: "خودم", ownerText: true });
+    await kit.tools(c.id).chat_send.execute({ chatId: a.id, text: "این را ببین" });
+    assert.match([...store.allEvents(a.id)].filter((e) => e.type === "user").at(-1).data.text, /^پیام از چت «گزارش هفتگی» \[hop 1\]: /);
+    assert.ok(trust.heldOthersWords(a.id));
+    // The hop is read from either head.
+    await kit.tools(b.id).chat_send.execute({ chatId: c.id, text: "ادامه" });
+    assert.match([...store.allEvents(c.id)].filter((e) => e.type === "user").at(-1).data.text, /\[hop 2\]/);
+  } finally {
+    cleanup();
+  }
+});
+
+// owner 2026-11-24: a job the owner wrote hands its report to his chats; the tools were offered and
+// then refused inside (dead code).
+test("a job the owner wrote can chat_send its result and ring him, but not read or archive his chats", async () => {
+  const { store, kit, a, sent, cleanup } = setup();
+  try {
+    const job = store.createChat({ title: "گزارش Sentry", jobId: "j-1" });
+    assert.deepEqual(Object.keys(kit.tools(job.id)), [], "not offered to a job that is not the owner's");
+    const tools = kit.tools(job.id, { ownerJob: true });
+    assert.deepEqual(Object.keys(tools).sort(), ["chat_list", "chat_send", "notify_owner"]);
+    const r = parse(await tools.chat_send.execute({ chatId: a.id, text: "۳ خطای تازه" }));
+    assert.equal(r.delivered, true);
+    assert.match(sent.at(-1).text, /^پیام از چت «گزارش Sentry» \[hop 1\]: ۳ خطای تازه$/, "a job's run keeps the head that holds the receiver");
+    assert.deepEqual(Object.keys(kit.tools(a.id, { ownerJob: true })).length > 3, true, "an owner chat keeps every tool");
+  } finally {
+    cleanup();
+  }
+});

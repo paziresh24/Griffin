@@ -116,6 +116,72 @@ test("verify: a delegated subtask inherits trust from its ROOT chat and reports 
   assert.match(sent[0].msg.text, /523/);
 });
 
+// Audit 2026-12: a subtask finishing while its root still works was skipped; only the first five
+// probes were checked; an archived chat was woken; a rotating DNS answer looped forever.
+test("verify: a finished subtask is checked while its root is still busy", async () => {
+  const events = [{ type: "run.started", runId: "r9", data: {} }, probe("http_check", { url: "https://x.example/" }, { status: 200 })];
+  const sent = [];
+  const store = {
+    getChat: (id) => (id === "sub9" ? { id, caller: "griffin" } : { id, caller: "peer:x" }),
+    rootChatId: (id) => (id === "sub9" ? "peer-root" : id),
+    lastEventId: () => events.length,
+    eventsAfter: () => events,
+    appendEvent: () => {},
+  };
+  const runner = { isActive: (id) => id === "peer-root", send: async (chatId, msg) => sent.push({ chatId, msg }) };
+  const out = await createVerifier({ store, callTool: async () => ({ status: 523 }), runner, log: { error() {} } }).verifyFinishedRun("sub9");
+  assert.deepEqual(out, { checks: 1, mismatches: 1 });
+  assert.equal(sent[0].chatId, "peer-root", "queued into the busy root");
+});
+
+test("verify: every probe of the run is checked, not the first five", async () => {
+  const urls = Array.from({ length: 8 }, (_, i) => `https://x${i}.example/`);
+  const h = harness({
+    events: [RUN, ...urls.map((url) => probe("http_check", { url }, { status: 200 }))],
+    fresh: Object.fromEntries(urls.map((url, i) => [`http_check:${url}`, { status: i === 7 ? 502 : 200 }])),
+  });
+  const out = await h.verifier.verifyFinishedRun("c1");
+  assert.deepEqual(out, { checks: 8, mismatches: 1 }, "the eighth probe's drift is found");
+});
+
+test("verify: an archived chat is never woken, and one correction per conversation an hour", async () => {
+  const events = [RUN, probe("http_check", { url: "https://x.example/" }, { status: 200 })];
+  const kv = new Map();
+  const sent = [];
+  let archived = true;
+  const store = {
+    getChat: (id) => ({ id, caller: "peer:x", archived }),
+    lastEventId: () => events.length,
+    eventsAfter: () => events,
+    appendEvent: () => {},
+    getKv: (k) => kv.get(k),
+    setKv: (k, v) => kv.set(k, v),
+  };
+  const verifier = createVerifier({ store, callTool: async () => ({ status: 523 }), runner: { isActive: () => false, send: async (chatId) => sent.push(chatId) }, log: { error() {} } });
+  assert.equal((await verifier.verifyFinishedRun("c1")).sent, false);
+  assert.equal(sent.length, 0);
+  archived = false;
+  await verifier.verifyFinishedRun("c1");
+  await verifier.verifyFinishedRun("c1");
+  assert.equal(sent.length, 1, "the second drift within the hour is not sent again");
+});
+
+test("verify: a rotating DNS answer is volatile, not drift; a run answering a correction is not re-verified", async () => {
+  let n = 0;
+  const pools = [["1.1.1.1", "2.2.2.2"], ["3.3.3.3"], ["4.4.4.4"]];
+  const events = [RUN, probe("dns_lookup", { name: "rr.example" }, { records: ["9.9.9.9"] })];
+  const sent = [];
+  const store = { getChat: (id) => ({ id, caller: "peer:x" }), lastEventId: () => events.length, eventsAfter: () => events, appendEvent: () => {} };
+  const verifier = createVerifier({ store, callTool: async () => ({ records: pools[n++ % pools.length] }), runner: { isActive: () => false, send: async (chatId) => sent.push(chatId) }, log: { error() {} } });
+  const out = await verifier.verifyFinishedRun("c1");
+  assert.deepEqual(out, { checks: 1, mismatches: 0 });
+  assert.equal(sent.length, 0);
+  const answering = [{ type: "user", data: { text: "[راستی‌آزمایی خودکار — این پیام را سیستم فرستاده، نه Owner]\n…" } }, RUN, probe("http_check", { url: "https://x.example/" }, { status: 200 })];
+  const store2 = { getChat: (id) => ({ id, caller: "peer:x" }), lastEventId: () => answering.length, eventsAfter: () => answering, appendEvent: () => {} };
+  const v2 = createVerifier({ store: store2, callTool: async () => assert.fail("must not re-probe"), runner: { isActive: () => false, send: async () => {} }, log: { error() {} } });
+  assert.deepEqual(await v2.verifyFinishedRun("c1"), { skipped: "verify-answer" });
+});
+
 test("verify: a busy chat is left alone (verifying a moving target is noise), and the kill switch works", async () => {
   const { createVerifier } = await import("../src/verify.mjs");
   const busyVerifier = createVerifier({

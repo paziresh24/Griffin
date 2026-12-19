@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { applyEvent, emptyTimeline, finalText, foldEvents, usageByModel } from "../src/index.mjs";
+import { applyEvent, emptyTimeline, finalText, foldEvents, healRepeatedStream, usageByModel } from "../src/index.mjs";
 
 let nextId = 1;
 const ev = (type, data = {}, runId = "run1") => ({ id: nextId++, runId, type, data, at: "t" });
@@ -184,4 +184,99 @@ test("tg.note folds into a note message; user.from is kept; runs and the final t
   assert.equal(t.messages.findLast((m) => m.role === "assistant"), run);
   assert.equal(finalText(run), "کریمی سلام کرد؛ جواب دادم.");
   assert.equal(foldEvents([ev("user", { text: "x" }, null)]).messages[0].from, undefined, "the owner's own message has no from");
+});
+
+test("a server note (type note) folds into a note message instead of vanishing", () => {
+  const t = foldEvents([ev("user", { text: "hi" }, null), ev("run.started"), ev("text", { text: "ok" }), ev("run.finished", { status: "finished" }), ev("note", { text: "worktree kept" }, null)]);
+  const note = t.messages.at(-1);
+  assert.equal(note.role, "note");
+  assert.equal(note.text, "worktree kept");
+  assert.equal(finalText(t.messages.find((m) => m.role === "assistant")), "ok");
+  // An empty note adds nothing.
+  assert.equal(foldEvents([ev("note", {}, null)], t).messages.length, t.messages.length);
+});
+
+test("a batch fold never changes the timeline it started from (snapshots stay fixed)", () => {
+  const base = foldEvents([ev("user", { text: "q" }, null), ev("run.started", {}, "rA"), ev("tool.started", { callId: "c1", name: "x" }, "rA")]);
+  const frozen = JSON.stringify(base);
+  const messagesBefore = base.messages;
+  const next = foldEvents([ev("tool.done", { callId: "c1", name: "x", result: { value: "v" } }, "rA"), ev("text", { text: "done" }, "rA"), ev("run.finished", { status: "finished" }, "rA"), ev("user", { text: "q2" }, null)], base);
+  assert.equal(JSON.stringify(base), frozen);
+  assert.equal(base.messages, messagesBefore);
+  assert.notEqual(next.messages, base.messages);
+  assert.equal(next.messages.length, 3);
+  assert.equal(next.messages[1].parts[0].status, "success");
+  const live = applyEvent(base, ev("user", { text: "q3" }, null));
+  assert.equal(live.messages.length, 3);
+  assert.equal(JSON.stringify(base), frozen);
+});
+
+test("a long chat folds in linear time (tool calls do not rescan every message)", () => {
+  const events = [];
+  for (let r = 0; r < 600; r += 1) {
+    events.push(ev("user", { text: `q${r}` }, null), ev("run.started", {}, `r${r}`));
+    for (let c = 0; c < 15; c += 1) events.push(ev("tool.started", { callId: `c${r}.${c}`, name: "x" }, `r${r}`), ev("tool.done", { callId: `c${r}.${c}`, name: "x", result: { value: "v" } }, `r${r}`));
+    events.push(ev("run.finished", { status: "finished" }, `r${r}`));
+  }
+  const started = performance.now();
+  const t = foldEvents(events);
+  assert.equal(t.messages.length, 1200);
+  assert.ok(performance.now() - started < 1500, "folding 19k events took too long");
+});
+
+test("an orphaned run without run.finished settles when a later run starts, and late events after run.finished never reopen phase", () => {
+  const t = foldEvents([
+    ev("user", { text: "first" }, null),
+    ev("run.started", { model: "opus" }, "orphan-1"),
+    ev("tool.started", { callId: "t1", name: "Bash", args: {} }, "orphan-1"),
+    ev("user", { text: "second" }, null),
+    ev("run.started", { model: "opus" }, "run-2"),
+    ev("text", { text: "done" }, "run-2"),
+    ev("run.finished", { status: "finished" }, "run-2"),
+    ev("text", { text: "!" }, "run-2"),
+    ev("run.phase", { phase: "working" }, "run-2"),
+  ]);
+  const runs = t.messages.filter((m) => m.role === "assistant");
+  assert.equal(runs[0].runId, "orphan-1");
+  assert.equal(runs[0].status, "cancelled", "orphan with an open tool is closed as cancelled when the next run starts");
+  assert.equal(runs[0].phase, null);
+  assert.equal(runs[0].parts[0].status, "cancelled");
+  assert.equal(runs[1].runId, "run-2");
+  assert.equal(runs[1].status, "finished");
+  assert.equal(runs[1].phase, null, "late events after run.finished do not leave phase stuck on working");
+  assert.equal(finalText(runs[1]), "done!");
+});
+
+test("foldEvents & healRepeatedStream self-heal writePending 829x chunk bursts across page boundaries", () => {
+  const c1 = "ابتدا ببینم سرور بجستان در د";
+  const c2 = "سترس هست و کانفیگ httpd آن کجاست.";
+  const events = [
+    { id: 1, runId: null, type: "user", data: { text: "سایت بجستان" }, at: "2026-12-18T11:00:00.000Z" },
+    { id: 2, runId: "r-dup", type: "run.started", data: { model: "sonnet" }, at: "2026-12-18T11:00:00.100Z" },
+  ];
+  let id = 3;
+  for (let i = 0; i < 829; i += 1) events.push({ id: id++, runId: "r-dup", type: "text", data: { text: c1 }, at: "2026-12-18T11:00:01.120Z" });
+  for (let i = 0; i < 829; i += 1) events.push({ id: id++, runId: "r-dup", type: "text", data: { text: c2 }, at: "2026-12-18T11:00:01.240Z" });
+  events.push({ id: id++, runId: "r-dup", type: "run.finished", data: { status: "finished" }, at: "2026-12-18T11:00:02.000Z" });
+
+  // Fold in 500-event pages (crossing the 829-event burst boundaries)
+  let tl = emptyTimeline();
+  for (let off = 0; off < events.length; off += 500) {
+    tl = foldEvents(events.slice(off, off + 500), tl);
+  }
+  assert.equal(tl.messages[1].parts[0].text, c1 + c2);
+
+  // Also heals already-compacted single-string concatenated repeats
+  assert.equal(healRepeatedStream(c1.repeat(829) + c2.repeat(829)), c1 + c2);
+  // Leaves ASCII dividers and zero runs untouched
+  const divider = "-".repeat(200);
+  assert.equal(healRepeatedStream(divider), divider);
+
+  // Also accepts non-Array iterables/generators (e.g. SQLite Statement.iterate() from store.allEvents)
+  function* gen() {
+    for (const e of events) yield e;
+  }
+  const fromIter = foldEvents(gen());
+  assert.equal(fromIter.messages.length, 2);
+  assert.equal(fromIter.messages[1].parts[0].text, c1 + c2);
 });

@@ -156,6 +156,42 @@ test("ops room: one pinned chat per day, charter once, critical sooner, resolved
   assert.equal(sent[1].chatId, sent[0].chatId, "same room the same day");
 });
 
+test("ops room: a digest whose run failed (an engine banned) goes back in the queue, a few times at most", async () => {
+  const t = setup();
+  const sent = [];
+  let status = "error";
+  const runner = {
+    isActive: () => false,
+    send: async (chatId, input) => {
+      sent.push({ chatId, text: input.text });
+      const runId = t.store.startRun(chatId);
+      if (status === "finished") t.store.appendEvent(chatId, runId, "text", { text: "بررسی شد" });
+      t.store.finishRun(chatId, runId, status, status === "error" ? "This service has been disabled in this account for violation of Terms of Service" : null);
+    },
+  };
+  const room = createOpsRoom({ store: t.store, runner, incidents: t.incidents, now: () => new Date("2026-09-18T10:00:00Z"), log: { error() {} }, maxRunsPerHour: 100 });
+  t.set({ clusters: ok("asia"), alerts: [watchdog("asia")] });
+  await t.intake.poll();
+  t.set({ clusters: ok("asia"), alerts: [alert({ severity: "critical" }), watchdog("asia")] });
+  room.push(await t.intake.poll());
+  await room.flush();
+  assert.equal(sent.length, 1);
+  assert.equal(room.pendingCount(), 0);
+  await room.flush(); // the run failed: its alarm is queued again and sent again
+  assert.equal(sent.length, 2);
+  assert.match(sent[1].text, /KubePodNotReady/);
+  await room.flush();
+  await room.flush(); // third failure: given up, not looped for ever
+  assert.equal(sent.length, 3);
+  assert.equal(room.pendingCount(), 0);
+
+  status = "finished";
+  room.push([{ kind: "opened", incident: t.incidents.open()[0] }]);
+  await room.flush();
+  await room.flush();
+  assert.equal(sent.length, 4, "a digest whose run worked is not sent again");
+});
+
 test("digest lists members compactly", () => {
   const t = setup();
   const row = t.incidents.insert({ key: "dr|X|ns", cluster: "dr", alertname: "X", severity: "critical", scope: "ns", owner: null, summary: "s", members: ["a", "b", "c"], seenFrom: ["dr"], startsAt: null });

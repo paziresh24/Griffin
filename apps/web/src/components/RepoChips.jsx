@@ -5,25 +5,25 @@ import { Check, Folder, FolderGit2, FolderInput, GitBranch, Loader2, Plus, Serve
 import { toast } from "sonner";
 import { api, usePolling } from "../api.js";
 import { FOLDER_BUSY, folderSwitchError, folderSwitchLines } from "../folder-switch.js";
-import { isMember } from "../auth-me.js";
-import { t } from "../i18n.js";
 import { copyText } from "../copy.js";
 import { useFlag, useLook } from "../ui-prefs.js";
 import { RefChips } from "./RefChips.jsx";
-
+import { NovaSheet, useIsMobile } from "./NovaSheet.jsx";
+import { isMember } from "../auth-me.js";
+import { t } from "../i18n.js";
 import { askConfirm } from "../dialog.jsx";
 
-// The row above the composer: where the chat runs, the repo it works on (picked
+// The row above the composer (from Karsara): where the chat runs, the repo it works on (picked
 // before the first message; then fixed), its own branch and its worktree. Each chip does something:
 // the repo opens the picker, branch and worktree copy themselves. Once the chat has its worktree,
 // picking another repo moves the chat there after a confirmation (the old tree is set aside whole).
 
-// "Change repo" on a chat that already works in its own worktree.
+// «تغییر ریپو» on a chat that already works in its own worktree.
 async function switchFolder(chatId, repo) {
   try {
     const preview = await api(`/api/chats/${chatId}/folder?repo=${encodeURIComponent(repo)}`);
     if (preview.busy) return toast.error(FOLDER_BUSY);
-    if (!(await askConfirm(`${t("این گفتگو به {repo} برود؟", { repo })}\n\n${folderSwitchLines(preview).join("\n")}`))) return;
+    if (!(await askConfirm(t("این گفتگو به {repo} برود؟\n\n{join}", { repo, join: folderSwitchLines(preview).join("\n") })))) return;
     await api(`/api/chats/${chatId}/folder`, { method: "POST", body: { repo } });
     toast.success(t("گفتگو به {repo} رفت", { repo }));
   } catch (error) {
@@ -31,7 +31,7 @@ async function switchFolder(chatId, repo) {
   }
 }
 
-const chip = "g-chip inline-flex h-7 max-w-56 shrink-0 items-center gap-1.5 rounded-full bg-muted px-2.5 text-[11px] text-muted-foreground hover:text-foreground [&_svg]:size-3.5 [&_svg]:shrink-0";
+const chip = "g-chip inline-flex h-7 max-w-56 shrink-0 items-center gap-1.5 rounded-lg border border-border/70 bg-muted/40 px-2.5 text-[11px] text-muted-foreground transition-colors hover:bg-muted hover:text-foreground [&_svg]:size-3.5 [&_svg]:shrink-0";
 
 function CopyChip({ icon, value, label, title }) {
   const [copied, setCopied] = useState(false);
@@ -51,14 +51,14 @@ function CopyChip({ icon, value, label, title }) {
   );
 }
 
-// `group`: { name, onClear } — the owner's group a new chat from a group's "+" goes into (× drops it).
+// `group`: { name, onClear } — the owner's group a new chat from a group's «+» goes into (× drops it).
 export function RepoChips({ chatId = null, repo: chosen = null, locked = false, branch = null, worktreePath = null, onRepoChange, group = null }) {
-  // A new chat with no choice yet starts on the server's default repo (GRIFFIN_DEFAULT_REPO, if set).
+  // A new chat with no choice yet starts on the server's default repo (platform-gitops).
   const member = isMember();
   // A member gets only the repos the owner gave them (the server filters the list).
   const repos = usePolling("/api/repos", 5 * 60_000);
   const repo = chosen ?? (locked ? "" : repos?.default || "");
-  const karsara = useFlag("repoCapsule"); // the "capsule" chip (ui-prefs.js)
+  const karsara = useFlag("repoCapsule"); // «چیپ «کپسول»» (ui-prefs.js)
   // The very first visit, before the list ever arrived: the chip's place, not «بدون ریپو» that then changes.
   const waiting = !member && !repos && chosen == null && !locked;
   if (member && !(repos?.repos || []).length) {
@@ -73,7 +73,7 @@ export function RepoChips({ chatId = null, repo: chosen = null, locked = false, 
     );
   }
   return (
-    <div className="mb-1.5 flex flex-wrap items-center gap-1.5 px-1">
+    <div className="mb-1.5 flex items-center gap-1.5 overflow-x-auto px-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
       {karsara ? (
         <span className={chip} title={t("محیط اجرا: کپسول")}>
           <Server /> <span>{t("کپسول")}</span>
@@ -107,7 +107,7 @@ export function RepoChips({ chatId = null, repo: chosen = null, locked = false, 
       {group ? (
         <span className={chip} title={t("این گفتگو در این گروه ساخته می‌شود")}>
           <FolderInput /> <span className="truncate" dir="auto">{group.name}</span>
-          <button type="button" onClick={group.onClear} className="-me-1 rounded-full px-1 hover:text-foreground" aria-label={t("بیرون از گروه بساز")}>×</button>
+          <button type="button" onClick={group.onClear} className="-me-1 rounded px-1 hover:text-foreground" aria-label={t("بیرون از گروه بساز")}>×</button>
         </span>
       ) : null}
     </div>
@@ -115,6 +115,7 @@ export function RepoChips({ chatId = null, repo: chosen = null, locked = false, 
 }
 
 function RepoPicker({ repo, onChange, moving = false, canClone = true }) {
+  const mobile = useIsMobile();
   const [refresh, setRefresh] = useState(0);
   const known = usePolling("/api/repos", 5 * 60_000);
   const fresh = usePolling(refresh ? `/api/repos?r=${refresh}` : null, 5 * 60_000);
@@ -163,17 +164,17 @@ function RepoPicker({ repo, onChange, moving = false, canClone = true }) {
       setCloning(false);
     }
   };
-  return (
-    <Popover.Root open={open} onOpenChange={toggle}>
-      <Popover.Trigger asChild>
-        <button type="button" className={`${chip} data-[state=open]:text-foreground`} title={moving ? t("ریپوی این گفتگو (انتخاب ریپوی دیگر = بردن گفتگو به آن، بعد از تأیید)") : t("ریپوی این گفتگو")}>
-          <Folder /> <span className="ltr truncate">{repo || t("بدون ریپو")}</span>
-        </button>
-      </Popover.Trigger>
-      <Popover.Portal>
-        <Popover.Content align="start" side="top" sideOffset={8} className="pop z-50 w-72 overflow-hidden rounded-xl border bg-card text-sm shadow-xl">
+  const triggerTitle = moving ? t("ریپوی این گفتگو (انتخاب ریپوی دیگر = بردن گفتگو به آن، بعد از تأیید)") : t("ریپوی این گفتگو");
+  const triggerBody = (
+    <>
+      <Folder /> <span className="ltr truncate">{repo || t("بدون ریپو")}</span>
+    </>
+  );
+  // On a phone the picker is a bottom sheet like the model picker: the small popover opened above the
+  // composer sat behind the keyboard / other layers and its rows could not be tapped (2026-12-16).
+  const body = (
           <Command loop className="flex flex-col">
-            <Command.Input value={query} onValueChange={setQuery} autoFocus placeholder={t("جستجو، یا آدرس git برای افزودن ریپو…")} className="border-b bg-transparent px-3 py-2.5 text-sm outline-none placeholder:text-muted-foreground" />
+            <Command.Input value={query} onValueChange={setQuery} autoFocus={!mobile} placeholder={t("جستجو، یا آدرس git برای افزودن ریپو…")} className="border-b bg-transparent px-3 py-2.5 text-sm outline-none placeholder:text-muted-foreground" />
             <Command.List className="scrollbar-thin max-h-72 overflow-y-auto p-1">
               {moving ? null : (
                 <Command.Item value="__none" onSelect={() => pick("")} className="flex cursor-pointer items-center gap-2 rounded-lg px-2.5 py-2 data-[selected=true]:bg-muted">
@@ -214,11 +215,30 @@ function RepoPicker({ repo, onChange, moving = false, canClone = true }) {
               {project ? (
                 <Command.Item value={`__clone ${project}`} disabled={cloning} onSelect={clone} className="flex cursor-pointer items-center gap-2 rounded-lg px-2.5 py-2 data-[selected=true]:bg-muted">
                   {cloning ? <Loader2 className="size-3.5 animate-spin" /> : <Plus className="size-3.5" />}
-                  <span className="flex-1">{t("کلون {project} از گیت‌لب").split("{project}").flatMap((part, i) => (i ? [<span key={i} className="ltr">{project}</span>, part] : [part]))}</span>
+                  <span className="flex-1">{t("کلون")} <span className="ltr">{project}</span> {t("از گیت‌لب")}</span>
                 </Command.Item>
               ) : null}
             </Command.List>
           </Command>
+  );
+  if (mobile) {
+    return (
+      <>
+        <button type="button" onClick={() => toggle(true)} className={chip} title={triggerTitle}>{triggerBody}</button>
+        <NovaSheet open={open} onOpenChange={toggle} title={t("ریپوی این گفتگو")}>
+          <div className="px-1 pb-[max(env(safe-area-inset-bottom),0.75rem)]">{body}</div>
+        </NovaSheet>
+      </>
+    );
+  }
+  return (
+    <Popover.Root open={open} onOpenChange={toggle}>
+      <Popover.Trigger asChild>
+        <button type="button" className={`${chip} data-[state=open]:text-foreground`} title={triggerTitle}>{triggerBody}</button>
+      </Popover.Trigger>
+      <Popover.Portal>
+        <Popover.Content align="start" side="top" sideOffset={8} className="pop z-50 w-72 overflow-hidden rounded-xl border bg-card text-sm shadow-xl">
+          {body}
         </Popover.Content>
       </Popover.Portal>
     </Popover.Root>

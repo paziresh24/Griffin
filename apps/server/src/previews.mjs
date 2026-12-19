@@ -5,6 +5,7 @@ import http from "node:http";
 import net from "node:net";
 import path from "node:path";
 import { Readable } from "node:stream";
+import { refuseForeignOrigin } from "./ws-origin.mjs";
 
 // Live previews of apps (owner 2026-10-19: «این کد رو برام پریویو کن»): an agent starts a dev server
 // or a static server in the sandbox (a disposable box with no credentials), and the owner sees the
@@ -471,8 +472,10 @@ exit 0
       else if (k === "content-security-policy" || k === "content-security-policy-report-only") {
         const cleaned = withoutFrameAncestors(value);
         if (cleaned) headers.append(key, cleaned);
-      } else if (k === "set-cookie") headers.append(key, value.replace(/;\s*domain=[^;]*/i, ""));
-      else headers.append(key, value);
+      } else if (k === "set-cookie" || k === "set-cookie2") {
+        // Never allow path-mode sandbox previews on the main app origin to plant cookies (session fixation).
+        if (mode() !== "path") headers.append(key, value.replace(/;\s*domain=[^;]*/i, ""));
+      } else headers.append(key, value);
     }
     headers.set("cache-control", "no-store");
     headers.set("cdn-cache-control", "no-store");
@@ -491,7 +494,14 @@ exit 0
   // public hooks, healthz) and plain page GETs (they get the old-name redirect).
   function guardHost(request) {
     const { kind, host: specialHost } = hostSetting();
-    if (kind !== "fixed" || hostOf(request.headers, request.url) !== specialHost) return null;
+    if (kind !== "fixed") return null;
+    // Every name the request could have been for, not only the first one hostOf picks: a page on the
+    // preview host can add its own X-Forwarded-Host (not a forbidden header for fetch) naming the app,
+    // and the guard looked at that one only (audit High-1).
+    const h = request.headers;
+    const names = [h.get("x-forwarded-host"), h.get("host")].flatMap((v) => textOf(v).split(",")).map((v) => v.trim().split(":")[0].toLowerCase()).filter(Boolean);
+    try { names.push(new URL(request.url).hostname.toLowerCase()); } catch { /* no usable url */ }
+    if (!names.includes(specialHost)) return null;
     const p = new URL(request.url).pathname;
     const open = /^\/(mcp|peer\/|healthz)/.test(p) || p.startsWith("/api/public/") || (["GET", "HEAD"].includes(request.method) && !p.startsWith("/api/"));
     return open ? null : failure(404, "این آدرس فقط برای پیش‌نمایش است.");
@@ -549,6 +559,7 @@ exit 0
     if (!enabled()) return false;
     const found = route(req.method, req.url, req.headers);
     if (!found) return false;
+    if (refuseForeignOrigin(req, socket)) return true;
     if (found.redirect || found.status || (found.rec.status !== "running" && found.rec.status !== "starting")) {
       socket.end("HTTP/1.1 404 Not Found\r\nconnection: close\r\n\r\n");
       return true;

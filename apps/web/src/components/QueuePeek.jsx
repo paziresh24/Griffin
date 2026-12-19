@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { useAuiState } from "@assistant-ui/react";
 import { AnimatePresence, motion } from "motion/react";
-import { Check, ChevronDown, FileText, ImagePlus, ListTodo, Loader2 } from "lucide-react";
+import { Check, ChevronDown, FileText, ImagePlus, ListTodo, Loader2, Pencil, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 import { api } from "../api.js";
 import { textDir } from "../dir.js";
@@ -16,6 +16,7 @@ import { systemNote } from "../system-note.js";
 const shownText = (text) => systemNote(text)?.title || text;
 
 const plainBtn = "press rounded-md border px-2 py-1 text-xs hover:bg-muted disabled:opacity-50";
+const iconBtn = "press inline-flex size-7 items-center justify-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground disabled:opacity-50";
 
 /**
  * Above the composer, like ScheduledPeek (Notes.jsx): this chat's messages waiting behind the
@@ -39,7 +40,7 @@ export function QueuePeek({ chatId, onEdit }) {
     if (!edit && !(await askConfirm(t("این پیام از صف حذف شود؟")))) return;
     const loss = edit ? editLossWarning(item) : null;
     if (loss && !(await askConfirm(loss))) return;
-    setBusy(item.eventId);
+    setBusy(`${item.eventId}:${edit ? "edit" : "drop"}`);
     try {
       await api(`/api/chats/${chatId}/queue/${item.eventId}`, { method: "DELETE" });
       setGone((prev) => new Set(prev).add(item.eventId));
@@ -96,8 +97,12 @@ export function QueuePeek({ chatId, onEdit }) {
                       </p>
                     ) : (
                       <div className="mt-1 flex flex-wrap items-center gap-1">
-                        <button type="button" className={`g-btn ${plainBtn}`} disabled={busy != null} onClick={() => takeOut(item, true)}>{t("ویرایش")}</button>
-                        <button type="button" className={`g-text-btn ${plainBtn}`} disabled={busy != null} onClick={() => takeOut(item, false)}>{t("حذف")}</button>
+                        <button type="button" className={iconBtn} disabled={busy != null} onClick={() => takeOut(item, true)} title={t("ویرایش — به کادر پیام برمی‌گردد")} aria-label={t("ویرایش")}>
+                          {busy === `${item.eventId}:edit` ? <Loader2 className="size-3.5 animate-spin" /> : <Pencil className="size-3.5" />}
+                        </button>
+                        <button type="button" className={`${iconBtn} hover:text-bad`} disabled={busy != null} onClick={() => takeOut(item, false)} title={t("حذف از صف")} aria-label={t("حذف از صف")}>
+                          {busy === `${item.eventId}:drop` ? <Loader2 className="size-3.5 animate-spin" /> : <Trash2 className="size-3.5" />}
+                        </button>
                       </div>
                     )}
                   </li>

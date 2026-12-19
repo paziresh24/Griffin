@@ -18,6 +18,28 @@ const SAFE_SQL = (id) => {
   return new RegExp(`^\\s*(CREATE\\s+(UNIQUE\\s+)?(TABLE|INDEX)\\s+IF\\s+NOT\\s+EXISTS\\s+(${own}|\\w+\\s+ON\\s+${own})|ALTER\\s+TABLE\\s+${own}\\s+ADD\\s+COLUMN\\s+\\w+\\s+(TEXT|INTEGER|REAL)\\b[^;]*$)`, "i");
 };
 
+// api.db reaches the module's own tables only (audit 2026-12: it was the whole database — kv, events,
+// app users' token hashes). A statement that names any other table of the database, attaches another
+// file, or touches pragmas / the schema is refused. The other tables are read from sqlite_master.
+const DB_NEVER = /\b(ATTACH|DETACH|PRAGMA|VACUUM|load_extension|sqlite_\w+|readfile|writefile|fts\d?\w*)\b/i;
+export function moduleSqlGuard(dbHandle, id) {
+  const own = new RegExp(`^mod_${id.replace(/-/g, "_")}_\\w+$`, "i");
+  let others = null;
+  let readAt = 0;
+  return (sql) => {
+    const text = String(sql || "");
+    if (DB_NEVER.test(text)) throw new Error(`module ${id}: this statement is not allowed on api.db`);
+    if (!others || Date.now() - readAt > 60_000) {
+      others = dbHandle.prepare("SELECT name FROM sqlite_master WHERE type IN ('table','view')").all().map((r) => String(r.name)).filter((n) => !own.test(n));
+      readAt = Date.now();
+    }
+    const words = new Set(text.toLowerCase().match(/[a-z_][a-z0-9_]*/g) || []);
+    const hit = others.find((n) => words.has(n.toLowerCase()));
+    if (hit) throw new Error(`module ${id}: api.db reaches only its own mod_* tables (not «${hit}»)`);
+    return text;
+  };
+}
+
 /**
  * Which modules are switched on, from the MODULES config:
  *   "" or "default"    the install's preset: every module whose manifest lists this product
@@ -157,11 +179,14 @@ export async function createModuleHost({ dir, store, enabled = "", product = "gr
         }
         store.setKv(key("schema"), [...done, name]);
       },
-      db: {
-        all: (sql, ...p) => store.db.prepare(sql).all(...p),
-        get: (sql, ...p) => store.db.prepare(sql).get(...p),
-        run: (sql, ...p) => store.db.prepare(sql).run(...p),
-      },
+      db: (() => {
+        const checked = moduleSqlGuard(store.db, id);
+        return {
+          all: (sql, ...p) => store.db.prepare(checked(sql)).all(...p),
+          get: (sql, ...p) => store.db.prepare(checked(sql)).get(...p),
+          run: (sql, ...p) => store.db.prepare(checked(sql)).run(...p),
+        };
+      })(),
       call: async (tool, args) => {
         if (!manifest.requires.tools.includes(tool)) throw new Error(`«${tool}» is not in requires.tools of module ${id}`);
         return callTool(tool, args);

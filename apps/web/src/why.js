@@ -7,6 +7,27 @@ import { num as fa, t } from "./i18n.js";
 
 const SEP = t("، ");
 
+// A knowledge file named in the «چرا؟» panel opens Settings → دانش with that note found: the name
+// rides sessionStorage (one read) rather than the address, which names only the section.
+const KNOWLEDGE_LINK = "griffin.knowledge.q";
+export function openKnowledgeNote(file, store = globalThis.sessionStorage, place = globalThis.location) {
+  try {
+    store?.setItem(KNOWLEDGE_LINK, String(file || "").split("/").pop().replace(/\.md$/i, ""));
+  } catch {
+    /* private mode: the page opens unfiltered */
+  }
+  if (place) place.hash = "/settings/knowledge";
+}
+export function knowledgeLinkQuery(store = globalThis.sessionStorage) {
+  try {
+    const q = store?.getItem(KNOWLEDGE_LINK) || "";
+    store?.removeItem(KNOWLEDGE_LINK);
+    return q;
+  } catch {
+    return "";
+  }
+}
+
 const firstLine = (text, max = 90) => {
   const line = String(text || "").split("\n").find((l) => l.trim()) || "";
   return line.length > max ? `${line.slice(0, max)}…` : line;
@@ -32,6 +53,9 @@ export const DECISIONS = {
   "review-rejected": t("بازبین‌ها رد کردند"),
   "review-overridden": t("بازبین‌ها رد کردند و شما گفتید انجام شود"),
   "review-upheld": t("بازبین‌ها رد کردند و شما هم نخواستید"),
+  "review-split": t("نظر بازبین‌ها یکی نبود؛ تغییر اجرا شد"),
+  "review-unanswered-ran": t("بازبین‌ها جواب ندادند؛ تغییر با اطلاع‌رسانی اجرا شد"),
+  "review-unanswered": t("بازبین‌ها جواب ندادند"),
   approved: t("شما تأیید کردید"),
   denied: t("شما رد کردید"),
   blocked: t("گارد جلویش را گرفت"),

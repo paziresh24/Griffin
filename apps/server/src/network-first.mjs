@@ -29,8 +29,11 @@ export function isAgentPerson(person) {
   if (!person) return false;
   // A group or channel is never an agent, whatever its title says.
   if (String(person.external_id || "").startsWith("-") || ["group", "channel"].includes(person.meta?.chatType)) return false;
-  if (person.access?.peerAgent?.user) return true;
   if (person.meta?.isBot || person.meta?.chatType === "bot") return true;
+  // A peer binding (its assistant once signed a message from this account) does not make a person an
+  // agent: a colleague's assistant often writes from his own account, and a reply meant for him went
+  // to his agent over the network instead (2026-12 audit, network-first.mjs:32; rows from before
+  // chatType was kept had no «user» to tell). Only a bot, or a name that says so, is one.
   return [person.username, person.display_name, person.fa_name, person.name].some((v) => v && BOT_NAME.test(String(v).trim()));
 }
 

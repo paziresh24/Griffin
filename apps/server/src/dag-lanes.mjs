@@ -7,9 +7,11 @@
 //   - acyclic: a dependency cycle, an unknown dep, a self dep or a duplicate id is refused;
 //   - a task runs only after every task it depends on is in an EARLIER wave;
 //   - two tasks of one wave never write overlapping paths (the later one waits a wave);
-//   - a wave holds at most `maxParallel` tasks.
-// The orchestrator runs one wave, reads its receipts, then asks for the next: nothing is scheduled
-// behind its back.
+//   - a wave holds at most `maxParallel` tasks;
+//   - with serialWrites, a wave holds at most ONE task that writes (lanes share the chat's worktree and
+//     its git index: two writers at once race even on different paths).
+// peers.mjs run_workers starts the next wave by itself once a wave's receipts are in (2026-12-18),
+// feeding each task the receipts of the tasks it depends on; the orchestrator is woken when it ends.
 
 import { estimateTextTokens, fitPrefix } from "./token-estimate.mjs";
 
@@ -34,7 +36,7 @@ export const writesConflict = (a = [], b = []) => a.some((p) => b.some((q) => sc
  * { ok: true, waves: [[id…], …] } or { ok: false, error }. Input order decides ties, so the same
  * plan always gives the same waves.
  */
-export function planWaves(tasks, { maxParallel = DEFAULT_PARALLEL } = {}) {
+export function planWaves(tasks, { maxParallel = DEFAULT_PARALLEL, serialWrites = false } = {}) {
   if (!Array.isArray(tasks) || !tasks.length) return { ok: false, error: "tasks must be a non-empty list" };
   if (tasks.length > MAX_TASKS) return { ok: false, error: `at most ${MAX_TASKS} tasks in one plan` };
   const limit = Math.max(1, Math.floor(Number(maxParallel)) || DEFAULT_PARALLEL);
@@ -80,7 +82,7 @@ export function planWaves(tasks, { maxParallel = DEFAULT_PARALLEL } = {}) {
     for (;; index += 1) {
       const wave = waves[index] || [];
       const crowded = wave.length >= limit;
-      const clash = wave.some((other) => writesConflict(task.writes, byId.get(other).writes));
+      const clash = wave.some((other) => writesConflict(task.writes, byId.get(other).writes) || (serialWrites && task.writes.length > 0 && byId.get(other).writes.length > 0));
       if (!crowded && !clash) break;
     }
     (waves[index] ||= []).push(id);

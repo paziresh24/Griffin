@@ -1,4 +1,4 @@
-import { useEffect, useState, useSyncExternalStore } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { api } from "./api.js";
 import { isMember } from "./auth-me.js";
 import { filterQuery, parseModuleRoute, translateManifest } from "./modules.js";
@@ -107,13 +107,48 @@ export function useModuleBadges(enabled = true) {
     let stopped = false;
     const read = () => api("/api/modules/badges").then((d) => { if (!stopped) setBadges(d?.badges || {}); }, () => {});
     read();
+    const onVis = () => { if (document.visibilityState !== "hidden") read(); };
     const timer = setInterval(() => { if (document.visibilityState !== "hidden") read(); }, BADGES_MS);
-    document.addEventListener("visibilitychange", read);
+    document.addEventListener("visibilitychange", onVis);
     return () => {
       stopped = true;
       clearInterval(timer);
-      document.removeEventListener("visibilitychange", read);
+      document.removeEventListener("visibilitychange", onVis);
     };
   }, [enabled]);
   return badges;
+}
+
+/**
+ * Calls `tick` every `ms` while the tab is visible; a hidden tab pauses it and coming back runs it at
+ * once if it was due (audit 12-17 regression: a timer that skipped its tick while hidden never re-armed,
+ * so the page stopped refreshing for good). `ms` falsy: off.
+ */
+export function useVisibleInterval(tick, ms) {
+  const tickRef = useRef(tick);
+  tickRef.current = tick;
+  useEffect(() => {
+    if (!ms) return undefined;
+    let timer = null;
+    let due = Date.now() + ms;
+    const arm = () => {
+      clearTimeout(timer);
+      if (document.hidden) return;
+      timer = setTimeout(() => {
+        due = Date.now() + ms;
+        tickRef.current();
+        arm();
+      }, Math.max(0, due - Date.now()));
+    };
+    const onVis = () => {
+      if (document.hidden) clearTimeout(timer);
+      else arm();
+    };
+    arm();
+    document.addEventListener("visibilitychange", onVis);
+    return () => {
+      clearTimeout(timer);
+      document.removeEventListener("visibilitychange", onVis);
+    };
+  }, [ms]);
 }

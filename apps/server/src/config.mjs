@@ -29,6 +29,7 @@ export const CONFIG_SCHEMA = [
   { key: "CLAUDE_WARMUP_DAILY_PERCENT", label: "سقف نرم روزانهٔ اکانت تازه (درصد سهم)، در روزهای اول", live: true },
   { key: "CLAUDE_WARMUP_DAYS", label: "چند روز اول اکانت تازه «تازه» حساب شود (پیش‌فرض ۳)", live: true },
   { key: "MODEL_HOLD", label: "نگه‌داشتن گفتگوهای Claude روی Sonnet و تلاش متوسط: on = مدل قوی‌تر (Opus، Fable) یا تلاش بیشتر فقط با تأیید دوم در همان گفتگو؛ off (پیش‌فرض) = مدل و تلاشی که روی موتور یا گفتگو انتخاب شده اجرا می‌شود", live: true },
+  { key: "CLAUDE_SOLE_ACCOUNT_BOOST", label: "وقتی فقط یک اکانت Claude سالم دارید، تا ۶ اجرای هم‌زمان روی همان اکانت برود و گرم‌کردن اکانت تازه خاموش شود (پیش‌فرض خاموش؛ روشن‌کردنش مهار ضدبن همان اکانت را دور می‌زند)", options: ["off", "on"], live: true },
   { key: "PLAN_FALLBACK", label: "وقتی سقف پلن یک موتور پر شد: auto = گفتگو خودش به موتور بعدی می‌رود (پیش‌فرض)؛ ask = در گفتگوهای خود شما اول با یک کارت می‌پرسد و تا جواب ندهید عوض نمی‌شود. گفتگوی همکاران و جاب‌ها همیشه خودشان می‌روند", options: ["ask", "auto"], live: true },
   { key: "EQUAL_MODEL_SWITCH", label: "وقتی همهٔ حساب‌های مدلِ انتخاب‌شده پر شدند، گفتگو یا جاب به مدلِ هم‌امتیاز روی پروایدر دیگر برود (مثلاً gemini-4 به Sonnet) به‌جای ماندن تا ریست؛ هرگز به مدل ضعیف‌تر یا سنگین‌تر نمی‌رود (پیش‌فرض روشن)", options: ["on", "off"], live: true },
   { key: "ACCOUNT_BALANCE", label: "پخش گفتگوها و کارهای کوتاه بین اکانت‌های Claude: هر گفتگوی تازه و هر کار کوتاه (اسم چت، پیش‌نویس، بازبین) روی اکانت سالمی می‌رود که بیشترین سهم مانده را دارد (سهم‌ها هر ۱۵ دقیقه بی‌توکن خوانده می‌شود)؛ گفتگو همان‌جا می‌ماند؛ فقط وقتی اکانتش پر شود یا از ۸۵٪ بگذرد و اکانت دیگری خیلی خالی‌تر باشد جابه‌جا می‌شود (پیش‌فرض روشن). off = ترتیب ثابت قبلی", options: ["on", "off"], live: true },
@@ -98,6 +99,13 @@ export const CONFIG_SCHEMA = [
   { key: "STT_BASE_URL", label: "تبدیل صدا به متن: آدرس سرویس", live: true },
   { key: "STT_MODEL", label: "تبدیل صدا به متن: مدل", live: true },
   { key: "STT_LANGUAGE", label: "تبدیل صدا به متن: زبان", live: true },
+  { key: "STT_PROXY_URL", label: "تبدیل صدا به متن: پراکسی خروجی (خالی = پیش‌فرض سیستم؛ direct = مستقیم؛ یا آدرس http/socks5)", live: true },
+  { key: "STT_SOURCE", label: "تبدیل صدا به متن: منبع کلید (custom یا engine:<id> برای استفاده از کلید موتور موجود)", live: true },
+  { key: "TELEGRAM_VOICE_STT", label: "تبدیل خودکار ویس‌های تلگرام به متن: watched = همکاران فعال (پیش‌فرض)؛ dms = همهٔ پیام‌های خصوصی؛ all = همه + ویس‌های خروجی شما؛ off = خاموش", options: ["watched", "dms", "all", "off"], live: true },
+  { key: "TELEGRAM_BOT_VOICE_STT", label: "تبدیل خودکار ویس‌ها در ربات تلگرام و بله (پیش‌فرض روشن)", options: ["on", "off"], live: true },
+  { key: "ORCHESTRATOR", label: "حالت ارکستریتور و زیرایجنت‌های موازی سطح‌بندی‌شده (run_workers با مدل‌های سبک برای جمع‌آوری داده؛ پیش‌فرض روشن)", options: ["on", "off"], live: true },
+  { key: "WORKER_MODELS", label: "مدل‌های پیشنهادی کارگران موازی (هر خط یا با ویرگول: account:model؛ خالی = انتخاب خودکار از موتورهای سبک نصب)", live: true },
+  { key: "SUBAGENT_MODEL", label: "مدل پیش‌فرض ساب‌ایجنت‌های داخلی Claude (پیش‌فرض haiku تا Opus/Sonnet کارهای جست‌وجو و جمع‌آوری را به مدل سبک و سریع بسپارند؛ off = هم‌مدل با والد)", live: true },
 ];
 const KEYS = new Set(CONFIG_SCHEMA.map((c) => c.key));
 

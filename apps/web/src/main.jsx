@@ -1,4 +1,4 @@
-import { StrictMode } from "react";
+import { Component, StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import App from "./App.jsx";
 import { AuthGate } from "./components/Login.jsx";
@@ -14,8 +14,13 @@ import { watchErrors } from "./feedback.js";
 import { watchClientErrors } from "./error-report.js";
 import { timeFetches, watchVitals } from "./perf-report.js";
 import { watchStaleChunks } from "./stale-chunks.js";
-import { applyDocumentLang } from "./i18n.js";
+import { applyDocumentLang, isRtl, t } from "./i18n.js";
 import { ASK_EVENT, catchAskLink } from "./ask-link.js";
+import { installClipboardFallback } from "./copy.js";
+import { watchFullscreenTables } from "./dir.js";
+
+installClipboardFallback();
+watchFullscreenTables();
 
 watchStaleChunks();
 applyDocumentLang();
@@ -78,6 +83,41 @@ if ("serviceWorker" in navigator) {
 
 // The assistant's name comes from the server: render with the last visit's at once, or on a first visit
 // once it is known (defaults on failure).
+class RootErrorBoundary extends Component {
+  constructor(props) {
+    super(props);
+    this.state = { error: null };
+  }
+  static getDerivedStateFromError(error) {
+    return { error };
+  }
+  componentDidCatch(error) {
+    reportClientError(error);
+  }
+  render() {
+    if (!this.state.error) return this.props.children;
+    const msg = String(this.state.error?.message || this.state.error || t("خطای غیرمنتظره"));
+    return (
+      <div dir={isRtl ? "rtl" : "ltr"} className="flex min-h-dvh items-center justify-center bg-background p-6 text-foreground">
+        <div className="w-full max-w-md space-y-4 rounded-2xl border bg-card p-6 text-center shadow-lg">
+          <img src="/icon.svg" alt="" className="mx-auto size-11 rounded-xl" />
+          <h1 className="text-base font-semibold">{t("صفحه با خطا مواجه شد")}</h1>
+          <p className="text-xs leading-6 text-muted-foreground">{t("گفتگوها و پیام‌هایتان روی سرور محفوظ است. با بارگذاری دوباره صفحه برمی‌گردد.")}</p>
+          <pre dir="ltr" className="max-h-24 overflow-auto rounded-lg bg-muted/60 p-2.5 text-start font-mono text-[11px] text-bad">{msg}</pre>
+          <div className="flex items-center justify-center gap-2">
+            <button type="button" onClick={() => window.location.reload()} className="press h-9 rounded-lg bg-primary px-4 text-sm font-medium text-primary-foreground">
+              {t("بارگذاری دوباره")}
+            </button>
+            <button type="button" onClick={() => { window.location.hash = "/"; window.location.reload(); }} className="press h-9 rounded-lg border px-3.5 text-sm text-muted-foreground hover:bg-muted">
+              {t("صفحهٔ اصلی")}
+            </button>
+          </div>
+        </div>
+      </div>
+    );
+  }
+}
+
 const start = () => {
   // Before sign-in the tab names the install: «کارسرا» on a Karsara-look install, else the assistant.
   document.title = BRAND.title;
@@ -88,17 +128,19 @@ const start = () => {
     },
   }).render(
     <StrictMode>
-      {token ? (
-        <PublicChat token={token} />
-      ) : guest ? (
-        <GuestChat token={guest} />
-      ) : statusToken ? (
-        <PeerStatus token={statusToken} />
-      ) : (
-        <AuthGate>
-          <App />
-        </AuthGate>
-      )}
+      <RootErrorBoundary>
+        {token ? (
+          <PublicChat token={token} />
+        ) : guest ? (
+          <GuestChat token={guest} />
+        ) : statusToken ? (
+          <PeerStatus token={statusToken} />
+        ) : (
+          <AuthGate>
+            <App />
+          </AuthGate>
+        )}
+      </RootErrorBoundary>
     </StrictMode>,
   );
 };

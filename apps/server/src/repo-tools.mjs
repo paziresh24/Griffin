@@ -14,7 +14,7 @@ const MAX_READ_BYTES = 256 * 1024;
 const MAX_WRITE_BYTES = 2 * 1024 * 1024;
 const GIT_ALLOWED = new Set(["status", "diff", "log", "show", "add", "rm", "mv", "restore", "commit", "blame", "shortlog"]);
 // Options that make git read or write outside the worktree, run programs, or switch branches.
-const GIT_REFUSED = /^(-C|-c|--git-dir|--work-tree|--namespace|--exec-path|--upload-pack|--receive-pack|--ext-diff|--output|--config-env|--template|--super-prefix)(=|$)/;
+const GIT_REFUSED = /^(-C|-c|--git-dir|--work-tree|--namespace|--exec-path|--upload-pack|--receive-pack|--ext-diff|--no-index|--output|--config-env|--template|--super-prefix)(=|$)/;
 
 // A repo's own config can make git run a program (core.fsmonitor on `git status`, a filter or diff
 // driver, gpg.program, sshCommand, credential helpers) or pull in another file. A checkout anyone
@@ -132,7 +132,7 @@ export function createRepoChatTools({ dir, repo, branch, push, author = null, pu
 
   return {
     repo_list: {
-      description: `List files of this chat's repo (${repo}, branch ${branch}): tracked and new files, .gitignore respected. Optional path prefix.`,
+      description: `List files of this chat's repo (repo and branch: «Repository of this chat» in your rules): tracked and new files, .gitignore respected. Optional path prefix.`,
       inputSchema: { type: "object", properties: { path: { type: "string" }, limit: { type: "integer", minimum: 1, maximum: 5000 } }, additionalProperties: false },
       async execute(args = {}) {
         const prefix = path.relative(root, inside(args.path));
@@ -214,7 +214,7 @@ export function createRepoChatTools({ dir, repo, branch, push, author = null, pu
     },
 
     repo_git: {
-      description: `Run git in this chat's worktree (branch ${branch}): ${[...GIT_ALLOWED].join(", ")}. args is the list after "git", e.g. ["commit","-m","fix: …"] or ["diff","--stat"]. Branch switching, -C/-c and options that point git elsewhere are refused. Push with repo_push.`,
+      description: `Run git in this chat's worktree (its branch: «Repository of this chat» in your rules): ${[...GIT_ALLOWED].join(", ")}. args is the list after "git", e.g. ["commit","-m","fix: …"] or ["diff","--stat"]. Branch switching, -C/-c and options that point git elsewhere are refused. Push with repo_push.`,
       inputSchema: { type: "object", properties: { args: { type: "array", items: { type: "string" }, minItems: 1, maxItems: 50 } }, required: ["args"], additionalProperties: false },
       async execute(args) {
         const list = (args.args || []).map(String);
@@ -223,15 +223,28 @@ export function createRepoChatTools({ dir, repo, branch, push, author = null, pu
         if (refused) throw new Error(`git option ${refused} is not allowed here`);
         // A commit is made by whoever pushes it; its name is not the model's to pick.
         if (list[0] === "commit" && list.some((a) => /^--author(=|$)/.test(a))) throw new Error("git commit --author is not allowed: commits carry the identity of the GitLab user that pushes them");
+        // Options that read a file named in the argument and show it (blame --contents /data/x) or feed
+        // git a file from anywhere (-O<orderfile>, --ignore-revs-file).
+        const reads = list.find((a) => /^(--contents|--ignore-revs-file|--orderfile)(=|$)/.test(a) || /^-O./.test(a) || a === "-O");
+        if (reads) throw new Error(`git option ${reads} is not allowed here`);
         // Paths given to add/rm/mv/restore stay inside the worktree.
         if (["add", "rm", "mv", "restore"].includes(list[0])) for (const arg of list.slice(1)) if (!arg.startsWith("-")) inside(arg);
+        // Every other path stays inside it too: `git diff /data/x README.md` switches to --no-index by
+        // itself when one path is outside the repo and prints that file (audit 2026-12). After `--`
+        // everything is a path; before it, anything shaped like one (absolute, ~, ./ or ../) is.
+        const dd = list.indexOf("--");
+        list.slice(1).forEach((arg, i) => {
+          const afterDd = dd >= 0 && i + 1 > dd;
+          if (arg === "--" || (!afterDd && arg.startsWith("-"))) return;
+          if (afterDd || /^(\/|~|\.\.?(\/|$))|(^|\/)\.\.(\/|$)/.test(arg)) inside(arg);
+        });
         const who = list[0] === "commit" && author ? await Promise.resolve().then(author).catch(() => null) : null;
         return { ...where, output: clip(await git(list, root, who?.name && who?.email ? { who } : {})) };
       },
     },
 
     repo_push: {
-      description: `Push this chat's branch (${branch}) of ${repo} to GitLab (never another branch, never force). Commit first with repo_git. With mrTitle it also opens a Draft merge request to the default branch (or returns the one already open); merging stays with a person. toDefault pushes the commits straight onto the default branch (fast-forward, never force) — only where this install allows it for the project (it is refused otherwise) and only when the project owner asked for it.`,
+      description: `Push this chat's branch (named in «Repository of this chat» in your rules) to GitLab (never another branch, never force). Commit first with repo_git. With mrTitle it also opens a Draft merge request to the default branch (or returns the one already open); merging stays with a person. toDefault pushes the commits straight onto the default branch (fast-forward, never force) — only where this install allows it for the project (it is refused otherwise) and only when the project owner asked for it.`,
       inputSchema: {
         type: "object",
         properties: { mrTitle: { type: "string", maxLength: 200 }, mrDescription: { type: "string", maxLength: 20000 }, toDefault: { type: "boolean" } },

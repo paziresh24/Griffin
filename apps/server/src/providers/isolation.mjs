@@ -171,3 +171,11 @@ export function buildIsolatedProcessEnv({ base = process.env, extra = {} } = {})
   }
   return env;
 }
+
+/**
+ * Whether a run on this engine is fenced to the tools Griffin hands it when the run has no file access:
+ * Claude (its built-ins are switched off per run), an HTTP engine (no tool but ours) and an ACP agent (its
+ * own tools are refused, acp-core.mjs nativeAccessOf). A CLI with its own unfenced tools is not.
+ */
+export const fencedWithoutFileAccess = (engine, { claude = false } = {}) =>
+  Boolean(claude) || Boolean(engine && (!engine.cli || /acp/i.test(String(engine.mode || ""))));

@@ -13,8 +13,8 @@
 /** The models each family runs for a task. A family not listed asks the account's own configured model. */
 export const HELPER_MODELS = Object.freeze({
   // `worker`: the light model of an orchestrator's read-only worker (worker-pick.mjs).
-  claude: Object.freeze({ title: "haiku", ask: "sonnet", worker: "haiku", review: Object.freeze(["sonnet", "opus"]) }),
-  zai: Object.freeze({ title: "glm-5.3-flash", ask: "glm-5.4", worker: "glm-5.3-flash", review: Object.freeze(["glm-5.4", "glm-5.3-flash"]) }),
+  claude: Object.freeze({ title: "haiku", suggest: "haiku", ask: "sonnet", worker: "haiku", review: Object.freeze(["sonnet", "opus"]) }),
+  zai: Object.freeze({ title: "glm-5.3-flash", suggest: "glm-5.3-flash", ask: "glm-5.4", worker: "glm-5.3-flash", review: Object.freeze(["glm-5.4", "glm-5.3-flash"]) }),
 });
 
 /** One engine per family, keeping the caller's order (its first account of that vendor wins). */

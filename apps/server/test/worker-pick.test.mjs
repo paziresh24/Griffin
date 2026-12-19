@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { parseWorkerList, pickWorker, orchestratorOn, workerList } from "../src/worker-pick.mjs";
+import { modelTier, parseWorkerList, pickWorker, orchestratorOn, tierOf, workerList } from "../src/worker-pick.mjs";
 import { HELPER_MODELS } from "../src/helper-engine.mjs";
 
 const claude = (id) => ({ id, family: "claude" });
@@ -61,7 +61,7 @@ test("parseWorkerList reads account:model entries and ignores the rest", () => {
   assert.deepEqual(parseWorkerList(undefined), []);
 });
 
-test("orchestrator mode and the worker list come from GRIFFIN_ORCHESTRATOR and GRIFFIN_WORKER_MODELS, off by default", (t) => {
+test("orchestrator mode and the worker list come from GRIFFIN_ORCHESTRATOR and GRIFFIN_WORKER_MODELS, on by default", (t) => {
   const prev = { o: process.env.GRIFFIN_ORCHESTRATOR, w: process.env.GRIFFIN_WORKER_MODELS };
   t.after(() => {
     for (const [k, v] of [["GRIFFIN_ORCHESTRATOR", prev.o], ["GRIFFIN_WORKER_MODELS", prev.w]]) {
@@ -71,10 +71,52 @@ test("orchestrator mode and the worker list come from GRIFFIN_ORCHESTRATOR and G
   });
   delete process.env.GRIFFIN_ORCHESTRATOR;
   delete process.env.GRIFFIN_WORKER_MODELS;
-  assert.equal(orchestratorOn(), false);
+  assert.equal(orchestratorOn(), true);
   assert.deepEqual(workerList(), []);
+  process.env.GRIFFIN_ORCHESTRATOR = "off";
+  assert.equal(orchestratorOn(), false);
   process.env.GRIFFIN_ORCHESTRATOR = "on";
   process.env.GRIFFIN_WORKER_MODELS = "openai-2:deepseek-v4.1-flash-1017";
   assert.equal(orchestratorOn(), true);
   assert.equal(workerList().length, 1);
+});
+
+test("modelTier reads cheap/strong/mid from the name; MiniMax is not a 'mini'", () => {
+  for (const m of ["haiku", "gemini-3-flash", "gpt-5-mini", "glm-5.3-flash", "o4-mini", "codex-mini-latest", "openai-codex:gpt-5.1-codex-mini", "llama-3-8b"]) assert.equal(modelTier(m), "cheap", m);
+  for (const m of ["sonnet", "opus", "gemini-3-pro", "gpt-5.1-codex", "kimi-k2", "glm-5.4"]) assert.equal(modelTier(m), "strong", m);
+  for (const m of ["MiniMax-M2", "big-pickle", "", "auto"]) assert.notEqual(modelTier(m), "cheap", m);
+  assert.equal(tierOf("STRONG"), "strong");
+  assert.equal(tierOf("whatever"), "auto");
+});
+
+test("a plan account (Codex, Gemini) gives a cheap worker its own flash/mini model; isolated or auto:false accounts are never picked", () => {
+  const codex = { id: "openai-codex", family: "codex", models: ["gpt-5.1-codex", "gpt-5.1-codex-mini"] };
+  const agy = { id: "openai-agy", family: "antigravity", models: ["gemini-3-pro", "gemini-3-flash"] };
+  const own = pickWorker({ parent: { provider: "openai-codex", model: "gpt-5.1-codex" }, engines: [codex, agy] });
+  assert.deepEqual(own, { provider: "openai-codex", model: "gpt-5.1-codex-mini", effort: "low", via: "same-account-cheap" });
+  const other = pickWorker({ parent: { provider: "openai-x", model: "gpt-6.1-sol" }, engines: [{ id: "openai-x", family: "openai" }, agy] });
+  assert.deepEqual(other, { provider: "openai-agy", model: "gemini-3-flash", effort: "low", via: "cheap-other" });
+  const free = { id: "openai-kilo", family: "openai", models: ["free-flash"], isolated: true };
+  const manual = { ...agy, id: "openai-agy2", auto: false };
+  const none = pickWorker({ parent: { provider: "openai-x", model: "gpt-6.1-sol" }, engines: [{ id: "openai-x", family: "openai" }, free, manual] });
+  assert.equal(none.via, "same-model-low", "the owner's data never goes to a free gateway or an account he took out of the switch");
+});
+
+test("tier strong keeps a non-cheap parent model (medium effort) or finds a strong non-heavy one; never a heavy model", () => {
+  const claude2 = { id: "claude-2", family: "claude", models: ["haiku", "sonnet", "opus"] };
+  assert.deepEqual(pickWorker({ parent: { provider: "claude-2", model: "sonnet" }, engines: [claude2], tier: "strong" }), { provider: "claude-2", model: "sonnet", effort: "medium", via: "strong-parent" });
+  const fromHaiku = pickWorker({ parent: { provider: "claude-2", model: "haiku" }, engines: [claude2], tier: "strong" });
+  assert.equal(fromHaiku.model, "sonnet");
+  assert.equal(fromHaiku.via, "strong-same-account");
+  const opusParent = pickWorker({ parent: { provider: "claude-2", model: "opus" }, engines: [claude2], tier: "strong" });
+  assert.equal(opusParent.model, "sonnet", "opus is not copied to a worker");
+});
+
+test("an asked model is used exactly where it runs; one that runs nowhere is an error, a heavy one too", () => {
+  const codex = { id: "openai-codex", family: "codex", models: ["gpt-5.1-codex-mini"] };
+  const claude2 = { id: "claude-2", family: "claude", models: ["haiku", "sonnet"] };
+  assert.deepEqual(pickWorker({ parent: { provider: "claude-2", model: "sonnet" }, engines: [claude2, codex], model: "gpt-5.1-codex-mini" }), { provider: "openai-codex", model: "gpt-5.1-codex-mini", effort: "low", via: "asked-model" });
+  assert.equal(pickWorker({ parent: { provider: "claude-2", model: "sonnet" }, engines: [claude2, codex], model: "claude-2:haiku" }).model, "haiku");
+  assert.match(pickWorker({ parent: { provider: "claude-2", model: "sonnet" }, engines: [claude2], model: "nope-1" }).error, /nope-1/);
+  assert.match(pickWorker({ parent: { provider: "claude-2", model: "sonnet" }, engines: [claude2], model: "claude-2:opus" }).error, /heavy/);
 });

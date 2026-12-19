@@ -5,6 +5,8 @@ import { api, refreshPolled, usePolling } from "../api.js";
 import { formatTokens } from "../tokens-format.js";
 import { exactTime } from "../elapsed.js";
 import { locale, t } from "../i18n.js";
+import { humanModelName } from "../model-names.js";
+import { copyText } from "../copy.js";
 
 // Settings → «حسابداری مصرف», on the maintainer's install only (accounting.mjs; GET /api/accounting
 // is 404 everywhere else): fleet Claude accounts, installs, models, coverage matrix, alerts & hub announcements.
@@ -54,7 +56,7 @@ function ModelList({ models, limit = 6 }) {
     <div className="space-y-0.5">
       {rows.map((m) => (
         <div key={m.model} className="flex items-center justify-between gap-2 text-[11px]">
-          <bdi className="ltr min-w-0 truncate font-mono">{m.model}</bdi>
+          <bdi className="ltr min-w-0 truncate font-mono" title={m.model}>{humanModelName(m.model)}</bdi>
           <span className="flex shrink-0 items-center gap-3 tabular-nums text-muted-foreground">
             <span title={t("امروز")}>
               <bdi className="ltr">{formatTokens(fresh(m.today))}</bdi>
@@ -573,7 +575,8 @@ function AnnouncementEditor() {
           <select value={level} onChange={(e) => setLevel(e.target.value)} className="h-8 rounded-lg border bg-background px-2 text-xs">
             <option value="info">{t("اطلاع")}</option>
             <option value="warn">{t("هشدار")}</option>
-            <option value="alert">{t("مهم")}</option>
+            {/* The server takes info / warn / critical (accounting.mjs LEVELS): «alert» was refused. */}
+            <option value="critical">{t("مهم")}</option>
           </select>
           <select value={hours} onChange={(e) => setHours(e.target.value)} className="h-8 rounded-lg border bg-background px-2 text-xs">
             <option value="6">{t("۶ ساعت")}</option>
@@ -643,7 +646,7 @@ function HourlyDigestCard({ hourly, onChanged }) {
 
   const copy = async () => {
     if (!preview) return;
-    await navigator.clipboard?.writeText(preview);
+    if (!(await copyText(preview))) return toast.error(t("کپی نشد"));
     setCopied(true);
     setTimeout(() => setCopied(false), 1800);
   };
@@ -1201,7 +1204,7 @@ export function AccountingSection() {
                     <div key={m.model} className="space-y-1 text-xs">
                       <div className="flex items-center justify-between gap-2">
                         <div className="flex min-w-0 items-center gap-2">
-                          <bdi className="ltr truncate font-mono text-[11px] font-medium">{m.model}</bdi>
+                          <bdi className="ltr truncate font-mono text-[11px] font-medium" title={m.model}>{humanModelName(m.model)}</bdi>
                           {m.weight ? (
                             <span className="text-[11px] text-muted-foreground">
                               ({t("ضریب")} {m.weight}x)

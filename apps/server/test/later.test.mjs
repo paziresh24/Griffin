@@ -174,3 +174,19 @@ test("against the real store: list reads a chat's reminders past listNotes' 500 
   assert.equal(store.getNote(created.id), null);
   assert.equal(store.nextNoteAt(chat.id), "2026-12-06T18:30:00.000Z", "the sidebar clock skips the cancelled one (it counts open reminders only, not the failed one)");
 });
+
+// 2026-12 audit (later.mjs:69): a member's chat set a reminder as an owner note (user_id NULL), so it
+// was listed in the owner's notes and its failure reached him.
+test("a member's chat keeps its reminder in that member's notes", async () => {
+  const fs = await import("node:fs");
+  const os = await import("node:os");
+  const path = await import("node:path");
+  const { openStore } = await import("../src/db.mjs");
+  const store = openStore(path.join(fs.mkdtempSync(path.join(os.tmpdir(), "griffin-later-")), "db.sqlite"));
+  const member = store.createChat({ title: "عضو", userId: "u-sara" });
+  const owner = store.createChat({ title: "مالک" });
+  const at = () => Date.parse("2026-12-18T08:00:00Z");
+  for (const chat of [member, owner]) await laterTool({ store, chatId: chat.id, now: at }).execute({ in: "1h", text: `یادآوری ${chat.title}` });
+  assert.deepEqual(store.listNotes().map((n) => n.text), ["یادآوری مالک"]);
+  assert.deepEqual(store.listNotes({ userId: "u-sara" }).map((n) => n.text).sort(), ["یادآوری عضو"]);
+});

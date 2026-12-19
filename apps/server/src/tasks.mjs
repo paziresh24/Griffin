@@ -1,9 +1,13 @@
-// Cursor SDK `task` (زیرایجنت) returns a nested transcript in result.conversationSteps.
-// We materialize that into a hidden child chat so the owner can open it like a subchat.
+// A sub-agent call's transcript as a hidden child chat the owner can open like a subchat.
+//  - Cursor SDK `task` returns a nested transcript in result.conversationSteps.
+//  - Claude Code `Agent` (older: `Task`) returns only its final text; the sub-agent's own tool calls are
+//    in the parent's events, tagged with parentCallId = the Agent call (claude-events.mjs). Before
+//    2026-12-18 only `task` was looked up, so «ساب‌چت» on a Claude sub-agent answered 400.
 
 import { redactArgs, redactResult } from "./redact.mjs";
 
 const TASK_MARKER = "__task__";
+export const TASK_TOOL_NAMES = ["task", "Task", "Agent"];
 
 export function findTaskChild(store, parentId, callId) {
   if (!parentId || !callId) return null;
@@ -19,7 +23,7 @@ export function findTaskChild(store, parentId, callId) {
 
 export function findTaskDoneEvent(store, parentId, callId) {
   for (const event of store.allEvents(parentId)) {
-    if (event.type !== "tool.done" || event.data?.name !== "task") continue;
+    if (event.type !== "tool.done" || !TASK_TOOL_NAMES.includes(event.data?.name)) continue;
     if (event.data?.callId === callId) return event;
   }
   return null;
@@ -39,9 +43,10 @@ export function materializeTaskChat(store, parentId, callId) {
   const payload = unwrapTaskValue(done.data?.result);
   const steps = Array.isArray(payload?.conversationSteps) ? payload.conversationSteps : [];
   const description = String(args.description || args.prompt || "زیرایجنت").trim().slice(0, 80);
+  const kind = String(args.subagent_type || "").trim().slice(0, 40);
 
   const child = store.createChat({
-    title: `← زیرایجنت: ${description}`,
+    title: `← زیرایجنت${kind ? ` (${kind})` : ""}: ${description}`,
     model: parent.model,
     mode: parent.mode === "plan" ? "plan" : "agent",
     caller: "task",
@@ -51,18 +56,38 @@ export function materializeTaskChat(store, parentId, callId) {
   });
 
   const runId = store.startRun(child.id);
-  store.appendEvent(child.id, runId, "run.started", { model: parent.model || "auto", mode: parent.mode || "agent" });
+  store.appendEvent(child.id, runId, "run.started", { model: args.model || parent.model || "auto", mode: parent.mode || "agent" });
   if (args.prompt) {
     store.appendEvent(child.id, null, "user", { text: String(args.prompt), images: 0 });
   }
-  for (const step of steps) {
-    for (const event of eventsFromStep(step)) {
-      store.appendEvent(child.id, runId, event.type, event.data);
+  if (steps.length) {
+    for (const step of steps) {
+      for (const event of eventsFromStep(step)) {
+        store.appendEvent(child.id, runId, event.type, event.data);
+      }
     }
+  } else {
+    // Claude: the sub-agent's tool calls the parent kept (tagged with this call), then its answer.
+    for (const event of store.allEvents(parentId)) {
+      if ((event.type === "tool.started" || event.type === "tool.done") && event.data?.parentCallId === callId) {
+        store.appendEvent(child.id, runId, event.type, event.data);
+      }
+    }
+    const text = agentResultText(done.data?.result);
+    if (text) store.appendEvent(child.id, runId, "text", { text });
   }
   store.appendEvent(child.id, runId, "run.finished", { status: "finished" });
   store.finishRun(child.id, runId, "finished");
   return store.getChat(child.id);
+}
+
+/** The text a Claude Agent/Task call returned (a string, {content:[{type:"text"}]}, or a list of parts). */
+export function agentResultText(result) {
+  if (result == null) return "";
+  if (typeof result === "string") return result;
+  const parts = Array.isArray(result) ? result : Array.isArray(result.content) ? result.content : Array.isArray(result.value?.content) ? result.value.content : null;
+  if (!parts) return typeof result.text === "string" ? result.text : "";
+  return parts.map((p) => (typeof p === "string" ? p : typeof p?.text === "string" ? p.text : "")).filter(Boolean).join("\n");
 }
 
 export function taskSummary(result) {

@@ -175,6 +175,16 @@ export function createEgressFetch(egress, { baseFetch = globalThis.fetch, connec
             req.end(init.body);
             return;
           }
+          // Handle FormData / Blob (e.g. Whisper STT multipart uploads) cleanly via standard Request serialization.
+          if ((typeof FormData !== "undefined" && init.body instanceof FormData) || (typeof Blob !== "undefined" && init.body instanceof Blob)) {
+            const serial = new Request(targetUrl, { method: init.method || "POST", body: init.body });
+            const ct = serial.headers.get("content-type");
+            if (ct && !req.headersSent) req.setHeader("content-type", ct);
+            const buf = Buffer.from(await serial.arrayBuffer());
+            if (!req.headersSent) req.setHeader("content-length", String(buf.length));
+            req.end(buf);
+            return;
+          }
           if (typeof init.body.getReader === "function") {
             const reader = init.body.getReader();
             while (true) {

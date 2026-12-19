@@ -100,7 +100,7 @@ test("guardTeamTools refuses team-only writes (MR, purge, kubectl apply) the own
   const guarded = guardTeamTools({ gitlab_propose: tool("gitlab_propose"), arvan_cache_purge: tool("arvan_cache_purge"), debug_exec: tool("debug_exec"), gitlab_mr: tool("gitlab_mr") }, { chatId: "c6", asks });
   for (const [name, args] of [
     ["gitlab_propose", { project: "x", action: "edit" }],
-    ["arvan_cache_purge", { domain: "example.com", urls: ["https://x"] }],
+    ["arvan_cache_purge", { domain: "example.com", scope: "all" }],
     ["debug_exec", { command: "kubectl -n team-ns apply -f backup.yaml" }],
     ["gitlab_mr", { action: "merge", iid: 1 }],
   ]) {

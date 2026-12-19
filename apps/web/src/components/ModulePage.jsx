@@ -7,6 +7,7 @@ import { actionOutcome, cellText, initialFilters, optionOf, shelves } from "../m
 import { useModuleRows, useModules } from "../module-hooks.js";
 import { moduleView } from "../module-views.js";
 import { t } from "../i18n.js";
+import { PageNavButton } from "./PageNav.jsx";
 
 // The page icons a module may name in module.json; an unknown name is the puzzle piece.
 // The colour of a shelf's dot and count; the status colours, never the palette (the rule for statuses).
@@ -16,7 +17,7 @@ export const MODULE_ICONS = { "git-merge": GitMerge, ticket: Ticket, puzzle: Puz
 
 // The one page every module shares (kind "list"): filters on top, a row per record, a button per
 // action. What the rows are and what a button does is the module's server.mjs, not this file.
-export function ModulePage({ route, onBack }) {
+export function ModulePage({ route, onBack, onMenu = null }) {
   const modules = useModules();
   const mod = modules.find((m) => m.id === route.module);
   const page = mod?.pages.find((p) => p.id === route.page);
@@ -32,11 +33,11 @@ export function ModulePage({ route, onBack }) {
   if (View) {
     return (
       <Suspense fallback={<p className="flex items-center gap-2 p-6 text-sm text-muted-foreground"><Loader2 className="size-4 animate-spin" />{t("در حال بارگذاری…")}</p>}>
-        <View key={`${mod.id}/${page.id}/${route.arg || ""}`} mod={mod} page={page} arg={route.arg || ""} onBack={onBack} />
+        <View key={`${mod.id}/${page.id}/${route.arg || ""}`} mod={mod} page={page} arg={route.arg || ""} onBack={onBack} onMenu={onMenu} />
       </Suspense>
     );
   }
-  return <ListPage key={`${mod.id}/${page.id}`} mod={mod} page={page} onBack={onBack} />;
+  return <ListPage key={`${mod.id}/${page.id}`} mod={mod} page={page} onBack={onBack} onMenu={onMenu} />;
 }
 
 // A core section (telegram, jobs, …) whose module is not switched on in this install.
@@ -50,7 +51,7 @@ export function SectionOff({ onBack }) {
   );
 }
 
-function ListPage({ mod, page, onBack }) {
+function ListPage({ mod, page, onBack, onMenu = null }) {
   const [values, setValues] = useState(() => initialFilters(page));
   const [applied, setApplied] = useState(values);
   const [busy, setBusy] = useState(null);
@@ -87,7 +88,7 @@ function ListPage({ mod, page, onBack }) {
   return (
     <div className="mx-auto w-full max-w-5xl space-y-4 p-4 md:p-6">
       <div className="flex items-center gap-2">
-        <button type="button" onClick={onBack} className="rounded-lg p-2 text-muted-foreground hover:bg-muted hover:text-foreground md:hidden" aria-label={t("بازگشت")}><ArrowRight className="rtl-mirror size-4" /></button>
+        <PageNavButton onBack={onBack} onMenu={onMenu} />
         <div>
           <h1 className="text-lg font-semibold">{page.title}</h1>
           {mod.description ? <p className="text-xs text-muted-foreground">{mod.description}</p> : null}

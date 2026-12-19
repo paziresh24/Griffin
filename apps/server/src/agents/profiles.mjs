@@ -26,7 +26,7 @@ export const SELF_MGMT_TOOLS = [
 // The agents' network (network.mjs): the owner's chats and the colleague mother chats (agent ↔ agent
 // goes there, not to Telegram). Not self-management, so a caller quota may list them; a peer's chain
 // still gets none (a quota row decides).
-export const NETWORK_TOOL_NAMES = ["network_agents", "network_ask", "network_reply", "network_connect", "network_send_file"];
+export const NETWORK_TOOL_NAMES = ["network_agents", "network_ask", "network_reply", "network_connect", "network_send_file", "network_cancel"];
 
 // A colleague's request (peer:*) runs with the agent's whole tool set (owner 2026-10-24: «سهمیه دیگه
 // چیه اصن حذفش کن» — he approved the connection, he will not think about tools again); the approval
@@ -39,6 +39,12 @@ export const PEER_NEVER_TOOLS = [
   "telegram_dialogs", "telegram_read", "telegram_media", "telegram_send", "telegram_edit", "telegram_delete", "telegram_create_group", "telegram_watch_list",
   "peer_invite", "peer_connection",
   ...NETWORK_TOOL_NAMES,
+  // Financial accounting & owner install control never belong to external peer:* callers.
+  "sepidar_query",
+  "mcp_server_list", "mcp_server_add", "mcp_server_login", "mcp_server_remove",
+  "app_settings_get", "app_settings_set",
+  "engine_list", "engine_manage",
+  "connection_list", "connection_manage",
   // The owner's incident sources and his workspace cards are his, not a colleague chain's.
   "incident_source_set", "incident_assign", "incident_suggest",
 ];
@@ -47,6 +53,26 @@ export const PEER_NEVER_TOOLS = [
 const USER_NEVER_TOOLS = [
   ...PEER_NEVER_TOOLS.filter((n) => !TEAM_TOOL_NAMES.includes(n)),
   ...MY_BROWSER_TOOL_NAMES,
+  "pg_query",
+  "s3_list",
+  "s3_get",
+  "kube_get",
+  "kube_logs",
+  "kube_exec",
+  "kube_delete",
+  "kube_create",
+  "kube_status",
+  "kube_df",
+  "gitlab_file",
+  "gitlab_search",
+  "gitlab_projects",
+  "gitlab_mr_changes",
+  "gitlab_propose",
+  "gitlab_mr",
+  "gitlab_pipeline",
+  "vcenter_vms",
+  "vcenter_vm_get",
+  "mikrotik_print",
   "debug_exec",
   "ssh_exec",
   "kube_secret",
@@ -64,16 +90,6 @@ const USER_NEVER_TOOLS = [
   "jobs_delete",
   "jobs_run",
   // knowledge_* stay: in a member's chat they read and write that member's own notes (member-space.mjs).
-  "mcp_server_list",
-  "mcp_server_add",
-  "mcp_server_login",
-  "mcp_server_remove",
-  "app_settings_get",
-  "app_settings_set",
-  "engine_list",
-  "engine_manage",
-  "connection_list",
-  "connection_manage",
   "settings_suggest",
   "owner_task",
   "build_tool",
@@ -85,12 +101,25 @@ const USER_NEVER_TOOLS = [
   "incident_ack",
   "incident_update",
   "incident_sources",
-  "incident_source_set",
-  "incident_assign",
-  "incident_suggest",
   "git_clone",
   "git_fetch",
   "git_push",
+];
+
+// A member's chain (user:<id>, centralized install) gets ONLY these (audit Critical-2: a blocklist
+// missed sepidar_query, pg_query, gitlab_*, s3_*, kube_* — every new broker tool reached members by
+// default). Everything here works on the member's own data, the public web or the sandbox browser;
+// nothing carries the owner's infrastructure credentials. Widening it is the owner's decision.
+export const MEMBER_TOOL_NAMES = [
+  ...TEAM_TOOL_NAMES,
+  "ask_owner", "ask_requester", "ask_agent", "delegate", "subtasks",
+  "visualize", "show_media",
+  "web_search", "web_fetch", "dns_lookup", "tls_check",
+  ...BROWSER_TOOL_NAMES,
+  // Their own notes (member-space.mjs swaps in the member's store).
+  "knowledge_write", "knowledge_list", "knowledge_edit", "knowledge_delete",
+  "business_docs_search", "business_docs_read",
+  "later",
 ];
 
 export const APP_TOOL_NAMES = [
@@ -226,7 +255,7 @@ export function resolveEnabledTools(profile, { caller = "owner", catalogNames = 
   // Self-management edits quotas and profiles: never reachable by a non-owner, whatever a row says.
   const noSelf = (n) => !SELF_MGMT_TOOLS.includes(n);
   if (String(caller).startsWith("peer:")) return expandProfileTools(profile, catalog).filter((n) => noSelf(n) && !PEER_NEVER_TOOLS.includes(n));
-  if (String(caller).startsWith("user:")) return expandProfileTools(profile, catalog).filter((n) => noSelf(n) && !USER_NEVER_TOOLS.includes(n));
+  if (String(caller).startsWith("user:")) return expandProfileTools(profile, catalog).filter((n) => noSelf(n) && MEMBER_TOOL_NAMES.includes(n) && !USER_NEVER_TOOLS.includes(n));
   const quota = callers[caller];
   if (!quota) return [];
   if (quota.tools === "*") return expandProfileTools(profile, catalog).filter(noSelf);
@@ -235,10 +264,14 @@ export function resolveEnabledTools(profile, { caller = "owner", catalogNames = 
   );
 }
 
+// "every tool this install has": the profile meta key has been called allTools (a fresh install) and
+// allPlatform (the platform agents); both mean the same and older rows still carry either.
+export const allToolsFlag = (meta) => Boolean(meta?.allTools || meta?.allPlatform);
+
 function expandProfileTools(profile, catalogNames) {
   const meta = profile.meta || {};
   const disabled = new Set(Array.isArray(meta.disabled) ? meta.disabled : []);
-  if (meta.allTools) {
+  if (allToolsFlag(meta)) {
     const base = catalogNames.filter((n) => !disabled.has(n));
     return unique([...base, ...(profile.tools || []), ...SELF_MGMT_TOOLS, ...NETWORK_TOOL_NAMES]).filter((n) => !disabled.has(n));
   }
@@ -259,7 +292,8 @@ export function publicProfile(profile) {
     effort: profile.meta?.effort || null,
     models: profile.meta?.models || [],
     tools: profile.tools || [],
-    allTools: Boolean(profile.meta?.allTools),
+    allTools: allToolsFlag(profile.meta),
+    allPlatform: allToolsFlag(profile.meta),
     disabled: profile.meta?.disabled || [],
     builtIn: Boolean(profile.built_in ?? profile.builtIn),
     callers: Object.entries(profile.meta?.callers || {}).map(([callerId, quota]) => ({

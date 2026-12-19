@@ -2,6 +2,25 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { maskText, redactArgs, redactResult } from "../src/redact.mjs";
 
+// Audit 2026-12: code and JSON reached the model broken («{"has_token":***»), and a URL that once sat in a
+// secret's value was masked in every chat for the rest of the process.
+test("maskText keeps code and JSON that only name a secret, still masks a real value", () => {
+  assert.equal(maskText('{"has_token":true,"token_ttl":3600}'), '{"has_token":true,"token_ttl":3600}');
+  assert.equal(maskText('password = os.environ["DB_PASSWORD"]'), 'password = os.environ["DB_PASSWORD"]');
+  assert.equal(maskText("api_key: string;"), "api_key: string;");
+  assert.equal(maskText("TOKEN=${GITLAB_TOKEN} make deploy"), "TOKEN=${GITLAB_TOKEN} make deploy");
+  assert.equal(maskText("DB_PASSWORD=hunter2hunter2"), "DB_PASSWORD=***");
+  assert.equal(maskText('{"token":"abc123xyz789"}'), '{"token":"***"}');
+});
+
+test("a URL or host in a secret field is not remembered and masked everywhere; its password is", () => {
+  redactResult("infisical_get", { value: "https://gitlab.example-ws4.ir/api/v4" });
+  assert.equal(maskText("see https://gitlab.example-ws4.ir/api/v4/projects"), "see https://gitlab.example-ws4.ir/api/v4/projects");
+  redactResult("infisical_get", { value: "postgres://app:Sup3rS3cretPw@db.example-ws4.ir/app" });
+  assert.equal(maskText("psql -W Sup3rS3cretPw"), "psql -W ***");
+  assert.equal(maskText("host db.example-ws4.ir is up"), "host db.example-ws4.ir is up");
+});
+
 test("infisical_upsert args mask the value and only the value", () => {
   const out = redactArgs("infisical_upsert", {
     name: "OTP_GATEWAY_PASSWORD",

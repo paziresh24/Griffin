@@ -100,6 +100,22 @@ export const editSend = (clientId) => sender.edit(clientId);
 // Bridges our event timeline (source of truth on the server) to assistant-ui.
 // kept: the chat's kept message ids (oldest first); «دوباره» sends them again (Thread.jsx KeptActions,
 // which also has «حل شد» and «بستن» for them and for a last run that ended in an error).
+const MARKS = Symbol("griffin.runMarks");
+
+// Chats this tab just created from the new-chat page: App keeps the same runtime (no remount) when the
+// page moves from «new» to such a chat (audit 12-17: key={chatId||"new"} rebuilt the whole chat — a
+// blank flash and the composer reset — right after the first message).
+export const createdHere = new Set();
+
+/** The key for GriffinRuntime: «new» stays when the new chat page turns into the chat it just created. */
+let newPageSeq = 0;
+export function runtimeKey(previousKey, previousChatId, chatId) {
+  // a fresh new-chat page each time (never the runtime a created chat kept)
+  if (!chatId) return `new-${(newPageSeq += 1)}`;
+  if (!previousChatId && String(previousKey).startsWith("new") && createdHere.has(chatId)) return previousKey;
+  return chatId;
+}
+
 export function GriffinRuntime({ chatId, timeline, settings, kept = [], onError, children }) {
   const waiting = useSyncExternalStore(outbox.subscribe, () => outbox.forChat(chatId), () => outbox.forChat(chatId));
   // The owner's messages still on their way show after the thread, each with its state.
@@ -136,18 +152,25 @@ export function GriffinRuntime({ chatId, timeline, settings, kept = [], onError,
   const uploading = useSyncExternalStore(uploads.subscribe, uploads.busy);
   useEffect(() => () => uploads.stop(), [uploads]);
 
-  // One converter per (last run, retry target): assistant-ui drops every cached conversion when this
-  // function changes, so a new one per streamed token rebuilt every message of the chat each time.
+  // One converter for the chat's whole life: assistant-ui drops every cached conversion when this
+  // function changes (audit 12-17: each new run, or a new retry target, re-converted every message —
+  // thousands of long tasks in big chats). The last run and the retry target are marked on copies of
+  // those two messages only, so just they are converted again when the marks move.
   const lastRunId = lastRun?.id;
+  const marked = useMemo(
+    () => messages.map((m) => (m.id === lastRunId || m.id === retryId ? { ...m, [MARKS]: { last: m.id === lastRunId, retry: m.id === retryId } } : m)),
+    [messages, lastRunId, retryId],
+  );
+  const onErrorRef = useRef(onError);
+  onErrorRef.current = onError;
   const convert = useCallback((message) => {
     const converted = convertMessage(message);
     // The last run (its error actions show only there) and the run a kept message waits under.
-    const last = message.id === lastRunId;
-    const retry = message.id === retryId;
+    const { last = false, retry = false } = message[MARKS] || {};
     if (!last && !retry) return converted;
-    const onRetry = retry ? () => api(`/api/chats/${chatId}/retry`, { method: "POST" }).catch(onError) : undefined;
+    const onRetry = retry ? () => api(`/api/chats/${chatId}/retry`, { method: "POST" }).catch((e) => onErrorRef.current?.(e)) : undefined;
     return { ...converted, metadata: { custom: { ...converted.metadata.custom, ...(last ? { last: true } : {}), ...(onRetry ? { onRetry } : {}) } } };
-  }, [chatId, lastRunId, retryId, onError]);
+  }, [chatId]);
   const adapter = useMemo(() => {
     const send = async (message, intent) => {
       const typed = attachmentPayload(message);
@@ -194,6 +217,7 @@ export function GriffinRuntime({ chatId, timeline, settings, kept = [], onError,
         });
         // The bubble goes with it and gives way when the new chat's timeline holds the message.
         outbox.update(shown.clientId, { chatId: chat.id, state: "sent" });
+        createdHere.add(chat.id);
         navigate(chat.id);
         quoteStore.removeSent(boxId, quotes);
       } catch (error) {
@@ -209,7 +233,7 @@ export function GriffinRuntime({ chatId, timeline, settings, kept = [], onError,
       }
     };
     return {
-      messages,
+      messages: marked,
       isRunning,
       // The first message of a new chat is on its way: the next one has no chat to go to yet.
       isDisabled: !chatId && waiting.length > 0,
@@ -239,14 +263,20 @@ export function GriffinRuntime({ chatId, timeline, settings, kept = [], onError,
       adapters: { attachments: attachmentAdapter },
       unstable_capabilities: { copy: true },
     };
-  }, [chatId, boxId, messages, waiting, uploading, attachmentAdapter, isRunning, convert, settings.mode, settings.model, settings.agent, settings.repo, settings.effort, settings.groupId, onError]);
+  }, [chatId, boxId, marked, waiting, uploading, attachmentAdapter, isRunning, convert, settings.mode, settings.model, settings.agent, settings.repo, settings.effort, settings.groupId, onError]);
 
   const runtime = useExternalStoreRuntime(adapter);
   const sendQuotes = adapter.sendQuotes;
   // settings: what a new chat would start with (the composer's «بعداً» keeps it with the note).
   // The thread's chapter list (chat_chapter) for the floating table of contents.
   const chapters = useMemo(() => collectChapters(messages), [messages]);
-  const runtimeChat = useMemo(() => ({ chatId, boxId, sendQuotes, settings, chapters }), [chatId, boxId, sendQuotes, settings, chapters]);
+  const activeRunModel = isRunning ? lastRun?.model || null : null;
+  const activeRunProvider = isRunning ? lastRun?.provider || null : null;
+  const activeRun = useMemo(
+    () => (isRunning && (activeRunModel || activeRunProvider) ? { model: activeRunModel, provider: activeRunProvider } : null),
+    [isRunning, activeRunModel, activeRunProvider],
+  );
+  const runtimeChat = useMemo(() => ({ chatId, boxId, sendQuotes, settings, chapters, activeRun }), [chatId, boxId, sendQuotes, settings, chapters, activeRun]);
   return (
     <RuntimeChat.Provider value={runtimeChat}>
       <AssistantRuntimeProvider runtime={runtime}>{children}</AssistantRuntimeProvider>

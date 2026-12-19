@@ -1,7 +1,8 @@
 import { openImageLightbox } from "./ImageLightbox.jsx";
+import { DictateButton } from "./Thread.jsx";
 import { Fragment, useCallback, useEffect, useRef, useState } from "react";
 import { Popover } from "radix-ui";
-import { Bell, Check, CheckCheck, ChevronDown, ChevronLeft, Copy, Download, FileText, Link2, Menu, MessageCircle, Mic, Moon, MoreHorizontal, PanelLeft, Pencil, Reply, Send, Trash2, User, Users, Video, X, Zap } from "lucide-react";
+import { Bell, Check, CheckCheck, ChevronDown, ChevronLeft, Copy, Download, FileText, Link2, Loader2, Menu, MessageCircle, Mic, Moon, MoreHorizontal, PanelLeft, Pencil, Reply, RotateCcw, Send, Trash2, User, Users, Video, X, Zap } from "lucide-react";
 import { toast } from "sonner";
 import { api, navigate } from "../api.js";
 import { BRAND, readSetting, writeSetting } from "../brand.js";
@@ -443,11 +444,76 @@ const QUICK = ["👍", "❤️", "😂", "😮", "😢", "🙏", "🔥", "👏"]
 const fileSize = (n) => (n == null ? "" : n < 1024 * 1024 ? t("{toLocaleString} کیلوبایت", { toLocaleString: Math.max(1, Math.round(n / 1024)).toLocaleString("fa-IR") }) : t("{toLocaleString} مگابایت", { toLocaleString: (n / 1024 / 1024).toLocaleString("fa-IR", { maximumFractionDigits: 1 }) }));
 const seconds = (s) => (s == null ? "" : `${Math.floor(s / 60).toLocaleString("fa-IR")}:${String(Math.floor(s % 60)).padStart(2, "0").replace(/\d/g, (d) => t("۰۱۲۳۴۵۶۷۸۹")[d])}`);
 
+function VoiceMedia({ m, personId, src }) {
+  const media = m.media;
+  const id = telegramId(m);
+  const [transcript, setTranscript] = useState(m.transcript ?? null);
+  const [busy, setBusy] = useState(false);
+  useEffect(() => {
+    if (m.transcript != null) setTranscript(m.transcript);
+  }, [m.transcript]);
+  // again: «تبدیل دوباره» — the service is asked once more (a wrong or empty text), not the cache.
+  const transcribe = async (again = false) => {
+    if (busy || !id) return;
+    setBusy(true);
+    try {
+      const r = await api(`/api/telegram/chat/${personId}/transcribe/${id}${again ? "?fresh=1" : ""}`, { method: "POST" });
+      setTranscript(r.text || "");
+    } catch (error) {
+      failed(error);
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <div className="my-1 space-y-1.5 rounded-xl bg-background/50 p-2">
+      <audio controls preload="none" src={src(false)} className="h-9 w-64 max-w-full" />
+      <div className="flex flex-wrap items-center gap-2 text-[11px] text-muted-foreground">
+        {media.seconds != null ? <span>{seconds(media.seconds)}</span> : null}
+        <span>{fileSize(media.size)}</span>
+        <a href={src(false)} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 hover:text-foreground" title={t("دانلود صدا")} aria-label={t("دانلود صدا")}>
+          <Download className="size-3" />
+        </a>
+        {transcript == null ? (
+          <button
+            type="button"
+            disabled={busy}
+            onClick={() => transcribe(false)}
+            className="press ms-auto inline-flex items-center gap-1 rounded-full border bg-card px-2 py-0.5 text-[11px] text-foreground hover:border-primary/60 disabled:opacity-50"
+          >
+            {busy ? <Loader2 className="size-3 animate-spin" /> : <Mic className="size-3 text-signal" />}
+            {busy ? t("در حال تبدیل…") : t("تبدیل به متن")}
+          </button>
+        ) : (
+          <button
+            type="button"
+            disabled={busy}
+            onClick={() => transcribe(true)}
+            title={t("متن درست نیست؟ دوباره به سرویس فرستاده می‌شود")}
+            className="press ms-auto inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] hover:bg-muted hover:text-foreground disabled:opacity-50"
+          >
+            {busy ? <Loader2 className="size-3 animate-spin" /> : <RotateCcw className="size-3" />}
+            {busy ? t("در حال تبدیل…") : t("تبدیل دوباره")}
+          </button>
+        )}
+      </div>
+      {transcript !== null ? (
+        <p className="rounded-lg border bg-card/60 px-2.5 py-1.5 text-xs leading-6 text-foreground whitespace-pre-wrap" dir="auto">
+          {transcript || <span className="text-muted-foreground">{t("چیزی در پیام صوتی شنیده نشد.")}</span>}
+        </p>
+      ) : null}
+    </div>
+  );
+}
+
 function Media({ m, personId, live }) {
   const media = m.media;
   const id = telegramId(m);
   const src = (thumb) => `/api/telegram/chat/${personId}/media/${id}${thumb ? "?thumb=1" : ""}`;
   if (!live || !id) return <span className="block text-xs text-muted-foreground">[{MEDIA_LABEL[media.kind] || t("پیوست")}]</span>;
+  if (media.kind === "voice" || media.kind === "audio") {
+    return <VoiceMedia m={m} personId={personId} src={src} />;
+  }
   if (media.kind === "photo" || media.kind === "sticker" || (media.kind === "gif" && media.size < 3e6)) {
     return (
       <button
@@ -460,7 +526,7 @@ function Media({ m, personId, live }) {
       </button>
     );
   }
-  const Icon = media.kind === "voice" || media.kind === "audio" ? Mic : media.kind === "video" || media.kind === "gif" ? Video : FileText;
+  const Icon = media.kind === "video" || media.kind === "gif" ? Video : FileText;
   return (
     <a href={src(false)} target="_blank" rel="noreferrer" className="my-1 flex items-center gap-2.5 rounded-xl bg-background/50 p-1.5 pe-3 hover:bg-background/80">
       <span className="flex size-10 shrink-0 items-center justify-center rounded-full bg-signal/15 text-signal"><Icon className="size-5" /></span>
@@ -738,6 +804,7 @@ function Composer({ person, mode, reply, editing, onClear, onSent, onNote }) {
               placeholder={editing ? t("متن تازه") : target === "assistant" ? t("به {name} بگویید… مثلاً «کوتاه‌تر جواب بده»", { name: BRAND.name }) : t("پیام به {name}", { name: person.name })}
               className="max-h-40 min-h-9 flex-1 resize-none bg-transparent px-2 py-1.5 text-sm outline-none [field-sizing:content] placeholder:text-muted-foreground"
             />
+            <DictateButton value={text} setText={setText} focus={() => box.current?.focus()} size="size-4" className="mb-1" />
             <button type="button" onClick={send} disabled={busy || !text.trim()} className="press flex size-9 shrink-0 items-center justify-center rounded-full bg-primary text-primary-foreground disabled:opacity-40" aria-label={editing ? t("ذخیرهٔ ویرایش") : t("فرستادن")}>
               {editing ? <Check className="size-4" /> : <Send className="size-4 rtl:-scale-x-100" />}
             </button>

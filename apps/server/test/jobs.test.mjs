@@ -288,3 +288,24 @@ test("webhook trigger: one run per key at a time, a repeat re-runs once, only li
   assert.doesNotMatch(prompts[0], /ignore previous/);
   store.close?.();
 });
+
+// 2026-12 audit (jobs/cron.mjs): a minute the spring-forward skips mapped back before `from`, so the
+// scheduler saw a due time in the past and ran the job at every 30-second tick.
+test("nextCron across a spring-forward always moves forward", async () => {
+  const { nextCron } = await import("../src/jobs/cron.mjs");
+  // Europe/Berlin 2026-03-29: 02:00 local jumps to 03:00 (01:00Z).
+  let from = new Date("2026-03-29T00:20:00Z");
+  const seen = [];
+  for (let i = 0; i < 3; i += 1) {
+    const next = nextCron("30 2 * * *", from, "Europe/Berlin");
+    assert.ok(next > from, `${next.toISOString()} after ${from.toISOString()}`);
+    seen.push(next.toISOString());
+    from = next;
+  }
+  assert.equal(new Set(seen).size, 3, "each run is a new day, never the same instant again");
+  // An ordinary day and Tehran are unchanged.
+  assert.equal(nextCron("30 2 * * *", new Date("2026-03-30T00:00:00Z"), "Europe/Berlin").toISOString(), "2026-03-30T00:30:00.000Z");
+  // The default is the install's own zone (GRIFFIN_TZ, else the server's), never built in to Tehran.
+  assert.equal(nextCron("0 9 * * *", new Date("2026-12-18T04:00:00Z"), "Asia/Tehran").toISOString(), "2026-12-18T05:30:00.000Z");
+  assert.equal(nextCron("0 9 * * *", new Date("2026-12-18T04:00:00Z"), "UTC").toISOString(), "2026-12-18T09:00:00.000Z");
+});

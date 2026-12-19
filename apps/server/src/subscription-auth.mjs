@@ -127,6 +127,8 @@ export const PLANS = {
   antigravity: { id: "antigravity", label: "Google Antigravity", baseUrl: ANTIGRAVITY_BASE_URL, model: "gemini-4-hydrogen" },
   "antigravity-oauth": { id: "antigravity-oauth", label: "Google Antigravity (OAuth مستقیم)", baseUrl: ANTIGRAVITY_BASE_URL, model: "gemini-4-hydrogen" },
   "gemini-cli": { id: "gemini-cli", label: "Google Gemini CLI (OAuth مستقیم)", baseUrl: GEMINI_CLI_BASE_URL, model: "gemini-2.5-pro" },
+  // Signed in and run by the official opencode 2 binary (providers/opencode-google.mjs); Griffin holds no grant.
+  "google-ultra": { id: "google-ultra", label: "Google AI Ultra (OpenCode)", baseUrl: "", model: "gemini-4-hydrogen" },
   mimo: { id: "mimo", label: "Xiaomi MiMo", baseUrl: MIMO_BASE_URL, model: "mimo-pro" },
   copilot: { id: "copilot", label: "GitHub Copilot (OAuth)", baseUrl: COPILOT_BASE_URL, model: "gpt-4.1" },
   kimi: { id: "kimi", label: "Kimi Coding (.com)", baseUrl: KIMI_BASE_URL, model: "kimi-for-coding" },

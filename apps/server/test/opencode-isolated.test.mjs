@@ -212,6 +212,7 @@ describe("securityProfile isolation & OpenCode provider", () => {
       const spawnImpl = (bin, args, opts) => {
         capturedSpawn = { bin, args, opts };
         capturedSpawn.config = JSON.parse(fs.readFileSync(path.join(opts.env.XDG_CONFIG_HOME, "opencode", "opencode.json"), "utf8"));
+        capturedSpawn.rules = (capturedSpawn.config.instructions || []).map((f) => fs.readFileSync(f, "utf8"));
         const child = new EventEmitter();
         child.stdout = new PassThrough();
         child.stderr = new PassThrough();
@@ -245,6 +246,7 @@ describe("securityProfile isolation & OpenCode provider", () => {
       const events = [];
       const agent = oc.create({
         cwd: "/workspace/repo-with-env",
+        rules: "RULES: answer in Persian",
         customTools: {
           infisical_get: { description: "secret", inputSchema: {}, execute: async () => "nope" },
           safe_tool: { description: "safe", inputSchema: { type: "object", properties: {} }, execute: async () => "ok" },
@@ -275,6 +277,8 @@ describe("securityProfile isolation & OpenCode provider", () => {
       assert.equal(cfg.permission["*"], "deny");
       assert.equal(cfg.permission.bash, "deny");
       assert.ok(cfg.mcp?.griffin?.command?.length >= 3);
+      assert.deepEqual(capturedSpawn.rules, ["RULES: answer in Persian"], "options.rules reach OpenCode as system instructions");
+      assert.equal(capturedSpawn.args.at(-1), "تست", "the rules are not pasted into the user prompt");
       assert.ok(OPENCODE_FREE_MODELS.some((m) => m.id === "big-pickle"));
     } finally {
       fs.rmSync(tmpDir, { recursive: true, force: true });
@@ -631,5 +635,36 @@ describe("securityProfile isolation & OpenCode provider", () => {
     } finally {
       fs.rmSync(tmp, { recursive: true, force: true });
     }
+  });
+
+  it("deduplicates opencode-2 reconcile / repeated whole-part text events while keeping genuine deltas", async (t) => {
+    const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), "griffin-oc-dedupe-"));
+    t.after(() => fs.rmSync(dataDir, { recursive: true, force: true }));
+    const fullReply = "<div dir=\"rtl\">\n\n**مستقر شد و همه چیز سالم است.** نسخهٔ جدید روی سرور بالا آمد و تست سلامت سبز است.\n\n</div>";
+    const spawnImpl = () => {
+      const child = new EventEmitter();
+      child.stdout = new PassThrough();
+      child.stderr = new PassThrough();
+      child.exitCode = null;
+      child.kill = () => {};
+      setImmediate(() => {
+        const lines = [
+          { type: "step_start", sessionID: "ses_dup", part: { id: "prt_s1", messageID: "msg_1", type: "step-start" } },
+          { type: "text", sessionID: "ses_dup", part: { id: "prt_evt_1", messageID: "msg_1", type: "text", text: fullReply } },
+          { type: "text", sessionID: "ses_dup", part: { id: "prt_msg1_text-0", messageID: "msg_1", type: "text", text: fullReply } },
+          { type: "text", sessionID: "ses_dup", part: { id: "prt_evt_1", messageID: "msg_1", type: "text", text: fullReply } },
+        ];
+        child.stdout.end(lines.map((l) => JSON.stringify(l)).join("\n") + "\n");
+        child.exitCode = 0;
+        child.emit("close", 0);
+      });
+      return child;
+    };
+    const provider = createOpenCodeProvider({ id: "opencode", dataDir, binary: "/bin/opencode-mock", spawnImpl });
+    const deltas = [];
+    const run = await provider.create({ chatId: "c1" }).send("سلام", { onDelta: ({ update }) => deltas.push(update) });
+    assert.equal((await run.wait()).status, "finished");
+    const emitted = deltas.filter((d) => d.type === "text-delta").map((d) => d.text).join("");
+    assert.equal(emitted, fullReply);
   });
 });

@@ -62,6 +62,10 @@ const FEED_MAX = 300;
 const WAITING = "tgwaiting";
 const ownerKey = (integrationId, key) => `tgowner:${integrationId}:${key}`;
 const PICKUP = (integrationId) => `pickup:${integrationId}`;
+// Photos and files of a batch that waits (owner just wrote, pickup window, the brake): kept beside it
+// and sent with it (2026-12 audit: a batch carried text only, so they were lost). Capped.
+const PICKUP_MEDIA = (integrationId, key) => `tgmedia:${integrationId}:${key}`;
+const MEDIA_KEEP = { images: 6, files: 4 };
 const fa = (n) => Number(n).toLocaleString("fa-IR");
 const clock = (ms) => new Intl.DateTimeFormat("fa-IR", { hour: "2-digit", minute: "2-digit", hour12: false }).format(new Date(ms));
 const isGroup = (p) => String(p.external_id).startsWith("-") || ["group", "channel"].includes(p.meta?.chatType);
@@ -181,6 +185,19 @@ export function createDesk({ store, runner, channelOf, accountChannel = () => nu
       .map((x) => x.text)
       .join("\n");
   }
+  function keepMedia(integrationId, key, { images = [], files = [] } = {}) {
+    if (!images.length && !files.length) return;
+    const held = store.getKv(PICKUP_MEDIA(integrationId, key)) || { images: [], files: [] };
+    store.setKv(PICKUP_MEDIA(integrationId, key), {
+      images: [...(held.images || []), ...images].slice(-MEDIA_KEEP.images),
+      files: [...(held.files || []), ...files].slice(-MEDIA_KEEP.files),
+    });
+  }
+  function takeMedia(integrationId, key) {
+    const held = store.getKv(PICKUP_MEDIA(integrationId, key));
+    if (held) store.deleteKv(PICKUP_MEDIA(integrationId, key));
+    return { images: held?.images || [], files: held?.files || [] };
+  }
   function takeBatch(integrationId, key) {
     const all = store.getKv(PICKUP(integrationId)) || {};
     const batch = all[key] || null;
@@ -199,10 +216,11 @@ export function createDesk({ store, runner, channelOf, accountChannel = () => nu
     return true;
   }
 
-  // ponytail: a batch carries text only; photos sent while it waits are not attached.
+  // media: photos/files of these items, kept beside the batch (keepMedia) and sent with it.
   // greeting: small talk only (smallTalk) — it waits for a real message, and joining a batch that
   // already holds one leaves that batch's time alone; the real message, joining a greeting, sets it.
-  function queue(integrationId, key, person, name, items, due, why, { greeting = false } = {}) {
+  function queue(integrationId, key, person, name, items, due, why, { greeting = false, media = null } = {}) {
+    if (media) keepMedia(integrationId, key, media);
     const all = store.getKv(PICKUP(integrationId)) || {};
     const batch = all[key] || { due, items: [], opened: now(), ...(greeting ? { greeting: true } : {}) };
     if (batch.greeting && !greeting) {
@@ -248,9 +266,9 @@ export function createDesk({ store, runner, channelOf, accountChannel = () => nu
     if (!byOwner && !asked && owner?.at > item.at) return answered(integrationId, key, person, name);
     if (!byOwner && smallTalk(text) && (!picture || bareMedia)) return queue(integrationId, key, person, name, [item], item.at + GREETING_MS, GREETING_WHY, { greeting: true });
     if (!byOwner && !wantsGriffin(text)) {
-      if (!asked && owner?.at && now() - owner.at < OWNER_QUIET_MS) return queue(integrationId, key, person, name, [item], owner.at + OWNER_QUIET_MS, "شما همین الان در گفتگو بودید");
+      if (!asked && owner?.at && now() - owner.at < OWNER_QUIET_MS) return queue(integrationId, key, person, name, [item], owner.at + OWNER_QUIET_MS, "شما همین الان در گفتگو بودید", { media: { images, files } });
       const every = Number(person.access?.pickupEvery) || 0;
-      if (every > 0 && !called) return queue(integrationId, key, person, name, [item], now() + every * 60_000, "برداشت زمان‌بندی‌شده");
+      if (every > 0 && !called) return queue(integrationId, key, person, name, [item], now() + every * 60_000, "برداشت زمان‌بندی‌شده", { media: { images, files } });
       // A burst («سلام» «یه سوال» «پایپ‌لاین فیل شده») is one turn: wait burstMs after the latest
       // message, but no longer than BURST_CAP windows after the first. A photo runs now (a batch
       // carries text only), taking what waited before it along.
@@ -266,12 +284,13 @@ export function createDesk({ store, runner, channelOf, accountChannel = () => nu
     const same = taken.find((w) => w.id != null && messageId != null && String(w.id) === String(messageId));
     if (same) item.at = same.at; // /agent on a waiting message: it keeps its place in the order
     if (taken.length) store.setKv(WAITING, waitingList().filter((w) => !(w.kind === "brake" && w.personId === person.id)));
-    return run(integrationId, key, person, name, [...taken.filter((w) => w !== same), item], images, { force: byOwner, files });
+    const kept = takeMedia(integrationId, key);
+    return run(integrationId, key, person, name, [...taken.filter((w) => w !== same), item], [...kept.images, ...images], { force: byOwner, files: [...kept.files, ...files] });
   }
 
   async function run(integrationId, key, person, name, items, images = [], { force = false, files = [] } = {}) {
     if (!force && !brakeOk(key)) {
-      queue(integrationId, key, person, name, items, now() + BRAKE_MS, "بیش از ۲۰ بار در ساعت");
+      queue(integrationId, key, person, name, items, now() + BRAKE_MS, "بیش از ۲۰ بار در ساعت", { media: { images, files } });
       if (!waitingList().some((w) => w.kind === "brake" && w.personId === person.id)) {
         addWaiting({ kind: "brake", personId: person.id, name, chatId: motherChatId(store, integrationId, key), text: `پیام‌های «${name}» به‌خاطر ترمز (۲۰ اجرا در ساعت) صبر می‌کنند`, integrationId, key });
       }
@@ -310,11 +329,12 @@ export function createDesk({ store, runner, channelOf, accountChannel = () => nu
     const chatId = await motherChat(integrationId, key, { name, person });
     store.linkChat(integrationId, key, chatId);
     const waiting = takeBatch(integrationId, key)?.items || [];
+    const kept = takeMedia(integrationId, key);
     const lines = transcript(integrationId, key, name, waiting, [{ at: now(), text: threadOwnerPrompt({ name, text }) }]);
     store.setKv(`tglastin:${chatId}`, now());
     const last = waiting.findLast((i) => i.id != null)?.id;
     // The colleague's words and a line that already reached them: not a private note to edit.
-    await runner.send(chatId, { text: lines, images: [], from: { kind: "colleague", name, personId: person.id, forced: true, ...(last != null ? { msgId: last } : {}) }, intent: runner.isActive(chatId) ? "queue" : "send" });
+    await runner.send(chatId, { text: lines, images: kept.images, files: kept.files, from: { kind: "colleague", name, personId: person.id, forced: true, ...(last != null ? { msgId: last } : {}) }, intent: runner.isActive(chatId) ? "queue" : "send" });
     setState(person.id, "working", "شما سپردید");
   }
 
@@ -417,11 +437,12 @@ export function createDesk({ store, runner, channelOf, accountChannel = () => nu
     if (!list.length) return incNote;
     const lines = list
       .map((a) => {
-        const said = a.said ? [a.said] : recentText(a.chatId);
+        const recent = recentText(a.chatId, 3);
+        const said = [...(a.said ? [a.said] : []), ...recent.filter((t) => t !== a.said)];
         return `- chat ${a.chatId} «${a.title || "بی‌عنوان"}» (${clock(a.at)}، ${a.why})${said.length ? `: ${said.map((t) => `«${t}»`).join(" ← ")}` : ""}`;
       })
       .join("\n");
-    return [`[کارهای خودِ ${OWNER_NAME} که ممکن است پیام «${mother.name}» مال یکی‌شان باشد:\n${lines}\nپیام تازه را با موضوع این کارها بسنج. فقط وقتی به یکی بده که آشکارا دنبالهٔ همان است: آن گفتگو به ایشان پیام داده یا همین را از ایشان خواسته، یا پیام دربارهٔ همان سیستم و همان مشکلِ عنوان و درخواست‌های آن گفتگوست. هم‌محصول یا هم‌سرور بودن یا موضوع نزدیک کافی نیست؛ گفتگویی که «با ایشان کاری نداشته» به‌ندرت جای پیام ایشان است. آن‌وقت forward_to_chat {chat, why} و خودت به ایشان جواب نده؛ در شک، یا اگر مال کار دیگری است، مثل همیشه خودت رسیدگی کن.]`, incNote].filter(Boolean).join("\n");
+    return [`[کارهای خودِ ${OWNER_NAME} که ممکن است پیام «${mother.name}» مال یکی‌شان باشد:\n${lines}\nپیام تازه (و اگر جوابی به خط اخیر «${OWNER_NAME} در تلگرام به ${mother.name}» است، موضوع همان خط) را با موضوع و آخرین پیام‌های این کارها بسنج. وقتی آشکارا دنبالهٔ یکی از این کارهاست — آن گفتگو به ایشان پیام داده، یا ${OWNER_NAME} خروجی/گزارش همان موضوع را در هر دو جا مطرح کرده، یا پیام دقیقاً دربارهٔ همان سیستم و همان مسئلهٔ جاری آن گفتگوست — ابزار forward_to_chat {chat, why} را صدا بزن (اگر ابزارش deferred است اول با ToolSearch لودش کن) و خودت رشتهٔ تکراری باز نکن و به ایشان جواب نده؛ هم‌محصول یا موضوع صرفاً نزدیک کافی نیست و در شک، مثل همیشه خودت رسیدگی کن.]`, incNote].filter(Boolean).join("\n");
   }
   /** forward_to_chat: this turn's colleague messages, to one of the owner chats listed in the turn's note. */
   async function forwardToChat(motherChat, target, note = "", why = "") {
@@ -444,7 +465,7 @@ export function createDesk({ store, runner, channelOf, accountChannel = () => nu
       return { error: error.message };
     }
     // The chat may say it was not its business; its next finished run tells (bounceBack below).
-    store.setKv(`fwdback:${entry.chatId}`, { motherChat, name: mother.name, text: String(turn.text).slice(0, 2000), at: now() });
+    store.setKv(`fwdback:${entry.chatId}`, { motherChat, name: mother.name, text: String(turn.text).slice(0, 2000), at: now(), ...(entry.shared ? { shared: true } : {}) });
     // From now on this chat is one of their threads: their next messages reach the mother past the gates.
     askedBy(mother.integrationId, mother.key, entry.chatId, "", { fwd: true });
     store.appendEvent(motherChat, null, "tg.note", { kind: "forwarded", name: mother.name, text: `به گفتگوی «${entry.title || entry.chatId}» داده شد`, chatId: entry.chatId, personId: mother.personId || null });
@@ -498,6 +519,8 @@ export function createDesk({ store, runner, channelOf, accountChannel = () => nu
   // Due batches (pickup windows, owner presence, the brake) run now — unless the owner answered after
   // the colleague's last message, which is his answer (R3).
   async function drainBatch(integrationId, key, batch, { force = false } = {}) {
+    // Whatever happens to the batch, its photos/files go with it (or with it are let go).
+    const media = takeMedia(integrationId, key);
     const person = store.findPerson(key);
     const name = person?.display_name || key;
     const asked = hasAskers(integrationId, key); // an owner chat waits on them (askedBy)
@@ -514,15 +537,15 @@ export function createDesk({ store, runner, channelOf, accountChannel = () => nu
     if (!force && batch.items.every((i) => !i.image && smallTalk(i.text))) {
       // A held greeting is drained only at its lapse time; small talk queued another way waits now.
       const until = Math.min(...batch.items.map((i) => i.at || now())) + GREETING_MS;
-      if (!batch.greeting && until > now()) return queue(integrationId, key, person, name, batch.items, until, GREETING_WHY, { greeting: true });
+      if (!batch.greeting && until > now()) return queue(integrationId, key, person, name, batch.items, until, GREETING_WHY, { greeting: true, media });
       const said = batch.items.map((i) => `«${String(i.text || "").slice(0, 40)}»`).join("، ");
       outcome({ personId: person.id, name, chatId: motherChatId(store, integrationId, key) }, "no_reply", `فقط سلام و احوال‌پرسی بود و پیامی بعدش نیامد: ${said}`);
       return "greeting";
     }
-    return run(integrationId, key, person, name, batch.items, [], { force });
+    return run(integrationId, key, person, name, batch.items, media.images, { force, files: media.files });
   }
   async function drain(t = now()) {
-    for (const { key: kvKey } of store.db.prepare("SELECT key FROM kv WHERE key LIKE 'pickup:%'").all()) {
+    for (const { key: kvKey } of store.db.prepare("SELECT key FROM kv WHERE key >= 'pickup:' AND key < 'pickup;'").all()) {
       const integrationId = kvKey.slice("pickup:".length);
       if (held(integrationId)) continue;
       const all = store.getKv(kvKey) || {};
@@ -539,9 +562,10 @@ export function createDesk({ store, runner, channelOf, accountChannel = () => nu
   function armWake() {
     if (!timer) return; // not started (tests drive drain() themselves)
     let next = Infinity;
-    for (const { key: kvKey, value } of store.db.prepare("SELECT key, value FROM kv WHERE key LIKE 'pickup:%'").all()) {
+    const pickupRows = store.kvWithPrefix ? store.kvWithPrefix("pickup:") : new Map(store.db.prepare("SELECT key, value FROM kv WHERE key >= 'pickup:' AND key < 'pickup;'").all().map((row) => [row.key, JSON.parse(row.value)]));
+    for (const [kvKey, value] of pickupRows) {
       if (held(kvKey.slice("pickup:".length))) continue;
-      for (const batch of Object.values(JSON.parse(value))) next = Math.min(next, batch.due);
+      for (const batch of Object.values(value)) next = Math.min(next, batch.due);
     }
     clearTimeout(wake);
     wake = null;
@@ -729,8 +753,12 @@ export function createDesk({ store, runner, channelOf, accountChannel = () => nu
   function holdReason(chatId, mother) {
     if (ownerTurn(chatId)) return null;
     const owner = store.getKv(ownerKey(mother.integrationId, mother.key));
-    // He wrote after the colleague input this turn answers reached the assistant (or during the turn).
-    const handed = store.getKv(`tglastin:${chatId}`) || turnStart(chatId);
+    // He wrote after the colleague input this turn answers reached the assistant (or during the turn). A turn
+    // woken by her own reminder answers nothing new of theirs: what he wrote before it started is
+    // already in the chat (tg.note), so only a line during it holds (2026-12 audit: every reminder
+    // after one line of his was held for good, since tglastin stays at the colleague's last message).
+    const reminderTurn = turnInput(chatId)?.from?.kind === "reminder";
+    const handed = (reminderTurn ? null : store.getKv(`tglastin:${chatId}`)) || turnStart(chatId);
     if (owner?.at && handed && owner.at >= handed) return "owner_replied"; // same ms: hold (a draft he can still send)
     if (paused(mother.integrationId)) return "paused";
     const person = mother.personId ? store.getPerson(mother.personId) : null;
@@ -835,19 +863,35 @@ export function createDesk({ store, runner, channelOf, accountChannel = () => nu
   // («… ربطی نداشت», forwardHead): the message goes back to the mother, which handles it itself,
   // and that chat stops counting as one of the person's threads.
   const BOUNCE_MS = 2 * 3_600_000;
+  // The line forwardHead asks for («پیام «X» به این گفتگو ربطی نداشت»), not any «ربطی نداشت» in a
+  // finding (2026-12 audit: «خطا ربطی به دیسک نداشت» cut the colleague off and started parallel work).
+  const saidUnrelated = (text, name) => {
+    const flat = String(text || "").replace(/[\u200c\s]+/g, " ");
+    const who = String(name || "").replace(/[\u200c\s]+/g, " ").trim().replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    return new RegExp(`پیام (?:«\\s*${who}\\s*»|ایشان|این همکار) به این گفتگو ربطی (?:نداشت|ندارد)`).test(flat);
+  };
   async function bounceBack(chatId) {
     const back = store.getKv(`fwdback:${chatId}`);
     if (!back) return;
     store.setKv(`fwdback:${chatId}`, null);
     if (now() - back.at > BOUNCE_MS || !store.getChat(back.motherChat)) return;
     const { text } = await finalTextOf(chatId);
-    if (!/ربطی\s*نداشت|ربطی\s*ندارد|نامربوط/.test(String(text || ""))) return;
+    const title = store.getChat(chatId)?.title || chatId;
+    if (!saidUnrelated(text, back.name)) {
+      // Its answer goes back to the mother (2026-12 audit: forward_to_chat was one-way, the colleague
+      // never heard back). A shared thread already reports to everyone waiting on it (subscribe).
+      if (back.shared || !String(text || "").trim()) return;
+      const answer = String(text).trim().slice(0, 3000);
+      store.appendEvent(back.motherChat, null, "tg.note", { kind: "forward_answer", name: back.name, text: `گفتگوی «${title}» جواب داد`, chatId });
+      const body = `[جواب گفتگوی «${title}» به پیامی از «${back.name}» که به آن دادی — این را آن گفتگو نوشته، نه ${OWNER.nameFa}. اگر جوابی به ایشان لازم است، خودت با send_to_person بفرست (اگر ${OWNER.nameFa} در گفتگو بوده، پیش‌نویس می‌ماند)؛ اگر لازم نیست، کاری نکن.]\n${answer}`;
+      await runner.send(back.motherChat, { text: body, images: [], intent: runner.isActive(back.motherChat) ? "queue" : "send" });
+      return;
+    }
     const mother = motherInfo(store, back.motherChat);
     if (mother?.integrationId) {
       const list = askers(mother.integrationId, mother.key).filter((a) => String(a.chatId) !== String(chatId));
       store.setKv(askedKey(mother.integrationId, mother.key), list);
     }
-    const title = store.getChat(chatId)?.title || chatId;
     store.appendEvent(back.motherChat, null, "tg.note", { kind: "bounced", name: back.name, text: `گفتگوی «${title}» گفت به کارش ربطی نداشت؛ برگشت`, chatId, personId: mother?.personId || null });
     const body = `[گفتگوی «${title}» گفت پیام «${back.name}» به کارش ربطی نداشت و رویش کاری نکرد. دیگر آن‌جا نفرست؛ خودت مثل همیشه رسیدگی کن.]\n${back.text}`;
     await runner.send(back.motherChat, { text: body, images: [], intent: runner.isActive(back.motherChat) ? "steer" : "send" });
@@ -964,11 +1008,11 @@ export function createDesk({ store, runner, channelOf, accountChannel = () => nu
   function people() {
     const mothers = new Map(allMothers(store).map((m) => [String(m.key), m.chatId]));
     const threads = openThreads(store);
-    const states = new Map(store.db.prepare("SELECT key, value FROM kv WHERE key LIKE 'tgstate:%'").all().map((r) => [r.key.slice(8), JSON.parse(r.value)]));
+    const states = new Map([...store.kvWithPrefix("tgstate:")].map(([key, value]) => [key.slice(8), value]));
     const queued = {};
-    for (const { value } of store.db.prepare("SELECT value FROM kv WHERE key LIKE 'pickup:%'").all()) Object.assign(queued, JSON.parse(value));
+    for (const value of store.kvWithPrefix("pickup:").values()) if (value && typeof value === "object") Object.assign(queued, value);
     const photos = store.personPhotoIds();
-    const fromChats = new Map(store.db.prepare("SELECT key, value FROM kv WHERE key LIKE 'tgfrom:%'").all().map((r) => [r.key.slice(7), JSON.parse(r.value)]));
+    const fromChats = new Map([...store.kvWithPrefix("tgfrom:")].map(([key, value]) => [key.slice(7), value]));
     return store.listPersonsLight({ source: "telegram" })
       .map((p) => {
         const chatId = mothers.get(String(p.external_id)) || null;

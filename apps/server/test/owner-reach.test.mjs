@@ -194,6 +194,38 @@ test("runner: «تصمیمش با سارا است» with nothing asked goes on o
   assert.ok(events.some((e) => e.type === "note" && /تصمیمش با سارا/.test(e.data.text)));
 });
 
+test("runner: the rewritten answer is the final text — the refused first one is not glued above it", async () => {
+  const { store, runner, chat } = runnerSetup(["این تغییر در خود محصول است و تصمیمش با سارا است.", "از سارا پرسیدم؛ گفت فعلاً نه."]);
+  const { runId } = await runner.send(chat.id, { text: "این را اضافه می‌کنید؟" });
+  await finished(store, chat.id, runId);
+  const { finalText, foldEvents, wholeRun } = await import("@griffin/timeline");
+  const { messages } = foldEvents(store.allEvents(chat.id));
+  const answer = finalText(wholeRun(messages, runId) || messages.at(-1));
+  assert.match(answer, /گفت فعلاً نه/);
+  assert.doesNotMatch(answer, /تصمیمش با سارا است/);
+});
+
+test("ownerClaim: a sentence that says the opposite is no claim", () => {
+  for (const text of [
+    "این تغییر نیازی به تصمیم سارا ندارد؛ خودم انجامش دادم.",
+    "لازم نیست به سارا بگویم، دسترسی‌اش را داشتم.",
+    "بدون تأیید سارا هم شدنی بود و انجام شد.",
+  ]) assert.equal(ownerClaim(text), null, text);
+  // A negation in another sentence does not hide a real claim.
+  assert.ok(ownerClaim("نیازی به ری‌استارت نبود. تصمیمش با سارا است."));
+});
+
+test("ownerReached: sinceAt — an ask before this request does not back a claim about it", () => {
+  const store = fresh();
+  const chat = store.createChat({ title: "t", caller: "peer:net-x" });
+  const now = Date.now();
+  markOwnerReached(store, chat.id, new Date(now - 3 * 3_600_000));
+  assert.equal(ownerReached(store, chat.id, { now }), true, "within 48h without a floor");
+  assert.equal(ownerReached(store, chat.id, { now, sinceAt: new Date(now - 3_600_000).toISOString() }), false, "the ask came before this request");
+  markOwnerReached(store, chat.id, new Date(now - 60_000));
+  assert.equal(ownerReached(store, chat.id, { now, sinceAt: new Date(now - 3_600_000).toISOString() }), true);
+});
+
 test("runner: the same answer after an ask, or one that names nobody, is delivered as is", async () => {
   const asked = runnerSetup(["تصمیمش با سارا است و از او پرسیدم."]);
   markOwnerReached(asked.store, asked.chat.id);

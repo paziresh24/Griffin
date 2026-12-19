@@ -48,6 +48,14 @@ describe("agy-acp provider", () => {
     assert.match(bad.error.message, /another turn is already in progress/);
   });
 
+  it("a session that keeps its turn is closed and a fresh session answers (Kimi after a restart)", async () => {
+    const p = createAgyAcpProvider({ id: idOf("openai-busy3"), dataDir, spawnImpl, env, settle: { busyRetryMs: 20 } });
+    const events = [];
+    const run = await p.create({ cwd: dataDir }).send("BUSYWEDGED", { onDelta: (d) => events.push(d.update) });
+    assert.deepEqual(await run.wait(), { status: "finished" });
+    assert.equal(events.filter((e) => e.type === "text-delta").map((e) => e.text).join(""), "fresh session");
+  });
+
   it("a turn that goes silent is cut, the agent restarted, the session resumed and told to carry on", async () => {
     const mark = path.join(dataDir, `stall-${process.pid}-${Date.now()}`);
     const p = createAgyAcpProvider({ id: idOf("openai-stall1"), dataDir, spawnImpl, env: { ...env, FAKE_STALL_FILE: mark }, settle: { stallMs: 400, stallCheckMs: 40 } });
@@ -92,10 +100,10 @@ describe("agy-acp provider", () => {
       settle: { unlearnedLimitMs: 20, pollMs: 5 },
     });
     const stale = await (await p.resume("stale-session").send("hello")).wait();
-    assert.deepEqual(stale, {
-      status: "error",
-      error: { message: "Session not found: stale-session", code: "agent_not_found" },
-    });
+    // agy restarts a session with no tool binding (restartLegacyMcp): it is reported gone before resume.
+    assert.equal(stale.status, "error");
+    assert.equal(stale.error.code, "agent_not_found");
+    assert.match(stale.error.message, /^Session not found: stale-session/);
     assert.deepEqual(await (await p.create().send("hello")).wait(), { status: "finished" });
   });
 
@@ -161,8 +169,15 @@ describe("agy-acp provider", () => {
     const healthy = createAgyAcpProvider({ id: idOf("openai-quoted"), dataDir, spawnImpl, env, settle: { debounceMs: 50, quietLimitMs: 500, unlearnedLimitMs: 100, pollMs: 10 } });
     const qDeltas = [];
     const qRes = await (await healthy.create().send("QUOTED_BLOCK", { onDelta: (d) => qDeltas.push(d.update) })).wait();
-    assert.equal(qRes.status, "finished");
+    assert.equal(qRes.status, "finished", JSON.stringify(qRes));
     assert.match(qDeltas.filter((d) => d.type === "text-delta").map((d) => d.text).join(""), /Terms of Service/);
+
+    // The exact vendor banner is an account error even after a thought, never a finished assistant answer.
+    const { agyReplyError } = await import("../src/providers/agy-acp.mjs");
+    const banner = "⚠ This service has been disabled in this account for violation of Terms of Service. Please submit an appeal to continue using this product.";
+    assert.equal(agyReplyError(banner, { sawThought: true }).code, "auth");
+    assert.equal(agyReplyError(banner, { toolCalls: 1 }).code, "auth");
+    assert.equal(agyReplyError(`The error you quoted is: ${banner}`, { sawThought: true }), null);
   });
 
   it("keeps a license refusal distinct from a quota error, including at sign-in", async () => {

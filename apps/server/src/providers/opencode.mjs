@@ -7,7 +7,7 @@ import readline from "node:readline";
 import { promisify } from "node:util";
 import { createOpenAIProvider } from "./openai.mjs";
 import { openMcpTurn } from "./mcp-bridge.mjs";
-import { PROVIDER_OPENCODE, SECURITY_ISOLATED } from "./ids.mjs";
+import { PROVIDER_OPENCODE, SECURITY_ISOLATED, SECURITY_TRUSTED } from "./ids.mjs";
 export { PROVIDER_OPENCODE };
 import { applyIsolatedToolPolicy, buildIsolatedProcessEnv, redactForModel } from "./isolation.mjs";
 import { maskText, redactArgs, redactResult } from "../redact.mjs";
@@ -37,11 +37,11 @@ export const OPENCODE_FREE_MODELS = [
   { id: "seaglass-alpha-free", name: "Seaglass Alpha (Free)" },
 ];
 
-function toModelRef(model) {
+function toModelRef(model, prefix = "opencode", fallback = DEFAULT_OPENCODE_MODEL) {
   const raw = String(model || "").trim();
-  if (!raw || raw === "auto") return `opencode/${DEFAULT_OPENCODE_MODEL}`;
+  if (!raw || raw === "auto") return `${prefix}/${fallback}`;
   if (raw.includes("/")) return raw;
-  return `opencode/${raw}`;
+  return `${prefix}/${raw}`;
 }
 
 export function resolveOpenCodeBinary({ customBin = "", dataDir = "", env = process.env } = {}) {
@@ -60,10 +60,20 @@ export function resolveOpenCodeBinary({ customBin = "", dataDir = "", env = proc
   return "opencode";
 }
 
-function buildCliPrompt(prompt, options = {}) {
-  const rules = typeof options.systemPrompt === "string" && options.systemPrompt.trim() ? options.systemPrompt.trim() : "";
-  if (!rules) return String(prompt || "");
-  return `${rules}\n\n---\n\n${String(prompt || "")}`;
+// The chat's system rules. Griffin hands every provider options.rules (systemPrompt is an older name); this
+// provider read only systemPrompt, so OpenCode turns ran without any rules at all.
+export function opencodeRules(options = {}) {
+  for (const v of [options.rules, options.systemPrompt]) if (typeof v === "string" && v.trim()) return v.trim();
+  return "";
+}
+
+/** Write the rules where OpenCode reads system instructions (config `instructions`); the file paths to list. */
+export function writeOpenCodeInstructions(configDir, options = {}) {
+  const rules = opencodeRules(options);
+  if (!rules) return [];
+  const file = path.join(configDir, "griffin-rules.md");
+  fs.writeFileSync(file, rules, { encoding: "utf8", mode: 0o600 });
+  return [file];
 }
 
 export function createOpenCodeProvider({
@@ -74,12 +84,21 @@ export function createOpenCodeProvider({
   reasoningEffort = "",
   dataDir = "",
   binary = "",
+  // Another opencode program for the same CLI path (opencode-google.mjs): { resolveBinary, args, modelPrefix, models,
+  // health, env, classifyError }. Without it the card runs opencode 1.x on OpenCode's free models, as before.
+  flavor = null,
+  // Only a flavor may run trusted (the «Google AI Ultra» card, by the owner's choice): its turns then get Griffin's whole
+  // toolset over MCP. opencode's own tools stay off either way; the free/Zen card is always isolated.
+  securityProfile = SECURITY_ISOLATED,
   fetchImpl = globalThis.fetch.bind(globalThis),
   spawnImpl = nodeSpawn,
   execFileImpl = execFileAsync,
   log = console,
 } = {}) {
-  const realKey = apiKey && apiKey !== OPENCODE_CLI_MARKER ? String(apiKey).trim() : "";
+  const profile = flavor && securityProfile === SECURITY_TRUSTED ? SECURITY_TRUSTED : SECURITY_ISOLATED;
+  const realKey = !flavor && apiKey && apiKey !== OPENCODE_CLI_MARKER ? String(apiKey).trim() : "";
+  const fallbackModel = flavor?.defaultModel || DEFAULT_OPENCODE_MODEL;
+  const binOf = () => (flavor?.resolveBinary ? flavor.resolveBinary() : resolveOpenCodeBinary({ customBin: binary, dataDir }));
   const zenRoot = String(baseUrl || OPENCODE_ZEN_URL).replace(/\/+$/, "");
 
   const httpDelegate = realKey
@@ -99,6 +118,7 @@ export function createOpenCodeProvider({
     : null;
 
   async function listModels() {
+    if (flavor?.models) return flavor.models;
     if (httpDelegate) {
       const listed = await httpDelegate.listModels().catch(() => []);
       if (listed?.length) return listed;
@@ -127,7 +147,8 @@ export function createOpenCodeProvider({
 
   async function health() {
     if (httpDelegate) return httpDelegate.health();
-    const bin = resolveOpenCodeBinary({ customBin: binary, dataDir });
+    if (flavor?.health) return flavor.health();
+    const bin = binOf();
     try {
       await execFileImpl(bin, ["--version"], {
         env: buildIsolatedProcessEnv(),
@@ -153,7 +174,7 @@ export function createOpenCodeProvider({
   function makeAgent(initialSessionId, options = {}) {
     let sessionId = initialSessionId ? String(initialSessionId) : null;
     const fallbackId = sessionId || randomUUID();
-    const isolatedTools = applyIsolatedToolPolicy(options.customTools || {}, { mask: maskText });
+    const isolatedTools = profile === SECURITY_TRUSTED ? options.customTools || {} : applyIsolatedToolPolicy(options.customTools || {}, { mask: maskText });
 
     const mcpTool = (name, args) => ({
       type: "mcp",
@@ -197,7 +218,9 @@ export function createOpenCodeProvider({
           wait: () => done,
         };
 
-        const modelRef = toModelRef(sendOptions.model?.id || options.model?.id || options.model || defaultModel);
+        const variant = flavor?.variant?.(sendOptions.effort || options.effort || reasoningEffort) || "";
+        const baseRef = toModelRef(sendOptions.model?.id || options.model?.id || options.model || defaultModel, flavor?.modelPrefix, fallbackModel);
+        const modelRef = variant ? `${baseRef.replace(/#.*$/, "")}#${variant}` : baseRef;
         const promptText = typeof message === "string" ? message : String(message?.text || "");
 
         (async () => {
@@ -206,7 +229,7 @@ export function createOpenCodeProvider({
           let homeBase = null;
           let configHome = null;
           try {
-          const bin = resolveOpenCodeBinary({ customBin: binary, dataDir });
+          const bin = binOf();
           homeBase = dataDir
             ? path.join(dataDir, "opencode-homes", id)
             : fs.mkdtempSync(path.join(os.tmpdir(), "griffin-opencode-"));
@@ -253,6 +276,7 @@ export function createOpenCodeProvider({
               ...(hasTools ? { "griffin*": "allow" } : {}),
             };
 
+            const instructions = writeOpenCodeInstructions(configDir, options);
             const config = {
               tools: {
                 bash: false,
@@ -275,13 +299,15 @@ export function createOpenCodeProvider({
                 question: false,
               },
               permission: permissionMap,
+              // The rules go in OpenCode's own system channel (instructions files), not as user text.
+              ...(instructions.length ? { instructions } : {}),
               ...(hasTools ? { mcp: { griffin: { type: "local", command: mcp.command, enabled: true } } } : {}),
             };
             fs.writeFileSync(path.join(configDir, "opencode.json"), JSON.stringify(config, null, 2), { encoding: "utf8", mode: 0o600 });
 
-            const args = ["run", "--format", "json", "-m", modelRef];
+            const args = ["run", ...(flavor?.args || []), "--format", "json", "-m", modelRef];
             if (sessionId) args.push("--session", sessionId);
-            args.push(buildCliPrompt(promptText, options));
+            args.push(String(promptText || ""));
 
             const isolatedEnv = buildIsolatedProcessEnv({
               extra: {
@@ -301,6 +327,8 @@ export function createOpenCodeProvider({
                 OPENCODE_PERMISSION: JSON.stringify(permissionMap),
               },
             });
+            // The account's own fixed exit and clock (account-egress.mjs), for a flavor that signs in to a vendor.
+            if (flavor?.env) Object.assign(isolatedEnv, flavor.env(isolatedEnv));
 
             const child = spawnImpl(bin, args, {
               cwd: sandboxCwd,
@@ -313,12 +341,17 @@ export function createOpenCodeProvider({
             let stderrText = "";
             let emittedText = false;
             let lastError = null;
+            const seenTextParts = new Set();
+            const textByMsg = new Map();
+            let lastBlockText = "";
             const totalUsage = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };
             const closePromise = new Promise((resolve) => {
               if (child.exitCode !== null) return resolve(child.exitCode);
               child.once("close", (code) => resolve(code ?? 0));
               child.once("error", (err) => {
-                if (err?.code === "ENOENT") {
+                if (err?.code === "ENOENT" && flavor) {
+                  lastError = lastError || new Error("باینری opencode-2 در این نصب نیست؛ نصب باید به نسخهٔ تازهٔ گریفین به‌روز شود.");
+                } else if (err?.code === "ENOENT") {
                   lastError = lastError || new Error("باینری opencode در کانتینر نصب نیست؛ کلید OpenCode Zen را در تنظیمات موتور وارد کنید (HTTP مستقیم بدون باینری) یا opencode-ai را روی کپسول نصب کنید.");
                 } else {
                   lastError = lastError || err;
@@ -349,9 +382,26 @@ export function createOpenCodeProvider({
                 sendOptions.onSessionId?.(sessionId);
               }
               if (ev.type === "text" && ev.part?.text) {
+                const raw = String(ev.part.text);
+                const partId = ev.part.id ? String(ev.part.id) : "";
+                const msgId = ev.part.messageID ? String(ev.part.messageID) : "";
+                // opencode 2 emits whole-part text on session.text.ended and again in reconcile() with a
+                // synthetic part id; never emit the same part or an identical whole-message block twice.
+                if (partId && seenTextParts.has(partId)) continue;
+                if (partId) seenTextParts.add(partId);
+                if (msgId) {
+                  const prev = textByMsg.get(msgId) || "";
+                  if (prev === raw || (raw.length >= 32 && prev.endsWith(raw))) continue;
+                  textByMsg.set(msgId, prev + raw);
+                } else if (raw.length >= 80 && raw === lastBlockText) {
+                  continue;
+                }
+                lastBlockText = raw;
                 emittedText = true;
-                await emit({ type: "text-delta", text: ev.part.text });
+                await emit({ type: "text-delta", text: raw });
               } else if (ev.type === "tool_use" && ev.part) {
+                lastBlockText = "";
+                textByMsg.clear();
                 const callId = ev.part.callID || ev.part.id || randomUUID();
                 const toolName = String(ev.part.tool || "tool");
                 const state = ev.part.state || {};
@@ -384,8 +434,10 @@ export function createOpenCodeProvider({
                 totalUsage.cacheWrite += Number(t.cache?.write || 0);
               } else if (ev.type === "error") {
                 const msg = ev.error?.data?.message || ev.error?.message || ev.error?.name || "OpenCode error";
-                const status = Number(ev.error?.data?.statusCode || 0);
-                lastError = Object.assign(new Error(String(msg)), { status });
+                const status = Number(ev.error?.data?.statusCode || ev.error?.status || 0);
+                // opencode 2 names the error ({ type: "provider.free-limit", message }); 1.x has data.statusCode.
+                const meaning = flavor?.classifyError?.(String(msg), { type: String(ev.error?.type || ev.error?.name || "") }) || {};
+                lastError = Object.assign(new Error(String(meaning.message || msg)), { status, ...meaning });
               }
             }
 
@@ -404,7 +456,9 @@ export function createOpenCodeProvider({
               status: abort.signal.aborted ? "cancelled" : "error",
               error: {
                 message: String(error?.message || error),
-                ...(error?.status === 429 ? { code: "plan_limit", autoFallback: false } : {}),
+                ...(error?.code === "plan_limit" || error?.code === "auth"
+                  ? { code: error.code, ...(error.autoFallback !== undefined ? { autoFallback: error.autoFallback } : {}), ...(error.resetsAt ? { resetsAt: error.resetsAt } : {}) }
+                  : error?.status === 429 ? { code: "plan_limit", autoFallback: false } : {}),
               },
             });
           } finally {
@@ -440,10 +494,11 @@ export function createOpenCodeProvider({
 
   return {
     kind: PROVIDER_OPENCODE,
-    securityProfile: SECURITY_ISOLATED,
+    securityProfile: profile,
     refreshToolsPerTurn: !httpDelegate,
-    mode: realKey ? "zen" : "cli",
-    defaultModel: defaultModel || DEFAULT_OPENCODE_MODEL,
+    mode: flavor?.mode || (realKey ? "zen" : "cli"),
+    ...(flavor?.plan ? { plan: flavor.plan } : {}),
+    defaultModel: defaultModel || fallbackModel,
     listModels,
     health,
     create: (options = {}) => (httpDelegate ? httpDelegate.create(options) : makeAgent(options.agentId || null, options)),

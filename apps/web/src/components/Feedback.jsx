@@ -170,7 +170,17 @@ export const PROFILE_ITEMS = [
   { id: "support", icon: LifeBuoy, label: t("پشتیبانی") },
   { id: "logout", icon: LogOut, label: t("خروج"), rule: true },
 ];
-const logout = () => api("/api/auth/logout", { method: "POST" }).finally(() => window.location.reload());
+const logout = () =>
+  api("/api/auth/logout", { method: "POST" }).finally(() => {
+    try {
+      for (const key of Object.keys(localStorage)) {
+        if (/^(griffin|sokan)\.(chats|polled|seen|brand|profile|network\.chats|alerts)/.test(key) || /^griffin:(draft|quotes):/.test(key)) {
+          localStorage.removeItem(key);
+        }
+      }
+    } catch {}
+    window.location.reload();
+  });
 /** What a profile row does; editProfile opens Settings → Account. */
 export function profileAction(id, { editProfile }) {
   if (id === "profile") return editProfile();

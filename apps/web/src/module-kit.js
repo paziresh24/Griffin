@@ -2,6 +2,18 @@
 // imported as "@griffin/module-kit". Everything else of the core web is not the module's to touch.
 
 import { useModuleRows } from "./module-hooks.js";
+export { useVisibleInterval } from "./module-hooks.js";
+export { useAction, useKeyedAction } from "./action.js";
+export { PageNavButton } from "./components/PageNav.jsx";
+/** Copy text; works on a plain-HTTP LAN address too. Resolves true when it copied. */
+export { copyText } from "./copy.js";
+// A module's dialog closes with the phone's Back like the core's sheets (no dead history step).
+export { useBackClose } from "./lib/back-stack.js";
+/** The page language's direction, for a module's portalled dialog (it does not inherit the page's). */
+export { isRtl } from "./i18n.js";
+export { Switch } from "./components/Switch.jsx";
+/** The one page frame every module page uses: same width, padding and vertical rhythm as the core pages. */
+export const PAGE_SHELL = "mx-auto w-full max-w-4xl space-y-4 p-4 md:p-6";
 import { api, navigate } from "./api.js";
 import { actionOutcome } from "./modules.js";
 import { readSetting, writeSetting } from "./brand.js";

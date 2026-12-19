@@ -1,8 +1,9 @@
-import { useEffect, useState } from "react";
-import { Globe, Moon, Sun } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
+import { Download, Globe, Moon, RotateCw, Sun } from "lucide-react";
 import { ApiBase } from "./base.js";
 import { GriffinRuntime } from "./runtime.jsx";
 import { Thread } from "./components/Thread.jsx";
+import { downloadChatMarkdown } from "./chat-export.js";
 import { t } from "./i18n.js";
 import { BRAND, iconUrl } from "./brand.js";
 
@@ -21,13 +22,18 @@ export function PublicChat({ token }) {
     document.documentElement.classList.toggle("dark", theme === "dark");
   }, [theme]);
 
+  const retryRef = useRef(null);
   useEffect(() => {
     let alive = true;
     let timer;
     const load = async () => {
+      if (document.hidden) {
+        timer = setTimeout(load, 15_000);
+        return;
+      }
       try {
         const response = await fetch(`/api/public/${token}`, { credentials: "omit" });
-        if (!response.ok) throw new Error(response.status === 404 ? t("این لینک وجود ندارد یا غیرفعال شده است.") : t("خطا {status}", { status: response.status }));
+        if (!response.ok) throw Object.assign(new Error(response.status === 404 ? t("این لینک وجود ندارد یا غیرفعال شده است.") : t("خطا {status}", { status: response.status })), { status: response.status });
         const body = await response.json();
         if (!alive) return;
         setState({ chat: body.chat, timeline: body.timeline });
@@ -35,12 +41,29 @@ export function PublicChat({ token }) {
         const running = body.timeline.messages.some((m) => m.role === "assistant" && m.status === "running");
         if (running) timer = setTimeout(load, 4000);
       } catch (error) {
-        if (alive) setState({ error: error.message });
+        if (!alive) return;
+        // A passing failure (a deploy, a 502, the network) keeps what is on screen and tries again;
+        // only a link that is gone ends the page (audit 12-17: one failed poll wiped a live chat).
+        if (error.status === 404) return setState({ error: error.message, gone: true });
+        setState((s) => (s.chat ? s : { error: error.message }));
+        timer = setTimeout(load, 15_000);
       }
     };
+    retryRef.current = () => {
+      clearTimeout(timer);
+      setState({ loading: true });
+      load();
+    };
+    const onVisible = () => {
+      if (document.hidden) return;
+      clearTimeout(timer);
+      load();
+    };
+    document.addEventListener("visibilitychange", onVisible);
     load();
     return () => {
       alive = false;
+      document.removeEventListener("visibilitychange", onVisible);
       clearTimeout(timer);
     };
   }, [token]);
@@ -49,7 +72,12 @@ export function PublicChat({ token }) {
     return (
       <div className="flex h-dvh flex-col items-center justify-center gap-3 p-6 text-center">
         <img src={iconUrl()} alt="" className="size-12 opacity-80" />
-        <p className="text-muted-foreground">{state.error || t("در حال بارگذاری…")}</p>
+        <p className={state.error ? "text-bad" : "text-muted-foreground"} role={state.error ? "alert" : "status"}>{state.error || t("در حال بارگذاری…")}</p>
+        {state.error && !state.gone ? (
+          <button type="button" onClick={() => retryRef.current?.()} title={t("تلاش دوباره")} aria-label={t("تلاش دوباره")} className="press inline-flex size-8 items-center justify-center rounded-lg border text-muted-foreground hover:bg-muted hover:text-foreground">
+            <RotateCw className="size-4" />
+          </button>
+        ) : null}
       </div>
     );
   }
@@ -67,6 +95,9 @@ export function PublicChat({ token }) {
                 <span className="flex items-center gap-1 rounded-full bg-muted px-2.5 py-1 text-xs text-muted-foreground">
                   <Globe className="size-3.5" /> {t("فقط خواندنی")}
                 </span>
+                <button type="button" onClick={() => downloadChatMarkdown(state.chat.title, state.timeline?.messages || [])} aria-label={t("دانلود Markdown")} title={t("دانلود Markdown")} className="press flex size-8 items-center justify-center rounded-full text-muted-foreground hover:bg-muted hover:text-foreground">
+                  <Download className="size-4" />
+                </button>
                 <button type="button" onClick={() => setTheme(theme === "dark" ? "light" : "dark")} className="press flex size-8 items-center justify-center rounded-full text-muted-foreground hover:bg-muted" aria-label={t("تم")}>
                   {theme === "dark" ? <Sun className="size-4" /> : <Moon className="size-4" />}
                 </button>

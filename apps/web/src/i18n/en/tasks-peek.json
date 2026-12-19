@@ -10,5 +10,8 @@
   "کار": "Task",
   "تمام شد": "Finished",
   "شکست خورد": "Failed",
-  "متوقف شد": "Stopped"
+  "متوقف شد": "Stopped",
+  "کارگر": "Worker",
+  "کارگر نویسنده": "Writing worker",
+  "مشورت": "Consult"
 }

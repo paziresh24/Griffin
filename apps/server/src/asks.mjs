@@ -31,13 +31,15 @@ export const REQUESTER = "requester";
 // waiting for a second click (handoff.mjs; owner 2026-10-28: «بهش دسترسی میدم میگه تو دادی ولی من
 // نمیکنم … هی خودم مجبورم … روی دکمه چت جدید بزنم»).
 export const OWNER_YES_KEY = (rootChatId) => `owneryes:${rootChatId}`;
-const NO_RE = /^\s*(نه|خیر|نکن|نزن|نمی|رد|لغو|صبر|فعلا|فعلاً|no\b|nope|cancel|deny|reject)/iu;
+const NO_RE = /^\s*(نه|خیر|نکن|نزن|نمی|رد|لغو|کنسل|صبر|فعلا|فعلاً|فعلن|بعدا|بعداً|بعدن|وایسا|دست ?نگه|هنوز ?نه|no\b|nope|cancel|deny|reject|wait\b|stop\b|later\b)/iu;
 const YES_RE = /^\s*(بله|بلی|آره|اره|آری|باشه|اوکی|ok|okay|yes|yep|sure|تأیید|تایید|موافق|انجام|بزن|بکن|بده|برو|حله|درسته|شروع|اجازه|مجاز|go\b)/iu;
+// A hold slipped after a yes-word («باشه ولی فعلاً نه», «اوکی، بعداً», «بله صبر کن») is not a go.
+const HOLD_ANYWHERE = /لغو|صبر کن|دست نگه|فعلاً نه|فعلا نه|بعداً|بعدا(?!\p{L})|نکن|نزن|بی ?خیال|لازم نیست/iu;
 
 /** The owner's answer reads as a yes: a plain affirmative, or the first (recommended) option unless it is a no. */
 export function ownerSaidYes(answer, options = null) {
   const text = String(answer || "").trim();
-  if (!text || NO_RE.test(text)) return false;
+  if (!text || NO_RE.test(text) || HOLD_ANYWHERE.test(text)) return false;
   if (YES_RE.test(text)) return true;
   const first = Array.isArray(options) && options.length ? options[0] : null;
   const label = String(first && typeof first === "object" ? (first.label ?? "") : (first ?? "")).trim();

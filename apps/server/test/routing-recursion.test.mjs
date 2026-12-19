@@ -23,6 +23,7 @@ test("the run count never asks the router, which is what asks it", () => {
   assert.equal(/routeModel\s*\(/.test(body), false, "runsOnAccount must not call routeModel");
   assert.equal(/accountRoom\s*\(/.test(body), false, "runsOnAccount must not call accountRoom");
   assert.match(body, /lastRunProviders/, "the count must come from the store, in one query");
+  assert.match(body, /chatId !== excludeChatId/, "a chat being routed never counts itself as another concurrent run");
 });
 
 test("one batch query instead of one statement per running chat", () => {
@@ -50,5 +51,37 @@ test("one batch query instead of one statement per running chat", () => {
   assert.equal(store.lastRunProviders([null, undefined]).size, 0);
   assert.equal(store.lastRunProviders(["no-such-chat"]).size, 0);
 
+  fs.rmSync(dir, { recursive: true, force: true });
+});
+
+test("the last-run reads walk only the run.started index, never a chat's whole event log", () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "runs-plan-"));
+  const store = openStore(path.join(dir, "db.sqlite"));
+  const chat = store.createChat({ title: "c" });
+  store.appendEvent(chat.id, "r1", "run.started", { provider: "claude", model: "x" });
+  const plan = (sql) =>
+    store.db
+      .prepare(`EXPLAIN QUERY PLAN ${sql}`)
+      .all(chat.id)
+      .map((r) => r.detail)
+      .join(" ");
+  // On .46's 10M-event log, walking every event of the active chats was ~6 s per routing pick, and
+  // the single server thread stalled long enough for the page's requests to end in 504 (2026-12-17).
+  assert.match(
+    plan("SELECT json_extract(data, '$.provider') AS provider FROM events WHERE chat_id = ? AND type = 'run.started' ORDER BY id DESC LIMIT 1"),
+    /events_run_started/,
+    "lastRunProvider must use the partial index",
+  );
+  assert.match(
+    plan(
+      `SELECT g.chat_id, json_extract(e.data, '$.provider') AS provider
+       FROM (SELECT chat_id, MAX(id) AS id FROM events
+             WHERE type = 'run.started' AND chat_id IN (?)
+             GROUP BY chat_id) g
+       JOIN events e ON e.id = g.id`,
+    ),
+    /events_run_started/,
+    "lastRunProviders must use the partial index",
+  );
   fs.rmSync(dir, { recursive: true, force: true });
 });

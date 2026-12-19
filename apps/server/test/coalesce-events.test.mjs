@@ -122,3 +122,24 @@ test("old pieces are joined in place: same fold, fewer rows, a running run left 
     assert.deepEqual(store.eventsAfter(other.id, 0), before.b, "the running run is untouched");
   });
 });
+
+test("writePending never re-enters or duplicates when a bus event listener reads the store", async () => {
+  await withStore({ coalesceMs: 10_000 }, (store) => {
+    const chat = store.createChat({ title: "reentrant", mode: "agent" });
+    const runId = store.startRun(chat.id);
+    let listenerCalls = 0;
+    // Simulates live listeners (e.g. timeline-cache / index.mjs) that read the store inside bus.emit("event").
+    store.bus.on("event", (cid, ev) => {
+      if (ev.type === "text" || ev.type === "thinking") {
+        listenerCalls += 1;
+        store.getChat(cid);
+      }
+    });
+    store.appendEvent(chat.id, runId, "text", { text: "ابتدا ببینم سرور بجستان در د" });
+    store.appendEvent(chat.id, runId, "tool.started", { callId: "c1", name: "Bash", args: {} });
+    const texts = store.eventsAfter(chat.id, 0).filter((e) => e.type === "text");
+    assert.equal(texts.length, 1, `expected exactly 1 text row, got ${texts.length}`);
+    assert.equal(texts[0].data.text, "ابتدا ببینم سرور بجستان در د");
+    assert.equal(listenerCalls, 1);
+  });
+});

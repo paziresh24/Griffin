@@ -29,9 +29,8 @@ export function ListStatus({ loading = false, failed = false, onRetry = null, em
         <p>{t("گفتگوها هنوز بارگذاری نشد؛ چیزی پاک نشده است.")}</p>
         <p className="mt-1 text-xs">{t("دوباره تلاش می‌کنم…")}</p>
         {onRetry ? (
-          <button type="button" onClick={onRetry} className="mt-2 inline-flex items-center gap-1 rounded-lg px-3 py-1 text-xs text-primary hover:bg-muted">
-            <RotateCcw className="size-3" />
-            {t("تلاش دوباره")}
+          <button type="button" onClick={onRetry} title={t("تلاش دوباره")} aria-label={t("تلاش دوباره")} className="press mt-2 inline-flex size-8 items-center justify-center rounded-lg text-primary hover:bg-muted">
+            <RotateCcw className="size-4" />
           </button>
         ) : null}
       </div>

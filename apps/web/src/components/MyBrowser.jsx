@@ -1,8 +1,11 @@
 import { useCallback, useEffect, useState } from "react";
 import { AppWindow, Check, Copy, Download, Loader2, Trash2 } from "lucide-react";
+import { toast } from "sonner";
 import { api } from "../api.js";
 import { Group, Item } from "./SettingsParts.jsx";
 import { t } from "../i18n.js";
+import { copyText } from "../copy.js";
+import { useKeyedAction } from "../action.js";
 
 // Settings → «مرورگر من»: the owner's own Chrome through the Griffin extension (server my-browser.mjs,
 // extension apps/server/assets/chrome-extension). The page talks to the extension's content script with
@@ -59,12 +62,14 @@ export function MyBrowserSection() {
       setBusy(false);
     }
   };
-  const remove = async (id) => {
+  const [remove, removing] = useKeyedAction(async (id) => {
     await api(`/api/mybrowser/devices/${id}`, { method: "DELETE" });
     await load();
-  };
-  const copy = (value, what) => {
-    navigator.clipboard?.writeText(value).then(() => { setCopied(what); setTimeout(() => setCopied(""), 1500); }).catch(() => {});
+  }, { failText: t("دستگاه حذف نشد") });
+  const copy = async (value, what) => {
+    if (!(await copyText(value))) return toast.error(t("کپی نشد؛ متن را دستی انتخاب کنید."));
+    setCopied(what);
+    setTimeout(() => setCopied(""), 1500);
   };
 
   const devices = data?.devices || [];
@@ -135,8 +140,8 @@ export function MyBrowserSection() {
               title={d.label}
               subtitle={d.connected ? t("وصل است؛ ایجنت در این مرورگر کار می‌کند.") : t("الان وصل نیست؛ با باز شدن مرورگر خودش وصل می‌شود.")}
               trailing={
-                <button type="button" title={t("حذف")} className="rounded-lg border p-1.5 hover:bg-muted" onClick={() => remove(d.id)}>
-                  <Trash2 className="size-4" />
+                <button type="button" title={t("حذف")} aria-label={t("حذف")} disabled={removing === d.id} className="press rounded-lg border p-1.5 hover:bg-muted disabled:opacity-60" onClick={() => remove(d.id)}>
+                  {removing === d.id ? <Loader2 className="size-4 animate-spin" /> : <Trash2 className="size-4" />}
                 </button>
               }
             />

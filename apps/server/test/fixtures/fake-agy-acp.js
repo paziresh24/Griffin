@@ -52,7 +52,7 @@ let sessions = 0;
         }
         if (text === "QUOTED_BLOCK") {
           upd(sid, { sessionUpdate: "agent_thought_chunk", content: { type: "text", text: "explaining error" } });
-          upd(sid, { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "⚠ This service has been disabled in this account for violation of Terms of Service. Please submit an appeal to continue using this product." } });
+          upd(sid, { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "The account error you quoted is: ⚠ This service has been disabled in this account for violation of Terms of Service. Please submit an appeal to continue using this product." } });
           return ok({ stopReason: "end_turn" });
         }
         if (process.env.FAKE_STALL_FILE) {
@@ -61,14 +61,32 @@ let sessions = 0;
           upd(sid, { sessionUpdate: "agent_message_chunk", content: { type: "text", text: `continued after: ${text.slice(0, 20)}` } });
           return ok({ stopReason: "end_turn" });
         }
-        if (text === "BUSYONCE") {
-          // The agent still holds the previous turn for the first try; after session/cancel the next goes through.
+        if (text === "BUSYONCE") {          // The agent still holds the previous turn for the first try; after session/cancel the next goes through.
           globalThis.__busy = (globalThis.__busy || 0) + 1;
           if (globalThis.__busy === 1) return no("Invalid request: another turn is already in progress");
           upd(sid, { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "second try" } });
           return ok({ stopReason: "end_turn" });
         }
+        if (text === "BUSYWEDGED") {
+          // The first session never lets go of its turn (Kimi after a restart: cancel does nothing); a new session answers.
+          if (sessions <= 1) return no("Invalid request: another turn is already in progress");
+          upd(sid, { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "fresh session" } });
+          return ok({ stopReason: "end_turn" });
+        }
         if (text === "BUSYALWAYS") return no("Invalid request: another turn is already in progress");
+        if (text.includes("ECHOPROMPT")) {
+          upd(sid, { sessionUpdate: "agent_message_chunk", content: { type: "text", text } });
+          return ok({ stopReason: "end_turn" });
+        }
+        if (text === "IGNORECANCEL") return; // a turn session/cancel never ends (Kimi)
+        if (text === "BAREPROXY") {
+          // agy names the proxy row first and sends the real tool's arguments in a later update.
+          upd(sid, { sessionUpdate: "tool_call", toolCallId: "p1", title: "Run mcp_griffin_tool_call", kind: "other", status: "pending", rawInput: {} });
+          upd(sid, { sessionUpdate: "tool_call_update", toolCallId: "p1", status: "in_progress", rawInput: { name: "http_check", arguments: { url: "https://x" } } });
+          upd(sid, { sessionUpdate: "tool_call_update", toolCallId: "p1", status: "completed", content: [] });
+          upd(sid, { sessionUpdate: "usage_update", used: 1234, size: 262144, cost: { amount: 0.01, currency: "USD" } });
+          return ok({ stopReason: "end_turn" });
+        }
         if (text === "QUOTA") return no("RESOURCE_EXHAUSTED: quota exceeded");
         if (text === "LATE") {
           // agy settles session/prompt early: the reply and a running tool finish afterwards.

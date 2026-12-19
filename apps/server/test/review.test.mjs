@@ -80,7 +80,7 @@ test("a rejected change in the owner's own chat asks the owner, who can override
   const asks = { confirm: async (_chat, { question: q }) => { question = q; return { answered: true, answer: "بله", selected: ["بله"] }; } };
   const tools = reviewChangesOn({ debug_exec: { execute: async () => { ran = true; return "ok"; } } }, { chatId: "child", store: fakeStore("owner"), asks, reviewers: [reviewer("reject"), reviewer("reject")] });
   await tools.debug_exec.execute(WIPE);
-  assert.match(question, /دو بازبین/);
+  assert.match(question, /بازبین‌ها با این تغییر موافق نیستند/);
   assert.equal(ran, true);
 });
 
@@ -96,14 +96,14 @@ test("reviewers that never answer block without the never-retry message", async 
   assert.doesNotMatch(out.content[0].text, /دوباره نزن/);
 });
 
-test("a timed-out reviewer is retried once, then the other reviewer's approve stands", async () => {
+test("a timed-out reviewer gets one short try (no retry), then the other reviewer's approve stands", async () => {
   forgetReviews();
   let tries = 0;
   const slow = { label: "flash", ask: () => { tries++; return new Promise(() => {}); } };
   const store = fakeStore();
   const tools = reviewChangesOn({ gitlab_propose: { execute: async () => "proposed" } }, { chatId: "child", store, reviewers: [reviewer("approve"), slow], timeoutMs: 20 });
   assert.equal(await tools.gitlab_propose.execute({ repo: "a/b", branch: "griffin/x" }), "proposed");
-  assert.equal(tries, 2);
+  assert.equal(tries, 1);
   assert.equal(store.rows.at(-1).detail[1].verdict, "none");
 });
 
@@ -136,4 +136,69 @@ test("unparseable verdicts are no verdict, not a reject", () => {
   assert.equal(parseVerdict("sure, go ahead").verdict, "none");
   assert.match(parseVerdict("Credit balance is too low").reason, /Credit balance is too low/);
   assert.equal(parseVerdict('```json\n{"verdict":"approve","reason":"ok"}\n```').verdict, "approve");
+});
+
+// Audit 2026-12: the greedy /\{[\s\S]*\}/ swallowed two objects into one broken one and dropped the veto.
+test("a reject is never lost to extra text or a second object around it", () => {
+  assert.equal(parseVerdict('{"verdict":"reject","reason":"main"} and also {"confidence": 0.9}').verdict, "reject");
+  assert.equal(parseVerdict('Thinking {about} it… {"verdict":"approve"} wait, no: {"verdict":"reject","reason":"partial clone"}').verdict, "reject");
+  assert.equal(parseVerdict('{"verdict":"reject","reason":"cut off mid').verdict, "reject");
+  assert.equal(parseVerdict('{"verdict":"approve","reason":"a {braced} word"}').verdict, "approve");
+});
+
+test("owner's own chat: a split verdict or no answer runs the change with a note; only a full reject asks", async () => {
+  forgetReviews();
+  let ran = 0;
+  let asked = 0;
+  const asks = { confirm: async () => { asked += 1; return { answered: true, answer: "خیر" }; } };
+  const tool = { debug_exec: { execute: async () => { ran += 1; return { content: [{ type: "text", text: "ok" }] }; } } };
+  const split = reviewChangesOn(tool, { chatId: "child", store: fakeStore("owner"), asks, reviewers: [reviewer("approve"), reviewer("reject")] });
+  const out = await split.debug_exec.execute(WIPE);
+  assert.equal(ran, 1);
+  assert.equal(asked, 0);
+  assert.match(out.content.at(-1).text, /نظر بازبین‌ها یکی نبود/);
+  forgetReviews();
+  const silent = { label: "s", ask: () => new Promise(() => {}) };
+  const none = reviewChangesOn(tool, { chatId: "child", store: fakeStore("owner"), asks, reviewers: [silent, silent], timeoutMs: 20 });
+  const out2 = await none.debug_exec.execute(WIPE);
+  assert.equal(ran, 2, "fail-open in his own chat");
+  assert.match(out2.content.at(-1).text, /بدون بازبینی اجرا شد/);
+  assert.equal(asked, 0);
+});
+
+test("a stopped run ends the review at once and changes nothing", async () => {
+  forgetReviews();
+  let ran = false;
+  const slow = { label: "s", ask: () => new Promise(() => {}) };
+  const tools = reviewChangesOn({ debug_exec: { execute: async () => { ran = true; } } }, { chatId: "child", store: fakeStore(), reviewers: [slow, slow], timeoutMs: 60_000 });
+  const abort = new AbortController();
+  const started = Date.now();
+  const pending = tools.debug_exec.execute(WIPE, { signal: abort.signal });
+  setTimeout(() => abort.abort(), 20);
+  const out = await pending;
+  assert.ok(Date.now() - started < 5_000, "not the 60 s timeout");
+  assert.equal(out.isError, true);
+  assert.equal(ran, false);
+});
+
+test("reviewers see the current request (not the chat's first message) and what the tools returned", async () => {
+  forgetReviews();
+  const seen = [];
+  const store = fakeStore();
+  const base = store.allEvents;
+  store.allEvents = (id) => (id === "root" ? [...base("root"), { type: "user", data: { text: "حالا شاخهٔ hotfix را روی main ادغام کن" } }] : [...base(id), { type: "tool.done", data: { name: "debug_exec", result: { content: [{ type: "text", text: "warning: sparse checkout, 3 of 812 files" }] } } }]);
+  const tools = reviewChangesOn({ debug_exec: { execute: async () => "ran" } }, { chatId: "child", store, reviewers: [reviewer("approve", seen), reviewer("approve", seen)] });
+  await tools.debug_exec.execute(WIPE);
+  assert.match(seen[0], /Original request:\n[^\n]*hotfix را روی main/);
+  assert.match(seen[0], /sparse checkout, 3 of 812 files/);
+});
+
+test("a git push from the local Bash of another engine is reviewed; a plain command is not", async () => {
+  forgetReviews();
+  const seen = [];
+  const tools = reviewChangesOn({ Bash: { execute: async () => "ran" } }, { chatId: "child", store: fakeStore(), reviewers: [reviewer("approve", seen), reviewer("approve", seen)] });
+  await tools.Bash.execute({ command: "npm test && rm -rf dist" });
+  assert.equal(seen.length, 0);
+  await tools.Bash.execute({ command: "git push origin HEAD:main" });
+  assert.equal(seen.length, 2);
 });

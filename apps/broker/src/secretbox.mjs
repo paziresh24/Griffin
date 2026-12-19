@@ -34,14 +34,23 @@ export function createSecretStore({ dataDir }) {
     return key;
   }
 
+  // A file that exists but cannot be read or parsed is not an empty store: no write may replace it
+  // with a near-empty one (audit 2026-12: one set() after a read error wiped the box).
+  let unreadable = null;
   function load() {
     try {
-      return JSON.parse(fs.readFileSync(storeFile, "utf8")).items || {};
-    } catch {
+      const items = JSON.parse(fs.readFileSync(storeFile, "utf8")).items || {};
+      unreadable = null;
+      return items;
+    } catch (error) {
+      unreadable = error?.code === "ENOENT" ? null : error;
       return {};
     }
   }
-  const save = (items) => writePrivate(storeFile, JSON.stringify({ items }));
+  const save = (items) => {
+    if (unreadable) throw new Error(`secrets.json could not be read (${unreadable.code || unreadable.message}); not overwriting it`);
+    writePrivate(storeFile, JSON.stringify({ items }));
+  };
 
   function encrypt(plain) {
     const iv = crypto.randomBytes(12);

@@ -3,6 +3,13 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { redactSecrets } from "../src/push.mjs";
 
+test("redactSecrets keepUrlPaths: a chat read keeps the path (minus the query), credentials still go", () => {
+  const out = redactSecrets("MR https://user:pw@gitlab.example.com/group/app/-/merge_requests/814?private_token=glpat-abcdefghijklmnopqrstuv", { keepUrlPaths: true });
+  assert.equal(out, "MR https://gitlab.example.com/group/app/-/merge_requests/814?…");
+  assert.equal(redactSecrets("https://gitlab.example.com/group/app/-/merge_requests/814"), "https://gitlab.example.com/…", "the lock-screen default is unchanged");
+  assert.match(redactSecrets("https://hooks.slack.com/services/T000/B000/XXXXXXXXXXXXXXXXXXXXXXXX", { keepUrlPaths: true }), /^https:\/\/hooks\.slack\.com\/…$/);
+});
+
 const MB = 1024 * 1024;
 const adversarial = {
   "ab.ab.": "ab.".repeat(MB / 3),

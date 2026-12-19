@@ -1,10 +1,10 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { isReadOnlyTool, readOnlyWorkerTools, droppedTools } from "../src/worker-tools.mjs";
+import { isReadOnlyTool, readOnlyWorkerTools, droppedTools, toolReadOnly } from "../src/worker-tools.mjs";
 
 const READS = [
   "kube_get", "kube_logs", "kube_status", "kube_df", "gitlab_file", "gitlab_search", "gitlab_mr_changes", "gitlab_commits", "gitlab_pipeline",
-  "grafana_query", "grafana_dashboard", "grafana_panel_query", "metrics_query", "pg_query", "s3_list", "s3_get", "http_check", "dns_lookup",
+  "grafana_query", "grafana_dashboard", "grafana_panel_query", "metrics_query", "s3_list", "s3_get", "http_check", "dns_lookup",
   "tls_check", "repo_read", "repo_search", "repo_list", "arvan_dns_records", "arvan_reports", "nsin_dns_records", "nsin_analytics_query",
   "mikrotik_print", "mikrotik_ping", "jobs_list", "knowledge_list", "web_fetch", "web_search", "alerts_active", "incidents_list", "list_agents",
   "tool_output_read", "vcenter_vms", "ssh_status",
@@ -46,4 +46,18 @@ test("a worker has no tool that could start more agents or move a person", () =>
     assert.ok(!kept.includes(forbidden), forbidden);
   }
   assert.equal(kept.length, READS.length);
+});
+
+test("pg_query is not read-only anywhere but a worker, which gets it with write forced off", async () => {
+  assert.equal(isReadOnlyTool("pg_query"), false);
+  assert.equal(toolReadOnly("pg_query", { execute() {} }), false);
+  assert.equal(toolReadOnly("kube_get"), true);
+  assert.equal(toolReadOnly("frobnicate", { annotations: { readOnlyHint: true } }), true, "explicit catalog metadata wins");
+  assert.equal(toolReadOnly("kube_get", { readOnly: false }), false);
+  let seen = null;
+  const kept = readOnlyWorkerTools({ pg_query: { execute: (args) => (seen = args) } });
+  assert.equal(kept.pg_query.readOnly, true);
+  await kept.pg_query.execute({ sql: "delete from x", write: true });
+  assert.equal(seen.write, false);
+  assert.deepEqual(droppedTools({ pg_query: { execute() {} }, kube_delete: {} }), ["kube_delete"]);
 });

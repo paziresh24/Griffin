@@ -19,6 +19,19 @@ test("the goal is the last thing a person asked inside the compacted part", () =
   assert.doesNotMatch(text, /اول این را بکن/);
 });
 
+test("a system nudge is never the goal, alone or joined to the person's message", () => {
+  const { text } = buildCheckpoint([
+    user("دیپلوی سرویس پرداخت را چک کن"),
+    { role: "assistant", content: "" },
+    user("[تذکر سیستمی] بیش از ده فراخوانی ابزار بدون هیچ متنی گذشته است."),
+  ]);
+  assert.match(text, /دیپلوی سرویس پرداخت/);
+  assert.doesNotMatch(text, /تذکر سیستمی/);
+  const joined = buildCheckpoint([user("لاگ‌های nginx را بخوان\n\n[تذکر سیستمی] نوبت قبلی بدون متن تمام شد.")]).text;
+  assert.match(joined, /لاگ‌های nginx/);
+  assert.doesNotMatch(joined, /تذکر سیستمی/);
+});
+
 test("urls, paths, MR numbers, branches and commit ids are kept, once each", () => {
   const messages = [
     user("MR !681 و !681 را ببین: https://gitlab.example.com/acme/app/-/merge_requests/681"),

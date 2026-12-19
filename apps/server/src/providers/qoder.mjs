@@ -174,8 +174,95 @@ function qoderDriver({ id, apiKey, egress, onGrantSave, fetchImpl, startDaemonIm
 const str = (v) => (typeof v === "string" && v.trim() ? v.trim().slice(0, 120) : null);
 const withinTime = (promise, ms) => Promise.race([promise, new Promise((_, reject) => setTimeout(() => reject(new Error("timeout")), ms).unref?.())]);
 
+// Qoder's «your plan's credits are spent»: `inference.remoteChat.stream failed (403): {"pricingUrl":"https://qoder.com/pricing…"}`.
+// claude.mjs reads a spent plan from Claude's own wording, so the text gets that wording in front (the runner then
+// moves the work on as plan_limit instead of failing the chat: 13/17 Qoder errors died without a fallback).
+export const QODER_PLAN_LIMIT = /pricingUrl|qoder\.com(?:\.cn)?\/pricing|\b(?:credits?|quota)\b[^.\n]{0,40}\b(?:exhausted|exceeded|insufficient|used up)/i;
+export const QODER_PLAN_LIMIT_PREFIX = "Qoder usage limit reached (credits used up)";
+export const qoderLimitText = (text) => {
+  const s = String(text ?? "");
+  return QODER_PLAN_LIMIT.test(s) && !s.startsWith(QODER_PLAN_LIMIT_PREFIX) ? `${QODER_PLAN_LIMIT_PREFIX}: ${s}` : s;
+};
+
+const n = (v) => (Number.isFinite(Number(v)) ? Number(v) : 0);
+const usageSum = (u) => n(u?.input_tokens) + n(u?.output_tokens) + n(u?.cache_read_input_tokens) + n(u?.cache_creation_input_tokens);
+
+/**
+ * One Qoder result in the shape the Claude driver accounts: Qoder's daemon zeroes the result's
+ * input/output fields (64/64 runs recorded 0 tokens) while the per-model usage and the assistant messages
+ * still carry them. A zero `usage` is filled from modelUsage, else from what the assistant messages said.
+ */
+export function qoderResult(msg, assistantUsage = null) {
+  if (!msg || msg.type !== "result") return msg;
+  let out = msg;
+  if (out.is_error || (out.subtype && out.subtype !== "success")) {
+    const result = typeof out.result === "string" ? qoderLimitText(out.result) : out.result;
+    const errors = Array.isArray(out.errors) ? out.errors.map((e) => (typeof e === "string" ? qoderLimitText(e) : e)) : out.errors;
+    if (result !== out.result || errors?.some((e, i) => e !== out.errors[i])) out = { ...out, result, errors };
+  }
+  if (usageSum(out.usage) > 0) return out;
+  const models = Object.values(out.modelUsage || {});
+  const fromModels = models.reduce(
+    (acc, m) => ({
+      input_tokens: acc.input_tokens + n(m?.inputTokens),
+      output_tokens: acc.output_tokens + n(m?.outputTokens),
+      cache_read_input_tokens: acc.cache_read_input_tokens + n(m?.cacheReadInputTokens),
+      cache_creation_input_tokens: acc.cache_creation_input_tokens + n(m?.cacheCreationInputTokens),
+    }),
+    { input_tokens: 0, output_tokens: 0, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 },
+  );
+  const filled = usageSum(fromModels) > 0 ? fromModels : usageSum(assistantUsage) > 0 ? assistantUsage : null;
+  return filled ? { ...out, usage: { ...(out.usage || {}), ...filled } } : out;
+}
+
+/** A Qoder query whose messages pass through qoderResult; every other Query method is the SDK's own. */
+export function qoderQuery(queryImpl) {
+  return (args) => {
+    const q = queryImpl(args);
+    if (!q || typeof q[Symbol.asyncIterator] !== "function") return q;
+    const seen = new Map(); // assistant message id -> its usage (one message streams in several parts)
+    const assistantUsage = () => {
+      const sum = { input_tokens: 0, output_tokens: 0, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 };
+      for (const u of seen.values()) for (const k of Object.keys(sum)) sum[k] += n(u?.[k]);
+      return sum;
+    };
+    const map = (msg) => {
+      if (msg?.type === "assistant" && msg.message?.usage) seen.set(msg.message.id || `#${seen.size}`, msg.message.usage);
+      if (msg?.type === "result") {
+        const out = qoderResult(msg, assistantUsage());
+        seen.clear();
+        return out;
+      }
+      return msg;
+    };
+    const rethrow = (error) => {
+      if (error instanceof Error && QODER_PLAN_LIMIT.test(error.message)) error.message = qoderLimitText(error.message);
+      throw error;
+    };
+    const iterator = () => {
+      const it = q[Symbol.asyncIterator]();
+      return {
+        next: (...a) => Promise.resolve(it.next(...a)).then((r) => (r?.done ? r : { ...r, value: map(r.value) }), rethrow),
+        return: (...a) => (it.return ? it.return(...a) : Promise.resolve({ done: true, value: undefined })),
+        throw: (...a) => (it.throw ? it.throw(...a) : Promise.reject(a[0])),
+        [Symbol.asyncIterator]() {
+          return this;
+        },
+      };
+    };
+    return new Proxy(q, {
+      get(target, prop) {
+        if (prop === Symbol.asyncIterator) return iterator;
+        const v = Reflect.get(target, prop, target);
+        return typeof v === "function" ? v.bind(target) : v;
+      },
+    });
+  };
+}
+
 // queryImpl / startDaemonImpl / forkImpl: injected so a test runs the whole provider without a CLI.
-export function createQoderProvider({ id = PROVIDER_QODER, apiKey, defaultModel = "auto", egress = null, onGrantSave = null, fetchImpl = fetch, queryImpl = query, startDaemonImpl = startDaemon, forkImpl = sdkForkSession } = {}) {
+export function createQoderProvider({ id = PROVIDER_QODER, apiKey, defaultModel = "auto", egress = null, onGrantSave = null, fetchImpl = fetch, queryImpl: rawQueryImpl = query, startDaemonImpl = startDaemon, forkImpl = sdkForkSession } = {}) {
+  const queryImpl = qoderQuery(rawQueryImpl);
   const oauthGrant = parseQoderOAuthGrant(apiKey);
   const live = { models: null, modelsAt: 0, modelsTtl: 0, modelsAsk: null, account: undefined, accountAt: 0 };
   // What the picker shows, remembered with its own lifetime: a real live catalog for an hour, a weak

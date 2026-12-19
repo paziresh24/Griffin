@@ -1,6 +1,20 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { admission, claudeSafety, hardenedEnv, isSubscriptionKey, sendSettings } from "../src/claude-safety.mjs";
+import { admission, claudeSafety, hardenedEnv, isSubscriptionKey, sendSettings, soleAccountFlags } from "../src/claude-safety.mjs";
+
+test("a lone Claude account keeps its pacing unless CLAUDE_SOLE_ACCOUNT_BOOST=on", () => {
+  const e = (kv = {}) => (key, fallback = "") => (key in kv ? String(kv[key]) : fallback);
+  const quiet = claudeSafety(e());
+  assert.equal(quiet.soleAccountBoost, false);
+  assert.equal(soleAccountFlags(quiet, 1), quiet, "default: one account is paced like any other");
+  assert.deepEqual(admission(soleAccountFlags(quiet, 1), { concurrent: 2 }), { ok: false, reason: "concurrent" });
+  assert.deepEqual(admission(soleAccountFlags(quiet, 1), { ageDays: 1, load: 50 }), { ok: false, reason: "warmup" });
+  const loud = claudeSafety(e({ CLAUDE_SOLE_ACCOUNT_BOOST: "on" }));
+  const lifted = soleAccountFlags(loud, 1);
+  assert.equal(lifted.maxConcurrent, 6);
+  assert.equal(lifted.warmup, false);
+  assert.equal(soleAccountFlags(loud, 2), loud, "with two accounts the boost never applies");
+});
 
 // genv stand-in with defaults from the module, override what a test needs.
 const env = (kv = {}) => (key, fallback = "") => (key in kv ? String(kv[key]) : fallback);

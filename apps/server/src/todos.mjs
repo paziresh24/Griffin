@@ -9,11 +9,43 @@ import { addOwnerTask, listOwnerTasks, removeOwnerTask } from "./inbox.mjs";
 export const TODO_TOOL = "todo_write";
 export const OWNER_TASK_TOOL = "owner_task";
 const NATIVE = new Set(["updateTodos", "TodoWrite"]);
+// Newer Claude Code keeps its list one task at a time (TaskCreate / TaskUpdate) instead of TodoWrite's
+// whole list: copied here item by item, so the board still shows «۲/۵ — <step>» (2026-12 audit).
+const TASK_CREATE = "TaskCreate";
+const TASK_UPDATE = "TaskUpdate";
 const key = (chatId) => `todo:${chatId}`;
 const reply = (text, isError = false) => ({ ...(isError ? { isError: true } : {}), content: [{ type: "text", text }] });
 
 // Engines name statuses their own way (Cursor TODO_STATUS_*, Claude in_progress, a title instead
 // of content); the board reads one shape.
+/** One TaskCreate/TaskUpdate applied to a stored list ([{ content, status, id? }]); the new list. */
+export function applyTaskTool(todos, name, args = {}, result = null) {
+  const list = Array.isArray(todos) ? todos.map((t) => ({ ...t })) : [];
+  if (name === TASK_CREATE) {
+    const content = String(args.subject ?? args.title ?? args.content ?? args.description ?? "").trim();
+    if (!content) return list;
+    // Its id: what the engine answered («Task #3 created …»), else the next number (Claude numbers them 1, 2, …).
+    const said = /#?(\d+)/.exec(typeof result === "string" ? result : JSON.stringify(result ?? ""))?.[1];
+    const id = String(args.taskId ?? args.id ?? said ?? list.length + 1);
+    if (list.some((t) => t.id === id)) return list;
+    list.push({ id, content, status: "pending" });
+    return list;
+  }
+  if (name === TASK_UPDATE) {
+    const id = String(args.taskId ?? args.id ?? "");
+    const at = list.findIndex((t) => t.id === id);
+    if (at < 0) return list;
+    if (args.status === "deleted") {
+      list.splice(at, 1);
+      return list;
+    }
+    if (args.subject) list[at].content = String(args.subject);
+    if (args.status) list[at].status = String(args.status);
+    return list;
+  }
+  return list;
+}
+
 export function normalizeTodos(list) {
   // A model sometimes passes the list as a JSON string (2026-10-30).
   if (typeof list === "string") {
@@ -30,6 +62,7 @@ export function normalizeTodos(list) {
       return {
         content: maskText(String(t?.content ?? t?.title ?? "")).trim().slice(0, 200),
         status: /cancel/i.test(status) ? "cancelled" : /complete|done/i.test(status) ? "completed" : /progress|doing/i.test(status) ? "in_progress" : "pending",
+        ...(t?.id != null && t.id !== "" ? { id: String(t.id).slice(0, 40) } : {}),
       };
     })
     .filter((t) => t.content)
@@ -138,9 +171,16 @@ export function openChoresLine(store, chatId) {
 export function watchTodos(store, { pendingDelegates = () => 0 } = {}) {
   const onEvent = (chatId, event) => {
     try {
-      if (event?.type !== "tool.done" || !NATIVE.has(event.data?.name)) return;
+      if (event?.type !== "tool.done") return;
+      const name = event.data?.name;
+      if (!NATIVE.has(name) && name !== TASK_CREATE && name !== TASK_UPDATE) return;
       // A call the engine refused set no steps.
       if (event.data?.result?.status === "error") return;
+      if (name === TASK_CREATE || name === TASK_UPDATE) {
+        const value = event.data?.result?.value ?? event.data?.result;
+        saveTodos(store, chatId, applyTaskTool(store.getKv(key(chatId))?.todos, name, event.data?.args || {}, value));
+        return;
+      }
       const value = event.data?.result?.value ?? event.data?.result;
       const list = [value?.todos, event.data?.args?.todos].find((l) => Array.isArray(l) || typeof l === "string");
       if (list != null) saveTodos(store, chatId, list);

@@ -80,7 +80,7 @@ export function createVersionWatch({ current, fetchShell, isHidden, reload, onAv
     }
   };
 
-  return { check, hold, visibilityChanged, available: () => known };
+  return { check, hold, visibilityChanged, available: () => known, held: () => holds > 0 };
 }
 
 // What the page holds that a reload would lose and nothing saves: text the owner typed into a box
@@ -136,6 +136,28 @@ export function reloadNow() {
   window.location.reload();
 }
 
+// Typed, unsaved text on the page (set by startVersionWatch); false before it runs.
+let typedWorkNow = () => false;
+
+/** True when nothing on the page holds a reload off (a recording, an unsent message, typed text). */
+export function reloadIsFree() {
+  return !(watch?.held() || typedWorkNow());
+}
+
+/**
+ * A reload the app wants by itself (an update applied, a lost code chunk): done now only when nothing
+ * would be lost; otherwise the «صفحهٔ تازه آماده است» line appears and the owner reloads when ready
+ * (audit 12-17: UpdateNotice and stale-chunks reloaded in the middle of work). Returns whether it reloaded.
+ */
+export function reloadWhenFree() {
+  if (!reloadIsFree()) {
+    notify();
+    return false;
+  }
+  reloadNow();
+  return true;
+}
+
 const LAST_RELOAD = "griffin:auto-reload-at";
 function readSession(key) {
   try {
@@ -189,6 +211,7 @@ export function startVersionWatch() {
     }
     return fields;
   };
+  typedWorkNow = () => pageBusy(typedFields, typedNow());
   watch = createVersionWatch({
     current,
     fetchShell: async () => {

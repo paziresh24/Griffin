@@ -23,7 +23,7 @@ export const FEATURE_GROUPS = [
   { id: "web", label: t("وب و پیش‌نمایش"), section: "config" },
   { id: "backup", label: t("بکاپ"), section: "config" },
   { id: "access", label: t("دسترسی و سیستم"), section: "config" },
-  { id: "stt", label: t("تبدیل صدا به متن"), section: "chat" },
+  { id: "stt", label: t("تبدیل صدا به متن"), section: "voice" },
 ];
 
 export const FEATURES = [
@@ -71,6 +71,7 @@ export const FEATURES = [
   { key: "CLAUDE_WARMUP", group: "claude", title: t("گرم‌کردن اکانت تازه"), help: t("اکانت تازهٔ Claude در روزهای اول تا یک سقف نرم روزانه کار می‌کند تا یک‌جا کل سهم هفته را نسوزاند."), def: "on", since: "2026-11-25" },
   { key: "CLAUDE_WARMUP_DAILY_PERCENT", group: "claude", title: t("سقف نرم روزانهٔ اکانت تازه"), help: t("درصد سهمی که اکانت تازه در روزهای اول می‌تواند مصرف کند."), def: "35", since: "2026-11-25" },
   { key: "CLAUDE_WARMUP_DAYS", group: "claude", title: t("چند روز اکانت تازه بماند"), help: t("چند روز اول یک اکانت تازه حساب شود."), def: "3", since: "2026-11-25" },
+  { key: "CLAUDE_SOLE_ACCOUNT_BOOST", group: "claude", title: t("بی‌مهار شدن تک‌اکانت Claude"), help: t("وقتی فقط یک اکانت Claude سالم دارید، تا ۶ اجرای هم‌زمان روی همان اکانت می‌رود و گرم‌کردن اکانت تازه خاموش می‌شود تا گفتگوها به موتور دیگری نروند. این همان الگوی پرمصرفی است که مهار ضدبن جلویش را می‌گیرد؛ پیش‌فرض خاموش."), def: "off", since: "2026-12-18", careful: true },
   { key: "STATE_GUARD", group: "guard", title: t("قفل پوشهٔ داده"), help: t("ترمینال و هر ابزار دیگر نمی‌تواند در انبار دانش و پوشهٔ داده (توکن مالک، کلید رمزها، پایگاه داده) بنویسد؛ خواندن آزاد است."), def: "off", requires: "CLAUDE_CODE", careful: true },
   { key: "GIT_IDENTITY_GUARD", group: "guard", title: t("قفل هویت کامیت"), help: t("ترمینال نمی‌تواند نام و ایمیل کامیت را خودش انتخاب کند؛ کامیت با هویت گیت همان کسی ساخته می‌شود که پوش می‌کند."), def: "on", requires: "CLAUDE_CODE", since: "2026-10-29", careful: true },
   { key: "PEER_BRIDGE_GUARD", group: "guard", title: t("همکار فقط از راه شبکه"), help: t("ایجنت برای کار خواستن از ایجنت همکار فقط از شبکهٔ ایجنت‌ها استفاده می‌کند، نه یک اتصال دست‌ساز؛ این‌طور جواب دیررس هم خودش به همان گفتگو برمی‌گردد."), def: "on", since: "2026-11-09", careful: true },
@@ -119,9 +120,16 @@ export const FEATURES = [
   { key: "OPS_MODE", group: "access", title: t("اتاق عملیات هشدارها"), help: t("خاموش، فقط ثبت، فقط بحرانی‌ها یا سایه."), restart: true, choices: { "off": t("خاموش"), "record": t("فقط ثبت"), "critical": t("فقط بحرانی"), "shadow": t("سایه") } },
   { key: "NETWORK_ADMIT", group: "access", title: t("عضو تازهٔ شبکهٔ ایجنت‌ها"), help: t("نصبی که روی دامنه‌های شرکت سلام می‌کند: خودکار فوراً عضو می‌شود؛ با تأیید مالک غیرفعال می‌ماند و کارت «منتظر شما» می‌آید. عضوهای فعلی دست نمی‌خورند."), def: "auto", choices: { auto: t("خودکار"), owner: t("با تأیید مالک") }, since: "2026-10-30", careful: true },
   { key: "PEER_SELF_SERVE", group: "access", title: t("راهنمای «خودت انجام بده»"), help: t("متنی که به ایجنت همکاران داده می‌شود. {user} شناسهٔ همکار است."), multiline: true },
-  { key: "STT_BASE_URL", group: "stt", title: t("تبدیل صدا به متن: آدرس سرویس"), help: t("در «گفتگو و اعلان» تنظیم می‌شود.") },
-  { key: "STT_MODEL", group: "stt", title: t("تبدیل صدا به متن: مدل"), help: t("در «گفتگو و اعلان» تنظیم می‌شود.") },
-  { key: "STT_LANGUAGE", group: "stt", title: t("تبدیل صدا به متن: زبان"), help: t("در «گفتگو و اعلان» تنظیم می‌شود.") },
+  { key: "STT_BASE_URL", group: "stt", title: t("تبدیل صدا به متن: آدرس سرویس"), help: t("در «ظاهر و گفتگو ← صدا و گفتار» تنظیم می‌شود.") },
+  { key: "STT_MODEL", group: "stt", title: t("تبدیل صدا به متن: مدل"), help: t("در «ظاهر و گفتگو ← صدا و گفتار» تنظیم می‌شود.") },
+  { key: "STT_LANGUAGE", group: "stt", title: t("تبدیل صدا به متن: زبان"), help: t("در «ظاهر و گفتگو ← صدا و گفتار» تنظیم می‌شود.") },
+  { key: "STT_PROXY_URL", group: "stt", title: t("تبدیل صدا به متن: پراکسی خروجی"), help: t("پراکسی اختصاصی برای درخواست‌های تبدیل صدا؛ خالی یعنی از پراکسی عمومی سرور استفاده می‌شود.") },
+  { key: "STT_SOURCE", group: "stt", title: t("تبدیل صدا به متن: منبع کلید"), help: t("کلید اختصاصی STT یا استفاده از کلید یکی از موتورهای فعلی.") },
+  { key: "TELEGRAM_VOICE_STT", group: "stt", title: t("تبدیل خودکار ویس تلگرام"), help: t("کدام پیام‌های صوتی تلگرام خودکار به متن تبدیل شوند (همکاران زیر نظر، پی‌وی‌ها، همه یا خاموش)."), def: "watched", choices: { watched: t("همکاران زیر نظر"), dms: t("همهٔ پی‌وی‌ها"), all: t("همه (حتی ویس خودم)"), off: t("خاموش") } },
+  { key: "TELEGRAM_BOT_VOICE_STT", group: "stt", title: t("تبدیل خودکار ویس ربات"), help: t("پیام‌های صوتی دریافتی در ربات تلگرام/بله به متن تبدیل شوند."), def: "on" },
+  { key: "ORCHESTRATOR", group: "models", title: t("هماهنگ‌کنندهٔ چندایجنتی (Orchestrator)"), help: t("کارهای پیچیده را بین زیرکارگرهای موازی تقسیم و جمع‌بندی می‌کند."), def: "on" },
+  { key: "WORKER_MODELS", group: "models", title: t("مدل‌های زیرکارگر (Workers)"), help: t("فهرست مدل‌های مجاز برای زیرکارهای موازی هماهنگ‌کننده (اختیاری).") },
+  { key: "SUBAGENT_MODEL", group: "models", title: t("مدل پیش‌فرض زیرایجنت‌های Claude"), help: t("مدل سبک پیش‌فرض (مثلاً haiku) برای زیرایجنت‌های Agent در Claude Code تا مدل‌های قوی مثل Opus و Sonnet کارهای جمع‌آوری داده را سریع و ارزان واگذار کنند. off یعنی همان مدل والد.") },
 ];
 
 const BY_KEY = new Map(FEATURES.map((f) => [f.key, f]));

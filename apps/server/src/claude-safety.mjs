@@ -23,11 +23,13 @@
 //   CLAUDE_MAX_CONCURRENT  <n>     default 2    — runs allowed at once on one OAuth account
 //   CLAUDE_BACKGROUND_OFF  on|off  default on   — keep background work off subscription accounts
 //   CLAUDE_WARMUP          on|off  default on   — soft daily cap for a brand-new account
+//   CLAUDE_SOLE_ACCOUNT_BOOST on|off default off — with ONE usable Claude account allow 6 runs at once
+//                                     and skip warmup (the overhaul's behaviour; bypasses pacing)
 
 /** Whether a stored provider secret is a subscription (OAuth / login-dir) plan to pace, vs an API key. */
 export const isSubscriptionKey = (key) => {
   const k = String(key || "");
-  return k.startsWith("sk-ant-oat") || k === "claude-code-login" || k.startsWith("claude-login:");
+  return k.startsWith("sk-ant-oat") || k === "claude-code-login" || k.startsWith("claude-login:") || k.startsWith("claude-login-dir:");
 };
 
 /** Read a boolean switch the way every other setting is read: only "on" means on. */
@@ -74,7 +76,20 @@ export function claudeSafety(genv) {
     warmup: notOff(genv, "CLAUDE_WARMUP"),
     warmupDailyPercent: Number(genv("CLAUDE_WARMUP_DAILY_PERCENT", "35")) || 35,
     warmupDays: Number(genv("CLAUDE_WARMUP_DAYS", "3")) || 3,
+    // An install with a single Claude account used to get its pacing lifted (6 at once, no warmup)
+    // so runs would not spill to another vendor. That is exactly the farm-shaped burst the switches
+    // above exist to stop, so it is opt-in now.
+    soleAccountBoost: on(genv, "CLAUDE_SOLE_ACCOUNT_BOOST"),
   };
+}
+
+/**
+ * The flags admission() should use for one account, given how many plain Claude accounts are usable.
+ * Only an explicit CLAUDE_SOLE_ACCOUNT_BOOST=on lifts the pacing for a lone account.
+ */
+export function soleAccountFlags(flags, usablePlainClaude) {
+  if (!flags.soleAccountBoost || usablePlainClaude > 1) return flags;
+  return { ...flags, maxConcurrent: Math.max(flags.maxConcurrent, 6), warmup: false };
 }
 
 /**

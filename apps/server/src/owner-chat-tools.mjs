@@ -22,7 +22,7 @@ import { isGlobalChat } from "./integrations/mother.mjs";
 import { consultOf } from "./peers.mjs";
 import { redactSecrets } from "./push.mjs";
 import { cleanLabel, fenceFor, thirdPartyKey } from "./related.mjs";
-import { CHAT_SEND_PREFIX, THIRD_PARTY_USER_PREFIXES } from "./knowledge-trust.mjs";
+import { CHAT_SEND_PREFIX, OWN_CHAT_SEND_PREFIX, THIRD_PARTY_USER_PREFIXES } from "./knowledge-trust.mjs";
 
 export const OWNER_CHAT_TOOL_NAMES = ["chat_list", "chat_read", "chat_inspect", "chat_send", "chat_archive", "notify_owner"];
 export const OWNER_CHAT_TOOLS_CONFIG = "OWNER_CHAT_TOOLS";
@@ -43,8 +43,9 @@ const NOTIFY_MAX = 3000;
 export const NOTIFY_FILE_MAX_BYTES = 20 * 1024 * 1024;
 const FILE_MIME = { ".csv": "text/csv", ".txt": "text/plain", ".pdf": "application/pdf", ".json": "application/json", ".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", ".zip": "application/zip", ".md": "text/markdown" };
 // The head every chat_send message starts with; the receiver's hop is read back from it.
-export const sendHead = (title, hop) => `${CHAT_SEND_PREFIX}${cleanLabel(title, 80) || "بی‌نام"}» [hop ${hop}]: `;
-const HOP_RE = /^پیام از چت «[^«»]*» \[hop (\d+)\]: /;
+// clean: the sending chat holds no one else's words — its own head, which does not hold the receiver's shell.
+export const sendHead = (title, hop, { clean = false } = {}) => `${clean ? OWN_CHAT_SEND_PREFIX : CHAT_SEND_PREFIX}${cleanLabel(title, 80) || "بی‌نام"}» [hop ${hop}]: `;
+const HOP_RE = /^پیام از چت (?:خودتان )?«[^«»]*» \[hop (\d+)\]: /;
 
 const ok = (value) => ({ content: [{ type: "text", text: JSON.stringify(value) }] });
 const fail = (error) => ({ isError: true, content: [{ type: "text", text: JSON.stringify({ error: String(error?.message || error) }) }] });
@@ -88,7 +89,7 @@ export function isOwnersMessage(store, event) {
   const data = event?.data || {};
   if (data.from && data.from.kind !== "owner_web") return false;
   const text = String(data.text || "");
-  if ([...THIRD_PARTY_USER_PREFIXES, CHAT_SEND_PREFIX].some((p) => text.startsWith(p))) return false;
+  if ([...THIRD_PARTY_USER_PREFIXES, CHAT_SEND_PREFIX, OWN_CHAT_SEND_PREFIX].some((p) => text.startsWith(p))) return false;
   if (data.ownerText) return true;
   return Number(event.id) <= (Number(store.getKv(OWNER_TEXT_SINCE)) || 0);
 }
@@ -142,7 +143,7 @@ export function compactTranscript(events, { limit = 30, cap = READ_CAP } = {}) {
     lines.push(`assistant${state}: ${text}${tools.length ? `${text ? "\n" : ""}[tools: ${tools.join(", ")}]` : ""}`);
   }
   // Redacted whole before the cap (the newest part is what is kept).
-  let text = redactSecrets(lines.join("\n\n"), { maxLength: Infinity });
+  let text = redactSecrets(lines.join("\n\n"), { maxLength: Infinity, keepUrlPaths: true });
   if (text.length > cap) text = `…${text.slice(text.length - cap + 1)}`;
   return { text, messages: lines.length };
 }
@@ -158,6 +159,9 @@ export function createOwnerChatToolkit({
   route = () => null,
   // Folders a notify_owner file may come from (index.mjs passes the install's workspace).
   fileRoots = [],
+  // Whether a chat (or one it is made of) holds someone else's words (knowledge-trust.mjs
+  // heldOthersWords). Unknown = held: its chat_send then holds the receiver like a colleague's text.
+  heldOthersWords = () => true,
   now = () => Date.now(),
 }) {
   const lastNotify = new Map(); // chatId -> ms of the last notify_owner that went out
@@ -216,8 +220,31 @@ export function createOwnerChatToolkit({
   // Only the owner's own words end the chain (runner.send stores ownerText on the user event); a
   // system message — a subtask report, the plan-limit «continue», a verify correction — is stepped
   // over, never read as the owner moving on.
+  // Folds only the tail since the owner's last messages, not the chat's whole history (audit 2026-12:
+  // every chat_send folded every event of two chats): from the k-th newest user event the owner wrote,
+  // doubling k until the walk stops inside the tail (or the tail is the whole chat).
   function hopOf(id) {
-    const events = [...store.allEvents(id)];
+    const ownerIds = [];
+    const owners = store.userEventsDesc ? store.userEventsDesc(id) : null;
+    const ownerAt = (k) => {
+      while (owners && ownerIds.length < k) {
+        const next = owners.next();
+        if (next.done) break;
+        if (next.value.data?.ownerText) ownerIds.push(next.value.id);
+      }
+      return ownerIds.length >= k ? ownerIds[k - 1] - 1 : 0;
+    };
+    for (let k = 2; ; k *= 2) {
+      const from = owners ? ownerAt(k) : 0;
+      const { hop, settled } = hopSince(id, from);
+      if (settled || from === 0) {
+        owners?.return?.();
+        return hop;
+      }
+    }
+  }
+  function hopSince(id, afterId) {
+    const events = [...store.allEvents(id, afterId)];
     const raw = new Map(events.filter((e) => e.type === "user").map((e) => [`u${e.id}`, e.data || {}]));
     const users = deliveredMessages(events).filter((m) => m.role === "user");
     let hop = 0;
@@ -225,12 +252,12 @@ export function createOwnerChatToolkit({
       const data = raw.get(users[i].id) || {};
       const text = String(users[i].text || "");
       const from = users[i].from;
-      if ((from && from.kind !== "owner_web") || THIRD_PARTY_USER_PREFIXES.some((p) => text.startsWith(p))) return SEND_MAX_HOP;
+      if ((from && from.kind !== "owner_web") || THIRD_PARTY_USER_PREFIXES.some((p) => text.startsWith(p))) return { hop: SEND_MAX_HOP, settled: true };
       const match = HOP_RE.exec(text);
       if (match) hop = Math.max(hop, Number(match[1]) || 0);
-      else if (data.ownerText) break;
+      else if (data.ownerText) return { hop, settled: true };
     }
-    return hop;
+    return { hop, settled: false };
   }
   // A side chat or a consult answers for its main chat too: the higher of the two.
   const inboundHop = (chat) => Math.max(hopOf(chat.id), hopOf(senderOf(chat)));
@@ -247,10 +274,14 @@ export function createOwnerChatToolkit({
     };
   }
 
-  function tools(chatId) {
+  // ownerJob: the run of a job the owner wrote (offersOwnerChatTools): it may list his chats, hand
+  // its result to one (chat_send) and ring him — not read, inspect or archive them (2026-12 audit:
+  // the tools were offered and then refused here, so its report never reached him).
+  function tools(chatId, { ownerJob = false } = {}) {
     const here = store.getChat(chatId);
-    if (!isOwnerChat(store, here)) return {};
-    return {
+    const jobRun = Boolean(ownerJob && here?.job_id);
+    if (!isOwnerChat(store, here) && !jobRun) return {};
+    const all = {
       chat_list: {
         description:
           "List the owner's own chats, newest first — or find them by title with `query`. Returns [{id, title, updatedAt, runStatus, repo, model, link, current}] — `link` is the chat's web address (the owner can open or share it), `current` marks this chat. Use before chat_read / chat_send / chat_archive.",
@@ -411,7 +442,7 @@ export function createOwnerChatToolkit({
           const text = str(args?.text, SEND_TEXT_MAX);
           if (!text) return fail("text is required");
           const from = store.getChat(chatId);
-          if (!isOwnerChat(store, from)) return fail("chat_send works only from one of the owner's own chats");
+          if (!isOwnerChat(store, from) && !jobRun) return fail("chat_send works only from one of the owner's own chats");
           if (targetId === chatId) return fail("chat_send is for another chat — this is the chat you are in; just answer here");
           const target = store.getChat(targetId);
           if (!target) return fail("chat not found");
@@ -442,7 +473,10 @@ export function createOwnerChatToolkit({
           if (sendTimesAll.length >= SEND_GLOBAL_MAX) return fail(`rate limited: ${SEND_GLOBAL_MAX} chat_send messages per hour across all chats. Stop sending; put the rest in your reply here.`);
           sendTimes.set(sender, [...mine, at]);
           sendTimesAll.push(at);
-          const message = `${sendHead(store.getChat(sender)?.title || from.title, hop)}${text}`;
+          // From his own chat that holds no one else's words (nor does the one it works for): his own
+          // work, which does not hold the receiver. A job's run, or any doubt, keeps the old head.
+          const clean = !jobRun && !heldOthersWords(from.id) && (sender === from.id || !heldOthersWords(sender));
+          const message = `${sendHead(store.getChat(sender)?.title || from.title, hop, { clean })}${text}`;
           try {
             const sent = await runner.send(target.id, { text: message, images: [], intent: runner.isActive(target.id) ? "queue" : "send" });
             return ok(sent?.delivered === "run" || sent?.delivered === "steered" ? { delivered: true, chatId: target.id } : { queued: true, chatId: target.id });
@@ -486,6 +520,7 @@ export function createOwnerChatToolkit({
         },
       },
     };
+    return jobRun ? { chat_list: all.chat_list, chat_send: all.chat_send, notify_owner: all.notify_owner } : all;
   }
 
   return { tools };

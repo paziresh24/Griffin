@@ -27,6 +27,17 @@ export { PROVIDER_OPENAI };
 
 // Not a ration (owner 2026-09-25: a cap hides the real problem — fix the cause): a model that
 // needs 300 tool rounds in one send is in a loop, and the run fails loudly so it gets looked at.
+// A model stuck in a degenerate loop repeats one sentence for hundreds of thousands of tokens (Gemini 4
+// Hydrogen, 2026-12-18: 1.3M characters). Checked every ~1000 new characters: the last 80 characters
+// turning up 12+ times inside the last 8000 means the stream is cut.
+export function isTextRepeatLoop(text) {
+  if (!text || text.length < 3000) return false;
+  const window = text.slice(-8000);
+  const probe = text.slice(-80);
+  let count = 0;
+  for (let at = window.indexOf(probe); at >= 0; at = window.indexOf(probe, at + probe.length)) count += 1;
+  return count >= 12;
+}
 const RUNAWAY_ROUNDS = Math.max(2, Number(process.env.GRIFFIN_OPENAI_MAX_ROUNDS) || 300);
 
 // Context management (dsh compaction-seam pattern, adapted): sessions grow without bound and one
@@ -47,6 +58,10 @@ const STUCK_AFTER = Math.max(2, Number(process.env.GRIFFIN_OPENAI_STUCK_AFTER) |
 const STUCK_NUDGE =
   "[تذکر سیستمی] همین فراخوانی ابزار را با آرگومان‌های یکسان چند بار پشت‌سرهم زدی و نتیجه همان بود. " +
   "از حلقه خارج شو: یا نتیجه را بپذیر و کار را ادامه بده، یا روش دیگری امتحان کن. همان فراخوانی را دوباره تکرار نکن.";
+const PLAN_TOOL_PREFIX = "griffin__";
+const NEAR_STUCK_NUDGE =
+  "[تذکر سیستمی] چند دور پشت‌سرهم همان ابزار را با آرگومان‌های تقریباً یکسان (فقط زمان یا شماره عوض شده) صدا زدی. " +
+  "این حلقه پیشرفتی نمی‌سازد: نتیجهٔ فعلی را جمع‌بندی کن و جواب بده، یا روش دیگری امتحان کن. اگر باید بعداً دوباره سر بزنی، از یادآور استفاده کن نه از تکرار.";
 
 // Pace detection: a long streak of one-short-terminal-command rounds, or many tool rounds with no
 // text for the owner, means the run is crawling and looks silent. One in-band nudge each per send.
@@ -84,7 +99,8 @@ const ERROR_NUDGE =
 // work («چک می‌کنم، خبر می‌دم») while no delegated subtask is running ends the run with nobody left
 // to wake it — 2026-10-08 evidence: dozens of runs ended exactly so. One continuation per send.
 const PROMISE_TAIL =
-  /(?:(?:چک|بررسی|نگاه|پیدا|درست|اجرا|امتحان|تست|اعمال|اضافه|تکمیل|ادامه|جمع‌?\s?بندی)\s*(?:رو\s*|را\s*)?(?:می[‌\s]?)(?:کنم|کنیم|دم|دهم|زنم|گیرم|گیریم)|(?:خبر|اطلاع|گزارش|نتیجه\S*)\s*(?:را\s*|رو\s*)?(?:می[‌\s]?)(?:دم|دهم|گم|گویم)|\blet me\b|\bI(?:'ll| will) (?:now )?(?:check|look|run|fix|try|verify|report))/i;
+  // The Persian verb must close its sentence: «وقتی لاگ را نگاه می‌کنم می‌بینم که …» describes, it promises nothing.
+  /(?:(?:(?:چک|بررسی|نگاه|پیدا|درست|اجرا|امتحان|تست|اعمال|اضافه|تکمیل|ادامه|جمع‌?\s?بندی)\s*(?:رو\s*|را\s*)?(?:می[‌\s]?)(?:کنم|کنیم|دم|دهم|زنم|گیرم|گیریم)|(?:خبر|اطلاع|گزارش|نتیجه\S*)\s*(?:را\s*|رو\s*)?(?:می[‌\s]?)(?:دم|دهم|گم|گویم))(?=\s*(?:[.!،؛:؟?\n)]|$|و\s))|\blet me\b(?!\s+(?:know|hear))|\bI(?:'ll| will) (?:now )?(?:check|look|run|fix|try|verify|report))/i;
 const CONTINUE_NUDGE =
   "[تذکر سیستمی] پیام آخرت قول کاری را داد که هنوز انجام نشده، و هیچ زیرکاری هم در جریان نیست — بعد از این پیام کسی بیدارت نمی‌کند. " +
   "همین حالا همان کار را با ابزار انجام بده و جواب نهایی را بنویس؛ اگر واقعاً نمی‌شود، مانع را دقیق بگو.";
@@ -116,6 +132,17 @@ export function looksLikeLeakedContext(text) {
 const LEAKED_ANSWER_NUDGE =
   "[تذکر سیستمی] پاسخ قبلی‌ات به‌جای جوابِ کاربر، قطعهٔ داخلی فشرده‌سازی/کانتکست خودت بود (تگ‌های entity یا «برای درک کامل…»). " +
   "همین سؤال را با جواب واقعی و کامل به فارسی پاسخ بده؛ هیچ تگ یا placeholder داخلی در متن جواب نگذار.";
+
+/** A user turn: joined to the user turn right before it (no two user turns in a row), else pushed. */
+export function pushUser(session, content) {
+  const last = session.messages.at(-1);
+  if (last?.role !== "user") {
+    session.messages.push({ role: "user", content });
+    return;
+  }
+  const parts = (value) => (Array.isArray(value) ? value : [{ type: "text", text: String(value ?? "") }]);
+  last.content = typeof last.content === "string" && typeof content === "string" ? `${last.content}\n\n${content}` : [...parts(last.content), ...parts(content)];
+}
 
 export function promisesWork(text) {
   const clean = stripProductSignature(String(text || "").replace(SIGNATURE_TAIL, "")).trim();
@@ -537,11 +564,9 @@ export function createOpenAIProvider({
   }
 
   // dsh-style replace: the first user message (the original task) stays verbatim, the middle
-  // collapses into one summary message, the tail stays verbatim. Never splits a tool round.
+  // collapses into one summary message, the tail stays verbatim. Never splits a tool round (compactCut).
   async function compactSession(session, { modelId, keep, reason }) {
-    let cut = Math.max(1, session.messages.length - Math.max(2, keep));
-    while (cut > 1 && session.messages[cut - 1]?.tool_calls?.length) cut -= 1; // keep calls with their results
-    while (cut < session.messages.length && session.messages[cut]?.role === "tool") cut += 1; // don't orphan a result
+    const cut = compactCut(session.messages, keep);
     if (cut <= 1) return false;
     const head = session.messages[0];
     const middle = session.messages.slice(1, cut);
@@ -874,11 +899,13 @@ export function createOpenAIProvider({
       thinkingStartedAt = null;
     };
 
+    let loopCheckedAt = 0;
+    let repeatLoop = false;
     for await (const chunk of body) {
       poke();
       buffer += decoder.decode(chunk, { stream: true });
       let newline = buffer.indexOf("\n");
-      while (newline >= 0) {
+      while (newline >= 0 && !repeatLoop) {
         const line = buffer.slice(0, newline).replace(/\r$/, "");
         buffer = buffer.slice(newline + 1);
         newline = buffer.indexOf("\n");
@@ -906,6 +933,20 @@ export function createOpenAIProvider({
         if (typeof delta.content === "string" && delta.content) {
           await endThinking();
           out.text += delta.content;
+          if (out.text.length - loopCheckedAt >= 1000) {
+            loopCheckedAt = out.text.length;
+            if (isTextRepeatLoop(out.text)) {
+              repeatLoop = true;
+              out.finishReason = "repetition_loop";
+              const note = "\n\n⚠️ خروجی مدل در حلقهٔ تکرار افتاد و قطع شد؛ دوباره بفرستید یا مدل را عوض کنید.";
+              out.text += note;
+              state.text = true;
+              await emit({ type: "text-delta", text: (prefixHeld ? heldText : "") + note });
+              prefixHeld = false;
+              heldText = "";
+              continue;
+            }
+          }
           if (suppressedStream) {
             // Suppress streaming when the opening starts with `<entity` so leaked summaries never hit the UI.
           } else if (prefixHeld) {
@@ -944,6 +985,7 @@ export function createOpenAIProvider({
           if (parsed) await emit({ type: "partial-tool-call", callId: slot.id, toolCall: mcpToolCall(slot.name, parsed) });
         }
       }
+      if (repeatLoop) break;
     }
     await endThinking();
     if (prefixHeld && heldText) {
@@ -1002,8 +1044,13 @@ export function createOpenAIProvider({
           },
           // sweepStale() calls this before killing a silent run: break the stuck round, drop a
           // note into the session, and let the loop continue instead of losing the work.
-          async nudge(text) {
-            if (abort.signal.aborted) return;
+          // { soft: true }: the note joins at the next round boundary; the request in flight finishes.
+          async nudge(text, { soft = false } = {}) {
+            if (abort.signal.aborted || settled) return;
+            if (soft) {
+              softNotes.push(String(text || STUCK_NUDGE));
+              return;
+            }
             nudgeText = String(text || STUCK_NUDGE);
             flow.abort(Object.assign(new Error("nudged"), { nudged: true }));
           },
@@ -1018,6 +1065,7 @@ export function createOpenAIProvider({
         };
 
         let nudgeText = null;
+        const softNotes = [];
         const steered = [];
         let flow = new AbortController();
         const flowSignal = () =>
@@ -1031,7 +1079,22 @@ export function createOpenAIProvider({
           // Steered messages enter the history as user turns; true when there were any.
           const takeSteered = () => {
             if (!steered.length) return false;
-            for (const next of steered.splice(0)) session.messages.push({ role: "user", content: toUserContent(next) });
+            for (const next of steered.splice(0)) pushUser(session, toUserContent(next));
+            committed = session.messages.length;
+            return true;
+          };
+          // A system nudge: one user turn (joined to a user turn right before it, never a second one in a
+          // row — Gemini/Antigravity glue or refuse those), and a timeline event so the chat shows that the
+          // engine was nudged and why (audit 2026-12: nine hidden nudges reached the session unlogged).
+          const nudge = async (text, kind) => {
+            pushUser(session, text);
+            await emit({ type: "nudge", kind, text });
+          };
+          // Soft notes (run.nudge(text, {soft:true}), e.g. the peer-task checkpoint) wait for the round
+          // boundary instead of aborting the request in flight mid-sentence.
+          const takeNotes = async () => {
+            if (!softNotes.length) return false;
+            for (const text of softNotes.splice(0)) await nudge(text, "note");
             committed = session.messages.length;
             return true;
           };
@@ -1040,6 +1103,9 @@ export function createOpenAIProvider({
           let stuckSignature = null;
           let stuckRounds = 0;
           let stuckNudged = false;
+          let nearShape = null;
+          let nearRounds = 0;
+          let nearNudged = false;
           let smallCmdRounds = 0;
           let smallCmdNudged = false;
           let silentRounds = 0;
@@ -1101,7 +1167,8 @@ export function createOpenAIProvider({
               } catch (error) {
                 // A nudge aborts the in-flight request; the loop continues with the note in-band.
                 if (flow.signal.aborted && !abort.signal.aborted) {
-                  session.messages.push({ role: "user", content: nudgeText || STUCK_NUDGE });
+                  await nudge(nudgeText || STUCK_NUDGE, "stale");
+                  nudgeText = null;
                   committed = session.messages.length;
                   flow = new AbortController();
                   continue;
@@ -1143,7 +1210,7 @@ export function createOpenAIProvider({
                 if (leaked && leakRetries < 2) {
                   leakRetries += 1;
                   log.error?.(`[openai] answer looks like a leaked context summary (${leakRetries}/2) — retrying with a nudge`);
-                  session.messages.push({ role: "user", content: LEAKED_ANSWER_NUDGE });
+                  await nudge(LEAKED_ANSWER_NUDGE, "leaked");
                   if (completion.liveText !== false) await emit({ type: "text-delta", text: "\n\n" });
                   continue;
                 }
@@ -1179,7 +1246,7 @@ export function createOpenAIProvider({
                     log.error?.(
                       `[openai] empty assistant turn (finishReason=${completion.finishReason || "none"}, reasoning=${completion.reasoning ? completion.reasoning.length : 0}) — retrying (${emptyRetries}/2)`,
                     );
-                    session.messages.push({ role: "user", content: badFinish ? MALFORMED_TOOL_NUDGE : EMPTY_TURN_NUDGE });
+                    await nudge(badFinish ? MALFORMED_TOOL_NUDGE : EMPTY_TURN_NUDGE, badFinish ? "malformed" : "empty");
                     continue;
                   }
                   throw Object.assign(
@@ -1197,7 +1264,7 @@ export function createOpenAIProvider({
                 if (badFinish && emptyRetries < 2) {
                   emptyRetries += 1;
                   log.error?.(`[openai] malformed tool call after text (finishReason=${completion.finishReason}) — continuing (${emptyRetries}/2)`);
-                  session.messages.push({ role: "user", content: MALFORMED_TOOL_NUDGE });
+                  await nudge(MALFORMED_TOOL_NUDGE, "malformed");
                   committed = session.messages.length;
                   await emit({ type: "text-delta", text: "\n\n" });
                   continue;
@@ -1205,7 +1272,7 @@ export function createOpenAIProvider({
                 if (!continueNudged && promisesWork(completion.text) && !(Number(options?.pendingWork?.()) > 0)) {
                   continueNudged = true;
                   log.error?.("[openai] final answer promises unfinished work with nothing pending — continuing the run");
-                  session.messages.push({ role: "user", content: CONTINUE_NUDGE });
+                  await nudge(CONTINUE_NUDGE, "continue");
                   committed = session.messages.length;
                   await emit({ type: "text-delta", text: "\n\n" });
                   continue;
@@ -1229,7 +1296,9 @@ export function createOpenAIProvider({
                 })),
               });
               let outcomes;
-              const toolCtx = { ...options, signal: abort.signal };
+              // The chat's mode comes per send (runner sdkMode → sendOptions.mode); create-time options never
+              // carry it, so reading options.mode alone left the plan-mode refusal dead.
+              const toolCtx = { ...options, mode: sendOptions.mode ?? options?.mode, signal: abort.signal };
               if (completion.toolCalls.length > 1 && completion.toolCalls.every(parallelSafe)) {
                 outcomes = await Promise.all(completion.toolCalls.map((call) => runToolCall(call, { options: toolCtx, emit, log })));
               } else {
@@ -1261,6 +1330,7 @@ export function createOpenAIProvider({
               }
               if (abort.signal.aborted) throw new Error("cancelled");
               committed = session.messages.length;
+              await takeNotes();
               if (takeSteered()) {
                 await emit({ type: "user-message-appended" });
                 continue;
@@ -1269,7 +1339,7 @@ export function createOpenAIProvider({
                 errorNudged = true;
                 errorRun = 0;
                 log.error?.("[openai] streak of failing tool calls — asking the model to read the errors");
-                session.messages.push({ role: "user", content: ERROR_NUDGE });
+                await nudge(ERROR_NUDGE, "errors");
                 committed = session.messages.length;
                 continue;
               }
@@ -1281,7 +1351,7 @@ export function createOpenAIProvider({
                 silentNudged = true;
                 silentRounds = 0;
                 log.error?.("[openai] silent for too many tool rounds — asking for a progress line");
-                session.messages.push({ role: "user", content: SILENT_NUDGE });
+                await nudge(SILENT_NUDGE, "silent");
                 committed = session.messages.length;
                 continue;
               }
@@ -1290,7 +1360,7 @@ export function createOpenAIProvider({
                 smallCmdNudged = true;
                 smallCmdRounds = 0;
                 log.error?.("[openai] streak of one-command terminal rounds — asking for batched scripts");
-                session.messages.push({ role: "user", content: SMALL_CMD_NUDGE });
+                await nudge(SMALL_CMD_NUDGE, "small-commands");
                 committed = session.messages.length;
                 continue;
               }
@@ -1305,12 +1375,34 @@ export function createOpenAIProvider({
                 if (!stuckNudged) {
                   stuckNudged = true;
                   log.error?.(`[openai] ${stuckRounds} identical tool rounds — nudging the model`);
-                  session.messages.push({ role: "user", content: STUCK_NUDGE });
+                  await nudge(STUCK_NUDGE, "stuck");
                   committed = session.messages.length;
                   continue;
                 }
                 throw new Error(
                   `stuck: ${stuckRounds} identical tool rounds in a row even after the nudge — stopping the loop`,
+                );
+              }
+              // Near-identical loop: the same tools with args that differ only in a timestamp, a counter or
+              // whitespace (2026-12: 300-round runs of 35–49M tokens slipped past the exact signature).
+              // Looser match, so it needs twice the streak before the nudge, and again before the stop.
+              const shape = roundShape(completion.toolCalls);
+              if (shape !== null && shape === nearShape) nearRounds += 1;
+              else {
+                nearShape = shape;
+                nearRounds = shape !== null ? 1 : 0;
+              }
+              if (nearRounds >= stuckAfter * 2) {
+                if (!nearNudged) {
+                  nearNudged = true;
+                  nearRounds = 0;
+                  log.error?.(`[openai] ${stuckAfter * 2} near-identical tool rounds — nudging the model`);
+                  session.messages.push({ role: "user", content: NEAR_STUCK_NUDGE });
+                  committed = session.messages.length;
+                  continue;
+                }
+                throw new Error(
+                  `stuck: ${stuckAfter * 2} near-identical tool rounds in a row even after the nudge — حلقه متوقف شد: مدل پشت‌سرهم همان ابزار را با آرگومان‌های تقریباً یکسان صدا زد`,
                 );
               }
             }
@@ -1352,7 +1444,13 @@ export function createOpenAIProvider({
     } else {
       try {
         if (options?.mode === "plan") {
-          const refused = planModeRefusal(call.name, call.args || {});
+          // Local built-ins (Bash, Read, Write…: capitalised) are judged as such; the app's own tools carry bare
+          // snake_case names, so classify them as the app's (reads pass, writes and shells are refused) —
+          // unprefixed, every one of them, reads too, counted as an unknown tool and was refused.
+          const name = String(call.name || "");
+          const refused = /^[A-Z]/.test(name)
+            ? planModeRefusal(name, call.args || {})
+            : planModeRefusal(`${PLAN_TOOL_PREFIX}${name}`, call.args || {}, PLAN_TOOL_PREFIX);
           if (refused) throw new Error(refused);
         }
         result = await def.execute(call.args || {}, { signal: options?.signal, mode: options?.mode });
@@ -1506,7 +1604,9 @@ export function createOpenAIProvider({
           if (first) model = first;
         }
         const payload = { model, messages: [{ role: "user", content: "Reply with: ok" }], max_tokens: 16, stream: true };
-        const response = await planResponse(payload, { signal: abort.signal, sessionId: "griffin-probe" });
+        // planResponse answers { response, grant, payload }, not the Response itself: reading it as one
+        // made every probe of a plan transport fail as «http undefined».
+        const { response, grant: sentGrant, payload: sentPayload } = await planResponse(payload, { signal: abort.signal, sessionId: "griffin-probe" });
         const text = response.ok ? "" : await response.text().catch(() => "");
         if (!response.ok) {
           let parsed = null;
@@ -1521,7 +1621,14 @@ export function createOpenAIProvider({
         // Consume the stream so a broken generation (error event in an SSE 200) is caught too.
         const body = response.body;
         let seen = 0;
-        if (body) {
+        if (body && transport.consume) {
+          // The plan's own wire (Responses API / Gemini events): its consumer throws on a failed event.
+          try {
+            await transport.consume(body, async () => {}, { poke: () => { seen += 1; }, state: {}, payload: sentPayload, grant: sentGrant, fetchImpl: fetchFn });
+          } catch (error) {
+            if (!abort.signal.aborted) return { ok: false, status: 200, detail: String(error?.message || error), model };
+          }
+        } else if (body) {
           try {
             for await (const chunk of body) seen += chunk?.length || 0;
           } catch (error) {
@@ -1752,6 +1859,56 @@ function stableStringify(value) {
   if (Array.isArray(value)) return `[${value.map(stableStringify).join(",")}]`;
   const keys = Object.keys(value).sort();
   return `{${keys.map((key) => `${JSON.stringify(key)}:${stableStringify(value[key])}`).join(",")}}`;
+}
+
+// Keys whose value changes every round of a polling loop without changing what the call does.
+const VOLATILE_ARG = /^(ts|timestamp|time|now|date|since|until|after|before|nonce|seed|cursor|request_?id|trace_?id|wait|sleep|timeout(_?ms)?|delay(_?ms)?)$/i;
+
+function shapeOf(value) {
+  if (value == null) return null;
+  if (typeof value === "number") return "#";
+  if (typeof value === "string") {
+    return value
+      .toLowerCase()
+      .replace(/[0-9a-f]{8,}/g, "h") // ids, hashes
+      .replace(/\d+/g, "#") // counters, timestamps, line numbers
+      .replace(/\s+/g, " ")
+      .trim();
+  }
+  if (Array.isArray(value)) return value.map(shapeOf);
+  if (typeof value === "object") {
+    const out = {};
+    for (const key of Object.keys(value)) if (!VOLATILE_ARG.test(key)) out[key] = shapeOf(value[key]);
+    return out;
+  }
+  return value;
+}
+
+/** A round's loose signature: tool names + args with volatile keys dropped and digits/whitespace folded. */
+export function roundShape(toolCalls) {
+  if (!toolCalls?.length) return null;
+  return toolCalls
+    .map((call) => `${call.name}\u0000${stableStringify(shapeOf(call.args ?? {}))}`)
+    .sort()
+    .join("\u0001");
+}
+
+/**
+ * Where compaction splits the session: [1, cut) is summarized, [cut, end) stays verbatim. Never starts the kept
+ * tail on a tool result (walks back to the assistant turn that called it) and never leaves a tool_calls turn
+ * in the summary while its results stay; returns ≤1 when no clean cut exists. The old forward walk skipped a
+ * trailing open round entirely and left kept=[] — the newest tool results vanished into the digest.
+ */
+export function compactCut(messages, keep) {
+  const list = Array.isArray(messages) ? messages : [];
+  let cut = Math.max(1, list.length - Math.max(2, Number(keep) || 0));
+  for (;;) {
+    const before = cut;
+    while (cut > 1 && list[cut]?.role === "tool") cut -= 1;
+    while (cut > 1 && list[cut - 1]?.tool_calls?.length) cut -= 1;
+    if (cut === before) break;
+  }
+  return cut >= list.length ? 0 : cut;
 }
 
 function errorText(body, rawText = "") {

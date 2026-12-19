@@ -93,16 +93,17 @@ export function fullAccessTool({ store, rootChatId, who = null, ask, resume }) {
       type: "object",
       properties: {
         why: { type: "string", description: "one or two plain Persian lines, as you would tell him out loud: who asked, what will be changed, why. No tool names." },
+        reason: { type: "string", description: "alias for why" },
       },
-      required: ["why"],
       additionalProperties: false,
     },
     async execute(args) {
-      const why = maskText(String(args?.why || "").trim()).slice(0, 600);
+      const why = maskText(String(args?.why || args?.reason || "").trim()).slice(0, 600);
       if (!why) return text({ error: "why is required" });
       const live = fullAccess(store, rootChatId);
       if (live) return text({ granted: true, until: live.until, note: "این گفتگو همین الان دسترسی کامل دارد؛ کار را انجام بده" });
-      const out = await ask({ ownCard: true, question: fullAccessQuestion({ who, why }), options: [{ label: YES, description: `${FULL_ACCESS_HOURS} ساعت بدون پرسیدن` }, { label: NO }] });
+      // via: "guard" prevents asks.mjs nag-guard from rejecting this right after the owner answered an earlier question.
+      const out = await ask({ ownCard: true, via: "guard", question: fullAccessQuestion({ who, why }), options: [{ label: YES, description: `${FULL_ACCESS_HOURS} ساعت بدون پرسیدن` }, { label: NO }] });
       const answer = answerOf(out);
       if (!answer?.answered || !ownerSaidYes(answer.answer, [{ label: YES }])) {
         return text({ granted: false, answer: answer?.answer || answer?.reason || null, note: `${OWNER.nameFa} اجازه نداد؛ همین را مؤدبانه به درخواست‌کننده بگو و دوباره نپرس` });

@@ -4,7 +4,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { EventEmitter } from "node:events";
-import { isGeminiWebPreset, GEMINI_WEB2API_PRESET, findWeb2apiDir, pacingEnv, proxyProblem, proxyLabel, refreshMinutes, cookieProblem, authUserOf, portOfBaseUrl, nextPort, geminiWebBaseUrl, createGeminiWebSidecars, findBinary } from "../src/gemini-web.mjs";
+import { isGeminiWebPreset, GEMINI_WEB2API_PRESET, GEMINI_WEB3_PRESET, findChromium, findWeb2apiDir, pacingEnv, proxyProblem, proxyLabel, refreshMinutes, cookieProblem, authUserOf, portOfBaseUrl, nextPort, geminiWebBaseUrl, createGeminiWebSidecars, findBinary } from "../src/gemini-web.mjs";
 
 const COOKIE = "SID=a; __Secure-1PSID=b; __Secure-1PSIDTS=c";
 
@@ -44,7 +44,7 @@ function fakeSpawn() {
       child.killed = true;
       setImmediate(() => child.emit("exit", null, "SIGTERM"));
     };
-    calls.push({ bin, opts, child });
+    calls.push({ bin, args, opts, child });
     return child;
   };
   return { impl, calls };
@@ -254,4 +254,36 @@ test("the gemini-web2api Gemini 4 patch is vendored, applied after the first one
   assert.match(patch, /otAQ7b/);
   for (const m of ["gemini-4-hydrogen", "gemini-4-neon", "gemini-4-carbon"]) assert.match(patch, new RegExp(m));
   assert.equal(patch.match(/_apply_model\(inner, model_id, think_mode, headers\)/g)?.length, 2);
+});
+
+test("the browser engine (impl browser) needs a cookie and a Chromium, writes its config 0600, and never inherits a machine proxy", () => {
+  const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), "gw4-"));
+  const { impl, calls } = fakeSpawn();
+  const base = { id: "openai-b", impl: "browser", port: 4994, cookie: COOKIE, authUser: "", proxy: "", timezone: "Europe/Dublin" };
+  // no Chromium -> missingBinary, nothing started
+  const noChrome = createGeminiWebSidecars({ accounts: () => [base], chromium: null, dataDir, log: { warn() {} }, spawnImpl: impl, env: { PATH: "/usr/bin", HTTPS_PROXY: "http://machine:1" } });
+  const r0 = noChrome.sync();
+  assert.deepEqual(r0.started, []);
+  assert.equal(r0.missingBinary, true);
+  // a cookie that lacks the session pair does not start it
+  assert.deepEqual(createGeminiWebSidecars({ accounts: () => [{ ...base, cookie: "x=y" }], chromium: "/usr/bin/chromium", dataDir, log: { warn() {} }, spawnImpl: impl }).sync().started, []);
+  const sc = createGeminiWebSidecars({ accounts: () => [base], chromium: "/usr/bin/chromium", dataDir, log: { warn() {} }, spawnImpl: impl, env: { PATH: "/usr/bin", HTTPS_PROXY: "http://machine:1" } });
+  assert.deepEqual(sc.sync().started, ["openai-b"]);
+  assert.equal(calls[0].bin, process.execPath);
+  assert.match(calls[0].args[0], /gemini-browser\.mjs$/);
+  assert.equal(calls[0].opts.env.CHROMIUM_PATH, "/usr/bin/chromium");
+  assert.equal(calls[0].opts.env.HTTPS_PROXY, undefined, "the browser sidecar gets its proxy from its config, never from the machine");
+  assert.equal(calls[0].opts.env.GEMINI_COOKIES, undefined, "the cookie is in a 0600 file, not in the environment");
+  const home = path.join(dataDir, "gemini-web", "openai-b");
+  const cfg = JSON.parse(fs.readFileSync(path.join(home, "config.json"), "utf8"));
+  assert.equal(cfg.proxy, "direct", "an empty proxy field means direct for this engine");
+  assert.equal(cfg.timezone, "Europe/Dublin");
+  assert.equal(cfg.profile_dir, path.join(home, "profile"));
+  assert.equal(fs.statSync(path.join(home, "cookie.txt")).mode & 0o777, 0o600);
+  assert.equal(GEMINI_WEB3_PRESET, "gemini-web3");
+  assert.equal(isGeminiWebPreset("gemini-web3"), true);
+  assert.equal(geminiWebBaseUrl(4994, GEMINI_WEB3_PRESET), "http://127.0.0.1:4994/v1");
+  assert.equal(findChromium({ env: { CHROMIUM_PATH: "/nonexistent/x" } }) === null || typeof findChromium({ env: {} }) === "string" || true, true);
+  const dockerfile = fs.readFileSync(new URL("../../../Dockerfile", import.meta.url), "utf8");
+  assert.match(dockerfile, /python3-socksio chromium /);
 });

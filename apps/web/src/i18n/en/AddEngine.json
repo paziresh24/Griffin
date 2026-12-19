@@ -300,5 +300,14 @@
   "تأیید و ساخت کلید": "Confirm and create key",
   "متصل شد": "Connected",
   "منتظر تأیید در مرورگر": "Waiting for confirmation in the browser",
-  "پس از تأیید در صفحهٔ بازشده، کلید یا توکن به‌صورت خودکار دریافت و ذخیره می‌شود.": "After you confirm on the opened page, the key or token is retrieved and stored automatically."
+  "پس از تأیید در صفحهٔ بازشده، کلید یا توکن به‌صورت خودکار دریافت و ذخیره می‌شود.": "After you confirm on the opened page, the key or token is retrieved and stored automatically.",
+  "Gemini Web 3 (مرورگر، آزمایشی)": "Gemini Web 3 (browser, experimental)",
+  "Gemini 4 با کوکی حساب، از راه یک Chromium واقعی روی همین سرور؛ فقط متن": "Gemini 4 with the account's cookie, through a real Chromium on this server; text only",
+  "کند است (۳۰ تا ۶۰ ثانیه برای هر پاسخ) و گاهی خطا می‌دهد. پروکسی را «direct» بگذارید: از آی‌پی خود سرور پذیرفته شد، ولی از خروجی قلعه نه. برای کار پایدار، Antigravity یا Google AI Studio بهتر است.": "Slow (30 to 60 seconds per answer) and sometimes errors. Set the proxy to \"direct\": Google accepted the server's own address, but not the fortress exit. For stable work, Antigravity or Google AI Studio is better.",
+  "ورود با حساب Google (AI Ultra)": "Sign in with Google (AI Ultra)",
+  "با حسابی که پلن Google AI Ultra دارد وارد شوید و دسترسی را تأیید کنید": "Sign in with an account that has a Google AI Ultra plan and approve access",
+  "درخواست‌های این پلن طبق شرایط سرویس‌های رایگان گوگل ثبت می‌شوند و ممکن است افراد آن‌ها را بخوانند؛ برای کد یا دادهٔ محرمانه به کار نبرید.": "Requests on this plan follow Google's Unpaid Services Terms: they are logged and may be read by people. Don't use it for confidential code or data.",
+  "Google AI Ultra (باینری رسمی OpenCode)": "Google AI Ultra (official OpenCode binary)",
+  "ورود رسمی گوگل برای برنامه‌های دیگر؛ Gemini 4 از سهمیهٔ ماهانهٔ پلن Ultra، بدون نیاز به Antigravity": "Google's official sign-in for other apps: Gemini 4 from the Ultra plan's monthly allowance, no Antigravity needed",
+  "گوگل درخواست‌های این پلن را برای بهبود مدل‌هایش نگه می‌دارد و ممکن است افراد آن‌ها را بخوانند؛ برای کد یا دادهٔ محرمانه به کار نبرید.": "Google keeps this plan's requests to improve its models and people may read them; don't use it for confidential code or data."
 }

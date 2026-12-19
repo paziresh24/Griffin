@@ -58,6 +58,7 @@
   "ترمینال این گفتگو، در پوشهٔ همین چت. هر دستور تا ۲ دقیقه اجرا می‌شود.": "This chat's terminal, in its own folder. Each command runs for up to 2 minutes.",
   "بگویید چه چیزی در پلن عوض شود": "Say what should change in the plan",
   "کار این گفتگو": "This chat's work",
+  "زیرایجنت‌ها": "Subagents",
   "کوچک کردن": "Minimize",
   "پلن · منتظر تأیید": "Plan · waiting for approval",
   "{done}/{total} مرحله": "{done}/{total} steps",

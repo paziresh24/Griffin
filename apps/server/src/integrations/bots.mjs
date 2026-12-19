@@ -1,5 +1,6 @@
 import crypto from "node:crypto";
 import { markdownToPlain, markdownToTelegramHtml, splitMarkdown, withAgentFooter } from "./format.mjs";
+import { MAX_AUDIO_BYTES } from "../stt.mjs";
 import { PERSONA } from "../persona.mjs";
 import { withoutInertMarks, withoutInertMarksIn } from "../redact.mjs";
 
@@ -115,7 +116,11 @@ export function chatMenuKeyboard(menu) {
 }
 
 // One running bot: receives via webhook (preferred) or getUpdates long-poll; only talks to paired chats.
-export function createBotChannel({ integration, api, bridge, log = console, webhookUrl = null, webhookSecret = null }) {
+// What the writer of a voice message hears when it could not be read (bots.mjs, never the cause).
+export const VOICE_FAILED_TEXT = "این پیام صوتی خوانده نشد؛ لطفاً متنش را بنویسید.";
+
+// voiceSettings(): the owner's STT settings from Settings (stt.mjs config: telegramBotVoice "on"|"off"), read per message.
+export function createBotChannel({ integration, api, bridge, transcribe = null, voiceSettings = () => ({}), log = console, webhookUrl = null, webhookSecret = null }) {
   const { id } = integration;
   let stopped = false;
   let controller = null;
@@ -447,6 +452,15 @@ export function createBotChannel({ integration, api, bridge, log = console, webh
         await sendText(from, done ? say("✅ گرفتم.", "✅ Got it.") : say("این سؤال دیگر باز نیست.", "This question is no longer open.")).catch(() => {});
         return;
       }
+      // A number in reply to one question picks that question's option, however many are open.
+      if (repliedAsk && choice) {
+        const index = Number(choice[1]) - 1;
+        const done =
+          (await bridge.answerOwnerAsk?.(id, index, repliedAsk, { senderId })) ||
+          (paired().has(from) ? await bridge.answer(id, from, index, repliedAsk, { senderId }) : false);
+        await sendText(from, done ? "✅ گرفتم." : "این سؤال دیگر باز نیست.").catch(() => {});
+        return;
+      }
       if (choice && (bridge.ownerAskCountFor?.(id, senderId) || 0) > 0) {
         if (await bridge.answerOwnerAsk?.(id, Number(choice[1]) - 1, null, { senderId })) {
           await sendText(from, say("✅ گرفتم.", "✅ Got it.")).catch(() => {});
@@ -515,10 +529,51 @@ export function createBotChannel({ integration, api, bridge, log = console, webh
         const file = await api.downloadFile(photo.file_id).catch(() => null);
         if (file) images.push({ mimeType: "image/jpeg", data: file.data.toString("base64") });
       }
-      if (!text && !images.length) return;
+      const audio = message.voice || message.audio || (message.document && (/^audio\//.test(String(message.document.mime_type || "")) || message.document.mime_type === "application/ogg") ? message.document : null);
+      let transcript = "";
+      const botVoiceEnabled = String(voiceSettings()?.telegramBotVoice || "on").trim().toLowerCase() !== "off";
+      if (audio && botVoiceEnabled) {
+        if (Number(audio.file_size || 0) > MAX_AUDIO_BYTES) {
+          await sendText(from, "این پیام صوتی بزرگ‌تر از ۱۵ مگابایت است؛ کوتاه‌تر بفرستید.").catch(() => {});
+          if (!text && !images.length) return;
+        } else if (typeof transcribe !== "function") {
+          if (!text && !images.length) {
+            await sendText(from, "تبدیل پیام صوتی به متن روی این ربات فعال نیست.").catch(() => {});
+            return;
+          }
+        } else {
+          await api.call("sendChatAction", { chat_id: from, action: "typing" }).catch(() => {});
+          try {
+            const file = await api.downloadFile(audio.file_id);
+            const mime = audio.mime_type || (message.voice ? "audio/ogg" : "audio/mpeg");
+            transcript = String((await transcribe(file.data, mime)) || "").trim();
+          } catch (error) {
+            // The reason (a missing key, a refused model) is the owner's setup: it goes to the log, never
+            // to whoever wrote to the bot. Caption/images still go on.
+            log.warn?.(`[bots] ${id}: voice not transcribed: ${error?.message || error}`);
+            if (!text && !images.length) {
+              await sendText(from, VOICE_FAILED_TEXT).catch(() => {});
+              return;
+            }
+          }
+          if (repliedAsk && transcript) {
+            const done =
+              (await bridge.answerOwnerAsk?.(id, null, repliedAsk, { senderId, text: transcript })) ||
+              (await bridge.answer(id, from, null, repliedAsk, { senderId, text: transcript }));
+            await sendText(from, done ? "✅ گرفتم." : "این سؤال دیگر باز نیست.").catch(() => {});
+            return;
+          }
+          if (!transcript && !text && !images.length) {
+            await sendText(from, "چیزی در پیام صوتی شنیده نشد.").catch(() => {});
+            return;
+          }
+        }
+      }
+      const combinedText = [transcript ? `[پیام صوتی]: ${transcript}` : "", text].filter(Boolean).join("\n");
+      if (!combinedText && !images.length) return;
       await api.call("sendChatAction", { chat_id: from, action: "typing" }).catch(() => {});
       await bridge.receive(id, from, {
-        text: text || "این تصویر را ببین.", images, title: message.chat.title || message.chat.first_name,
+        text: combinedText || "این تصویر را ببین.", images, title: message.chat.title || message.chat.first_name,
         // Who wrote it, and whether it is someone else's message passed on (manager.mjs ownerWroteIt).
         senderId: message.from?.id ?? null,
         // An inline bot's result (via_bot) was written by that bot, not by the sender.
@@ -559,7 +614,8 @@ export function createBotChannel({ integration, api, bridge, log = console, webh
           await api.call("setWebhook", {
             url: webhookUrl,
             allowed_updates: ["message", "edited_message", "callback_query"],
-            drop_pending_updates: true,
+            // Messages written while we restarted (a deploy) are still delivered (2026-12 audit).
+            drop_pending_updates: false,
             ...(webhookSecret ? { secret_token: webhookSecret } : {}),
           });
           status.state = "webhook";
@@ -575,7 +631,7 @@ export function createBotChannel({ integration, api, bridge, log = console, webh
       }
 
       try {
-        await api.call("deleteWebhook", { drop_pending_updates: true });
+        await api.call("deleteWebhook", { drop_pending_updates: false });
       } catch {
         /* ignore */
       }

@@ -15,7 +15,10 @@ import { KIMI_QUIRKS } from "./kimi-acp.mjs";
  * defaults; an agent works without one until a live test shows a quirk (T3 has them for Kimi, Devin, Copilot,
  * Droid, GLM, Mistral Vibe, OpenCode, Claude and Antigravity).
  */
-export const ACP_AGENT_QUIRKS = { "kimi-code": KIMI_QUIRKS, kimi: KIMI_QUIRKS };
+// Claude's ACP adapter takes an appended system prompt in session/new `_meta` (claude-code-acp
+// `systemPrompt: { append }`), so its rules go there instead of riding in the first user message.
+const CLAUDE_ACP_QUIRKS = { sessionMeta: (rules) => ({ systemPrompt: { append: rules } }) };
+export const ACP_AGENT_QUIRKS = { "kimi-code": KIMI_QUIRKS, kimi: KIMI_QUIRKS, "claude-code-acp": CLAUDE_ACP_QUIRKS, "claude-acp": CLAUDE_ACP_QUIRKS };
 
 export const registryRoot = (dataDir, env = process.env) => path.join(dataDir || genv("DATA", "/data", env), "acp-agents");
 

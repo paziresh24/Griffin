@@ -69,12 +69,16 @@ export function ensureGlobal(store) {
 }
 
 export function allMothers(store) {
-  return store.db
-    .prepare("SELECT key, value FROM kv WHERE key LIKE ?")
-    .all(`${MOTHER_OF}%`)
-    .map((row) => {
+  // Prefix range read (kvWithPrefix), not LIKE: LIKE cannot use the key index and scanned all
+  // 45k kv rows per call (2026-12-17).
+  const rows = store.kvWithPrefix
+    ? store.kvWithPrefix(MOTHER_OF)
+    : new Map(store.db.prepare("SELECT key, value FROM kv WHERE key >= ? AND key < ?").all(MOTHER_OF, `${MOTHER_OF}￿`).map((row) => [row.key, JSON.parse(row.value)]));
+  return [...rows]
+    .map(([key, value]) => {
       try {
-        return { chatId: row.key.slice(MOTHER_OF.length), ...JSON.parse(row.value) };
+        if (!value || typeof value !== "object") return null;
+        return { chatId: key.slice(MOTHER_OF.length), ...value };
       } catch {
         return null;
       }
@@ -85,13 +89,13 @@ export function allMothers(store) {
 // Threads = delegated subtasks of mother chats that are still running or owe a report.
 export function openThreads(store) {
   const mothers = new Map(allMothers(store).map((m) => [m.chatId, m]));
-  return store.db
-    .prepare("SELECT key, value FROM kv WHERE key LIKE 'delegate:%'")
-    .all()
-    .map((row) => {
+  const rows = store.kvWithPrefix
+    ? store.kvWithPrefix("delegate:")
+    : new Map(store.db.prepare("SELECT key, value FROM kv WHERE key >= 'delegate:' AND key < 'delegate;'").all().map((row) => [row.key, JSON.parse(row.value)]));
+  return [...rows]
+    .map(([key, d]) => {
       try {
-        const d = JSON.parse(row.value);
-        const childId = row.key.slice("delegate:".length);
+        const childId = key.slice("delegate:".length);
         const mother = mothers.get(d.parent);
         if (!mother || !["running", "done"].includes(d.state)) return null;
         const chat = store.getChat(childId);
@@ -388,7 +392,7 @@ export function migrateTelegramV2(store, { isActive = () => false, isWaiting = (
   if (store.getKv("migr:telegram-v2")) return false;
   const mothers = new Set(allMothers(store).map((m) => m.chatId));
   const liveDelegate = (parent) =>
-    store.db.prepare("SELECT value FROM kv WHERE key LIKE 'delegate:%'").all().some((row) => {
+    store.db.prepare("SELECT value FROM kv WHERE key >= 'delegate:' AND key < 'delegate;'").all().some((row) => {
       try {
         const d = JSON.parse(row.value);
         return d.parent === parent && ["running", "done"].includes(d.state);

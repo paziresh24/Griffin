@@ -35,15 +35,30 @@ export async function fetchScores({ key, fetchImpl = globalThis.fetch, url = SCO
   return rows;
 }
 
+// The same table from another Griffin's public API (GET /api/public/model-scores): the installs without their own key
+// read the owner's install, so one Artificial Analysis key serves every Griffin and no key is ever copied.
+export const SHARED_SCORES_URL = "https://iris.p24cloud.ir/api/public/model-scores";
+export async function fetchSharedScores({ url = SHARED_SCORES_URL, fetchImpl = globalThis.fetch, timeoutMs = 20_000 } = {}) {
+  const res = await fetchImpl(url, { headers: { accept: "application/json" }, signal: AbortSignal.timeout(timeoutMs) });
+  if (!res.ok) throw new Error(`shared model scores answered ${res.status}`);
+  const body = await res.json();
+  const rows = (Array.isArray(body?.rows) ? body.rows : [])
+    .filter((r) => r && typeof r.slug === "string" && typeof r.score === "number" && Number.isFinite(r.score))
+    .slice(0, 5000)
+    .map((r) => ({ slug: r.slug.toLowerCase(), name: String(r.name || r.slug), creator: String(r.creator || ""), score: r.score, released: String(r.released || "") }));
+  if (!rows.length) throw new Error("shared model scores had no rows");
+  return rows;
+}
+
 // One refresh step: reads the kv table, refetches when older than the TTL (or forced). Returns the
 // rows now in use ([] when there never was a reading). A failed fetch keeps the old table.
-export async function refreshScores({ store, key, now = Date.now(), force = false, fetchImpl, onError = () => {} }) {
+export async function refreshScores({ store, key, sharedUrl = null, now = Date.now(), force = false, fetchImpl, onError = () => {} }) {
   const kept = store.getKv(SCORES_KEY);
   if (!force && kept?.at && now - kept.at < SCORES_TTL_MS && kept.rows?.length) return kept.rows;
-  if (!key) return kept?.rows || [];
+  if (!key && !sharedUrl) return kept?.rows || [];
   try {
-    const rows = await fetchScores({ key, fetchImpl });
-    store.setKv(SCORES_KEY, { at: now, rows });
+    const rows = key ? await fetchScores({ key, fetchImpl }) : await fetchSharedScores({ url: sharedUrl, fetchImpl });
+    store.setKv(SCORES_KEY, { at: now, rows, from: key ? "artificial-analysis" : "shared" });
     return rows;
   } catch (error) {
     onError(error);

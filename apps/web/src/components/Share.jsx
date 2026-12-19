@@ -5,8 +5,8 @@ import { Check, Copy, Download, Globe, Link2, Loader2, Lock, Search, Send, Share
 import { toast } from "sonner";
 import { api } from "../api.js";
 import { BRAND } from "../brand.js";
-import { chatToMarkdown, exportName } from "../chat-export.js";
 import { isRtl, locale, num, t } from "../i18n.js";
+import { downloadChatMarkdown } from "../chat-export.js";
 import { afterRefusal, confirmMatches, failedInviteNotes, needsConfirm, sourceLabel } from "../share-confirm.js";
 
 export function shareUrl(token) {
@@ -58,13 +58,10 @@ export function SharePanel({ chatId, privateShare = false }) {
     setBusy(true);
     try {
       const [{ chat }, tl] = await Promise.all([api(`/api/chats/${chatId}`), api(`/api/chats/${chatId}/timeline`)]);
-      const text = chatToMarkdown(chat?.title, tl?.messages || []);
-      const url = URL.createObjectURL(new Blob([text], { type: "text/markdown;charset=utf-8" }));
-      const a = Object.assign(document.createElement("a"), { href: url, download: exportName(chat?.title) });
-      document.body.append(a);
-      a.click();
-      a.remove();
-      setTimeout(() => URL.revokeObjectURL(url), 10_000);
+      // The timeline route answers { timeline: { messages, … }, rev } (an older build, the timeline itself).
+      const messages = tl?.timeline?.messages || tl?.messages || [];
+      if (!messages.length) throw new Error(t("گفتگو پیامی ندارد"));
+      downloadChatMarkdown(chat?.title, messages);
     } catch (error) {
       toast.error(t("خطا: {message}", { message: error.message }));
     } finally {

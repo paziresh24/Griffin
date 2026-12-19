@@ -70,7 +70,7 @@ export function createJobs({
       const maxPause = timeoutMs + questionWindowMs;
       let last = Date.now();
       const onEvent = (event) => {
-        if (event.type !== "run.finished") return;
+        if (event.type !== "run.finished" || event.data?.retrying || event.data?.continues) return;
         cleanup();
         resolve({ status: event.data?.status || "error", error: event.data?.error || null });
       };

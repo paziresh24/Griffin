@@ -1,5 +1,6 @@
 import crypto from "node:crypto";
 import net from "node:net";
+import { refuseForeignOrigin } from "./ws-origin.mjs";
 
 // The person's Android phone through their browser (WebUSB, the webadb way): the page holds the USB side
 // and sends whole ADB packets over a WebSocket; here they are served as an adbd on this machine's loopback,
@@ -186,6 +187,7 @@ export function createPhoneBridge({ store = null, port = Number(process.env.GRIF
     let url;
     try { url = new URL(req.url, "http://x"); } catch { return false; }
     if (url.pathname !== PHONE_PATH) return false;
+    if (refuseForeignOrigin(req, socket)) return true;
     const key = req.headers["sec-websocket-key"];
     if (!key || String(req.headers.upgrade || "").toLowerCase() !== "websocket" || !takeTicket(url.searchParams.get("ticket") || "")) {
       socket.end("HTTP/1.1 403 Forbidden\r\nconnection: close\r\n\r\n");

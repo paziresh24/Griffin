@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Loader2, LogIn, LogOut, Mic, RotateCcw, Server } from "lucide-react";
+import { Loader2, LogIn, LogOut, RotateCcw, Server } from "lucide-react";
 import { toast } from "sonner";
 import { api } from "../api.js";
 import { locale, num, t } from "../i18n.js";
@@ -8,7 +8,7 @@ import { formatReset, formatTokens, limitLabel, limitsProblem, planName } from "
 
 // Account and plan pieces: exact Claude plan limits (GET /api/usage/limits), the Z.ai coding-plan
 // quota with its reset cards and the one-time "sign in with Z.ai" (GET /api/usage/zai, /api/auth/zai), a custom
-// Anthropic-compatible endpoint, and the speech-to-text key. No value of a key ever comes back.
+// Anthropic-compatible endpoint. No value of a key ever comes back. (Speech to text: SttSection.jsx.)
 
 const field = "w-full rounded-lg border bg-background px-3 py-2 text-sm";
 const button = "press inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs hover:bg-muted disabled:opacity-50";
@@ -300,64 +300,6 @@ export function CustomEndpointCard({ current, onSaved }) {
           </div>
         </div>
       ) : null}
-    </section>
-  );
-}
-
-/** Settings → Chat: speech to text (the composer's microphone). */
-export function SttSection() {
-  const [stt, setStt] = useState(null);
-  const [form, setForm] = useState(null);
-  const [key, setKey] = useState("");
-  const [saving, setSaving] = useState(false);
-  // The composer's microphone reads the same status (Thread.jsx DictateButton): told on every change.
-  const load = () => api("/api/stt").then((s) => {
-    setStt(s);
-    window.dispatchEvent(new Event("griffin:stt"));
-    setForm({ baseUrl: s.baseUrl || "", model: s.model || "", language: s.language || "" });
-  }, (e) => toast.error(e.message));
-  useEffect(() => {
-    load();
-  }, []);
-  if (!stt || !form) return null;
-  const set = (k) => (e) => setForm({ ...form, [k]: e.target.value });
-  const save = async () => {
-    setSaving(true);
-    try {
-      await api("/api/stt/config", { method: "PUT", body: form });
-      if (key.trim()) await api("/api/stt/key", { method: "PUT", body: { key: key.trim() } });
-      setKey("");
-      toast.success(t("تبدیل صدا به متن ذخیره شد"));
-      await load();
-    } catch (e) {
-      toast.error(e.message);
-    }
-    setSaving(false);
-  };
-  const removeKey = async () => {
-    await api("/api/stt/key", { method: "DELETE" }).catch((e) => toast.error(e.message));
-    load();
-  };
-  return (
-    <section className="rounded-2xl border bg-card p-4 text-sm">
-      <div className="mb-3 flex items-center gap-2">
-        <Mic className="size-4 text-muted-foreground" />
-        <h3 className="flex-1 font-medium">{t("تبدیل صدا به متن")}</h3>
-        <span className="text-xs text-muted-foreground">{stt.key?.set ? (stt.key.last4 ? t("کلید ذخیره شده (…{last4})", { last4: stt.key.last4 }) : t("کلید ذخیره شده")) : t("کلید ندارد؛ میکروفون کادر پیام پنهان است")}</span>
-      </div>
-      {stt.broken ? <p className="mb-3 rounded-lg bg-warn/10 px-3 py-2 text-xs leading-5 text-warn">{t("آخرین بار: {error}", { error: stt.broken.error })}</p> : null}
-      <div className="grid gap-3 sm:grid-cols-2">
-        <input className={field} dir="ltr" value={form.baseUrl} onChange={set("baseUrl")} placeholder="https://openrouter.ai/api/v1" aria-label={t("آدرس سرویس")} />
-        <input className={field} dir="ltr" value={form.model} onChange={set("model")} placeholder="google/gemini-2.5-flash" aria-label={t("مدل")} />
-        <input className={field} dir="ltr" value={form.language} onChange={set("language")} placeholder="fa" aria-label={t("زبان")} />
-        <input className={field} dir="ltr" type="password" value={key} onChange={(e) => setKey(e.target.value)} placeholder={stt.key?.set ? t("خالی بگذار تا همان کلید بماند") : t("کلید سرویس")} autoComplete="off" />
-      </div>
-      <div className="mt-3 flex flex-wrap gap-2">
-        <button type="button" onClick={save} disabled={saving} className="press inline-flex items-center gap-1.5 rounded-lg bg-primary px-3 py-2 text-sm font-medium text-primary-foreground disabled:opacity-60">
-          {saving ? <Loader2 className="size-4 animate-spin" /> : null} {t("ذخیره")}
-        </button>
-        {stt.key?.set ? <button type="button" onClick={removeKey} className="press rounded-lg border px-3 py-2 text-sm text-bad">{t("حذف کلید")}</button> : null}
-      </div>
     </section>
   );
 }

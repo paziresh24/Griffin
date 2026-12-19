@@ -45,7 +45,7 @@ export function DialogHost() {
   return (
     <Dialog.Root open={Boolean(item)} onOpenChange={(open) => !open && item && answer(false)}>
       <Dialog.Portal>
-        <Dialog.Overlay className="fixed inset-0 z-[60] bg-black/40 backdrop-blur-[2px] overlay" />
+        <Dialog.Overlay className="fixed inset-0 z-[80] bg-black/45 backdrop-blur-[2px] overlay" />
         <Dialog.Content
           dir={isRtl ? "rtl" : "ltr"}
           onOpenAutoFocus={(e) => {
@@ -55,7 +55,7 @@ export function DialogHost() {
               input.current?.select();
             }
           }}
-          className="pop fixed left-1/2 top-1/2 z-[70] w-[calc(100%-2rem)] max-w-sm -translate-x-1/2 -translate-y-1/2 rounded-2xl border bg-card p-5 shadow-2xl"
+          className="pop fixed left-1/2 top-1/2 z-[81] w-[calc(100%-2rem)] max-w-sm -translate-x-1/2 -translate-y-1/2 rounded-2xl border bg-card p-5 shadow-2xl"
         >
           {item ? (
             <form
@@ -66,7 +66,7 @@ export function DialogHost() {
             >
               <Dialog.Title className="sr-only">{item.kind === "alert" ? t("پیام") : t("تأیید")}</Dialog.Title>
               <Dialog.Description className="flex items-start gap-2 whitespace-pre-line text-sm leading-6">
-                {item.danger ? <AlertTriangle className="mt-1 size-4 shrink-0 text-amber-500" /> : null}
+                {item.danger ? <AlertTriangle className="mt-1 size-4 shrink-0 text-bad" /> : null}
                 <span>{item.text}</span>
               </Dialog.Description>
               {item.kind === "prompt" ? (
@@ -74,9 +74,9 @@ export function DialogHost() {
               ) : null}
               <div className="mt-4 flex justify-end gap-2">
                 {item.kind !== "alert" ? (
-                  <button type="button" onClick={() => answer(false)} className="press rounded-full border px-4 py-1.5 text-sm hover:bg-muted">{item.no || t("انصراف")}</button>
+                  <button type="button" onClick={() => answer(false)} className="press h-9 rounded-lg border px-3.5 text-sm hover:bg-muted">{item.no || t("انصراف")}</button>
                 ) : null}
-                <button type="submit" autoFocus={item.kind === "confirm" || item.kind === "alert"} className="press rounded-full bg-primary px-4 py-1.5 text-sm text-primary-foreground">{item.yes || (item.kind === "alert" ? t("باشه") : t("ادامه"))}</button>
+                <button type="submit" autoFocus={item.kind === "confirm" || item.kind === "alert"} className={`press h-9 rounded-lg px-4 text-sm font-medium ${item.danger ? "bg-bad text-white hover:opacity-90" : "bg-primary text-primary-foreground hover:opacity-95"}`}>{item.yes || (item.kind === "alert" ? t("باشه") : t("ادامه"))}</button>
               </div>
             </form>
           ) : null}

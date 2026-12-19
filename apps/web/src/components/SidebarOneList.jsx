@@ -19,8 +19,9 @@ import { ListStatus } from "./ListStatus.jsx";
 import { isPlainClick } from "../sidebar-width.js";
 import { FILTERS, GROUPS, SORTS, chatState, filterChats, isPeerChat, layoutChats, sortChats, splitPeerChats } from "../karsara-chat-list.js";
 import { PROFILE_EVENT, ownerView } from "../profile.js";
-import { clockLabel } from "../elapsed.js";
-import { reminderLabel, searchChats, snippetParts } from "../chat-list.js";
+import { clockLabel, parseStamp } from "../elapsed.js";
+import { describedChats, reminderLabel, searchChats, searchPool, snippetParts } from "../chat-list.js";
+import { DescribeButton, SearchOffer, useChatSearch } from "./ChatSearch.jsx";
 import { focusText } from "../focus.js";
 import { useFlag } from "../ui-prefs.js";
 import { useListChoice, useSectionOrder } from "../list-prefs.js";
@@ -30,6 +31,7 @@ import { groupOrder, sectionDrag } from "../drag.js";
 import { chatDragProps, groupDragProps, useSectionDrop } from "./SidebarDrag.jsx";
 import { locale, t } from "../i18n.js";
 import { askAlert, askConfirm, askPrompt } from "../dialog.jsx";
+import { runAction } from "../action.js";
 
 // The sidebar's one list (flag «یک فهرست برای همه», ui-prefs.js): Karsara's own list (karsara-live
 // Sidebar.jsx, release a9c3e3ee51bc), kept as close to it as Griffin's data allows, drawn inside the one
@@ -114,7 +116,7 @@ function useServerGroupBy(initial) {
   const set = (next) => {
     groupByCache = next;
     setValue(next);
-    api("/api/list-prefs", { method: "PUT", body: { groupBy: next } }).catch(() => {});
+    runAction(() => api("/api/list-prefs", { method: "PUT", body: { groupBy: next } }), [], { failText: t("گروه‌بندی روی سرور ذخیره نشد"), retry: false });
   };
   return [value, set];
 }
@@ -146,37 +148,24 @@ export function OneList({ chats, archived, groups = [], looseAt = null, loading 
   // still match. Off, the server says so ({ on: false }) and the list stops asking for a minute.
   // (It used to ask /api/chats?q=, which ignores q and returned every chat: the search «did not work»,
   // a colleague 2026-11-11.)
-  const [bodyHits, setBodyHits] = useState({ q: "", hits: null });
-  const searchOffUntil = useRef(0);
-  useEffect(() => {
-    const q = query.trim();
-    if ([...q].length < 2 || Date.now() < searchOffUntil.current) return undefined;
-    let alive = true;
-    const timer = setTimeout(() => {
-      api(`/api/chats/search?q=${encodeURIComponent(q)}`)
-        .then((out) => {
-          if (out?.on === false) searchOffUntil.current = Date.now() + 60_000;
-          if (alive) setBodyHits({ q, hits: out?.hits || (out?.ids || []).map((id) => ({ id })) });
-        })
-        .catch(() => {});
-    }, 200);
-    return () => {
-      alive = false;
-      clearTimeout(timer);
-    };
-  }, [query]);
+  // The same search as the sidebar (ChatSearch.jsx): words in messages, from every tab, and
+  // «جستجوی توصیفی» on Enter or its button.
+  const search = useChatSearch(query, { archived: showArchived, delay: 200 });
 
   const prepared = useMemo(() => {
     const q = query.trim();
     if (q) {
+      const everything = showArchived ? archived : chats;
+      // The model's picks in its order, each with its reason; no filter hides the described chat.
+      if (search.described) return { own: describedChats(everything, search.hits), peers: [] };
       // A search is ranked (title first, then messages), not sorted or grouped: the best hit is on top.
-      const found = searchChats(list, q, bodyHits.q === q ? bodyHits.hits : null);
+      const found = searchChats(searchPool(list, everything, search.hits), q, search.hits);
       return { own: filterChats(found, filter, isUnread, { keepId: activeId }), peers: [] };
     }
     const shown = sortChats(filterChats(list, filter, isUnread, { keepId: activeId }), sort, isUnread, { reverse: reverse === "yes" });
     // Chats other agents opened sit, collapsed, under «ایجنت‌های همکاران»; a search still finds them in place.
     return splitPeerChats(shown);
-  }, [list, query, sort, reverse, filter, bodyHits, seenVersion, activeId]);
+  }, [list, chats, archived, showArchived, query, sort, reverse, filter, search.hits, search.described, seenVersion, activeId]);
 
   const sections = useMemo(() => {
     // Pinned chats, the owner's groups and the chosen grouping all show at once (pinned on top);
@@ -199,9 +188,9 @@ export function OneList({ chats, archived, groups = [], looseAt = null, loading 
     navigate(id);
     // Found inside its messages: show where, in the chat itself.
     const q = query.trim();
-    if (q && prepared.own.find((c) => c.id === id)?.searchSnippet) focusText(q);
+    if (q && !search.described && prepared.own.find((c) => c.id === id)?.searchSnippet) focusText(q);
     onClose?.();
-  }, [onClose, query, prepared]);
+  }, [onClose, query, prepared, search.described]);
   // A new chat, in a group when it comes from that group's «+».
   const startChat = (groupId = null, options = {}) => {
     if (onNewChat) onNewChat(groupId, options);
@@ -212,28 +201,36 @@ export function OneList({ chats, archived, groups = [], looseAt = null, loading 
   return (
     <>
       <div className="px-2">
-        <label className="kc-search">
-          <Search className="size-3.5 shrink-0 text-muted-foreground" />
-          <input
-            ref={searchRef}
-            data-reload-safe=""
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === "Escape") setQuery("");
-            }}
-            placeholder={t("جستجوی گفتگوها")}
-            className="w-full min-w-0 bg-transparent outline-none placeholder:text-muted-foreground"
-          />
-          {query ? (
-            <button type="button" className="kc-icon-btn !size-6" aria-label={t("پاک کردن جستجو")} onClick={() => setQuery("")}>
-              <X className="!size-3.5" />
-            </button>
-          ) : null}
-          <PaletteKey />
-          <SortMenu sort={sort} groupBy={groupBy} reverse={reverse === "yes"} onSort={setSort} onGroupBy={setGroupBy} onReverse={(on) => setReverse(on ? "yes" : "no")} />
-          <FilterMenu filter={filter} onFilter={setFilter} />
-        </label>
+        <div className="flex min-w-0 items-center gap-1.5">
+          <label className="kc-search min-w-0 flex-1 !rounded-xl">
+            <Search className="size-3.5 shrink-0 text-muted-foreground" />
+            <input
+              ref={searchRef}
+              data-reload-safe=""
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Escape") setQuery("");
+                else if (e.key === "Enter" && search.canDescribe && !search.describing) search.describe();
+              }}
+              placeholder={t("جستجوی گفتگوها")}
+              className="w-full min-w-0 bg-transparent text-[13px] outline-none placeholder:text-muted-foreground"
+            />
+            {query ? (
+              <button type="button" className="kc-icon-btn !size-6 shrink-0" aria-label={t("پاک کردن جستجو")} onClick={() => setQuery("")}>
+                <X className="!size-3.5" />
+              </button>
+            ) : (
+              <PaletteKey />
+            )}
+          </label>
+          <div className="flex shrink-0 items-center gap-0.5 rounded-xl border border-border/60 bg-background/60 px-0.5 py-0.5">
+            <SortMenu sort={sort} groupBy={groupBy} reverse={reverse === "yes"} onSort={setSort} onGroupBy={setGroupBy} onReverse={(on) => setReverse(on ? "yes" : "no")} />
+            <FilterMenu filter={filter} onFilter={setFilter} />
+          </div>
+        </div>
+        <DescribeButton search={search} fullWidth />
+        <SearchOffer search={search} query={query} />
       </div>
 
       {/* Only «جدید» and the search stay fixed; everything else scrolls with the chat list (owner, 2026-10-11). */}
@@ -745,7 +742,8 @@ const ChatItem = memo(function ChatItem({ chat, active, activeId, onOpen, groups
   const children = Array.isArray(chat.children) ? chat.children : [];
   const unread = isUnread(chat);
   const state = chatState(chat, isUnread);
-  const patch = (body) => api(`/api/chats/${chat.id}`, { method: "PATCH", body }).catch(() => {});
+  // Rename, move, pin…: a refusal is said, with «دوباره» (audit 12-17: these failed silently).
+  const patch = (body) => runAction(() => api(`/api/chats/${chat.id}`, { method: "PATCH", body }), [], { failText: t("تغییر گفتگو ذخیره نشد") });
   const rename = async () => {
     setMenu(false);
     const title = (await askPrompt(t("عنوان جدید"), chat.title));
@@ -810,7 +808,7 @@ const ChatItem = memo(function ChatItem({ chat, active, activeId, onOpen, groups
           <MoreHorizontal />
         </button>
       </div>
-      {chat.searchSnippet ? <SearchSnippet chat={chat} onOpen={onOpen} /> : null}
+      {chat.searchSnippet || chat.searchWhy ? <SearchSnippet chat={chat} onOpen={onOpen} /> : null}
       {children.length ? (
         <ul className="mb-1 ms-6 border-s ps-2">
           {children.map((child) => {
@@ -907,7 +905,7 @@ const ChatItem = memo(function ChatItem({ chat, active, activeId, onOpen, groups
 
 // Short, muted relative time for the chat list («۵ دقیقه», «۲ ساعت», «۳ روز»).
 function ago(stamp) {
-  const tk = stamp ? new Date(stamp).getTime() : NaN;
+  const tk = parseStamp(stamp)?.getTime() ?? NaN;
   if (!Number.isFinite(tk)) return "";
   const minutes = Math.max(0, Math.round((Date.now() - tk) / 60000));
   const fa = (n) => n.toLocaleString(locale);
@@ -948,7 +946,13 @@ export function SearchSnippet({ chat, onOpen }) {
       className="search-snippet -mt-0.5 mb-1 line-clamp-2 block px-2.5 text-xs leading-5 text-muted-foreground"
       dir="auto"
     >
-      {snippetParts(chat.searchSnippet).map((part, i) => (part.mark ? <mark key={i}>{part.text}</mark> : <span key={i}>{part.text}</span>))}
+      {/* «جستجوی توصیفی»: the model's reason, marked as such (not words from the chat). */}
+      {chat.searchWhy ? (
+        <span title={t("دلیل مدل برای این انتخاب")}>✦ {chat.searchWhy}</span>
+      ) : (
+        snippetParts(chat.searchSnippet).map((part, i) => (part.mark ? <mark key={i}>{part.text}</mark> : <span key={i}>{part.text}</span>))
+      )}
+      {chat.searchElsewhere ? <span className="ms-1 rounded bg-muted px-1 text-[10px]">{t("از بخش دیگر")}</span> : null}
     </a>
   );
 }

@@ -36,14 +36,51 @@ export function createSecretStore({ dataDir }) {
     return key;
   }
 
+  // Parsed once a second, not on every get/has/list: routing reads keys on every pick and the file
+  // was read and parsed hundreds of times a second on .46 (2026-12-17). Plain values are cached
+  // for the same second; set/delete write both maps through.
+  let items = null;
+  let loadedAt = 0;
+  const plain = new Map();
+  // A file that exists but cannot be read or parsed (disk full, a half-written copy, EIO) is not an
+  // empty store: reads keep the last good items, and no write may replace it with a near-empty one
+  // (audit 2026-12: one set() after a read error wiped every engine key).
+  let unreadable = null;
   function load() {
+    const nowMs = Date.now();
+    if (items && nowMs - loadedAt < 1000) return items;
     try {
-      return JSON.parse(fs.readFileSync(storeFile, "utf8")).items || {};
-    } catch {
-      return {};
+      items = JSON.parse(fs.readFileSync(storeFile, "utf8")).items || {};
+      unreadable = null;
+    } catch (error) {
+      if (error?.code === "ENOENT") {
+        items = {};
+        unreadable = null;
+      } else {
+        items = items || {};
+        unreadable = error;
+      }
     }
+    loadedAt = nowMs;
+    plain.clear();
+    return items;
   }
-  const save = (items) => writePrivate(storeFile, JSON.stringify({ items }));
+  const save = (next) => {
+    // Checked again here, not only from the cached load (writes are rare; the cache is a second old).
+    try {
+      JSON.parse(fs.readFileSync(storeFile, "utf8"));
+    } catch (error) {
+      if (error?.code !== "ENOENT") unreadable = error;
+    }
+    if (unreadable) {
+      loadedAt = 0; // the next read retries the file
+      throw new Error(`secrets.json could not be read (${unreadable.code || unreadable.message}); not overwriting it`);
+    }
+    writePrivate(storeFile, JSON.stringify({ items: next }));
+    items = next;
+    loadedAt = Date.now();
+    plain.clear();
+  };
 
   function encrypt(plain) {
     const iv = crypto.randomBytes(12);
@@ -67,8 +104,11 @@ export function createSecretStore({ dataDir }) {
     get(name) {
       const item = load()[name];
       if (!item) return "";
+      if (plain.has(name)) return plain.get(name);
       try {
-        return decrypt(item.box);
+        const value = decrypt(item.box);
+        plain.set(name, value);
+        return value;
       } catch {
         return "";
       }
@@ -86,13 +126,14 @@ export function createSecretStore({ dataDir }) {
         note: typeof note === "string" ? note.slice(0, 200) : items[name]?.note || "",
         updatedAt: new Date().toISOString(),
       };
-      save(items);
+      save({ ...items });
     },
     delete(name) {
       const items = load();
       if (!items[name]) return false;
-      delete items[name];
-      save(items);
+      const next = { ...items };
+      delete next[name];
+      save(next);
       return true;
     },
     list() {

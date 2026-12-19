@@ -1,17 +1,19 @@
 import { useCallback, useEffect, useState } from "react";
-import { Switch } from "radix-ui";
+import { Switch as UiSwitch } from "./Switch.jsx";
 import { Bot, Check, Copy, Cpu, FolderGit2, KeyRound, Loader2, LogOut, Pencil, Plus, ShieldAlert, ShieldCheck, ShieldOff, Trash2, UserRound, X } from "lucide-react";
 import { api } from "../api.js";
 import { exactTime } from "../elapsed.js";
 import { num, t } from "../i18n.js";
 import { toast } from "sonner";
 import { askConfirm } from "../dialog.jsx";
+import { copyText } from "../copy.js";
 
 function CopyTokenBanner({ entry, onClose }) {
   const [copied, setCopied] = useState(false);
   if (!entry?.token) return null;
-  const copy = () => {
-    navigator.clipboard?.writeText(entry.token).catch(() => {});
+  // Said only when it really copied (plain HTTP has no clipboard API: copyText falls back).
+  const copy = async () => {
+    if (!(await copyText(entry.token))) return toast.error(t("کپی نشد؛ متن را دستی انتخاب کنید."));
     setCopied(true);
     setTimeout(() => setCopied(false), 1800);
   };
@@ -391,15 +393,13 @@ export function UsersSection() {
                     </div>
                   </div>
                   <div className="flex shrink-0 items-center gap-1.5">
-                    <Switch.Root
+                    <UiSwitch
                       checked={Boolean(u.enabled)}
                       disabled={busy}
                       onCheckedChange={(v) => toggleEnabled(u, v)}
-                      aria-label={t("فعال‌بودن کاربر")}
-                      className="relative h-6 w-10 cursor-pointer rounded-full bg-muted transition-colors data-[state=checked]:bg-primary disabled:opacity-50"
-                    >
-                      <Switch.Thumb className="block size-5 translate-x-0.5 rounded-full bg-background shadow transition-transform data-[state=checked]:translate-x-[18px] rtl:data-[state=checked]:-translate-x-[18px]" />
-                    </Switch.Root>
+                      label={t("فعال‌بودن کاربر")}
+                      size="md"
+                    />
                     <button
                       type="button"
                       disabled={busy}

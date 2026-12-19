@@ -82,3 +82,27 @@ test("a fork loop does not hang", () => {
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("a sub-agent chat with no repo works in its parent's tree; it holds an archived parent's tree only while it runs", () => {
+  const { dir, store, repoChat } = setup();
+  try {
+    const main = repoChat();
+    const sub = store.createChat({ title: "worker", parentChatId: main.id });
+    const subSub = store.createChat({ title: "its peer", parentChatId: sub.id });
+    const ownRepo = store.createChat({ title: "own", parentChatId: main.id });
+    store.updateChat(ownRepo.id, { repo: "other" });
+    assert.equal(treeOwnerId(store, sub.id), main.id);
+    assert.equal(treeOwnerId(store, subSub.id), main.id);
+    assert.equal(treeOwnerId(store, ownRepo.id), ownRepo.id, "a sub-chat on its own repo keeps its own tree");
+    const borrowers = treeBorrowers(store, main.id);
+    assert.deepEqual(borrowers.map((r) => r.id).sort(), [sub.id, subSub.id].sort(), "listed so their runs stop before the tree goes");
+    store.updateChat(main.id, { archived: true });
+    assert.equal(hasLiveBorrower(store, main.id), false, "an idle sub-agent never keeps the tree");
+    const runId = store.startRun(sub.id);
+    assert.equal(hasLiveBorrower(store, main.id), true, "a running one does");
+    store.finishRun(sub.id, runId, "finished");
+    assert.equal(treeToRelease(store, sub.id), main.id);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});

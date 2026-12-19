@@ -19,6 +19,16 @@ const NAME = /^griffin-(\d{8}T\d{6}Z)\.sqlite\.gz$/;
 const LEFTOVER = /^(?:\.griffin-.*\.tmp(?:-\w+)?|griffin-.*\.part)$/;
 const DEFAULT_HOUR = 5;
 const EVERY_HOURS = 24;
+const HEADROOM = 256 * 1024 ** 2;
+// backup:last was once stored as a JSON string inside the kv JSON; both read the same.
+const lastOf = (value) => {
+  if (typeof value !== "string") return value ?? null;
+  try {
+    return JSON.parse(value);
+  } catch {
+    return null;
+  }
+};
 
 const stampOf = (date) => date.toISOString().replace(/[-:]/g, "").replace(/\.\d+Z$/, "Z");
 const localHour = (ms) => Number(new Intl.DateTimeFormat("en-US", { timeZone: DEFAULT_TZ, hour: "2-digit", hourCycle: "h23" }).format(ms));
@@ -70,10 +80,7 @@ export function createBackups({ store, dbFile, dataDir, config = () => ({}), off
 
   function status() {
     const { hour, dir, keep } = settings();
-    let last = null;
-    try {
-      last = JSON.parse(store.getKv("backup:last") || "null");
-    } catch {}
+    const last = lastOf(store.getKv("backup:last"));
     const files = list();
     return { enabled: hour != null, hour, everyHours: hour != null ? EVERY_HOURS : 0, keep, dir, running: Boolean(running), last, newest: files[0] || null, files, offsite: offsite ? { ...offsite.status(), sending: Boolean(sending) } : null };
   }
@@ -114,7 +121,10 @@ export function createBackups({ store, dbFile, dataDir, config = () => ({}), off
         return null;
       }
     })();
-    const need = dbBytes() * 1.5;
+    // Peak use: the VACUUM INTO copy (up to the database and its WAL) and its gzip next to it, which
+    // for already-compressed media is nearly the same size again; plus room the live database keeps
+    // for its own writes meanwhile. 1.5x was short of that peak (audit 2026-12).
+    const need = dbBytes() * 2 + HEADROOM;
     if (free != null && free < need) throw new Error(`not enough disk for a backup in ${dir}: ${Math.round(free / 1024 ** 2)} MB free, ~${Math.round(need / 1024 ** 2)} MB needed`);
 
     const name = `griffin-${stampOf(new Date(started))}.sqlite.gz`;
@@ -141,13 +151,13 @@ export function createBackups({ store, dbFile, dataDir, config = () => ({}), off
     running = once()
       .then((r) => {
         const last = { at: new Date(now()).toISOString(), ok: true, reason, ...r };
-        store.setKv("backup:last", JSON.stringify(last));
+        store.setKv("backup:last", last);
         log.log?.(`[backup] ${r.file} ${Math.round(r.bytes / 1024 ** 2)} MB (${r.chats} chats) in ${Math.round(r.ms / 1000)}s`);
         return last;
       })
       .catch((error) => {
         const last = { at: new Date(now()).toISOString(), ok: false, reason, error: error.message };
-        store.setKv("backup:last", JSON.stringify(last));
+        store.setKv("backup:last", last);
         log.error?.(`[backup] failed: ${error.message}`);
         return last;
       })
@@ -163,13 +173,7 @@ export function createBackups({ store, dbFile, dataDir, config = () => ({}), off
     const { hour } = settings();
     if (hour == null || running) return false;
     const newest = list()[0];
-    const last = (() => {
-      try {
-        return JSON.parse(store.getKv("backup:last") || "null");
-      } catch {
-        return null;
-      }
-    })();
+    const last = lastOf(store.getKv("backup:last"));
     // A failed try waits an hour before the next one, not the next tick.
     if (now() - (Date.parse(last?.at) || 0) < 3600_000) return false;
     if (!newest) return true;

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useReducer, useRef, useState } from "react";
 import { Popover } from "radix-ui";
-import { Check, CheckCircle2, ChevronDown, Circle, Columns2, GitCompare, Globe, LayoutGrid, Lightbulb, ListChecks, Loader2, Maximize2, MessagesSquare, PanelBottom, PanelLeft, Pin, Plus, RefreshCw, Rows2, Square, SquareTerminal, X } from "lucide-react";
+import { Check, CheckCircle2, ChevronDown, Circle, Columns2, GitCompare, Globe, LayoutGrid, Lightbulb, ListChecks, ListTodo, Loader2, Maximize2, MessagesSquare, PanelBottom, PanelLeft, Pin, Plus, RefreshCw, Rows2, Square, SquareTerminal, X } from "lucide-react";
+import { BacklogView } from "./BacklogPane.jsx";
 import { useBackClose } from "../lib/back-stack.js";
 import { useIsMobile } from "./NovaSheet.jsx";
 import { toast } from "sonner";
@@ -11,7 +12,7 @@ import { useLook } from "../ui-prefs.js";
 import { NovaMascot } from "./NovaMascot.jsx";
 import { BrowserPanel } from "./BrowserPanel.jsx";
 import { SidePanel } from "./SideChat.jsx";
-import { Terminal } from "./Workbench.jsx";
+import { Terminal, useTermTabs } from "./Workbench.jsx";
 
 // The pane beside a chat (owner 2026-11-05, the «Claude دسکتاپ» design): the chat's plan, its git
 // changes, its terminals, its browser and its side chats, as tabs it opens itself. The top button of
@@ -19,6 +20,7 @@ import { Terminal } from "./Workbench.jsx";
 
 const VIEW = {
   plan: { label: () => t("پلن"), Icon: ListChecks },
+  backlog: { label: () => t("بک‌لاگ"), Icon: ListTodo },
   changes: { label: () => t("تغییرات"), Icon: GitCompare },
   terminal: { label: () => t("ترمینال"), Icon: SquareTerminal },
   browser: { label: () => t("مرورگر"), Icon: Globe },
@@ -252,8 +254,8 @@ export function PaneButton({ pane, dispatch, summary, available, counts = {}, la
   }
 
   return (
-    <div className={`g-chip flex h-[1.875rem] shrink-0 items-stretch rounded-lg border text-xs ${open ? "border-transparent bg-accent text-primary" : "text-foreground"}`}>
-      <button type="button" className="flex items-center gap-1.5 rounded-s-[0.45rem] px-2 font-medium hover:bg-foreground/10" onClick={() => dispatch({ type: "toggle" })} aria-pressed={open} title={open ? t("بستن پنل") : t("باز کردن پنل")}>
+    <div className={`g-chip flex h-7 shrink-0 items-stretch rounded-lg border border-border/70 bg-muted/40 text-xs ${open ? "border-primary/30 bg-accent text-primary" : "text-foreground"}`}>
+      <button type="button" className="flex items-center gap-1.5 rounded-s-lg px-2 font-medium hover:bg-foreground/10" onClick={() => dispatch({ type: "toggle" })} aria-pressed={open} title={open ? t("بستن پنل") : t("باز کردن پنل")}>
         <Icon className="size-3.5" />
         {pinned === "plan" ? <span className="flex items-center gap-1"><PlanLabel summary={summary} /></span> : (
           <span className="hidden items-center gap-1 sm:flex">{pinned ? VIEW[pinned].label() : t("نماها")}{pinned && counts[pinned] ? <bdi className="tabular-nums opacity-70">{counts[pinned]}</bdi> : null}</span>
@@ -262,7 +264,7 @@ export function PaneButton({ pane, dispatch, summary, available, counts = {}, la
       </button>
       <Popover.Root open={menu} onOpenChange={setMenu}>
         <Popover.Trigger asChild>
-          <button type="button" className={`hidden w-6 items-center justify-center rounded-e-[0.45rem] border-s hover:bg-foreground/10 sm:flex ${open ? "border-primary/30" : "text-muted-foreground"}`} title={t("همهٔ نماها")} aria-label={t("همهٔ نماها")}>
+          <button type="button" className={`hidden w-6 items-center justify-center rounded-e-lg border-s border-border/70 hover:bg-foreground/10 sm:flex ${open ? "border-primary/30" : "text-muted-foreground"}`} title={t("همهٔ نماها")} aria-label={t("همهٔ نماها")}>
             <ChevronDown className="size-3.5" />
           </button>
         </Popover.Trigger>
@@ -334,7 +336,7 @@ function ViewTab({ id, pane, dispatch, full, nova = false }) {
   );
 }
 
-export function ChatPane({ chatId, pane, dispatch, available, plan, act, onSend, browserExists, sideProps, onRefine, layout = "grid", setLayout = () => {}, terminalOpen = false, onToggleTerminal = null, onDockTerminal = null }) {
+export function ChatPane({ chatId, chat = null, messages = null, pane, dispatch, available, plan, act, onSend, browserExists, sideProps, onRefine, layout = "grid", setLayout = () => {}, terminalOpen = false, onToggleTerminal = null, onDockTerminal = null }) {
   const nova = useLook() === "nova";
   const mobile = useIsMobile(767);
   const [width, setWidth] = useState(() => (typeof localStorage === "undefined" ? null : read(WIDTH_KEY)) || 470);
@@ -395,6 +397,7 @@ export function ChatPane({ chatId, pane, dispatch, available, plan, act, onSend,
 
   const renderTileBody = (id) => {
     if (id === "plan") return <PlanView plan={plan} act={act} onRefine={onRefine} />;
+    if (id === "backlog") return <BacklogView chatId={chatId} chat={chat} messages={messages} />;
     if (id === "changes") return <ChangesView chatId={chatId} onSend={onSend} tile />;
     if (id === "terminal") return <Terminals key={chatId} chatId={chatId} />;
     if (id === "browser") return <BrowserPanel key={chatId} chatId={chatId} exists={browserExists} embedded tile onClose={close} />;
@@ -549,6 +552,7 @@ export function ChatPane({ chatId, pane, dispatch, available, plan, act, onSend,
         ) : (
           <>
             {tab === "plan" ? <PlanView plan={plan} act={act} onRefine={onRefine} /> : null}
+            {tab === "backlog" ? <BacklogView chatId={chatId} chat={chat} messages={messages} /> : null}
             {tab === "changes" ? <ChangesView chatId={chatId} onSend={onSend} onClose={nova ? close : null} extraAction={novaSelfHeader ? novaAddBtn : null} /> : null}
             {terminalSeen ? <div className={tab === "terminal" ? "flex min-h-0 flex-1 flex-col" : "hidden"}><Terminals key={chatId} chatId={chatId} /></div> : null}
             {tab === "browser" ? <BrowserPanel key={chatId} chatId={chatId} exists={browserExists} embedded onClose={close} extraAction={novaSelfHeader ? novaAddBtn : null} /> : null}
@@ -867,13 +871,12 @@ function ChangesView({ chatId, onSend, onClose = null, tile = false, extraAction
 }
 
 function Terminals({ chatId }) {
-  const [tabs, setTabs] = useState([1]);
-  const [current, setCurrent] = useState(1);
-  const add = () => { const id = Math.max(...tabs) + 1; setTabs([...tabs, id]); setCurrent(id); };
+  const [{ tabs, current }, setTermTabs] = useTermTabs(chatId);
+  const setCurrent = (id) => setTermTabs({ tabs, current: id });
+  const add = () => { const id = Math.max(...tabs) + 1; setTermTabs({ tabs: [...tabs, id], current: id }); };
   const close = (id) => {
     const rest = tabs.filter((x) => x !== id);
-    setTabs(rest);
-    if (current === id) setCurrent(rest[rest.length - 1]);
+    setTermTabs({ tabs: rest, current: current === id ? rest[rest.length - 1] : current });
   };
   return (
     <>
@@ -888,7 +891,7 @@ function Terminals({ chatId }) {
       </div>
       {tabs.map((id) => (
         <div key={id} className={id === current ? "flex min-h-0 flex-1 flex-col" : "hidden"}>
-          <Terminal path={`/api/chats/${chatId}/terminal`} startCwd="" intro={t("ترمینال این گفتگو، در پوشهٔ همین چت. هر دستور تا ۲ دقیقه اجرا می‌شود.")} />
+          <Terminal session={`${chatId}:${id}`} path={`/api/chats/${chatId}/terminal`} startCwd="" intro={t("ترمینال این گفتگو، در پوشهٔ همین چت. هر دستور تا ۲ دقیقه اجرا می‌شود.")} />
         </div>
       ))}
     </>
@@ -899,8 +902,8 @@ export function NovaBottomTerminal({ chatId, open, onClose, onMoveToWorkspace = 
   const [height, setHeight] = useState(() => {
     try { return Number(localStorage.getItem("griffin.nova.termHeight")) || 250; } catch { return 250; }
   });
-  const [tabs, setTabs] = useState([1]);
-  const [current, setCurrent] = useState(1);
+  const [{ tabs, current }, setTermTabs] = useTermTabs(chatId);
+  const setCurrent = (id) => setTermTabs({ tabs, current: id });
   const [dragging, setDragging] = useState(false);
   const drag = useRef(null);
 
@@ -920,12 +923,11 @@ export function NovaBottomTerminal({ chatId, open, onClose, onMoveToWorkspace = 
     if (!dragging) { try { localStorage.setItem("griffin.nova.termHeight", String(height)); } catch {} }
   }, [dragging, height]);
 
-  const add = () => { const id = Math.max(...tabs) + 1; setTabs([...tabs, id]); setCurrent(id); };
+  const add = () => { const id = Math.max(...tabs) + 1; setTermTabs({ tabs: [...tabs, id], current: id }); };
   const closeTab = (id) => {
     const rest = tabs.filter((x) => x !== id);
     if (!rest.length) { onClose(); return; }
-    setTabs(rest);
-    if (current === id) setCurrent(rest[rest.length - 1]);
+    setTermTabs({ tabs: rest, current: current === id ? rest[rest.length - 1] : current });
   };
 
   if (!open || !chatId) return null;
@@ -959,7 +961,7 @@ export function NovaBottomTerminal({ chatId, open, onClose, onMoveToWorkspace = 
       <div className="relative flex min-h-0 flex-1 flex-col">
         {tabs.map((id) => (
           <div key={id} className={id === current ? "flex min-h-0 flex-1 flex-col" : "hidden"}>
-            <Terminal path={`/api/chats/${chatId}/terminal`} startCwd="" intro={t("ترمینال این گفتگو، در پوشهٔ همین چت. هر دستور تا ۲ دقیقه اجرا می‌شود.")} />
+            <Terminal session={`${chatId}:${id}`} path={`/api/chats/${chatId}/terminal`} startCwd="" intro={t("ترمینال این گفتگو، در پوشهٔ همین چت. هر دستور تا ۲ دقیقه اجرا می‌شود.")} />
           </div>
         ))}
         {dragging ? <div className="absolute inset-0 cursor-row-resize" /> : null}
@@ -968,4 +970,7 @@ export function NovaBottomTerminal({ chatId, open, onClose, onMoveToWorkspace = 
   );
 }
 
-export const paneViews = (hasSide) => PANE_VIEWS.filter((id) => id !== "side" || hasSide);
+export const paneViews = (hasSide, hasBacklog = false) => [
+  ...PANE_VIEWS.filter((id) => id !== "side" || hasSide),
+  ...(hasBacklog ? ["backlog"] : []),
+];

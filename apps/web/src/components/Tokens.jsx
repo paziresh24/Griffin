@@ -5,6 +5,8 @@ import { textDir } from "../dir.js";
 import { toast } from "sonner";
 import { chartBars, dayFresh, dayReportText, formatDayCalendar, formatTokens, formatUsd, labelledDays, modelOrder, quickDays } from "../tokens-format.js";
 import { locale, t } from "../i18n.js";
+import { humanModelName } from "../model-names.js";
+import { copyText } from "../copy.js";
 
 // Settings → «مصرف توکن»: daily chart (effective vs total vs turns) with Y-axis,
 // gridlines, interactive hover/tap inspection, model shares, and top chats.
@@ -21,9 +23,9 @@ const fmtNum = (n) => Number(n || 0).toLocaleString(locale);
 const share = (part, whole) => `${whole ? Math.round((part / whole) * 100) : 0}%`;
 const usd = formatUsd;
 
-function Stat({ label, value, sub }) {
+function Stat({ label, value, sub, className = "" }) {
   return (
-    <div className="g-tok-stat rounded-xl border bg-card px-3.5 py-2.5">
+    <div className={`g-tok-stat rounded-xl border bg-card px-3.5 py-2.5 ${className}`}>
       <div className="text-[11px] text-muted-foreground">{label}</div>
       <div className="mt-0.5 text-lg font-semibold tabular-nums">
         <bdi className="ltr">{value}</bdi>
@@ -95,7 +97,7 @@ function DailyChart({ days, order, metric, onMetric, onPickDay }) {
             {active.segments.slice(0, 3).map((s) => (
               <span key={s.model} className="inline-flex items-center gap-1 text-foreground">
                 <span className="size-2 rounded-full" style={{ background: colour(s.index) }} />
-                <bdi className="ltr font-mono text-[10px]">{s.model}</bdi>
+                <bdi className="ltr font-mono text-[10px]" title={s.model}>{humanModelName(s.model)}</bdi>
                 <bdi className="ltr text-[10px] text-muted-foreground">{formatVal(s.tokens)}</bdi>
               </span>
             ))}
@@ -177,7 +179,7 @@ function DailyChart({ days, order, metric, onMetric, onPickDay }) {
           {order.map((model, i) => (
             <span key={model} className="inline-flex items-center gap-1.5">
               <span className="size-2.5 shrink-0 rounded-full" style={{ background: colour(i) }} />
-              <bdi className="ltr font-mono text-foreground">{model}</bdi>
+              <bdi className="ltr font-mono text-foreground" title={model}>{humanModelName(model)}</bdi>
             </span>
           ))}
           {days.some((d) => Object.keys(d.byModel || {}).length > order.length) && (
@@ -210,7 +212,10 @@ function DayBreakdown({ timeZone, date, onDate }) {
     };
   }, [picked]);
 
-  const copy = () => navigator.clipboard.writeText(dayReportText(day)).then(() => toast.success(t("کپی شد")), () => toast.error(t("کپی نشد")));
+  const copy = async () => {
+    if (await copyText(dayReportText(day))) toast.success(t("کپی شد"));
+    else toast.error(t("کپی نشد"));
+  };
   const chats = day?.chats || [];
   const totals = day?.totals || {};
   const stale = day && day.date !== picked;
@@ -263,13 +268,21 @@ function DayBreakdown({ timeZone, date, onDate }) {
         {failed && !day ? (
           <p className="py-8 text-center text-sm text-muted-foreground">{t("خوانده نشد. کمی بعد دوباره امتحان کنید.")}</p>
         ) : !day ? (
-          <div className="flex justify-center py-8">
-            <Loader2 className="size-5 animate-spin text-muted-foreground" />
+          // The shape of what is coming (the five numbers, then rows), not a lone spinner.
+          <div className="space-y-3" aria-busy="true" aria-label={t("در حال بارگذاری")}>
+            <div className="grid grid-cols-2 gap-2.5 lg:grid-cols-5">
+              {[0, 1, 2, 3, 4].map((i) => (
+                <div key={i} className={`h-[3.75rem] animate-pulse rounded-xl border bg-muted/40 ${i === 0 ? "col-span-2 lg:col-span-1" : ""}`} style={{ animationDelay: `${i * 80}ms` }} />
+              ))}
+            </div>
+            {[0, 1, 2].map((i) => <div key={i} className="h-11 animate-pulse rounded-xl bg-muted/40" style={{ animationDelay: `${i * 120}ms` }} />)}
           </div>
         ) : (
           <div className={`space-y-3 ${stale ? "opacity-60" : ""}`}>
+            {/* Five numbers: the total takes the whole first row below lg, so no card is left alone on
+                the last row (588 §5: 2+2+1). */}
             <div className="g-tok-stats grid grid-cols-2 gap-2.5 lg:grid-cols-5">
-              <Stat label={t("کل توکن (با کش)")} value={formatTokens(totals.total)} />
+              <Stat className="col-span-2 lg:col-span-1" label={t("کل توکن (با کش)")} value={formatTokens(totals.total)} />
               <Stat label={t("مصرف مؤثر (بدون کش)")} value={formatTokens(totals.fresh)} />
               <Stat label={t("خواندن از کش")} value={formatTokens(totals.cacheRead)} />
               <Stat label={t("هزینهٔ تخمینی")} value={usd(totals.cost)} />
@@ -436,7 +449,7 @@ export function TokensSection() {
                       <div className="flex items-center justify-between gap-2">
                         <span className="flex min-w-0 items-center gap-2">
                           <span className="size-2.5 shrink-0 rounded-full" style={{ background: c }} />
-                          <bdi className="ltr truncate font-mono text-[11px] font-medium">{m.model}</bdi>
+                          <bdi className="ltr truncate font-mono text-[11px] font-medium" title={m.model}>{humanModelName(m.model)}</bdi>
                         </span>
                         <span className="flex shrink-0 items-center gap-2 text-[11px] tabular-nums">
                           <span className="text-muted-foreground">{t("{n} نوبت", { n: fmtNum(m.turns) })}</span>

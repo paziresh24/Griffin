@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { toolView } from "../src/providers/acp-core.mjs";
+import { acpToolResult, toolView } from "../src/providers/acp-core.mjs";
 
 describe("acp toolView: the row's name and arguments", () => {
   it("a bridged tool run through agy's tool_call proxy is that tool, not «Run mcp_griffin_<id>_tool_call»", () => {
@@ -41,5 +41,22 @@ describe("acp toolView: the row's name and arguments", () => {
   it("an unknown shape falls back to the title", () => {
     assert.equal(toolView({ title: "Think hard", kind: "think" }).name, "Think hard");
     assert.equal(toolView({}).name, "tool");
+  });
+});
+
+describe("acp tool result: one part per real result", () => {
+  it("Antigravity's JSON-stringified MCP content array is flattened to the summary JSON", () => {
+    const summary = { title: "ویدیو", media: { mediaId: "m1", mimeType: "video/mp4", name: "a.mp4", bytes: 10 } };
+    const wrapped = JSON.stringify([{ type: "text", text: JSON.stringify(summary) }]);
+    const out = acpToolResult({ status: "completed", content: [{ type: "content", content: { type: "text", text: wrapped } }] });
+    assert.equal(out.status, "success");
+    assert.equal(out.value.content.length, 1);
+    assert.deepEqual(JSON.parse(out.value.content[0].text), summary);
+  });
+
+  it("plain text parts stay their own parts, and a failure is an error", () => {
+    const out = acpToolResult({ status: "completed", content: [{ type: "content", content: { type: "text", text: '{"ok":1}' } }, { type: "content", content: { type: "text", text: "more" } }] });
+    assert.deepEqual(out.value.content.map((p) => p.text), ['{"ok":1}', "more"]);
+    assert.equal(acpToolResult({ status: "failed", content: [] }).status, "error");
   });
 });

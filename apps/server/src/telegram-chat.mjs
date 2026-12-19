@@ -2,6 +2,7 @@
 // owner's own account, so edits, deletes, reactions, media and read ticks are Telegram's own; each line
 // keeps who sent it here (the person's history: the assistant, one of the owner's chats, him) when it
 // can be matched. Owner-only routes: react, edit, delete, mark read, and a message's picture or file.
+import { isVoiceMessage, transcribeTelegramMessage } from "./integrations/telegram-voice.mjs";
 
 const MAX_FILE = 20 * 1024 * 1024;
 const SAME_LINE_MS = 5 * 60_000;
@@ -53,7 +54,7 @@ function sourceOf(m, index) {
 }
 
 /** One gramjs message as the page reads it (the shape of a history line, with Telegram's extras). */
-export function rowOf(m, { index = historyIndex([]), readOutboxMaxId = 0, group = false } = {}) {
+export function rowOf(m, { index = historyIndex([]), readOutboxMaxId = 0, group = false, transcript = null } = {}) {
   const media = mediaOf(m);
   const reactions = (m.reactions?.results || [])
     .map((r) => ({ emoji: r.reaction?.emoticon || null, count: Number(r.count) || 0, mine: r.chosenOrder != null }))
@@ -71,6 +72,7 @@ export function rowOf(m, { index = historyIndex([]), readOutboxMaxId = 0, group 
       ...(sourceOf(m, index) || {}),
     },
     ...(media ? { media } : {}),
+    ...(transcript ? { transcript } : {}),
     ...(reactions.length ? { reactions } : {}),
     ...(m.editDate && !m.editHide ? { edited: true } : {}),
     ...(fwd != null ? { fwd: fwd || "یک نفر" } : {}),
@@ -78,7 +80,7 @@ export function rowOf(m, { index = historyIndex([]), readOutboxMaxId = 0, group 
   };
 }
 
-export function telegramChatRoutes(api, { integrations, store }) {
+export function telegramChatRoutes(api, { integrations, store, transcribe = null, voiceCache = null }) {
   const person = (c) => store.getPerson(c.req.param("id"));
   async function peer(c) {
     const client = integrations.accountClient();
@@ -116,7 +118,8 @@ export function telegramChatRoutes(api, { integrations, store }) {
     const dialog = dialogs?.dialogs?.[0];
     const index = historyIndex(p.history);
     const readOutboxMaxId = Number(dialog?.readOutboxMaxId) || 0;
-    const messages = [...list].reverse().filter((m) => m.className === "Message").map((m) => rowOf(m, { index, readOutboxMaxId, group }));
+    const peerKey = String(p.external_id);
+    const messages = [...list].reverse().filter((m) => m.className === "Message").map((m) => rowOf(m, { index, readOutboxMaxId, group, transcript: voiceCache?.get(peerKey, m.id) || null }));
     return c.json({ live: true, messages, readInboxMaxId: Number(dialog?.readInboxMaxId) || 0, unread: Number(dialog?.unreadCount) || 0, more: list.length === limit });
   }));
 
@@ -179,5 +182,17 @@ export function telegramChatRoutes(api, { integrations, store }) {
       "content-security-policy": "default-src 'none'; sandbox",
       ...(thumb || /^image\/(jpeg|png|gif|webp)$/.test(type) ? {} : { "content-disposition": `attachment; filename*=UTF-8''${encodeURIComponent(name)}` }),
     });
+  }));
+
+  // Transcribe a voice/audio message in this Telegram conversation (cached per peer + message id).
+  api.post("/api/telegram/chat/:id/transcribe/:msg", run(async (c) => {
+    const id = messageId(Number(c.req.param("msg")));
+    if (!id) return c.json({ error: "پیدا نشد" }, 404);
+    const { client, entity, p } = await peer(c);
+    const [m] = await client.getMessages(entity, { ids: [id] });
+    if (!m || !isVoiceMessage(m)) return c.json({ error: "این پیام صوتی نیست" }, 400);
+    const res = await transcribeTelegramMessage({ client, message: m, peerId: String(p.external_id), transcribe, cache: voiceCache, fresh: c.req.query("fresh") === "1" });
+    if (!res.ok) return c.json({ error: res.error || "تبدیل ویس به متن انجام نشد." }, res.status || 502);
+    return c.json({ text: res.text });
   }));
 }

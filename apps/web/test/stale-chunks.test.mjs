@@ -37,3 +37,13 @@ test("Vite keeps a failed import rejected while scheduling a reload", () => {
     else delete globalThis.location;
   }
 });
+
+test("a lost chunk never reloads over unsaved work", () => {
+  let reloaded = 0;
+  const store = new Map();
+  const storage = { getItem: (k) => store.get(k) ?? null, setItem: (k, v) => store.set(k, v) };
+  assert.equal(reloadOnce(storage, 1_000_000, () => reloaded++, () => false), false);
+  assert.equal(reloaded, 0);
+  assert.equal(reloadOnce(storage, 1_000_000, () => reloaded++, () => true), true);
+  assert.equal(reloaded, 1);
+});

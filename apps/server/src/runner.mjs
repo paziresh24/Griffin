@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { genv } from "./env.mjs";
 import { eventsFromUpdate } from "./updates.mjs";
-import { FOLLOW_THROUGH_NUDGE, leavesWorkOpen } from "./follow-through.mjs";
+import { WAKE_TOOLS, followThroughNudge, leavesWorkOpen } from "./follow-through.mjs";
 import { inertText, maskText } from "./redact.mjs";
 import { fileMeta, forEngine, isInline, keepOnDisk, mergeMessages, toSdkMessage } from "./attachments.mjs";
 import { expandSlash } from "./slash-commands.mjs";
@@ -119,7 +119,7 @@ export class BusyError extends Error {
 }
 
 const RETRYABLE = /network request failed|fetch failed|ECONNRESET|ETIMEDOUT|UND_ERR|socket hang up/i;
-const AGENT_BUSY = /already has active run|AgentBusyError/i;
+const AGENT_BUSY = /already has active run|AgentBusyError|another turn is already in progress/i;
 // Claude Code on a vendor's endpoint (Synthetic, Z.ai …) is not Anthropic: its API rejects the `document`
 // block of a PDF with a 400 on every send (2026-12-12), so such an engine gets the text notice instead.
 const pdfKind = (provider) => (provider?.endpoint ? "claude-endpoint" : provider?.kind);
@@ -137,6 +137,12 @@ export const HISTORY_REJECTED = /Request failed validation|did not match any opt
 // not stay blocked on it forever.
 const DEFAULT_STALE_MS = 15 * 60_000;
 const DEFAULT_FORCE_MS = 3 * 60_000;
+// A run held by an open question is never «stale», but not for ever: runs sat 7–23 h on an ask nobody
+// answered, holding the chat. Past this the run ends (the question closes as «not a refusal, ask again»).
+const DEFAULT_BLOCKED_MS = 12 * 60 * 60_000;
+// After the in-band nudge, how long the silent run gets to answer it before it is cancelled. The nudge used
+// to reset the silence clock, so a 15-minute stale limit became 30+ (38–44 min seen).
+const nudgeGraceOf = (staleMs) => Math.min(5 * 60_000, Math.max(1, Math.floor(staleMs / 3)));
 
 // Runs agents for chats (Cursor or Claude). Every SDK update comes from exactly one source
 // (onDelta) and is appended to the store; the UI and the final answer are derived from those events.
@@ -179,9 +185,10 @@ export function createRunner({
   accountHop = () => null,
   // limitResetAt(chat, error) -> ms when the chat can run again after a plan limit, or null.
   limitResetAt = (chat, error) => error?.resetsAt || null,
-  // Settings switches (config.mjs): continue after the limit resets; Claude's next-message suggestions.
+  // Settings switches (config.mjs): continue after the limit resets; next-message suggestions across all engines.
   autoContinue = () => true,
   promptSuggestions = () => true,
+  suggestPrompt = null,
   // When true, a plain "send" while busy is downgraded to queue (used while ask_agent blocks).
   isSoftBusy = () => false,
   // When true, the run is deliberately parked (waiting for an answer to an open question), so
@@ -326,7 +333,10 @@ export function createRunner({
 
   // The text after the turn's last tool call: what it closed on.
   function trackTail(entry, event) {
-    if (event.type === "tool.started") entry.tail = "";
+    if (event.type === "tool.started") {
+      entry.tail = "";
+      if (event.data?.name) (entry.turnTools ||= new Set()).add(String(event.data.name).replace(/^mcp:/, ""));
+    }
     else if (event.type === "text") entry.tail = (entry.tail || "") + String(event.data?.text || "");
   }
   // A turn that closed on a promise with nothing left to wake it is sent on, once per message of
@@ -336,15 +346,33 @@ export function createRunner({
   const nudged = new Set();
   const wakeRetried = new Set();
   const runAccount = new Map(); // chatId -> the account its latest run started its process on
-  function followUp(chatId, entry, status) {
+  // Decided BEFORE the turn's run.finished is written: a turn that goes on says so on that event
+  // (continues: true), so messenger and push readers send one answer — the last turn's — instead of
+  // the promise and then the result (audit 2026-12: 78 double sends in 12 days). No side effects.
+  function shouldFollowUp(chatId, entry, status) {
     if (status !== "finished" || entry.cancelRequested || nudged.has(chatId) || stopping) return false;
+    if (entry.queue.length || kept.next(chatId) >= 0) return false;
     const chat = store.getChat(chatId);
     if (!chat || chat.archived || (sdkFor(chat)?.kind === "openai" && !sdkFor(chat)?.cli) || !followThrough(chat)) return false;
     if (!leavesWorkOpen(entry.tail)) return false;
+    // The turn itself set up what wakes it (later, a job, a subtask, a Claude wake-up or watcher).
+    for (const name of entry.turnTools || []) if (WAKE_TOOLS.has(name)) return false;
     if (Number(pendingWork(chatId)) > 0 || api.backgroundTasks(chatId).length || api.wakeups(chatId).length || isBlocked(chatId)) return false;
+    return !openReminder(chatId);
+  }
+  // A reminder this chat set earlier (later.mjs) wakes it too.
+  function openReminder(chatId) {
+    try {
+      return (store.listChatNotes?.(chatId) || []).some((row) => row.chat_id === chatId && (row.status === "open" || row.status === "failed") && /"reminder"\s*:\s*true/.test(String(row.options || "")));
+    } catch {
+      return false;
+    }
+  }
+  function followUp(chatId, follow) {
+    if (!follow || stopping || nudged.has(chatId)) return false;
     nudged.add(chatId);
     store.appendEvent(chatId, null, "note", { text: "ایجنت گفت ادامه می‌دهد ولی چیزی بیدارش نمی‌کرد؛ خودکار دوباره راهش انداختم تا کار را تمام کند." });
-    startRun(chatId, FOLLOW_THROUGH_NUDGE);
+    startRun(chatId, followThroughNudge({ claude: sdkFor(store.getChat(chatId))?.kind === "claude" }));
     return true;
   }
 
@@ -377,18 +405,19 @@ export function createRunner({
     // Cut by our own stop (a deploy): it continues after the boot, like any cut turn.
     const cont = Boolean(entry.cut) && status === "cancelled";
     runq.save(chatId, cont ? entry.turn : null, entry.queue);
-    emit("run.finished", { status, ...(error ? { error } : cont ? { error: "به‌خاطر ری‌استارت سرور قطع شد — بعد از بالا آمدن ادامه می‌دهد" } : {}) });
+    const follow = shouldFollowUp(chatId, entry, status);
+    emit("run.finished", { status, ...(error ? { error } : cont ? { error: "به‌خاطر ری‌استارت سرور قطع شد — بعد از بالا آمدن ادامه می‌دهد" } : {}), ...(follow ? { continues: true } : {}) });
     store.finishRun(chatId, entry.runId, status, error);
     active.delete(chatId);
     if (stopping) {
       if (cont || entry.queue.length) pending.add(chatId, cont);
       return;
     }
-    if (status === "finished") Promise.resolve().then(() => onFinished(chatId)).catch(() => {});
+    if (status === "finished" && !follow) Promise.resolve().then(() => onFinished(chatId)).catch(() => {});
     // The account that just served a whole turn is alive: its stale «limited» mark goes (2026-12-03 —
     // Antigravity accounts stayed marked limited until a reset hours away while answering fine).
     if (status === "finished") try { onTurnServed(entry.provider); } catch {}
-    if (!entry.queue.length && kept.next(chatId) < 0 && followUp(chatId, entry, status)) return;
+    if (followUp(chatId, follow)) return;
     const refused = wakeRefused(chatId, entry, result, status, emit);
     if (refused && !entry.queue.length && kept.next(chatId) < 0) {
       emit("note", { text: "نوبت خودکار این چت بی‌جواب ماند؛ دوباره راهش انداختم تا کار متوقف نماند." });
@@ -760,7 +789,26 @@ export function createRunner({
   // A colleague chain's full access (colleague-access.mjs) is part of it: his yes, or its end, makes
   // every chat of that chain (also a sub-chat made before it) start its next turn with new tools.
   const grantLive = (chat) => fullAccessLive(store, chat.parent_chat_id ? store.rootChatId?.(chat.id) || chat.id : chat.id);
-  const placement = (chat) => `${chat.runs_on || ""}|${genv("CLAUDE_HOST", "off")}|${["agent", "auto"].includes(chat.mode || "agent")}|${chat.repo || ""}|${Boolean(shellHeld(chat))}|${grantLive(chat)}`;
+  // The mode itself, not «agent or auto»: «خودکار» (auto) runs without asking (ownerBypass in index.mjs), so
+  // an agent made under «agent» kept asking after the switch, and one made under «auto» kept not asking.
+  const placement = (chat) => `${chat.runs_on || ""}|${genv("CLAUDE_HOST", "off")}|${chat.mode || "agent"}|${chat.repo || ""}|${Boolean(shellHeld(chat))}|${grantLive(chat)}`;
+  // The account that made a session: a session id must never be resumed under another account or engine
+  // (e.g. handing Claude's session UUID to Antigravity ACP or vice versa threw «No conversation found with session ID»).
+  const SESSION_OWNER = (chatId) => `session-owner:${chatId}`;
+  const sessionOwnerOk = (chat) => {
+    const now = runLabel(chat)?.provider || null;
+    if (!chat?.agent_id || !now) return true;
+    const owner = store.getKv?.(SESSION_OWNER(chat.id));
+    if (owner && owner.agentId === chat.agent_id) {
+      return !owner.provider || owner.provider === now;
+    }
+    const last = store.lastRunProvider?.(chat.id) || null;
+    return !last || last === now;
+  };
+  const noteSessionOwner = (chat, agentId) => {
+    const provider = runLabel(chat)?.provider || null;
+    if (agentId && provider) store.setKv?.(SESSION_OWNER(chat.id), { agentId, provider });
+  };
   const liveAgent = (chatId) => {
     const chat = store.getChat(chatId);
     return bgAgents.get(chatId) || (chat?.agent_id ? agents.get(agentKey(chat, chat.agent_id)) : null) || null;
@@ -774,6 +822,20 @@ export function createRunner({
       /* already closed */
     }
   };
+  // A deleted chat's engine session (and the process keeping its wake-ups) closes with it: the row
+  // is gone, so the deleted event carries the chat as it was (db.mjs deleteChat).
+  store.bus?.on?.("chats", (change) => {
+    if (change?.type !== "deleted" || !change.chat || active.has(change.chatId)) return;
+    if (change.chat.agent_id) evict(change.chat, change.chat.agent_id);
+    const waker = wakeAgents.get(change.chatId);
+    if (!waker) return;
+    wakeAgents.delete(change.chatId);
+    try {
+      waker.close?.();
+    } catch {
+      /* already closed */
+    }
+  });
 
   async function createFresh(chat) {
     if (chat.agent_id) evict(chat, chat.agent_id);
@@ -786,6 +848,7 @@ export function createRunner({
     agents.set(agentKey(chat, agent.agentId), agent);
     wireBackground(chat.id, agent);
     store.setAgentId(chat.id, agent.agentId);
+    noteSessionOwner(chat, agent.agentId);
     return agent;
   }
 
@@ -797,8 +860,13 @@ export function createRunner({
     // the chat's menu or config CLAUDE_HOST) is replaced, the session resumes on the new side.
     const currentProvider = sdkFor(chat);
     // A resumed MCP bridge must get this turn's grants and tool handlers, even when placement is unchanged.
-    if (cached && !currentProvider?.refreshToolsPerTurn && madeBy.get(cached) === currentProvider && placedAs.get(cached) === placement(chat)) return cached;
+    if (cached && !currentProvider?.refreshToolsPerTurn && madeBy.get(cached) === currentProvider && placedAs.get(cached) === placement(chat) && sessionOwnerOk(chat)) return cached;
     if (cached) evict(chat, chat.agent_id);
+    // The route moved the chat to another account since its session was made: a fresh, seeded session.
+    if (chat.agent_id && !sessionOwnerOk(chat)) {
+      log.error?.(`[runner] chat ${chat.id}: session ${chat.agent_id} belongs to another account — starting fresh`);
+      return createFresh(chat);
+    }
     const options = await agentOptions(chat);
     const provider = sdkFor(chat);
     try {
@@ -810,6 +878,7 @@ export function createRunner({
       agents.set(agentKey(chat, agent.agentId), agent);
       wireBackground(chat.id, agent);
       if (agent.agentId !== chat.agent_id) store.setAgentId(chat.id, agent.agentId);
+      noteSessionOwner(chat, agent.agentId);
       return agent;
     } catch (error) {
       if (chat.agent_id && isAgentGone(error)) {
@@ -839,6 +908,7 @@ export function createRunner({
         onSessionId(id) {
           if (id === previousId || agents.get(key) !== target || store.getChat(chat.id)?.agent_id !== previousId) return;
           store.setAgentId(chat.id, id);
+          noteSessionOwner(chat, id);
           agents.delete(key);
           agents.set(agentKey(chat, id), target);
         },
@@ -874,13 +944,16 @@ export function createRunner({
   function withNote(chatId, message) {
     let note = null;
     try {
-      note = annotate(chatId);
+      // The message text too: relevant knowledge notes are picked by it (index.mjs annotate).
+      note = annotate(chatId, typeof message === "string" ? message : String(message?.text || ""));
     } catch (error) {
       log.error?.(`[runner] annotate ${chatId}: ${error.message}`);
     }
     if (!note) return message;
-    // The note quotes what the agent sent a colleague, which that colleague may have steered: inert.
-    note = inertText(note);
+    // The note quotes what the agent sent a colleague, which that colleague may have steered: inert
+    // for Claude Code's «@path» / «/command» parser; other engines have none and get it as written.
+    const kind = sdkFor(store.getChat(chatId))?.kind;
+    if (!kind || kind === "claude") note = inertText(note);
     return typeof message === "string" ? `${note}\n\n${message}` : { ...message, text: `${note}\n\n${message?.text || ""}` };
   }
 
@@ -982,7 +1055,9 @@ export function createRunner({
           onDelta: ({ update }) => {
             for (const event of eventsFromUpdate(update)) {
               trackTail(entry, event);
-              emit(event.type, event.data);
+              // The run row keeps the light model; this leg's usage names the model it really ran on, or a
+              // Sonnet leg was priced as Haiku (upgrade_model's cost was ~20x under-counted).
+              emit(event.type, event.type === "usage" && modelOpts?.model?.id ? { ...event.data, model: modelOpts.model.id } : event.data);
             }
           },
         });
@@ -1013,7 +1088,13 @@ export function createRunner({
         log.error?.(`[runner] owner claim check ${chatId}: ${checkError.message}`);
       }
       if (claim?.nudge) {
-        emit("note", { text: claim.note });
+        // The answer is the text after the last tool (timeline finalText, peers' final text): a step
+        // here cuts the refused first answer off, so the colleague gets only the rewritten one —
+        // never the wrong claim glued above its correction.
+        const callId = `owner_reach_check-${runId}`;
+        emit("tool.started", { callId, name: "owner_reach_check", args: {} });
+        emit("tool.done", { callId, name: "owner_reach_check", result: { content: [{ type: "text", text: JSON.stringify({ rewrite: true }) }] } });
+        emit("note", { text: claim.note, supersedes: true });
         const same = up
           ? { model: { id: up.model }, ...(up.effort ? { effort: up.effort } : {}) }
           : { ...(label.model && label.model !== "auto" ? { model: { id: label.model } } : pinnedFor(label, chat) ? { model: { id: pinnedFor(label, chat) } } : {}), ...(label.effort ? { effort: label.effort } : {}) };
@@ -1167,7 +1248,17 @@ export function createRunner({
         else if (!entry.retryOnFallback) limitTries.delete(chatId);
         // The chat got through: nothing is left to continue.
         if (status === "finished") clearLimitResume(chatId);
-        emit("run.finished", { status, ...(error ? { error } : {}), ...(keep ? { undelivered: true } : {}) });
+        const retrying = Boolean(entry.retryOnFallback && !stopping);
+        entry.follow = !retrying && shouldFollowUp(chatId, entry, status);
+        // retrying / continues: another run of the same turn starts right after this one (a fallback/hop/fresh
+        // session, or a follow-through turn). Readers that act on a turn's end wait for the final run.finished.
+        emit("run.finished", {
+          status,
+          ...(error ? { error } : {}),
+          ...(keep ? { undelivered: true } : {}),
+          ...(entry.follow ? { continues: true } : {}),
+          ...(retrying ? { retrying: true } : {}),
+        });
         store.finishRun(chatId, runId, status, error);
         active.delete(chatId);
       }
@@ -1212,11 +1303,32 @@ export function createRunner({
       }
       return;
     }
-    if (status === "finished") Promise.resolve().then(() => onFinished(chatId)).catch(() => {});
+    if (status === "finished" && !entry.follow) {
+      Promise.resolve().then(() => onFinished(chatId)).catch(() => {});
+      // Plain Anthropic Claude emits its own prompt_suggestion frame right after the result; every other
+      // engine (OpenAI, Codex, Antigravity/Gemini, OpenCode, GLM, custom endpoints, Qoder, Cursor, ACP)
+      // generates its next-prompt suggestion here via suggestPrompt without requiring any Claude account.
+      const latestChat = store.getChat(chatId);
+      const runSdk = latestChat ? sdkFor(latestChat) : null;
+      const nativeClaudeSuggestion = runSdk?.kind === "claude" && !runSdk?.endpoint;
+      if (latestChat && suggestPrompt && promptSuggestions() && !nativeClaudeSuggestion && !suggestions.has(chatId) && !entry.queue.length && ownerTyped(store, latestChat)) {
+        const rawTurn = entry.raw ?? message;
+        const userText = typeof rawTurn === "string" ? rawTurn : String(rawTurn?.text || "");
+        const assistantText = String(entry.tail || "").trim();
+        if (assistantText) {
+          Promise.resolve()
+            .then(() => suggestPrompt({ chat: latestChat, userText, assistantText }))
+            .then((text) => {
+              if (text && !suggestions.has(chatId)) noteSuggestion(chatId, text);
+            })
+            .catch(() => {});
+        }
+      }
+    }
     // The account that just served a whole turn is alive: its stale «limited» mark goes (2026-12-03 —
     // Antigravity accounts stayed marked limited until a reset hours away while answering fine).
     if (status === "finished") try { onTurnServed(entry.provider); } catch {}
-    if (!entry.queue.length && kept.next(chatId) < 0 && followUp(chatId, entry, status)) return;
+    if (followUp(chatId, entry.follow)) return;
     // Everything that queued up during the run goes in as ONE turn: separate turns answered each
     // stale message on its own (a colleague got three replies in a minute, 2026-09-25).
     const queued = entry.queue.splice(0);
@@ -1335,9 +1447,12 @@ export function createRunner({
       // Engine-neutral repo commands: a «/command args» from the owner becomes the command's prompt
       // on engines that have no command concept of their own (Claude runs its commands natively —
       // expanding there too would double them). The chat still shows the text as typed.
-      const nonClaude = sdkFor(store.getChat(chatId))?.kind !== "claude";
+      const sdk = sdkFor(store.getChat(chatId));
+      const nonClaude = Boolean(sdk?.kind) && sdk.kind !== "claude";
       const expanded = ownerText && nonClaude ? expandSlash(text, dirOf(store.getChat(chatId))) : null;
-      const message = toSdkMessage({ text: `${expanded ?? (ownerText ? text : inertText(text))}${note ? `\n\n${note}` : ""}`, images, files });
+      // inertText() inserts U+200B strictly for Claude CLI's @file / /cmd parser; applying it to non-Claude engines corrupts code, paths & decorators.
+      const bodyText = expanded ?? (ownerText || nonClaude ? text : inertText(text));
+      const message = toSdkMessage({ text: `${bodyText}${note ? `\n\n${note}` : ""}`, images, files, inert: !nonClaude });
       if (current && stopping) effective = "queue";
       // The pictures and files stay in the chat's media (the event holds only their ids), so the thread
       // can show them later — not just say that the message «has a picture».
@@ -1429,7 +1544,7 @@ export function createRunner({
     // call, e.g. `task`), and finalizes locally — without waiting on the SDK — any run whose
     // cancel was requested more than forceMs ago and still has not ended. Call this periodically
     // (index.mjs does, every few minutes); it is cheap and a no-op when nothing is stale.
-    async sweepStale({ staleMs = DEFAULT_STALE_MS, forceMs = DEFAULT_FORCE_MS } = {}) {
+    async sweepStale({ staleMs = DEFAULT_STALE_MS, forceMs = DEFAULT_FORCE_MS, blockedMs = DEFAULT_BLOCKED_MS } = {}) {
       const now = Date.now();
       const acted = [];
       for (const chatId of await sweepLimitResumes(now)) acted.push({ chatId, action: "continued-after-limit" });
@@ -1450,11 +1565,26 @@ export function createRunner({
           acted.push({ chatId, action: "forced" });
           continue;
         }
-        if (now - entry.lastEventAt <= staleMs) continue;
+        if (now - entry.lastEventAt <= staleMs) {
+          entry.blockedSince = null;
+          continue;
+        }
+        // Nudged and nothing since: the nudge gets a short grace, measured from the nudge, not a new full window.
+        if (entry.nudgedAt && entry.lastEventAt <= entry.nudgedAt && now - entry.nudgedAt <= nudgeGraceOf(staleMs)) continue;
         // A run waiting on an open question is not stuck: the owner may be asleep, and killing it
         // throws away work they are about to approve (seen live 2026-09-21 — an approval question
-        // reached Telegram, the sweeper cancelled the run 15 minutes later).
-        if (isBlocked(chatId)) continue;
+        // reached Telegram, the sweeper cancelled the run 15 minutes later). Up to blockedMs.
+        if (isBlocked(chatId)) {
+          entry.blockedSince ??= now;
+          if (now - entry.blockedSince <= blockedMs) continue;
+          const hours = Math.round((now - entry.blockedSince) / 3_600_000);
+          store.appendEvent(chatId, entry.runId, "run.phase", { phase: "stale", note: `${hours} ساعت منتظر جواب سؤال ماند — اجرا بسته شد؛ سؤال را می‌شود دوباره پرسید` });
+          log.error?.(`[runner] chat ${chatId}: blocked on a question for ${hours}h — cancelling`);
+          await this.cancel(chatId).catch((cancelError) => log.error?.(`[runner] blocked cancel ${chatId}: ${cancelError.message}`));
+          acted.push({ chatId, action: "cancelled-blocked", hours });
+          continue;
+        }
+        entry.blockedSince = null;
         // Before killing: providers that support it (openai) get one in-band nudge — abort the
         // silent round and inject a "report your state and continue" note. Killing a silent run
         // threw away its whole transcript-in-progress, and the task retried from scratch
@@ -1462,7 +1592,8 @@ export function createRunner({
         if (!entry.nudged && typeof entry.run?.nudge === "function") {
           entry.nudged = true;
           const silentMinutes = Math.round((now - entry.lastEventAt) / 60_000);
-          entry.lastEventAt = Date.now();
+          // The silence clock is NOT reset (that doubled the limit): the nudge has its own short grace.
+          entry.nudgedAt = now;
           store.appendEvent(chatId, entry.runId, "run.phase", {
             phase: "nudge",
             note: `${silentMinutes} دقیقه سکوت — قبل از لغو، تذکر ادامه تزریق شد`,
@@ -1615,11 +1746,13 @@ export function createRunner({
 
     // In-band note to a live run (providers that support nudge: the model must answer it before
     // continuing). Used for the peer-task checkpoint. Returns false when there is nothing to note.
+    // Soft: the note waits for the engine's next round boundary — it never aborts the request in flight
+    // (the 5-minute peer checkpoint cut live answers mid-sentence, audit 2026-12).
     async note(chatId, text) {
       const entry = active.get(chatId);
       if (!entry?.run || typeof entry.run.nudge !== "function") return false;
       try {
-        await entry.run.nudge(text);
+        await entry.run.nudge(text, { soft: true });
         return true;
       } catch {
         return false;
@@ -1777,6 +1910,27 @@ export function createRunner({
       }, (pending.list().length + i) * resumeGapMs + 5_000);
       timer.unref?.();
     });
+  }
+
+  // Boot sweep of stranded runq: entries (audit 2026-12: 7 from the November restarts, counted as
+  // «running» by the Telegram desk forever). Nothing is running yet; a chat on the resume list is
+  // picked up above. Any other runq: is never resumed: a deleted chat's goes, a live chat's queued
+  // messages move to its kept list (the owner sees them and decides), and the cut turn — already in
+  // the chat's history — is dropped.
+  if (store.kvWithPrefix) {
+    const resuming = new Set(pending.list().map((item) => item.chatId));
+    for (const [key, value] of store.kvWithPrefix("runq:")) {
+      const chatId = key.slice("runq:".length);
+      if (resuming.has(chatId) || active.has(chatId)) continue;
+      try {
+        const queue = Array.isArray(value?.queue) ? value.queue : [];
+        if (store.getChat(chatId) && queue.length) kept.push(chatId, mergeQueued(messagesOf(queue)), idsOf(queue));
+        store.deleteKv(key);
+        log.info?.(`[runner] stranded runq of chat ${chatId} cleared${queue.length ? ` (${queue.length} queued → kept)` : ""}`);
+      } catch (error) {
+        log.error?.(`[runner] runq sweep ${chatId}: ${error?.message || error}`);
+      }
+    }
   }
 
   if (pending.list().length) {

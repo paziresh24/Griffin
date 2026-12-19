@@ -214,6 +214,72 @@ test("griffin ask_agent creates child with caller griffin", async () => {
   fs.rmSync(dir, { recursive: true, force: true });
 });
 
+test("parallel ask_agent calls to different agents run at the same time; two to one agent wait for each other", async () => {
+  const { store, dir } = tempStore();
+  const parent = store.createChat({ title: "root", agent: "griffin", caller: "owner" });
+  const open = new Map(); // chatId -> runId
+  const sent = [];
+  const runner = {
+    async send(chatId) {
+      sent.push(store.getChat(chatId).agent);
+      open.set(chatId, store.startRun(chatId));
+      return { runId: open.get(chatId) };
+    },
+    cancel: async () => ({ status: "ok" }),
+    isActive: (id) => open.has(id),
+  };
+  const finishAll = () => {
+    for (const [chatId, runId] of open) {
+      open.delete(chatId);
+      store.appendEvent(chatId, runId, "text", { text: "جواب" });
+      store.appendEvent(chatId, runId, "run.finished", { status: "finished" });
+      store.finishRun(chatId, runId, "finished", null);
+    }
+  };
+  const peers = createPeers({ store, runner, timeoutMs: 5000 });
+  const tool = peers.tool(parent.id);
+  const calls = [tool.execute({ agent: "arvan-ban", request: "یک" }), tool.execute({ agent: "nsin-ban", request: "دو" }), tool.execute({ agent: "arvan-ban", request: "سه" })];
+  await new Promise((r) => setTimeout(r, 50));
+  assert.deepEqual(sent.sort(), ["arvan-ban", "nsin-ban"], "different agents in parallel, the second arvan-ban ask waits");
+  finishAll();
+  await new Promise((r) => setTimeout(r, 50));
+  assert.equal(sent.length, 3, "then the queued one runs");
+  finishAll();
+  for (const result of await Promise.all(calls)) assert.equal(JSON.parse(result.content[0].text).status, "finished");
+  store.close();
+  fs.rmSync(dir, { recursive: true, force: true });
+});
+
+test("ask_agent/delegate take a tier or model: the child runs on what workerChoice picks, and may be yourself on another tier", async () => {
+  const { store, dir } = tempStore();
+  const parent = store.createChat({ title: "root", agent: "platform", caller: "owner", model: "claude-2:sonnet", provider: "claude-2" });
+  const asked = [];
+  const workerChoice = (_parent, opts) => {
+    asked.push(opts);
+    if (opts.model === "nope") return { error: "no usable engine account runs model \"nope\" now" };
+    return { provider: "claude-2", model: "haiku", effort: "low", via: "same-family-light" };
+  };
+  const runner = { send: async (chatId) => ({ runId: store.startRun(chatId) }), cancel: async () => ({ status: "ok" }), isActive: () => true };
+  const peers = createPeers({ store, runner, timeoutMs: 1000, workerChoice });
+  assert.deepEqual(peers.tool(parent.id).inputSchema.properties.tier.enum, ["cheap", "strong", "auto"]);
+  const self = await peers.tool(parent.id).execute({ agent: "platform", request: "hi" });
+  assert.match(self.content[0].text, /yourself/, "on your own model: still refused");
+  const out = JSON.parse((await peers.delegateTool(parent.id).execute({ agent: "platform", request: "لاگ‌ها را جمع کن", tier: "cheap" })).content[0].text);
+  assert.equal(out.model, "claude-2:haiku");
+  const child = store.getChat(out.subtask);
+  assert.equal(child.model, "claude-2:haiku");
+  assert.equal(child.effort, "low");
+  assert.equal(child.agent, "platform");
+  assert.deepEqual(asked[0], { tier: "cheap", model: undefined });
+  const again = await peers.delegateTool(out.subtask).execute({ agent: "platform", request: "x", tier: "strong" });
+  assert.equal(again.isError, true, "one hop only: a tiered self-child does not hand work to itself again");
+  const bad = await peers.delegateTool(parent.id).execute({ agent: "arvan-ban", request: "x", model: "nope" });
+  assert.equal(bad.isError, true);
+  assert.match(bad.content[0].text, /nope/);
+  store.close();
+  fs.rmSync(dir, { recursive: true, force: true });
+});
+
 test("send while ask_agent child is active soft-queues instead of 409", async () => {
   const { createRunner } = await import("../src/runner.mjs");
   const { store, dir } = tempStore();

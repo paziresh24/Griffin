@@ -260,3 +260,38 @@ test("fork: a new chat with the turns up to that reply, in the same folder, on a
     done();
   }
 });
+
+test("non-Claude engines (zero Claude account) generate next-message suggestions via suggestPrompt", async () => {
+  const { store, done } = setup();
+  const { sdk } = fakeSdk(async (_n, options) => {
+    await options.onDelta({ update: { type: "text-delta", text: "مشکل از کانفیگ پراکسی بود؛ می‌خواهی اصلاحش کنم؟" } });
+    return { status: "finished" };
+  });
+  const openaiSdk = { ...sdk, kind: "openai" };
+  const calls = [];
+  const runner = createRunner({
+    store,
+    sdk: openaiSdk,
+    agentOptions: () => ({}),
+    suggestPrompt: async ({ userText, assistantText }) => {
+      calls.push({ userText, assistantText });
+      return "آره، اصلاحش کن و تست بگیر";
+    },
+    log: {},
+  });
+  try {
+    const chat = store.createChat({ title: "t", model: "openai:gpt-5.4" });
+    await runner.send(chat.id, { text: "چرا وصل نمی‌شود؟" });
+    await until(() => runner.suggestion(chat.id) === "آره، اصلاحش کن و تست بگیر");
+    assert.equal(calls.length, 1);
+    assert.equal(calls[0].userText, "چرا وصل نمی‌شود؟");
+    assert.match(calls[0].assistantText, /کانفیگ پراکسی/);
+
+    const job = store.createChat({ title: "j", caller: "scheduler", model: "openai:gpt-5.4" });
+    await runner.send(job.id, { text: "کرون" });
+    await until(() => runsDone(store, job.id, 1));
+    assert.equal(calls.length, 1, "background jobs never request prompt suggestions");
+  } finally {
+    done();
+  }
+});

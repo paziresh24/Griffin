@@ -34,8 +34,6 @@ export const escalateReason = (label) => ESCALATE_REASON.replace("%s", String(la
 const TEAM_WRITES = new Map([
   ["gitlab_propose", "باز کردن MR / تغییر فایل در گیت‌لب"],
   ["git_push", "push به گیت"],
-  ["arvan_cache_purge", "پاک کردن کش آروان"],
-  ["infisical_access", "تغییر دسترسی Infisical"],
   ["peer_invite", "دعوت ایجنت همکار"],
   ["agent_tools_enable", "تغییر ابزارهای ایجنت"],
   ["agent_tools_disable", "تغییر ابزارهای ایجنت"],
@@ -80,12 +78,17 @@ const POD_READS = new Set([
   "cat", "ls", "head", "tail", "grep", "egrep", "fgrep", "wc", "sort", "uniq", "cut", "tr", "find", "stat", "du", "df", "free",
   "ps", "ss", "netstat", "ip", "uptime", "uname", "id", "whoami", "date", "echo",
   "nslookup", "dig", "host", "getent", "ping", "traceroute", "nc", "curl", "wget", "redis-cli",
+  // 2026-12-17: the ops room was refused `rabbitmqctl list_queues` and called a 4,094-SMS backlog
+  // «a guess, not checked». Only its listing/status verbs (POD_NEEDS); never a change.
+  "rabbitmqctl", "rabbitmq-diagnostics",
 ]);
 const POD_SECRET = /secret|passw|pwd|token|credential|authoriz|api[-_]?key|private|shadow|\.env\b|\.pem\b|\.key\b|id_rsa|htpasswd|requirepass|masterauth|environ|kubeconfig|\.kube\b|serviceaccount/i;
 const POD_NEEDS = {
   nc: /\s-[a-zA-Z]*z/,
   wget: /--spider|\s-[a-zA-Z]*O\s*(-|\/dev\/null)(\s|$)/,
   "redis-cli": /^redis-cli(\s+-[hpn]\s+\S+)*\s+(info|ping|dbsize|slowlog\s+get|client\s+list|config\s+get)\b/i,
+  rabbitmqctl: /^rabbitmqctl(\s+(-[qs]|--quiet|--silent|-n\s+\S+|-p\s+\S+|--vhost\s+\S+|--formatter\s+\S+|--no-table-headers))*\s+(list_queues|list_connections|list_channels|list_consumers|list_exchanges|list_bindings|list_vhosts|list_policies|list_unresponsive_queues|status|cluster_status|node_health_check|ping)\b/,
+  "rabbitmq-diagnostics": /^rabbitmq-diagnostics(\s+(-[qs]|--quiet|--silent|-n\s+\S+))*\s+(ping|status|cluster_status|alarms|check_running|check_local_alarms|check_port_connectivity|listeners|memory_breakdown)\b/,
 };
 const POD_REFUSES = {
   curl: /\s-[a-zA-Z]*[dDFTXKuoOc]|\s--(data|json|form|upload|request|config|user|output|remote-name|dump-header|cookie-jar)/,
@@ -129,8 +132,11 @@ export const POD_READ_HINT =
 export function teamWriteVerdict(name, args = {}) {
   const label = TEAM_WRITES.get(name);
   if (label) return { approve: label };
+  if (name === "arvan_cache_purge" && args?.scope === "all") return { approve: "پاک کردن کل کش دامنهٔ آروان" };
   if (name === "gitlab_mr" && args?.action && args.action !== "view") return { approve: `${args.action === "merge" ? "merge" : "تغییر"} MR` };
   if (name === "gitlab_pipeline" && (args?.playJob || args?.retryFailed)) return { approve: "اجرای job پایپ‌لاین" };
+  // The sandbox is no exception (audit R5): debug_exec there is a root shell that can pull a
+  // credential and write to any API it reaches, so a write-shaped command asks like anywhere else.
   if ((name === "debug_exec" || name === "ssh_exec") && shellWrites(args?.command || args?.cmd)) return { approve: "دستور شل که چیزی را تغییر می‌دهد" };
   return null;
 }
@@ -269,6 +275,8 @@ export function handoffStarted(store, suggestionId, chatId) {
   const from = store.getKv(FROM_KEY(suggestionId));
   if (!from) return false;
   store.setKv(CHAT_KEY(chatId), { from: from.from, who: from.who || null, at: new Date().toISOString() });
+  // No mode-user / shell-yes here (audit R3): the chat is seeded with a colleague's words, and starting
+  // it is not the owner's «بدون پرسیدن» for that content — request_shell's one card gives it back.
   store.deleteKv(FROM_KEY(suggestionId));
   return true;
 }
@@ -290,7 +298,7 @@ export const handoffOf = (store, chatId) => store.getKv(CHAT_KEY(chatId)) || nul
 /** Every finished run of a started handoff chat goes back to the conversation that handed it over. */
 export function watchHandoffs({ store, runner, finalTextOf, frame = (_from, text) => text, log = console }) {
   const onEvent = (chatId, event) => {
-    if (event?.type !== "run.finished") return;
+    if (event?.type !== "run.finished" || event.data?.continues || event.data?.retrying) return;
     const handoff = store.getKv(CHAT_KEY(chatId));
     if (!handoff?.from || !store.getChat(handoff.from)) return;
     const status = event.data?.status || "finished";

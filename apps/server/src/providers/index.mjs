@@ -5,6 +5,7 @@ import { createCodexCliProvider } from "./codex-cli.mjs";
 import { createCursorProvider, PROVIDER_CURSOR } from "./cursor.mjs";
 import { createOpenAIProvider, PROVIDER_OPENAI } from "./openai.mjs";
 import { createOpenCodeProvider, PROVIDER_OPENCODE } from "./opencode.mjs";
+import { DEFAULT_GOOGLE_ULTRA_MODEL, GOOGLE_ULTRA_PLAN, googleUltraFlavor } from "./opencode-google.mjs";
 import { createQoderProvider, PROVIDER_QODER } from "./qoder.mjs";
 import {
   PROVIDER_IDS,
@@ -51,6 +52,16 @@ const FACTORY = {
   [PROVIDER_OPENAI]: (a, _builtinTools, ctx) =>
     a.acpAgent
       ? createAcpRegistryProvider({ id: a.id, agentId: a.acpAgent, defaultModel: a.model || "", dataDir: ctx?.dataDir || "", egress: a.egress || null, extraEnv: a.acpEnv || {}, securityProfile: a.securityProfile || SECURITY_TRUSTED })
+      : a.plan === GOOGLE_ULTRA_PLAN
+      ? createOpenCodeProvider({
+        id: a.id,
+        defaultModel: a.model || DEFAULT_GOOGLE_ULTRA_MODEL,
+        reasoningEffort: a.reasoningEffort || "",
+        dataDir: ctx?.dataDir || "",
+        flavor: googleUltraFlavor({ id: a.id, egress: a.egress || null, signedIn: a.signedIn || (() => true) }),
+        // Trusted like the other subscription cards (owner 2026-12-17: «از حالت ایزوله درش بیار»); «ایزوله» on the card still works.
+        securityProfile: a.securityProfile || SECURITY_TRUSTED,
+      })
       : a.plan === "antigravity"
       ? createAgyAcpProvider({ id: a.id, defaultModel: a.model || undefined, dataDir: ctx?.dataDir || "", egress: a.egress || null, securityProfile: a.securityProfile || SECURITY_TRUSTED })
       : a.codexCli

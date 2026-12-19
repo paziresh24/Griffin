@@ -12,8 +12,13 @@ export function ServerBrowserSection() {
   const [busy, setBusy] = useState(false);
   const [shown, setShown] = useState(false);
 
+  const [proxyDraft, setProxyDraft] = useState("");
   const load = useCallback(() => api("/api/livebrowser").then(setState).catch(() => {}), []);
   useEffect(() => { load(); }, [load]);
+  // The saved proxy (the configuration's own value; never a secret) fills the field once.
+  useEffect(() => {
+    api("/api/config").then((d) => setProxyDraft((d?.settings || []).find((r) => r.key === "LIVE_BROWSER_PROXY")?.value || ""), () => {});
+  }, []);
 
   const setConfig = async (body) => {
     setBusy(true);
@@ -37,11 +42,24 @@ export function ServerBrowserSection() {
           }
         />
         {state.enabled ? (
-          <Item
-            icon={Globe}
-            title={t("از VPN برو")}
-            subtitle={state.proxy ? t("سایت‌ها از پراکسی تنظیم‌شده باز می‌شوند.") : t("سایت‌ها با IP خود سرور باز می‌شوند؛ پراکسی را در پیکربندی (LIVE_BROWSER_PROXY) بگذارید.")}
-          />
+          <div id="set-LIVE_BROWSER_PROXY">
+            <Item
+              icon={Globe}
+              title={t("از VPN برو")}
+              subtitle={state.proxy ? t("سایت‌ها از پراکسی تنظیم‌شده باز می‌شوند.") : t("سایت‌ها با IP خود سرور باز می‌شوند.")}
+            />
+            {/* It used to only say «put LIVE_BROWSER_PROXY in the configuration»: the field is here now. */}
+            <form
+              className="flex items-center gap-2 px-4 pb-3"
+              onSubmit={(e) => {
+                e.preventDefault();
+                setConfig({ LIVE_BROWSER_PROXY: proxyDraft.trim() });
+              }}
+            >
+              <input value={proxyDraft} onChange={(e) => setProxyDraft(e.target.value)} placeholder="socks5://host:port / http://host:port" dir="ltr" className="min-w-0 flex-1 rounded-lg border bg-background px-3 py-1.5 text-sm" aria-label={t("پراکسی مرورگر زنده")} />
+              <button type="submit" disabled={busy} className="rounded-lg border px-3 py-1.5 text-sm hover:bg-muted disabled:opacity-50">{t("ذخیره")}</button>
+            </form>
+          </div>
         ) : null}
       </Group>
 

@@ -65,3 +65,40 @@ test("a malformed proxy URL is refused up front", async () => {
   assert.equal(r.ok, false);
   assert.equal(r.reason, "bad_proxy");
 });
+
+// Speech to text through STT_PROXY_URL: a Whisper upload is multipart FormData; it must arrive whole,
+// with its boundary in the content-type and a content-length (no chunked body a strict API refuses).
+test("createEgressFetch sends a FormData upload whole through the exit", async () => {
+  const http = await import("node:http");
+  const net = await import("node:net");
+  const { createEgressFetch } = await import("../src/account-egress.mjs");
+  let seen = null;
+  const server = http.createServer((req, res) => {
+    const chunks = [];
+    req.on("data", (c) => chunks.push(c));
+    req.on("end", () => {
+      seen = { headers: req.headers, body: Buffer.concat(chunks).toString("latin1") };
+      res.end(JSON.stringify({ text: "سلام" }));
+    });
+  });
+  await new Promise((r) => server.listen(0, "127.0.0.1", r));
+  const port = server.address().port;
+  try {
+    // The "tunnel" goes straight to the test server: what matters here is what is written into it.
+    const fetchVia = createEgressFetch({ proxyUrl: "http://proxy.invalid:8080" }, { connect: async () => {}, tunnel: () => net.connect(port, "127.0.0.1") });
+    const form = new FormData();
+    form.append("model", "whisper-large-v3");
+    form.append("file", new Blob([Buffer.from("RIFFfakeaudio")], { type: "audio/webm" }), "voice.webm");
+    const res = await fetchVia(`http://127.0.0.1:${port}/v1/audio/transcriptions`, { method: "POST", headers: { authorization: "Bearer k" }, body: form });
+    assert.equal(res.status, 200);
+    assert.deepEqual(await res.json(), { text: "سلام" });
+    assert.match(seen.headers["content-type"], /^multipart\/form-data; boundary=/);
+    assert.equal(Number(seen.headers["content-length"]), Buffer.byteLength(seen.body, "latin1"));
+    assert.equal(seen.headers["transfer-encoding"], undefined);
+    assert.match(seen.body, /RIFFfakeaudio/);
+    assert.match(seen.body, /whisper-large-v3/);
+    assert.equal(seen.headers.authorization, "Bearer k");
+  } finally {
+    server.close();
+  }
+});
