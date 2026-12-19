@@ -11,6 +11,20 @@ import { keepOpen, retryDelay } from "./stream-keeper.js";
 const catchUps = new Map();
 
 /** Fetches the chat's new events directly unless its stream is live (force: even then). */
+// One «is the session still there?» question for the whole page, at most every 30 seconds and never
+// while the browser is offline (audit 12-17: every open stream asked /api/auth/me on every retry —
+// 2,843 errors in the logs during one outage). Every stream that asks in the window shares the answer.
+const SESSION_CHECK_GAP_MS = 30_000;
+const sessionAsked = new WeakMap(); // per api function (one in the page)
+export function sessionCheck(api, now = Date.now(), online = globalThis.navigator?.onLine !== false) {
+  if (!online) return Promise.resolve(null);
+  const last = sessionAsked.get(api);
+  if (last && now - last.at < SESSION_CHECK_GAP_MS) return last.answer;
+  const answer = api("/api/auth/me").catch(() => null);
+  sessionAsked.set(api, { at: now, answer });
+  return answer;
+}
+
 export function catchUpTimeline(chatId, { force = false } = {}) {
   for (const catchUp of catchUps.get(chatId) || []) catchUp(force);
 }
@@ -68,9 +82,7 @@ export function openTimeline({
     // EventSource cannot see). /api/auth/me answers 200 {authenticated:false} then: the login
     // screen shows instead of retrying forever.
     if (next === "reconnecting") {
-      api("/api/auth/me")
-        .then((answer) => alive && answer?.authenticated === false && onUnauthorized())
-        .catch(() => {});
+      sessionCheck(api, typeof timers.now === "number" ? timers.now : Date.now()).then((answer) => alive && answer?.authenticated === false && onUnauthorized(), () => {});
     }
   };
   const listen = () => {

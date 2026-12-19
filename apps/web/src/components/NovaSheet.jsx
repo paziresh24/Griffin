@@ -4,7 +4,9 @@ import { ArrowRight } from "lucide-react";
 import { isRtl, t } from "../i18n.js";
 import { useBackClose } from "../lib/back-stack.js";
 
-export function useIsMobile(breakpoint = 639) {
+// The phone layout ends where the sidebar stops being a drawer (Tailwind md, 768px): 639 left a
+// 640–767px band (small tablets, a phone held sideways) with the drawer but desktop popovers (audit 12-17).
+export function useIsMobile(breakpoint = 767) {
   const [mobile, setMobile] = useState(() =>
     typeof window !== "undefined" ? window.matchMedia(`(max-width: ${breakpoint}px)`).matches : false
   );

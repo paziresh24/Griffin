@@ -82,6 +82,17 @@ test("the self-serve kit rides once on a colleague's answer and reaches Griffin'
   }
 });
 
+test("a superseding note removes the rejected first answer from the peer reply", async () => {
+  const { tasks, peer } = setup(async (_id, emit) => {
+    emit("text", { text: "پاسخ اشتباه" });
+    emit("note", { text: "پاسخ اصلاح شد", supersedes: true });
+    emit("text", { text: "پاسخ نهایی" });
+  });
+  const r = await tasks.send(peer, { message: "جواب بده", waitSec: 2 });
+  assert.equal(r.state, "completed");
+  assert.equal(r.answer, "پاسخ نهایی");
+});
+
 test("long task returns working quickly and streams progress through wait", async () => {
   let release;
   const gate = new Promise((r) => (release = r));
@@ -144,7 +155,9 @@ test("messageId dedupes; other users cannot see the task; busy context is refuse
   await tick(20);
   const follow = await tasks.send(peer, { message: "دومی", contextId: a.contextId, waitSec: 1 });
   assert.equal(follow.state, "completed");
-  assert.equal(follow.contextId, a.contextId);
+  // A finished context is continued in a chat of its own that carries it (one chat = one task).
+  assert.notEqual(follow.contextId, a.contextId);
+  assert.equal(follow.continuedFrom, a.contextId);
   assert.equal(tasks.list(peer).tasks.length, 2);
 });
 
@@ -391,8 +404,9 @@ test("a new request carries the colleague's recent tasks so a repeat resumes ins
 });
 
 // Dispatch (owner 2026-10-20): «اصلاحیه / تکمیل / لغو درخواست قبلی» without a contextId used to open
-// a chat of its own. A follow-up of a recent request now joins it.
-test("a follow-up of a finished request goes into the same chat; a new request opens its own", async () => {
+// a chat of its own, cut off from the work. A follow-up of a running request joins that run; a
+// follow-up of a finished one opens its own chat that carries the earlier one (agent + summary).
+test("a follow-up of a finished request opens a chat that continues it; a new request opens a plain one", async () => {
   const prompts = [];
   let verdict = "1";
   const { tasks, peer, store } = setup(async (_id, emit) => { emit("text", { text: "انجام شد" }); }, {
@@ -405,21 +419,39 @@ test("a follow-up of a finished request goes into the same chat; a new request o
   assert.equal(first.state, "completed");
   assert.equal(prompts.length, 0, "nothing to compare the first request with");
   const follow = await tasks.send(peer, { message: "اصلاحیه: east2 هم ببین", waitSec: 2 });
-  assert.equal(follow.contextId, first.contextId);
+  assert.notEqual(follow.contextId, first.contextId, "one chat holds one task");
+  assert.equal(follow.continuedFrom, first.contextId);
   assert.equal(follow.followUp, true);
   assert.equal(follow.state, "completed");
+  assert.doesNotMatch(follow.note, /answered there/);
   assert.match(prompts[0], /دیسک نود east3/, "the classifier sees the earlier request");
   assert.match(prompts[0], /اصلاحیه: east2/);
+  const sent = store.eventsAfter(follow.contextId, 0).find((e) => e.type === "user").data.text;
+  assert.match(sent, /<previous_context>[\s\S]*دیسک نود east3[\s\S]*انجام شد[\s\S]*<\/previous_context>/, "the new chat carries a summary of the old one");
+  assert.match(sent, /<peer_request>\nاصلاحیه: east2 هم ببین\n<\/peer_request>$/);
+  assert.equal(store.getChat(follow.contextId).agent, store.getChat(first.contextId).agent);
   verdict = "0";
   const other = await tasks.send(peer, { message: "یک سؤال جدا", waitSec: 2 });
   assert.notEqual(other.contextId, first.contextId);
   assert.equal(other.followUp, undefined);
+  assert.equal(other.continuedFrom, undefined);
   const before = prompts.length;
   verdict = "1";
   const fresh = await tasks.send(peer, { message: "این هم جداست", fresh: true, waitSec: 2 });
   assert.equal(prompts.length, before, "fresh skips the dispatcher");
   assert.notEqual(fresh.contextId, first.contextId);
-  assert.equal(store.listChats({ archived: false }).filter((c) => c.caller === peer.caller).length, 3);
+  assert.equal(fresh.continuedFrom, undefined);
+  assert.equal(store.listChats({ archived: false }).filter((c) => c.caller === peer.caller).length, 4);
+});
+
+test("a finished contextId continues on the same agent, not the default one", async () => {
+  const { tasks, peer, store } = setup(async (_id, emit) => { emit("text", { text: "ok" }); });
+  store.upsertAgentProfile({ id: "ws2-cdn", label: "CDN", provider: "claude" });
+  const first = await tasks.send(peer, { message: "کش را پاک کن", agent: "ws2-cdn", waitSec: 2 });
+  assert.equal(first.error, undefined);
+  const next = await tasks.send(peer, { message: "دوباره", contextId: first.contextId, waitSec: 2 });
+  assert.equal(next.continuedFrom, first.contextId);
+  assert.equal(store.getChat(next.contextId).agent, "ws2-cdn");
 });
 
 test("a follow-up of a request still running joins that run and answers on the same task", async () => {
@@ -448,6 +480,21 @@ test("a follow-up of a request still running joins that run and answers on the s
   assert.equal(queued.length, 1);
   assert.equal(queued[0].chatId, first.contextId);
   assert.match(queued[0].text, /<peer_request>\nلغو درخواست قبلی\n<\/peer_request>/);
+  release();
+  await tick(30);
+});
+
+test("a separate request while another task is running opens a parallel chat", async () => {
+  let release;
+  const gate = new Promise((r) => (release = r));
+  const { tasks, peer } = setup(async (_id, emit) => {
+    emit("text", { text: "در حال بررسی" });
+    await gate;
+  }, { classify: async () => "0" });
+  const first = await tasks.send(peer, { message: "لاگ سرویس tambo را ببین", waitSec: 0 });
+  const second = await tasks.send(peer, { message: "بررسی دیسک یزد", waitSec: 0 });
+  assert.notEqual(second.taskId, first.taskId);
+  assert.notEqual(second.contextId, first.contextId);
   release();
   await tick(30);
 });
@@ -498,4 +545,27 @@ test("a request naming a member's assistant opens that member's chat under the p
   assert.match(String((await scoped.tasks.send(scoped.peer, { message: "ادامه", contextId: own.contextId, member: "u-maryam" })).error), /unknown contextId/);
   const again = await scoped.tasks.send(scoped.peer, { message: "ادامه", contextId: r.contextId, member: "u-maryam", waitSec: 2 });
   assert.equal(again.state, "completed");
+});
+
+test("the owner's own «do it yourself» text (PEER_SELF_SERVE) is the kit, with {user} filled in; unset means none", async () => {
+  const { selfServeKit } = await import("../src/peer-tasks.mjs");
+  assert.equal(selfServeKit("ali", "  kubeconfig در پروژهٔ {user} است  "), "kubeconfig در پروژهٔ ali است");
+  assert.equal(selfServeKit("ali", ""), "");
+});
+
+test("an open task tells the client when to look again, longer the older it is", async () => {
+  let release;
+  const gate = new Promise((r) => (release = r));
+  let clock = Date.now();
+  const { tasks, peer } = setup(async () => { await gate; }, { now: () => clock });
+  const r = await tasks.send(peer, { message: "کار طولانی", waitSec: 0 });
+  assert.equal(r.pollAfterSec, 10);
+  clock += 15 * 60_000;
+  const w = await tasks.wait(peer, { taskId: r.taskId, waitSec: 0 });
+  assert.equal(w.pollAfterSec, 90);
+  release();
+  await tick(20);
+  clock = Date.now();
+  const done = await tasks.wait(peer, { taskId: r.taskId, waitSec: 1 });
+  assert.equal(done.pollAfterSec, undefined);
 });

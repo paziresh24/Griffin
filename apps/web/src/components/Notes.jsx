@@ -135,7 +135,11 @@ export function SendLater({ text, chatId = null, options = {}, disabled = false,
   const held = useRef(false); // a hold opened the menu: the click that ends it does not send
   const empty = !String(text || "").trim();
   const show = () => {
-    if (empty) return false;
+    // An empty box used to do nothing at all here: say what this menu is for instead.
+    if (empty) {
+      toast(t("«بعداً»: اول پیام را بنویسید، بعد با راست‌کلیک (یا نگه‌داشتن روی گوشی) زمانش را انتخاب کنید."));
+      return true;
+    }
     if (disabled) {
       toast(disabledTitle);
       return true;

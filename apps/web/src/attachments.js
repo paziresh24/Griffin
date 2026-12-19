@@ -132,19 +132,26 @@ const RETRIES = 5;
  * upload's id. A piece lost to the network goes again; the server's 409 says where it stands.
  * talk: start({ name, mimeType, size }) -> { id }, put(id, offset, piece, signal) -> { received }.
  */
-export async function* sendPieces(blob, { name, mimeType }, talk, signal, wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms))) {
+export async function* sendPieces(blob, { name, mimeType }, talk, signal, wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms)), onStart = null) {
   const { id } = await talk.start({ name, mimeType, size: blob.size });
+  // The server holds a (partial) upload from here: whoever cancels must be able to drop it.
+  onStart?.(id);
   let sent = 0;
   let tries = 0;
   while (sent < blob.size) {
     try {
-      ({ received: sent } = await talk.put(id, sent, blob.slice(sent, sent + PIECE_BYTES), signal));
+      const answer = await talk.put(id, sent, blob.slice(sent, sent + PIECE_BYTES), signal);
+      const received = Number(answer?.received);
+      // An answer without a count (an empty body from a proxy) is not «all of it arrived»: it used to
+      // end the loop and mark the file complete (audit 12-17). Treat it as a lost piece and ask again.
+      if (!Number.isFinite(received) || received < sent) throw Object.assign(new TypeError("upload: no received count"), { retryable: true });
+      sent = received;
       tries = 0;
       yield Math.floor((sent * 100) / blob.size);
     } catch (error) {
       if (signal?.aborted) throw error;
       if (error?.status === 409 && Number.isFinite(error.body?.received)) sent = error.body.received;
-      else if (!retryableError(error) || ++tries > RETRIES) throw error;
+      else if (!(error?.retryable || retryableError(error)) || ++tries > RETRIES) throw error;
       else await wait(tries * 1000);
     }
   }
@@ -163,15 +170,28 @@ export function createUploads(talk) {
     busy = [...live.values()].some((upload) => !upload.done);
     for (const listener of listeners) listener();
   };
-  // Pending first, so the chip shows at once; each step of the upload then updates it.
+  // Pending first, so the chip shows at once (and the message waits — also while a picture is still
+  // being shrunk: `blob` may be a function that prepares it); each step of the upload then updates it.
   async function* run(pending, blob, mimeType) {
-    const upload = { controller: new AbortController(), uploadId: null, done: false };
+    const upload = { controller: new AbortController(), uploadId: null, serverId: null, done: false };
     live.set(pending.id, upload);
     changed();
-    const running = (progress) => ({ ...pending, status: { type: "running", reason: "uploading", progress } });
+    let shown = pending;
+    const running = (progress) => ({ ...shown, status: { type: "running", reason: "uploading", progress } });
     yield running(0);
     try {
-      const pieces = sendPieces(blob, { name: pending.name, mimeType }, talk, upload.controller.signal);
+      if (typeof blob === "function") {
+        const ready = await blob();
+        if (upload.controller.signal.aborted) return;
+        blob = ready.blob;
+        mimeType = ready.mimeType ?? blob.type;
+        shown = { ...pending, ...(ready.fields || {}) };
+      }
+      const pieces = sendPieces(blob, { name: pending.name, mimeType }, talk, upload.controller.signal, undefined, (id) => {
+        upload.serverId = id;
+        // removed while the first piece was on its way: drop what the server started
+        if (upload.controller.signal.aborted) Promise.resolve(talk.remove(id)).catch(() => {});
+      });
       for (let step = await pieces.next(); ; step = await pieces.next()) {
         if (step.done) {
           upload.uploadId = step.value;
@@ -186,7 +206,7 @@ export function createUploads(talk) {
     }
     upload.done = true;
     changed();
-    yield { ...pending, uploadId: upload.uploadId, status: { type: "requires-action", reason: "composer-send" } };
+    yield { ...shown, uploadId: upload.uploadId, status: { type: "requires-action", reason: "composer-send" } };
   }
   const uploads = {
     run,
@@ -205,7 +225,9 @@ export function createUploads(talk) {
       upload.controller.abort();
       live.delete(id);
       changed();
-      if (upload.uploadId) Promise.resolve(talk.remove(upload.uploadId)).catch(() => {});
+      // A half-sent file too (audit 12-17: a cancelled upload stayed on the server as an orphan).
+      const stored = upload.uploadId || upload.serverId;
+      if (stored) Promise.resolve(talk.remove(stored)).catch((error) => console.warn("[upload] remove", error));
     },
     // The box is gone (another chat): what it held went with it.
     stop() {
@@ -299,9 +321,14 @@ export class ImageAttachmentAdapter {
   async *add({ file }) {
     const problem = fileProblem(file);
     if (problem) throw new Error(problem);
-    const pending = { id: `i${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`, type: "image", name: file.name, contentType: file.type, file };
-    const blob = (imageRoute(file) === "shrink" && (await shrinkImage(file))) || file;
-    yield* this.uploads.run({ ...pending, contentType: blob.type, bytes: blob.size }, blob, blob.type);
+    const pending = { id: `i${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`, type: "image", name: file.name, contentType: file.type, bytes: file.size, file };
+    // The shrinking runs inside the upload, so the chip and the «busy» lock are there from the first
+    // moment (audit 12-17: a message sent while a big picture was being shrunk went without it).
+    const prepare = async () => {
+      const blob = (imageRoute(file) === "shrink" && (await shrinkImage(file))) || file;
+      return { blob, mimeType: blob.type, fields: { contentType: blob.type, bytes: blob.size } };
+    };
+    yield* this.uploads.run(pending, prepare);
   }
 
   async send(attachment) {

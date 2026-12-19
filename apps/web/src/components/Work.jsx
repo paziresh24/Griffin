@@ -6,6 +6,7 @@ import { ToolCard, stepLine, stepTitle, toolIcon } from "./Tool.jsx";
 import { useFlag, useLook } from "../ui-prefs.js";
 import { groupLabel, groupNow, groupWork } from "../work-groups.js";
 import { locale, t } from "../i18n.js";
+import { parseStamp } from "../elapsed.js";
 
 // Tools whose output is the answer itself; they stay visible outside the collapsed work log.
 // send_to_person: every message that reached a colleague keeps its «📤» card in sight; owner_task:
@@ -117,8 +118,15 @@ export function WorkLog({ run, parts, renderText, renderReasoning }) {
       ? <span dir="auto" className="max-w-64 truncate text-xs opacity-70">{stepTitle(current.name, current.args)}</span>
       : <span className="ltr max-w-48 truncate text-xs opacity-70">{current.name}</span>
   ) : null;
+  const hasError = !running && parts.some((p) => p.type === "tool" && toolProps(p).isError);
   const body = (part, i) => (
-    <div key={part.callId || `${part.type}-${i}`} className="relative">
+    <motion.div
+      key={part.callId || `${part.type}-${i}`}
+      initial={{ opacity: 0, y: 4 }}
+      animate={{ opacity: 1, y: 0 }}
+      transition={{ duration: 0.16, ease: [0.22, 1, 0.36, 1] }}
+      className="relative"
+    >
       {karsara ? null : part.type === "tool" ? (
         // A tool wears its own icon on the timeline, where the dot was (Erfan 2026-12-08).
         <span className="g-step-icon absolute -start-[1.5rem] top-[0.4rem] flex size-5 items-center justify-center rounded-full bg-background text-muted-foreground" aria-hidden>
@@ -134,17 +142,17 @@ export function WorkLog({ run, parts, renderText, renderReasoning }) {
       ) : (
         <div className="py-1 text-sm text-muted-foreground">{renderText(part, run, true)}</div>
       )}
-    </div>
+    </motion.div>
   );
 
   if (inline) return <InlineWork run={run} parts={parts} body={body} renderText={renderText} running={running} karsara={karsara} />;
 
-  // The Karsara look: a flat row (a ring while running, no icon box, no motion) and no timeline dots.
+  // The Karsara look: a flat row (a ring while running, no icon box) with smooth collapse.
   if (karsara) {
     return (
       <div className="my-2">
         <button type="button" onClick={() => setOpen(!expanded)} aria-expanded={expanded} className="g-worklog-head flex items-center gap-2 rounded-md py-1 pe-2 text-sm text-muted-foreground hover:text-foreground">
-          <Brain className="size-3.5" />
+          {hasError ? <span className="size-2 shrink-0 rounded-full bg-bad" title={t("خطا در ابزار")} /> : <Brain className="size-3.5" />}
           {now ? (
             <span dir="auto" className="min-w-0 flex-1 truncate">{now}</span>
           ) : (
@@ -153,9 +161,15 @@ export function WorkLog({ run, parts, renderText, renderReasoning }) {
               {currentTitle}
             </>
           )}
-          <ChevronDown className={`size-3.5 ${expanded ? "rotate-180" : ""}`} />
+          <ChevronDown className={`size-3.5 transition-transform duration-200 ${expanded ? "rotate-180" : ""}`} />
         </button>
-        {expanded ? <div className="ms-2 mt-0.5 border-s ps-2">{parts.map(body)}</div> : null}
+        <AnimatePresence initial={false}>
+          {expanded ? (
+            <motion.div key="klog" initial={{ height: 0, opacity: 0 }} animate={{ height: "auto", opacity: 1 }} exit={{ height: 0, opacity: 0 }} transition={{ duration: 0.2, ease: [0.22, 1, 0.36, 1] }} className="overflow-hidden">
+              <div className="ms-2 mt-0.5 border-s ps-2">{parts.map(body)}</div>
+            </motion.div>
+          ) : null}
+        </AnimatePresence>
       </div>
     );
   }
@@ -168,11 +182,14 @@ export function WorkLog({ run, parts, renderText, renderReasoning }) {
         aria-expanded={expanded}
         className="g-worklog-head group/work flex items-center gap-2 rounded-lg py-1 pe-2 text-sm text-muted-foreground transition-colors hover:text-foreground"
       >
-        <span className={`flex size-6 items-center justify-center rounded-md bg-muted transition-colors group-hover/work:bg-accent ${running ? "text-signal" : ""}`}>
+        <span className={`relative flex size-6 items-center justify-center rounded-md bg-muted transition-colors group-hover/work:bg-accent ${running ? "text-signal" : hasError ? "text-bad" : ""}`}>
           {running ? <Wrench className="size-3.5" /> : <Brain className="size-3.5" />}
+          {hasError ? <span className="absolute -end-0.5 -top-0.5 size-2 rounded-full bg-bad ring-2 ring-background" title={t("خطا در ابزار")} /> : null}
         </span>
         {now ? (
-          <span dir="auto" className="shimmer min-w-0 flex-1 truncate">{now}</span>
+          <AnimatePresence mode="wait" initial={false}>
+            <motion.span key={now} initial={{ opacity: 0, y: 3 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -3 }} transition={{ duration: 0.14 }} dir="auto" className="shimmer min-w-0 flex-1 truncate">{now}</motion.span>
+          </AnimatePresence>
         ) : (
           <>
             <span className={running ? "shimmer" : ""}>{summary}</span>
@@ -257,15 +274,16 @@ export function nowLine(parts) {
   return sentence ? sentence.slice(0, 160) : t("در حال کار");
 }
 
-// When an answer arrived, on the Tehran clock: "۰۹:۳۴" today, with the date on any other day.
-const TEHRAN = "Asia/Tehran";
-const clock = new Intl.DateTimeFormat(locale, { timeZone: TEHRAN, hour: "2-digit", minute: "2-digit", hour12: false });
-const day = new Intl.DateTimeFormat(locale, { timeZone: TEHRAN, day: "numeric", month: "long" });
-const dayKey = new Intl.DateTimeFormat("en-CA", { timeZone: TEHRAN });
+// When an answer arrived: "۰۹:۳۴" today, with the date on any other day. On the browser's own clock,
+// like the owner's message above it (clockLabel): a fixed Tehran zone here put the answer 3.5 hours
+// away from its question on any browser not set to Tehran (audit 12-17, Work.jsx).
+const clock = new Intl.DateTimeFormat(locale, { hour: "2-digit", minute: "2-digit", hour12: false });
+const day = new Intl.DateTimeFormat(locale, { day: "numeric", month: "long" });
+const dayKey = new Intl.DateTimeFormat("en-CA");
 
 export function formatAnsweredAt(iso, now = new Date()) {
-  const at = new Date(iso);
-  if (Number.isNaN(at.getTime())) return null;
+  const at = parseStamp(iso);
+  if (!at) return null;
   const time = clock.format(at);
   return dayKey.format(at) === dayKey.format(now) ? time : t("{format}، {time}", { format: day.format(at), time });
 }
@@ -273,6 +291,12 @@ export function formatAnsweredAt(iso, now = new Date()) {
 export function formatDuration(seconds, { compact = false } = {}) {
   const fa = (n) => n.toLocaleString(locale);
   if (seconds < 60) return compact ? t("{fa}ث", { fa: fa(seconds) }) : t("{fa} ثانیه", { fa: fa(seconds) });
+  if (seconds >= 3600) {
+    const hours = Math.floor(seconds / 3600);
+    const mins = Math.floor((seconds % 3600) / 60);
+    if (compact) return mins ? t("{h}س {m}د", { h: fa(hours), m: fa(mins) }) : t("{h}س", { h: fa(hours) });
+    return mins ? t("{h} ساعت و {m} دقیقه", { h: fa(hours), m: fa(mins) }) : t("{h} ساعت", { h: fa(hours) });
+  }
   const minutes = Math.floor(seconds / 60);
   const rest = seconds % 60;
   if (compact) return rest ? t("{fa}د {fa2}ث", { fa: fa(minutes), fa2: fa(rest) }) : t("{fa}د", { fa: fa(minutes) });

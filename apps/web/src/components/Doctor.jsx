@@ -53,7 +53,7 @@ export function DoctorSection({ bare = false } = {}) {
 
   return (
     <div className="space-y-6">
-      <Group joined title={t("چک زنده")} action={<button type="button" onClick={load} className="press inline-flex items-center gap-1 rounded-lg px-2 py-1 text-xs text-muted-foreground hover:bg-muted"><RefreshCw className="size-3.5" /> {t("دوباره")}</button>}>
+      <Group joined title={t("چک زنده")} action={<button type="button" onClick={load} title={t("اجرای مجدد چک زنده")} aria-label={t("اجرای مجدد چک زنده")} className="press inline-flex size-7 items-center justify-center rounded-lg text-muted-foreground hover:bg-muted hover:text-foreground"><RefreshCw className={`size-3.5 ${!report && !failed ? "animate-spin" : ""}`} /></button>}>
         {!report && failed ? (
           <div className="flex justify-center px-4 py-6 text-sm text-muted-foreground" role="alert">{t("بارگذاری نشد:")} <span className="ms-1" dir="auto">{failed}</span></div>
         ) : !report ? (

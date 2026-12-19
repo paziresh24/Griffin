@@ -8,6 +8,7 @@ import { Group, Item } from "./SettingsParts.jsx";
 import { TWO_STEP_EVENT } from "../two-step-nudge.js";
 import { t } from "../i18n.js";
 import { askConfirm } from "../dialog.jsx";
+import { copyText } from "../copy.js";
 
 // Two-step sign-in (auth.mjs): once on, the token alone no longer opens this from the network — the
 // authenticator app's 6-digit code (or a one-time recovery code) is needed too, and the token as a
@@ -279,7 +280,7 @@ function CopyButton({ text }) {
   return (
     <button
       type="button"
-      onClick={() => navigator.clipboard?.writeText(text).then(() => { setCopied(true); setTimeout(() => setCopied(false), 1500); }, () => {})}
+      onClick={async () => { if (!(await copyText(text))) return toast.error(t("کپی نشد")); setCopied(true); setTimeout(() => setCopied(false), 1500); }}
       className="press flex size-7 items-center justify-center rounded-md hover:bg-background"
       aria-label={t("کپی")}
     >

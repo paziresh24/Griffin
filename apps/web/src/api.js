@@ -1,9 +1,10 @@
 import { setNextStepReturns } from "./assist.js";
 import { setEnterKey } from "./touch.js";
-import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { startTransition, useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { emptyTimeline } from "@griffin/timeline";
 import { createTimelineMemo } from "./timeline-memo.js";
 import { keepOpen } from "./stream-keeper.js";
+import { goHash } from "./lib/back-stack.js";
 import { catchUpTimeline, openTimeline, PAGE } from "./timeline-stream.js";
 import { keepSameRows, readChatsCache, writeChatsCache } from "./chats-cache.js";
 
@@ -15,14 +16,25 @@ export class ApiError extends Error {
   }
 }
 
+const inFlightGets = new Map();
+
 export async function api(path, { method = "GET", body } = {}) {
-  const response = await fetch(path, {
-    method,
-    credentials: "same-origin",
-    headers: body ? { "content-type": "application/json" } : undefined,
-    body: body ? JSON.stringify(body) : undefined,
+  const shareable = method === "GET" && body === undefined;
+  if (shareable && inFlightGets.has(path)) return inFlightGets.get(path);
+  const job = (async () => {
+    const response = await fetch(path, {
+      method,
+      credentials: "same-origin",
+      headers: body ? { "content-type": "application/json" } : undefined,
+      body: body ? JSON.stringify(body) : undefined,
+    });
+    return answered(response.status, await response.json().catch(() => ({})));
+  })();
+  if (!shareable) return job;
+  inFlightGets.set(path, job);
+  return job.finally(() => {
+    if (inFlightGets.get(path) === job) inFlightGets.delete(path);
   });
-  return answered(response.status, await response.json().catch(() => ({})));
 }
 
 function answered(status, data) {
@@ -93,22 +105,41 @@ export function useChats() {
         });
         window.dispatchEvent(new Event(INBOX_EVENT));
         freshenRemembered(active.chats);
-        // The archive is the slowest read and rarely changes: only when the list says it did.
-        const stamp = active.archiveStamp ?? null;
-        const archivedRead = !stamp || stamp !== archiveStamp ? api("/api/chats?archived=1").catch(() => null) : null;
-        const [archived, groups] = await Promise.all([archivedRead, groupsRead]);
+        // The archive is ~900 KB of JSON on busy installs and rarely changes: settle groups right away
+        // and load archived chats in the background unless the open #/c/<id> may live in the archive.
+        const groups = await groupsRead;
         if (!alive) return;
-        const archivedChats = Array.isArray(archived?.chats) ? archived.chats : null;
-        if (archivedChats) archiveStamp = stamp;
-        // A failed archive or groups read keeps the last list: an empty one would drop a chosen group silently.
-        setState((s) => {
-          const nextArchived = archivedChats ? keepSameRows(s.archived, archivedChats) : s.archived;
-          const nextGroups = groups ? groups.groups || [] : s.groups;
-          const sameGroups = JSON.stringify(nextGroups) === JSON.stringify(s.groups);
-          const looseAt = groups ? groups.looseAt ?? null : s.looseAt;
-          return nextArchived === s.archived && sameGroups && looseAt === s.looseAt ? s : { ...s, archived: nextArchived, groups: sameGroups ? s.groups : nextGroups, looseAt };
-        });
+        if (groups) {
+          setState((s) => {
+            const nextGroups = groups.groups || [];
+            const sameGroups = JSON.stringify(nextGroups) === JSON.stringify(s.groups);
+            const looseAt = groups.looseAt ?? null;
+            return sameGroups && looseAt === s.looseAt ? s : { ...s, groups: sameGroups ? s.groups : nextGroups, looseAt };
+          });
+        }
         writeChatsCache(active.chats, groups ? groups.groups || [] : null, undefined, groups ? groups.looseAt ?? null : undefined);
+        const stamp = active.archiveStamp ?? null;
+        if (!stamp || stamp !== archiveStamp) {
+          const openId = typeof window !== "undefined" ? window.location.hash.match(/^#\/c\/([0-9a-f-]{36})$/)?.[1] : null;
+          const needNow = Boolean(openId && !active.chats.some((c) => c.id === openId));
+          const readArchive = () => {
+            if (!alive) return;
+            api("/api/chats?archived=1")
+              .then((archived) => {
+                if (!alive || !Array.isArray(archived?.chats)) return;
+                archiveStamp = stamp;
+                startTransition(() => {
+                  setState((s) => {
+                    const nextArchived = keepSameRows(s.archived, archived.chats);
+                    return nextArchived === s.archived ? s : { ...s, archived: nextArchived };
+                  });
+                });
+              })
+              .catch(() => {});
+          };
+          if (needNow || archiveStamp !== null) readArchive();
+          else setTimeout(readArchive, 4_000);
+        }
       } catch {
         // A read that failed is not an empty list: say so, and try again until it works.
         if (alive) {
@@ -141,7 +172,7 @@ export function useChats() {
         return source;
       },
       onOpen: load,
-      onState: () => {},
+      onState: (state) => setServerLink(state, () => keeper.retryNow()),
     });
     return () => {
       alive = false;
@@ -151,6 +182,27 @@ export function useChats() {
     };
   }, []);
   return state;
+}
+
+// The page's own link to the server (/api/stream), for pages without a chat stream of their own
+// (Settings, sections, modules): App shows the same connection line there (audit 12-17: the notice
+// existed only in a chat's header). { state: "live" | "reconnecting" | "restored" | …, retry }.
+let serverLink = { state: "live", retry: null };
+const serverLinkListeners = new Set();
+function setServerLink(state, retry) {
+  if (serverLink.state === state) return;
+  serverLink = { state, retry };
+  for (const fn of serverLinkListeners) fn();
+}
+export function useServerLink() {
+  return useSyncExternalStore(
+    (fn) => {
+      serverLinkListeners.add(fn);
+      return () => serverLinkListeners.delete(fn);
+    },
+    () => serverLink,
+    () => serverLink,
+  );
 }
 
 // Rewind/edit deletes events the SSE stream can't un-append, so the view must refetch.
@@ -232,7 +284,7 @@ export function useTimeline(chatId) {
       onShow: ({ timeline, rev, connection }) => {
         if (!alive) return;
         memo.remember(chatId, timeline, rev);
-        setState({ chatId, timeline, connection });
+        startTransition(() => setState({ chatId, timeline, connection }));
       },
     });
     return () => {
@@ -258,7 +310,7 @@ export function useTimeline(chatId) {
 const polled = new Map(); // path -> { data, at, asking }
 const POLL_FRESH_MS = 15_000; // an answer this young is not asked for again by the next mount
 // These three survive a reload too (the composer's repo, model and effort): harmless lists, like the chat cache.
-const KEPT_POLLS = ["/api/repos", "/api/agents", "/api/models?provider=all"];
+const KEPT_POLLS = ["/api/repos", "/api/agents", "/api/models?provider=all&effort=medium"];
 const keptPollKey = (path) => `griffin.polled.v1:${path}`;
 function polledEntry(path) {
   if (!polled.has(path)) {
@@ -270,7 +322,16 @@ function polledEntry(path) {
         data = null;
       }
     }
-    polled.set(path, { data, at: 0, asking: null });
+    polled.set(path, { data, at: 0, asking: null, listeners: new Set() });
+    if (polled.size > 48) {
+      for (const k of polled.keys()) {
+        // never one a mounted hook still listens to
+        if (!KEPT_POLLS.includes(k) && !polled.get(k).listeners.size) {
+          polled.delete(k);
+          if (polled.size <= 40) break;
+        }
+      }
+    }
   }
   return polled.get(path);
 }
@@ -280,6 +341,8 @@ function askPolled(path) {
     .then((value) => {
       entry.data = value;
       entry.at = Date.now();
+      // Every hook showing this path gets the new answer, whoever asked (a manual refresh button too).
+      for (const fn of entry.listeners) fn(value);
       if (KEPT_POLLS.includes(path)) {
         try {
           localStorage.setItem(keptPollKey(path), JSON.stringify(value));
@@ -297,7 +360,7 @@ function askPolled(path) {
 // Pages that used to start empty and wait on the server when opened (owner 2026-12-03: Engines and Accounting
 // took minutes). They are asked for once at the app's start and kept for the page to draw at once; the page
 // then asks again behind what it shows. Accounting exists on the maintainer's install only: a 404 is fine.
-const PRELOADED = ["/api/providers", "/api/accounting"];
+const PRELOADED = ["/api/providers"];
 /** The last answer for a path, or null: a page draws this first, then asks again. */
 export function peekPolled(path) {
   return polledEntry(path).data;
@@ -309,10 +372,13 @@ export function refreshPolled(path) {
 /** At the app's start: the composer's lists are in hand before any composer needs them. */
 export function preloadPolls() {
   for (const path of KEPT_POLLS) askPolled(path).catch(() => {});
-  // a little later, so the first screen's own requests go first
+  // Wait for true idle after the initial route + first chat click settle (previously 1.5 s fired heavy
+  // server scans right as the owner clicked a chat from the home page).
+  const warmLater = () => { for (const path of PRELOADED) askPolled(path).catch(() => {}); };
   setTimeout(() => {
-    for (const path of PRELOADED) askPolled(path).catch(() => {});
-  }, 1_500);
+    if (typeof window !== "undefined" && window.requestIdleCallback) window.requestIdleCallback(warmLater, { timeout: 15_000 });
+    else warmLater();
+  }, 10_000);
 }
 // An engine added, switched or removed: the model menu and the Engines page follow at once, not at the
 // next ten-minute poll (owner 2026-12-03: a new engine took 5–6 minutes to appear in the list).
@@ -320,8 +386,10 @@ if (typeof window !== "undefined") {
   window.addEventListener("griffin:settings-changed", (ev) => {
     const kind = ev?.detail?.kind || "all";
     if (kind !== "providers" && kind !== "settings" && kind !== "all") return;
-    for (const path of ["/api/models?provider=all", "/api/providers", "/api/agents"]) {
-      if (polled.has(path)) askPolled(path).catch(() => {});
+    for (const path of [...polled.keys()]) {
+      if (path.startsWith("/api/models?provider=all") || path === "/api/providers" || path === "/api/agents") {
+        askPolled(path).catch(() => {});
+      }
     }
   });
 }
@@ -335,21 +403,38 @@ export function usePolling(path, intervalMs) {
     let timer;
     const entry = polledEntry(path);
     if (entry.data) setData(entry.data);
+    const listen = (value) => alive && setData(value);
+    entry.listeners.add(listen);
+    const schedule = (ms) => {
+      clearTimeout(timer);
+      if (alive) timer = setTimeout(tick, ms);
+    };
     const tick = async () => {
+      // Never poll while the tab is hidden; resume automatically on visibilitychange.
+      if (typeof document !== "undefined" && document.hidden) return;
       try {
         const value = await askPolled(path);
         if (alive) setData(value);
       } catch {
         if (alive) setData((d) => d && { ...d, stale: true });
       }
-      if (alive) timer = setTimeout(tick, intervalMs);
+      schedule(intervalMs);
+    };
+    const onVisible = () => {
+      if (typeof document !== "undefined" && document.hidden) return;
+      const age = Date.now() - entry.at;
+      if (age >= Math.min(intervalMs, POLL_FRESH_MS)) tick();
+      else schedule(intervalMs - age);
     };
     const age = Date.now() - entry.at;
-    if (age < Math.min(intervalMs, POLL_FRESH_MS)) timer = setTimeout(tick, intervalMs - age);
+    if (age < Math.min(intervalMs, POLL_FRESH_MS)) schedule(intervalMs - age);
     else tick();
+    if (typeof document !== "undefined") document.addEventListener("visibilitychange", onVisible);
     return () => {
       alive = false;
       clearTimeout(timer);
+      entry.listeners.delete(listen);
+      if (typeof document !== "undefined") document.removeEventListener("visibilitychange", onVisible);
     };
   }, [path, intervalMs]);
   return data;
@@ -393,8 +478,10 @@ export function useRoute() {
   return match ? match[1] : null;
 }
 
+// From inside an open sheet or the drawer the sheet's history step becomes the new page (goHash), so
+// closing it afterwards leaves no dead Back behind.
 export function navigate(chatId) {
-  window.location.hash = chatId ? `/c/${chatId}` : "/";
+  goHash(chatId ? `/c/${chatId}` : "/");
 }
 
 export function fileToImage(file) {

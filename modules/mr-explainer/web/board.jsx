@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
-import { AlertTriangle, ArrowRight, CheckCircle2, CircleDashed, Clock, ExternalLink, GitMerge, Loader2, MessageSquareText, PencilLine, RefreshCw, Search, Sparkles, X, XCircle } from "lucide-react";
-import { chatExists, clockLabel, exactTime, memory, navigate, runAction, textDir, toast, useRows } from "@griffin/module-kit";
+import { AlertTriangle, CheckCircle2, CircleDashed, Clock, ExternalLink, GitMerge, Loader2, MessageSquareText, PencilLine, RefreshCw, Search, Sparkles, X, XCircle } from "lucide-react";
+import { chatExists, chatsAbout, clockLabel, exactTime, memory, navigate, runAction, textDir, toast, useRows, PAGE_SHELL, PageNavButton } from "@griffin/module-kit";
 import { STATES, SHELVES, board, headline, projectName } from "./view.js";
 import { t } from "../../../apps/web/src/i18n.js";
 
@@ -21,7 +21,7 @@ const ALL = "*";
 // How many cards a shelf shows before «… مورد دیگر»: drafts are the least urgent, so the fewest.
 const limitOf = (key) => (key === "draft" ? 3 : 6);
 
-export default function MrBoard({ mod, page, onBack }) {
+export default function MrBoard({ mod, page, onBack, onMenu = null }) {
   const prefs = useMemo(() => memory(mod.id, "board"), [mod.id]);
   const explained = useMemo(() => memory(mod.id, "explained"), [mod.id]);
   const defaultProject = page.filters.find((f) => f.key === "project")?.default || ALL;
@@ -35,7 +35,20 @@ export default function MrBoard({ mod, page, onBack }) {
   const [search, setSearch] = useState("");
   const [nonce, setNonce] = useState(0);
   const [busy, setBusy] = useState(null);
+  // The chat of each explained MR: the server's chat refs (any device, archived ones dropped), over the
+  // older per-browser memory (audit 12-17: a localStorage cache only this browser knew).
   const [chats, setChats] = useState(() => explained.read());
+  useEffect(() => {
+    let live = true;
+    chatsAbout("mr-explain").then((refs) => {
+      if (!live) return;
+      const fromServer = Object.fromEntries(Object.entries(refs || {}).map(([ref, list]) => [ref, (list || []).find((c) => !c.archived)?.id]).filter(([, id]) => id));
+      setChats((local) => ({ ...local, ...fromServer }));
+    }, () => {});
+    return () => {
+      live = false;
+    };
+  }, [nonce]);
   const [opened, setOpened] = useState(() => (saved.opened && typeof saved.opened === "object" ? saved.opened : {}));
 
   useEffect(() => prefs.write({ state, project, recent, shelf, author, branch, opened }), [prefs, state, project, recent, shelf, author, branch, opened]);
@@ -82,9 +95,9 @@ export default function MrBoard({ mod, page, onBack }) {
   };
 
   return (
-    <div className="mx-auto w-full max-w-4xl space-y-5 p-4 md:p-6">
+    <div className={PAGE_SHELL}>
       <header className="flex items-start gap-2">
-        <button type="button" onClick={onBack} className="rounded-lg p-2 text-muted-foreground hover:bg-muted hover:text-foreground md:hidden" aria-label={t("بازگشت")}><ArrowRight className="rtl-mirror size-4" /></button>
+        <PageNavButton onBack={onBack} onMenu={onMenu} />
         <div className="min-w-0 flex-1">
           <h1 className="text-lg font-semibold">{t("مرج ریکوئست‌ها")}</h1>
           <p className="mt-0.5 text-sm text-muted-foreground">
@@ -158,7 +171,7 @@ export default function MrBoard({ mod, page, onBack }) {
       {error ? (
         <div className="rounded-xl border border-bad/40 bg-bad/5 p-4 text-sm">
           <p className="text-bad">{error}</p>
-          <button type="button" onClick={() => setNonce((n) => n + 1)} className="mt-2 rounded-lg border px-3 py-1 text-xs hover:bg-muted">{t("دوباره")}</button>
+          <button type="button" onClick={() => setNonce((n) => n + 1)} aria-label={t("تلاش دوباره")} title={t("تلاش دوباره")} className="press mt-2 inline-flex size-8 items-center justify-center rounded-lg border hover:bg-muted"><RefreshCw className="size-4" /></button>
         </div>
       ) : null}
 
@@ -207,7 +220,8 @@ function Card({ c, busy, explainedChat, onExplain, showProject }) {
   // On the draft, merged and closed shelves the reason only repeats the shelf's name; there the card
   // keeps quiet about it. The pipeline is said once: in the reason when the reason is about it.
   const showReason = ["attention", "waiting", "running"].includes(c.shelf) && c.reason;
-  const pipelineInReason = showReason && c.reason.includes("پایپ‌لاین"); // i18n-ignore
+  // Language-free: the reason already names the pipeline when it holds the pipeline's own label.
+  const pipelineInReason = Boolean(showReason && c.pipeline?.text && c.reason.includes(c.pipeline.text));
   return (
     <li className="flex flex-wrap gap-x-3 gap-y-2 rounded-xl sm:flex-nowrap border bg-card p-3.5">
       <Icon className={`mt-0.5 size-4 shrink-0 ${tone.text}`} aria-hidden />

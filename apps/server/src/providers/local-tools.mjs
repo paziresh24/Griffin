@@ -8,6 +8,16 @@ import { gitIdentityRefusal } from "./git-identity-guard.mjs";
 import { planModeRefusal } from "./plan-mode-guard.mjs";
 import { instructionGuardOptions, stateGuard } from "./state-guard.mjs";
 
+// The app's own environment carries engine keys, bot tokens and broker/infisical credentials. A
+// non-Claude engine's Bash gets it without those (audit 2026-12, Medium: process.env leak): a name
+// that looks like a credential is dropped, the rest (PATH, HOME, LANG, proxies…) stays.
+const SECRET_ENV = /(TOKEN|SECRET|PASSW(OR)?D|PASS$|_PASS_|API_?KEY|PRIVATE|CREDENTIAL|COOKIE|SESSION|_KEY$|^KEY$|AUTH)/i;
+export function shellEnv(env = process.env) {
+  const out = {};
+  for (const [name, value] of Object.entries(env || {})) if (!SECRET_ENV.test(name)) out[name] = value;
+  return out;
+}
+
 function gitAuthorEnv(author) {
   if (!author?.name || !author?.email) return {};
   return {
@@ -239,6 +249,7 @@ export function createLocalTools({
     }
     for (const guardFn of pathGuards) {
       const out = guardFn(name, input);
+      if (typeof out === "string" && out) return out;
       const reason = out?.hookSpecificOutput?.permissionDecisionReason;
       if (out?.hookSpecificOutput?.permissionDecision === "deny" && reason) return reason;
     }
@@ -510,7 +521,7 @@ export function createLocalTools({
       const res = await runShellCommand({
         command,
         cwd: workCwd,
-        env: baseEnv,
+        env: { ...shellEnv(process.env), ...gitAuthorEnv(gitAuthor) },
         timeoutMs,
         signal: ctx?.signal,
       });

@@ -1,9 +1,11 @@
 import fs from "node:fs";
 import { CLAUDE_CODE_LOGIN } from "./providers/claude.mjs";
+import { GEMINI_WEB3_PRESET } from "./gemini-web.mjs";
 import { parseApiKeys } from "./providers/openai.mjs";
 import { AGY_ACCESS_BLOCKED, AGY_LICENSE_TEXT, isCreditError } from "./engine-state.mjs";
 import { resetFromText } from "./plan-fallback.mjs";
 import { maskText } from "./redact.mjs";
+import { normalizeProvider } from "./providers/ids.mjs";
 
 // Self-check and self-repair (owner 2026-10-12: «اصلاح خودش توسط خودش»; a colleague's fresh
 // install «درست کار نمیکنه»: a Claude subscription token went in as an API key, health said ok,
@@ -74,12 +76,17 @@ export function hookConsoleErrors(max = 60) {
 }
 export const recentErrors = () => RECENT_ERRORS.slice();
 
+// A banned account in the other vendors' words (Anthropic «This organization has been disabled», a usage-policy
+// violation, Google's «Terms of Service»): no wait fixes it, so it is «blocked» (persistent), not a plain 403
+// that is probed again every pass (antigravity5: 1,188 passes in rotation).
+const BANNED_TEXT = /organization has been disabled|organi[sz]ation (?:is )?(?:suspended|banned)|violat(?:ed|ion of|ing) (?:our |the )?(?:terms|usage polic|acceptable use)|terms of service|tos[_ -]?(?:violation|banned)|account (?:is )?(?:suspended|banned|deactivated)/i;
+
 // Why an engine call failed, from its status and text. Order matters: a 403 that names a region
 // is a region block, not a bad key.
 export function classifyEngineError({ status = 0, text = "", network = false } = {}) {
   const t = String(text);
   if (AGY_LICENSE_TEXT.test(t)) return "license";
-  if (AGY_ACCESS_BLOCKED.test(t)) return "blocked";
+  if (AGY_ACCESS_BLOCKED.test(t) || BANNED_TEXT.test(t)) return "blocked";
   if (network || /timeout|ENOTFOUND|ECONNREFUSED|ECONNRESET|EAI_AGAIN|fetch failed|socket hang up|certificate/i.test(t)) return "network";
   if (/region|country|territor|not available in your|unsupported_country|sanction/i.test(t)) return "region";
   // Z.ai's spent plan can also arrive as a 429: «Usage limit reached for 5 hour» (1308) or
@@ -132,7 +139,28 @@ export function checkLine(check) {
   return lines.join("\n");
 }
 
+/**
+ * Two engines of one family: the same kind, the same subscription plan (or both none) and the same
+ * endpoint — an agent's model id means the same thing on both. `info(id)` -> { kind, plan, endpoint }.
+ */
+export function engineFamily(info, a, b) {
+  const x = info(a) || {};
+  const y = info(b) || {};
+  return Boolean(x.kind) && x.kind === y.kind && (x.plan || "") === (y.plan || "") && (x.endpoint || "") === (y.endpoint || "");
+}
+/** The engine a broken agent goes to: a working one of its own family first, else the first working one. */
+export function healTarget(info, from, working) {
+  const others = working.filter((id) => id !== from);
+  return others.find((id) => engineFamily(info, from, id)) || others[0] || null;
+}
+
 export function createDoctor({ store, runner, providers, providerKey, providerConfig, openaiBaseUrl = () => "", engineIds, dataDir, integrations = null, backups = null, mcpServers = null, getCapabilities = null, fetchImpl = globalThis.fetch, now = () => Date.now(), onProbe = () => {}, notify = null }) {
+  const engineInfo = (id) => {
+    const p = providers[id];
+    return p ? { kind: p.kind || id, plan: p.plan || "", endpoint: p.endpoint?.id || p.endpoint?.baseUrl || "" } : null;
+  };
+  const sameEngineFamily = (a, b) => engineFamily(engineInfo, a, b);
+  const pickHealTarget = (from, working) => healTarget(engineInfo, from, working);
   async function call(url, init, timeoutMs = 15_000) {
     try {
       const response = await fetchImpl(url, { ...init, signal: AbortSignal.timeout(timeoutMs) });
@@ -163,7 +191,8 @@ export function createDoctor({ store, runner, providers, providerKey, providerCo
     const allowAnon = Boolean(config.allowAnonymous) || String(config.baseUrl || "").includes("api.kilo.ai/api/gateway");
     // An ACP registry agent keeps its sign-in in its own HOME, not in a key of ours: probing it as «no key»
     // said the Kimi account was not connected while it was signed in (owner 2026-12-03).
-    const vendorSignin = Boolean(config.acpAgent) || providers[id]?.mode === "agy-acp";
+    // The same for «Google AI Ultra»: the opencode 2 binary holds the Google grant in the account's own home (opencode-google.mjs).
+    const vendorSignin = Boolean(config.acpAgent) || providers[id]?.mode === "agy-acp" || providers[id]?.mode === "google-ultra";
     const done = (fields) => ({ id, hasKey: Boolean(key) || allowAnon, ms: now() - started, ...fields });
     if (!firstKey && !allowAnon && !vendorSignin) return done({ ok: false, cause: "no_key" });
     let r;
@@ -204,11 +233,16 @@ export function createDoctor({ store, runner, providers, providerKey, providerCo
       const base = String(config.baseUrl || openaiBaseUrl() || "https://api.openai.com/v1").replace(/\/+$/, "");
       const model = config.model || providers[id]?.defaultModel;
       if (!model) return done({ ok: false, cause: "model", detail: "no default model" });
-      r = await call(`${base}/chat/completions`, {
-        method: "POST",
-        headers: { "content-type": "application/json", ...(firstKey ? { authorization: `Bearer ${firstKey}` } : {}) },
-        body: JSON.stringify({ model, messages: [{ role: "user", content: "ping" }], max_tokens: 1, stream: false }),
-      }, 30_000);
+      if (config.preset === GEMINI_WEB3_PRESET && !optIn) {
+        // Check the browser session without burning Ultra quota or timing out at 30 s; also rotates cookies.
+        r = await call(`${base.replace(/\/v1$/, "")}/healthz?check=session`, { method: "GET" }, 35_000);
+      } else {
+        r = await call(`${base}/chat/completions`, {
+          method: "POST",
+          headers: { "content-type": "application/json", ...(firstKey ? { authorization: `Bearer ${firstKey}` } : {}) },
+          body: JSON.stringify({ model, messages: [{ role: "user", content: "ping" }], max_tokens: 1, stream: false }),
+        }, config.preset === GEMINI_WEB3_PRESET ? 90_000 : 30_000);
+      }
     } else if (kind === "claude" && providers[id]?.endpoint) {
       // Claude Code on another vendor's Anthropic-compatible endpoint: one real message, as Claude Code sends it.
       const endpoint = providers[id].endpoint;
@@ -339,13 +373,17 @@ export function createDoctor({ store, runner, providers, providerKey, providerCo
         continue;
       }
       if (!engine || engine.ok) continue;
-      const target = working[0];
+      // Each agent to a working engine of its own family, never all of them to the first engine that answered
+      // (2026-12: heal moved all six agents to cursor and blanked their models). Only a same-family move, where
+      // the agent's model still means the same thing, is done by itself; another family is offered by hand.
+      const target = pickHealTarget(profile.provider, engines.filter((e) => e.ok && !e.busy).map((e) => e.id));
+      const sameFamily = target && sameEngineFamily(profile.provider, target);
       add({
         id: `agent:${profile.id}`,
         level: "error",
         title: "ایجنت {agent} روی {engine} است که کار نمی‌کند",
         vars: { agent: profile.label || profile.id, engine: profile.provider },
-        ...(target ? { fix: { id: `switch:${profile.id}:${target}`, title: "انتقال به {target}", vars: { target }, auto: PERSISTENT.has(engine.cause) } } : {}),
+        ...(target ? { fix: { id: `switch:${profile.id}:${target}`, title: "انتقال به {target}", vars: { target }, auto: PERSISTENT.has(engine.cause) && sameFamily } } : {}),
       });
     }
 
@@ -407,15 +445,25 @@ export function createDoctor({ store, runner, providers, providerKey, providerCo
       const profile = store.getAgentProfile(a);
       if (!profile) throw new Error(`unknown agent ${a}`);
       if (!engineIds.includes(b)) throw new Error(`unknown engine ${b}`);
-      if (!store.getKv(`doctor:moved:${a}`)) store.setKv(`doctor:moved:${a}`, profile.provider);
-      store.updateAgentProfile(a, { provider: b, model: null });
+      // The profile store turns an id it does not know into «cursor»: a move must land where it says.
+      if (normalizeProvider(b) !== b) throw new Error(`engine ${b} is not a registered account`);
+      if (!store.getKv(`doctor:moved:${a}`)) {
+        store.setKv(`doctor:moved:${a}`, profile.provider);
+        if (profile.model) store.setKv(`doctor:moved-model:${a}`, profile.model);
+      }
+      // The model is kept within a family; across families it maps to the target's own default, never null.
+      const model = sameEngineFamily(profile.provider, b) ? profile.model : providers[b]?.defaultModel || profile.model;
+      store.updateAgentProfile(a, { provider: b, ...(model ? { model } : {}) });
       return { ok: true, done: `agent ${a}: ${profile.provider} → ${b}` };
     }
     if (kind === "restore" && a) {
       const original = store.getKv(`doctor:moved:${a}`);
       if (!original) throw new Error("nothing to restore");
-      store.updateAgentProfile(a, { provider: original, model: null });
+      const model = store.getKv(`doctor:moved-model:${a}`);
+      // Back to exactly what it had: its own model, or none if it had none.
+      store.updateAgentProfile(a, { provider: original, model: model || null });
       store.deleteKv(`doctor:moved:${a}`);
+      store.deleteKv(`doctor:moved-model:${a}`);
       return { ok: true, done: `agent ${a} back on ${original}` };
     }
     if (kind === "clear_limit" && a) {

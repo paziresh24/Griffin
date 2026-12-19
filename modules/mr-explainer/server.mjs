@@ -88,6 +88,8 @@ export default function register(api) {
         agent: "mr-explainer",
         title: `توضیح MR !${iid}`,
         text: `MR شمارهٔ ${iid} در پروژهٔ ${where} را برایم توضیح بده: هدفش چیست، هر بخش از تغییر چه می‌کند، ریسکش چیست و آمادهٔ مرج هست یا نه.`,
+        // The board finds this chat again on any device (chat-refs), not from one browser's storage.
+        refs: [{ kind: "mr-explain", ref: String(row?.id || `${where}!${iid}`), title: String(row?.title || "").slice(0, 200) }],
       },
     };
   });

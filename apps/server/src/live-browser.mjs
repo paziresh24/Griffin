@@ -3,6 +3,7 @@ import http from "node:http";
 import net from "node:net";
 import { Readable } from "node:stream";
 import { LIVE_PORT } from "./browser.mjs";
+import { refuseForeignOrigin } from "./ws-origin.mjs";
 
 // The live browser on the server (owner 2026-10-31: «مثل کلاد و zcode و browser.lol یه بروزر داشته باشیم
 // روی سرور… هم تستا بره روی اون هم خودمون بتونیم باهاش کار کنیم»). browser.mjs runs it in the sandbox: a
@@ -78,6 +79,7 @@ export function createLiveBrowser({ browser, address, enabled = () => true, now 
     let url;
     try { url = new URL(req.url, "http://x"); } catch { return false; }
     if (url.pathname !== LIVE_PATH) return false;
+    if (refuseForeignOrigin(req, socket)) return true;
     if (!enabled() || !validTicket(url.searchParams.get("t"))) {
       socket.end("HTTP/1.1 403 Forbidden\r\nconnection: close\r\n\r\n");
       return true;

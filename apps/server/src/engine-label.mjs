@@ -4,6 +4,8 @@ export const DEFAULT_ENGINE_LABELS = new Set([
   "google antigravity",
   "antigravity",
   "gemini cli",
+  "google ai ultra",
+  "google ai ultra (opencode)",
   "chatgpt (codex)",
   "chatgpt",
   "codex",

@@ -65,7 +65,7 @@ export function parseTranslation(raw, count) {
   }
 }
 
-export function createUpdates({ dir, current = null, now = () => new Date(), translate = null, log = console }) {
+export function createUpdates({ dir, current = null, currentAt = null, now = () => new Date(), translate = null, log = console }) {
   const file = (name) => path.join(dir, name);
   let fa = null; // commit -> Persian line
   let translating = null;
@@ -107,7 +107,11 @@ export function createUpdates({ dir, current = null, now = () => new Date(), tra
   function state() {
     const available = read(file("available.json"));
     const release = available && SHA.test(String(available.commit || "")) ? available : null;
-    const newer = release && release.commit !== current ? release : null;
+    // Never offer an older release as a "new update" on a newer local/hotfix build.
+    const releaseTime = release?.at ? Date.parse(release.at) : NaN;
+    const currentTime = currentAt ? Date.parse(currentAt) : NaN;
+    const olderThanBuild = Number.isFinite(releaseTime) && Number.isFinite(currentTime) && releaseTime <= currentTime;
+    const newer = release && release.commit !== current && !olderThanBuild ? release : null;
     const request = read(file("request.json"));
     const status = read(file("status.json"));
     const policy = read(file("policy.json"));

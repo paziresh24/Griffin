@@ -146,6 +146,8 @@
   "سقف نرم روزانهٔ اکانت تازه": "Soft daily cap for a new account",
   "درصد سهمی که اکانت تازه در روزهای اول می‌تواند مصرف کند.": "Percentage of the share a new account may spend in its first days.",
   "چند روز اکانت تازه بماند": "How long an account counts as new",
+  "بی‌مهار شدن تک‌اکانت Claude": "Lift pacing for the sole Claude account",
+  "وقتی فقط یک اکانت Claude سالم دارید، تا ۶ اجرای هم‌زمان روی همان اکانت می‌رود و گرم‌کردن اکانت تازه خاموش می‌شود تا گفتگوها به موتور دیگری نروند. این همان الگوی پرمصرفی است که مهار ضدبن جلویش را می‌گیرد؛ پیش‌فرض خاموش.": "With one healthy Claude account, up to six runs at once may use it and warm-up is off, so chats do not move to another engine. This is the heavy-use pattern the anti-ban pacing prevents; off by default.",
   "چند روز اول یک اکانت تازه حساب شود.": "How many first days an account counts as new.",
   "پیام‌رسان‌های من": "My messengers",
   "ربات تازه": "New bot",

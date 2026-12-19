@@ -6,9 +6,9 @@ import { t } from "./i18n.js";
 // Counts are posted every 30 s and when the tab is hidden.
 
 const INTERACTIVE =
-  'button, a[href], [role="button"], [role="menuitem"], [role="menuitemradio"], [role="menuitemcheckbox"], [role="tab"], [role="option"], [role="switch"], [role="checkbox"], [role="radio"], [role="link"], input, select, textarea, label, summary, [contenteditable="true"]';
+  'button, a[href], [role="button"], [role="menuitem"], [role="menuitemradio"], [role="menuitemcheckbox"], [role="tab"], [role="option"], [role="switch"], [role="checkbox"], [role="radio"], [role="link"], [role="slider"], [data-radix-collection-item], input, select, textarea, label, summary, [contenteditable="true"]';
 // Text the person or an agent wrote: a click there is reading or selecting, never dead, never named.
-const CONTENT = '[data-message], .aui-message, .streamdown, .prose, [data-streamdown], [role="log"], pre, code';
+const CONTENT = '[data-message], .aui-message, .streamdown, .sd-block, .g-answer, .g-user-bubble, .g-think-body, .prose, [data-streamdown], [role="log"], pre, code';
 const MAX_TEXT = 24;
 
 /** The page as a kind, without ids: "chat", "home", "settings:<section>", "telegram" … */
@@ -65,8 +65,22 @@ function shapeOf(el) {
   return String(el?.tagName || "").toLowerCase();
 }
 
+// Something a click does reach although it is no control: a pointer cursor (a clickable card or row
+// built from a div), or an element that says so. Not counting those was most of the «dead» clicks.
+function reactsToClick(el) {
+  for (let node = el, depth = 0; node && depth < 4; node = node.parentElement, depth += 1) {
+    if (node.hasAttribute?.("data-clickable") || node.onclick) return true;
+    try {
+      if (typeof getComputedStyle === "function" && getComputedStyle(node).cursor === "pointer") return true;
+    } catch {
+      return false;
+    }
+  }
+  return false;
+}
+
 /** One click as a counted row, or null (a click in written text, or on nothing). */
-export function describeClick(target, { hash = "", section = "" } = {}) {
+export function describeClick(target, { hash = "", section = "", reacts = reactsToClick } = {}) {
   const el = target?.nodeType === 1 ? target : target?.parentElement;
   if (!el?.closest) return null;
   const route = routeOf(hash, section);
@@ -75,6 +89,7 @@ export function describeClick(target, { hash = "", section = "" } = {}) {
   const control = el.closest(INTERACTIVE);
   if (!control) {
     if (closest(CONTENT)) return null;
+    if (reacts(el)) return { route, area, kind: "click", key: shapeOf(el) };
     // An icon or a picture that does nothing is the clearest dead click there is.
     const media = el.closest("svg, img");
     const alt = media?.getAttribute?.("alt") || media?.getAttribute?.("aria-label") || "";
@@ -169,7 +184,9 @@ export function startClicks({ win = window, doc = document, send, everyMs = 30_0
     if (event.button !== 0 || !event.isTrusted) return;
     const ctx = { hash: win.location.hash, section: section() };
     const row = describeClick(event.target, ctx);
-    if (row && row.kind !== "disabled") tally.add(row);
+    // The click that ends a text selection (a drag over a line) is reading, not a dead click.
+    const selecting = row?.kind === "dead" && Boolean(win.getSelection?.()?.toString());
+    if (row && row.kind !== "disabled" && !selecting) tally.add(row);
     const cell = cellOf(event.clientX, event.clientY, win.innerWidth, win.innerHeight);
     if (cell) tally.add({ route: routeOf(ctx.hash, ctx.section), area: "screen", kind: "pos", key: cell });
   };

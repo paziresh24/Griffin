@@ -1,6 +1,7 @@
 import { Gauge, Loader2, RefreshCw } from "lucide-react";
 import { useState } from "react";
-import { api, usePolling } from "../api.js";
+import { refreshPolled, usePolling } from "../api.js";
+import { useAction } from "../action.js";
 import { useFlag, useLook } from "../ui-prefs.js";
 import { EngineLogo, engineLogoId, engineIconSrc } from "./EngineLogo.jsx";
 import { formatTokens } from "../tokens-format.js";
@@ -116,28 +117,22 @@ function ProviderQuotaCard({ p, zaiExtra }) {
 }
 
 export function UsageBadge({ open: alwaysOpen = false } = {}) {
-  const [tick, setTick] = useState(0);
-  const data = usePolling(`/api/usage?t=${tick}`, 30_000);
-  const zaiExtra = usePolling(alwaysOpen ? `/api/usage/zai?t=${tick}` : null, 60_000);
+  const data = usePolling("/api/usage", 30_000);
+  const zaiExtra = usePolling(alwaysOpen ? "/api/usage/zai" : null, 60_000);
   const [open, setOpen] = useState(false);
-  const [refreshing, setRefreshing] = useState(false);
+
   const show = useFlag("usageMeters");
   const karsara = useLook() === "karsara";
 
-  const providers = data?.providers || [];
+  const liveData = data;
+  const providers = liveData?.providers || [];
   const hasWindows = providers.some((p) => quotaWindows(p).length > 0);
-  const last5h = data?.local?.last5h || {};
-  const last7d = data?.local?.last7d || {};
+  const last5h = liveData?.local?.last5h || {};
+  const last7d = liveData?.local?.last7d || {};
 
-  const refresh = async () => {
-    setRefreshing(true);
-    try {
-      await api("/api/usage");
-      setTick((n) => n + 1);
-    } finally {
-      setRefreshing(false);
-    }
-  };
+  // The answer reaches `data` through the shared poll (api.js listeners): no local copy that would freeze
+  // the numbers after one manual refresh (audit 12-17 regression).
+  const [refresh, refreshing] = useAction(() => refreshPolled("/api/usage"), { failText: t("سهمیه خوانده نشد") });
 
   if (alwaysOpen) {
     return (
@@ -151,48 +146,77 @@ export function UsageBadge({ open: alwaysOpen = false } = {}) {
             type="button"
             onClick={refresh}
             disabled={refreshing}
-            className="press inline-flex items-center gap-1.5 rounded-xl border bg-card px-3 py-1.5 text-xs hover:bg-muted"
+            title={t("به‌روزرسانی سهمیه")}
+            aria-label={t("به‌روزرسانی سهمیه")}
+            className="press inline-flex size-8 items-center justify-center rounded-lg border bg-card text-muted-foreground hover:bg-muted hover:text-foreground disabled:opacity-50"
           >
-            <RefreshCw className={`size-3.5 ${refreshing ? "animate-spin" : ""}`} />
-            {t("به‌روزرسانی")}
+            <RefreshCw className={`size-4 ${refreshing ? "animate-spin" : ""}`} />
           </button>
         </div>
 
-        {/* Local quick summary (5h & 7d) */}
-        <div className="grid grid-cols-2 gap-2.5">
-          <div className="rounded-xl border bg-card px-3.5 py-2.5">
-            <div className="text-[11px] text-muted-foreground">{t("مصرف ۵ ساعت اخیر")}</div>
-            <div className="mt-0.5 text-base font-semibold tabular-nums">
-              <bdi className="ltr">{fmt(fresh(last5h))}</bdi>{" "}
-              <span className="text-xs font-normal text-muted-foreground">{t("تازه")}</span>
-            </div>
-            <div className="mt-0.5 text-[11px] text-muted-foreground">
-              {t("کل با کش")}: <bdi className="ltr">{fmt(last5h.total)}</bdi>
-            </div>
-          </div>
-          <div className="rounded-xl border bg-card px-3.5 py-2.5">
-            <div className="text-[11px] text-muted-foreground">{t("مصرف ۷ روز اخیر")}</div>
-            <div className="mt-0.5 text-base font-semibold tabular-nums">
-              <bdi className="ltr">{fmt(fresh(last7d))}</bdi>{" "}
-              <span className="text-xs font-normal text-muted-foreground">{t("تازه")}</span>
-            </div>
-            <div className="mt-0.5 text-[11px] text-muted-foreground">
-              {t("کل با کش")}: <bdi className="ltr">{fmt(last7d.total)}</bdi>
-            </div>
-          </div>
+        {/* Local quick summary (5h & 7d) — skeletons while loading instead of lying with 0 */}
+        <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+          {!liveData ? (
+            [0, 1].map((i) => (
+              <div key={i} className="space-y-2 rounded-xl border bg-card px-3.5 py-3">
+                <div className="h-3 w-24 animate-pulse rounded bg-muted" />
+                <div className="h-5 w-28 animate-pulse rounded bg-muted" />
+                <div className="h-3 w-20 animate-pulse rounded bg-muted" />
+              </div>
+            ))
+          ) : (
+            <>
+              <div className="rounded-xl border bg-card px-3.5 py-2.5">
+                <div className="text-[11px] text-muted-foreground">{t("مصرف ۵ ساعت اخیر")}</div>
+                <div className="mt-0.5 text-base font-semibold tabular-nums">
+                  <bdi className="ltr">{fmt(fresh(last5h))}</bdi>{" "}
+                  <span className="text-xs font-normal text-muted-foreground">{t("تازه")}</span>
+                </div>
+                <div className="mt-0.5 text-[11px] text-muted-foreground">
+                  {t("کل با کش")}: <bdi className="ltr">{fmt(last5h.total)}</bdi>
+                </div>
+              </div>
+              <div className="rounded-xl border bg-card px-3.5 py-2.5">
+                <div className="text-[11px] text-muted-foreground">{t("مصرف ۷ روز اخیر")}</div>
+                <div className="mt-0.5 text-base font-semibold tabular-nums">
+                  <bdi className="ltr">{fmt(fresh(last7d))}</bdi>{" "}
+                  <span className="text-xs font-normal text-muted-foreground">{t("تازه")}</span>
+                </div>
+                <div className="mt-0.5 text-[11px] text-muted-foreground">
+                  {t("کل با کش")}: <bdi className="ltr">{fmt(last7d.total)}</bdi>
+                </div>
+              </div>
+            </>
+          )}
         </div>
 
-        {!data ? (
-          <div className="flex items-center gap-2 py-6 text-xs text-muted-foreground">
-            <Loader2 className="size-4 animate-spin" />
-            {t("در حال خواندن سهمیه موتورها…")}
+        {!liveData ? (
+          <div className="grid grid-cols-1 gap-3 md:grid-cols-2" aria-busy="true">
+            {[0, 1, 2, 3].map((i) => (
+              <div key={i} className="space-y-3 rounded-2xl border bg-card p-3.5">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2.5">
+                    <div className="size-8 animate-pulse rounded-xl bg-muted" />
+                    <div className="space-y-1.5">
+                      <div className="h-3.5 w-28 animate-pulse rounded bg-muted" />
+                      <div className="h-2.5 w-20 animate-pulse rounded bg-muted" />
+                    </div>
+                  </div>
+                  <div className="h-5 w-14 animate-pulse rounded-full bg-muted" />
+                </div>
+                <div className="space-y-2 rounded-xl bg-muted/35 p-2.5">
+                  <div className="h-2 w-full animate-pulse rounded-full bg-muted" />
+                  <div className="h-2 w-3/4 animate-pulse rounded-full bg-muted" />
+                </div>
+              </div>
+            ))}
           </div>
         ) : providers.length === 0 ? (
           <div className="rounded-2xl border border-dashed p-6 text-center text-xs text-muted-foreground">
             {t("هیچ موتور فعالی روشن نیست.")}
           </div>
         ) : (
-          <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
+          <div className={`grid grid-cols-1 gap-3 transition-opacity md:grid-cols-2 ${refreshing ? "opacity-65" : ""}`}>
             {providers.map((p) => (
               <ProviderQuotaCard key={p.id} p={p} zaiExtra={zaiExtra} />
             ))}

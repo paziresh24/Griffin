@@ -3,7 +3,7 @@ import { AnimatePresence, motion } from "motion/react";
 import { CheckCircle2, ChevronDown, ExternalLink, FileText, Loader2, Network, Square, SquareTerminal } from "lucide-react";
 import { toast } from "sonner";
 import { api, navigate } from "../api.js";
-import { TASKS_LABEL, endedLabel, pollMs, recentEnded, runningChildren, runningFor, taskKind, taskTitle, visibleTasks } from "../tasks-peek.js";
+import { TASKS_LABEL, childEndedLabel, childModel, childRole, endedLabel, pollMs, recentChildren, recentEnded, roleLabel, runningChildren, runningFor, taskKind, taskTitle, visibleTasks } from "../tasks-peek.js";
 import { ChatChildrenContext } from "./Tool.jsx";
 import { t } from "../i18n.js";
 import { askConfirm } from "../dialog.jsx";
@@ -69,9 +69,17 @@ export function TasksPeek({ chatId }) {
   }, [chatId]);
 
   const done = useMemo(() => recentEnded(ended, now), [ended, now]);
+  // Sub-agents that just ended stay listed as done (with their chat) for a while.
+  const agentsDone = useMemo(() => recentChildren(children, now).filter((c) => !gone.has(c.id)), [children, now, gone]);
+  // The clock moves while a finished sub-agent is listed, so it leaves after its while (the poll may be off).
   useEffect(() => {
-    if (!items.length && !agents.length && !done.length) setOpen(false);
-  }, [items.length, agents.length, done.length]);
+    if (!agentsDone.length) return undefined;
+    const timer = setInterval(() => setNow(Date.now()), 60_000);
+    return () => clearInterval(timer);
+  }, [agentsDone.length]);
+  useEffect(() => {
+    if (!items.length && !agents.length && !done.length && !agentsDone.length) setOpen(false);
+  }, [items.length, agents.length, done.length, agentsDone.length]);
 
   // The end of an ended task's output (GET …/tasks/:id/output); a second click hides it.
   const showOutput = async (task) => {
@@ -111,8 +119,9 @@ export function TasksPeek({ chatId }) {
   };
 
   const running = items.length + agents.length;
-  const first = items[0] || agents[0] || done[0];
-  const more = running + done.length - 1;
+  const first = items[0] || agents[0] || done[0] || agentsDone[0];
+  const more = running + done.length + agentsDone.length - 1;
+  const headLabel = running ? TASKS_LABEL : done[0] ? endedLabel(done[0].status) : childEndedLabel(agentsDone[0]?.runStatus);
   return (
     <AnimatePresence initial={false}>
       {first ? (
@@ -126,7 +135,7 @@ export function TasksPeek({ chatId }) {
         >
           <button type="button" onClick={() => setOpen(!open)} aria-expanded={open} className="flex w-full min-w-0 items-center gap-1.5 py-0.5 text-start text-muted-foreground hover:text-foreground">
             {running ? <Loader2 className="size-3.5 shrink-0 animate-spin text-primary" /> : <CheckCircle2 className="size-3.5 shrink-0 text-ok" />}
-            <span className="shrink-0 text-foreground">{running ? TASKS_LABEL : endedLabel(first.status)}</span>
+            <span className="shrink-0 text-foreground">{headLabel}</span>
             <span className="min-w-0 flex-1 truncate" dir="auto">{first.title || taskTitle(first)}</span>
             {more > 0 ? <span className="g-tag shrink-0 tabular-nums" dir="ltr">+{more.toLocaleString("fa-IR")}</span> : null}
             <ChevronDown className={`size-3.5 shrink-0 transition-transform duration-200 ${open ? "" : "rotate-180"}`} />
@@ -175,13 +184,31 @@ export function TasksPeek({ chatId }) {
                     <Network className="size-3.5 shrink-0 text-primary" />
                     <div className="min-w-0 flex-1">
                       <p className="truncate text-[13px]" dir="auto">{child.title}</p>
-                      <p className="text-muted-foreground">{t("زیرایجنت گریفین · در حال کار")}</p>
+                      <p className="text-muted-foreground">
+                        {roleLabel(childRole(child))} · {t("در حال کار")}
+                        {childModel(child) ? <bdi className="ltr ms-1 font-mono text-[11px]">· {childModel(child)}</bdi> : null}
+                      </p>
                     </div>
                     <button type="button" className={`g-text-btn ${plainBtn} flex shrink-0 items-center gap-1`} onClick={() => navigate(child.id)}>
                       <ExternalLink className="size-3" /> {t("دیدن چت")}
                     </button>
                     <button type="button" className={`g-text-btn ${plainBtn} flex shrink-0 items-center gap-1`} disabled={busy != null} onClick={() => stopAgent(child)}>
                       <Square className="size-3" /> {t("توقف")}
+                    </button>
+                  </li>
+                ))}
+                {agentsDone.map((child) => (
+                  <li key={child.id} className="g-note-item flex items-center gap-2 rounded-lg border px-2.5 py-1.5">
+                    <CheckCircle2 className={`size-3.5 shrink-0 ${child.runStatus === "error" ? "text-bad" : "text-ok"}`} />
+                    <div className="min-w-0 flex-1">
+                      <p className="truncate text-[13px]" dir="auto">{child.title}</p>
+                      <p className="text-muted-foreground">
+                        {roleLabel(childRole(child))} · {childEndedLabel(child.runStatus)}
+                        {childModel(child) ? <bdi className="ltr ms-1 font-mono text-[11px]">· {childModel(child)}</bdi> : null}
+                      </p>
+                    </div>
+                    <button type="button" className={`g-text-btn ${plainBtn} flex shrink-0 items-center gap-1`} onClick={() => navigate(child.id)}>
+                      <ExternalLink className="size-3" /> {t("دیدن چت")}
                     </button>
                   </li>
                 ))}

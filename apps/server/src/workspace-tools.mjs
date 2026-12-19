@@ -1,6 +1,7 @@
 import fs from "node:fs/promises";
 import { existsSync, realpathSync } from "node:fs";
 import path from "node:path";
+import { userRegex } from "./user-regex.mjs";
 
 // Read-only tools for the assistant's own workspace directory (and its linked Claude memory/*.md notes)
 // when a run uses an engine without Claude Code's built-in Read/Grep/Glob (e.g. GLM, Gemini, Codex).
@@ -217,7 +218,7 @@ export function createWorkspaceTools({ workspaceDir, memoryDir = null, knowledge
         try {
           const pattern = String(args?.pattern || "");
           if (!pattern) throw new Error("pattern is required");
-          const re = new RegExp(pattern, args?.ignoreCase ? "i" : "");
+          const re = userRegex(pattern, args?.ignoreCase ? "i" : "");
           const maxMatches = Math.min(Math.max(1, Number(args?.limit) || 40), MAX_SEARCH_MATCHES);
           const target = resolveSafe(args?.path || "");
           const files = [];
@@ -253,12 +254,7 @@ export function createWorkspaceTools({ workspaceDir, memoryDir = null, knowledge
             }
             if (raw.subarray(0, 4096).includes(0)) continue;
             const lines = raw.toString("utf8").split("\n");
-            for (let i = 0; i < lines.length; i++) {
-              if (re.test(lines[i])) {
-                matches.push(`${rel}:${i + 1}:${lines[i].slice(0, 240)}`);
-                if (matches.length >= maxMatches) break;
-              }
-            }
+            for (const i of re.matchLines(lines, maxMatches - matches.length)) matches.push(`${rel}:${i + 1}:${lines[i].slice(0, 240)}`);
           }
           return textRes({ matches, total: matches.length, truncated: matches.length >= maxMatches });
         } catch (error) {

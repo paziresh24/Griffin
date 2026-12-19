@@ -24,12 +24,43 @@ const HEADER_KEEP = new Set([
 ]);
 const DNS_TYPES = new Set(["A", "AAAA", "CNAME", "MX", "TXT", "NS", "SOA"]);
 
+// Where an http_check hop lands (audit High-2): this box itself (loopback, the unspecified address)
+// and link-local (cloud metadata) are never checked — the tunnel's control port and the broker's own
+// services listen there; a private (LAN) origin is checked, but its body is not read back.
+export function addressClass(ip) {
+  const a = String(ip || "").toLowerCase().replace(/^::ffff:(?=\d+\.)/, "");
+  if (/^127\./.test(a) || a === "::1" || a === "0.0.0.0" || a === "::" || /^0\./.test(a)) return "self";
+  if (/^169\.254\./.test(a) || /^fe[89ab][0-9a-f]:/.test(a)) return "self";
+  if (/^10\./.test(a) || /^192\.168\./.test(a) || /^172\.(1[6-9]|2\d|3[01])\./.test(a) || /^100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\./.test(a) || /^f[cd][0-9a-f]{2}:/.test(a)) return "private";
+  return "public";
+}
+
 export function createNetTools({
   dnsResolver = (opts) => new dns.promises.Resolver(opts),
   httpRequest = http.request,
   httpsRequest = https.request,
   tlsConnect = tls.connect,
+  lookupAll = (host) => dns.promises.lookup(host, { all: true }),
+  allowLoopback = false, // tests only: a local server stands in for an origin
 } = {}) {
+  // The worst class among the addresses this name resolves to (an unresolvable name is left to the
+  // request itself, which reports ENOTFOUND).
+  async function classOf(hostname) {
+    const bare = String(hostname || "").toLowerCase().replace(/^\[|\]$/g, "").replace(/\.$/, "");
+    if (bare === "localhost" || bare.endsWith(".localhost")) return "self";
+    let addresses = [];
+    if (IPV4.test(bare) || bare.includes(":")) addresses = [bare];
+    else {
+      try {
+        addresses = (await lookupAll(bare)).map((r) => (typeof r === "string" ? r : r.address));
+      } catch {
+        return "public";
+      }
+    }
+    const classes = addresses.map(addressClass);
+    return classes.includes("self") ? "self" : classes.includes("private") ? "private" : "public";
+  }
+
   return {
     dns_lookup: {
       description:
@@ -117,12 +148,18 @@ export function createNetTools({
         const redirects = [];
         const totalStarted = Date.now();
         let last;
+        let lanBody = false;
         for (let hop = 0; hop < 6; hop += 1) {
+          const where = await classOf(current.hostname);
+          if (where === "self" && !allowLoopback) {
+            return { url: String(args.url), finalUrl: current.href, status: null, error: "refused: this address is the server itself (loopback/link-local); check a public or origin address", redirects, source: "http" };
+          }
+          if (where === "private" && wantBody) lanBody = true;
           last = await oneRequest({
             url: current,
             method,
             hostHeader,
-            wantBody,
+            wantBody: wantBody && where !== "private",
             httpRequest,
             httpsRequest,
           });
@@ -156,6 +193,7 @@ export function createNetTools({
           timings: { ...last.timings, total: Date.now() - totalStarted },
           redirects,
           ...(wantBody && last.bodySnippet !== undefined ? { bodySnippet: last.bodySnippet } : {}),
+          ...(lanBody ? { bodyNote: "body is not read back from a private (LAN) address" } : {}),
           ...(last.error ? { error: last.error } : {}),
           ...(last.error === "ENOTFOUND" ? { note: NO_NAME_NOTE } : {}),
           source: "http",

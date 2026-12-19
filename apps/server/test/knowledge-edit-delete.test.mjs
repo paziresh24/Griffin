@@ -258,12 +258,17 @@ test("edit and delete are committed to the knowledge git", async () => {
   const file = path.basename(written.path);
   await knowledge.tool(chat.id)[KNOWLEDGE_EDIT].execute({ file, body: "دو" });
   await knowledge.tool(chat.id)[KNOWLEDGE_DELETE].execute({ file });
+  // The commits run in the background (no spawnSync on the tool's path); changes made before one runs share it.
+  const { whenCommitted } = await import("../src/knowledge.mjs");
+  await whenCommitted(root);
   const { spawnSync } = await import("node:child_process");
-  const log = spawnSync("git", ["log", "--format=%s"], { cwd: root, encoding: "utf8" }).stdout;
+  const log = spawnSync("git", ["log", "--format=%B"], { cwd: root, encoding: "utf8" }).stdout;
   assert.match(log, /knowledge: delete cdn-desk\/g1\.md \(agent:cdn-desk@/);
   assert.match(log, /knowledge: edit cdn-desk\/g1\.md/);
-  // git alone can bring the old text back
-  const first = spawnSync("git", ["show", `HEAD~1:agents/${AGENT}/knowledge/${file}`], { cwd: root, encoding: "utf8" }).stdout;
+  // git alone can bring the old text back: the deleted note sits in the committed trash
+  const tracked = spawnSync("git", ["ls-files", "trash"], { cwd: root, encoding: "utf8" }).stdout.trim().split("\n").filter(Boolean);
+  assert.equal(tracked.length, 1);
+  const first = spawnSync("git", ["show", `HEAD:${tracked[0]}`], { cwd: root, encoding: "utf8" }).stdout;
   assert.match(first, /دو/);
 });
 

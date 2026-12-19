@@ -406,7 +406,7 @@ export function createInbox({
     if (listening?.chatId === chatId) return;
     if (listening) store.bus.off(`chat:${listening.chatId}`, listening.handler);
     const handler = (event) => {
-      if (stopped || event.type !== "run.finished" || state().chatId !== chatId) return;
+      if (stopped || event.type !== "run.finished" || event.data?.continues || event.data?.retrying || state().chatId !== chatId) return;
       serial(async () => {
         const [current] = store.listInboxItems({ status: "delivered", limit: 1 });
         if (current) settle(current, event.data?.status === "finished");

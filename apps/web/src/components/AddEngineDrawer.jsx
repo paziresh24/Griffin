@@ -20,7 +20,8 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 import { api } from "../api.js";
-import { locale, t } from "../i18n.js";
+import { isRtl, locale, t } from "../i18n.js";
+import { createPortal } from "react-dom";
 import { ACP_LOGO, EngineLogo } from "./EngineLogo.jsx";
 import { ProbeResult } from "./Setup.jsx";
 import { ClaudeSignin, OAuthMintSignin, PlanSignin } from "./Providers.jsx";
@@ -68,6 +69,19 @@ const OAUTH_SAFE_ITEMS = [
     flowType: "plan",
     kind: "openai",
     plan: "antigravity",
+  },
+  {
+    id: "oauth-google-ultra",
+    tab: "oauth",
+    group: "safe",
+    title: t("Google AI Ultra (باینری رسمی OpenCode)"),
+    subtitle: t("ورود رسمی گوگل برای برنامه‌های دیگر؛ Gemini 4 از سهمیهٔ ماهانهٔ پلن Ultra، بدون نیاز به Antigravity"),
+    badge: t("باینری رسمی"),
+    logo: "gemini",
+    flowType: "plan",
+    kind: "openai",
+    plan: "google-ultra",
+    riskNote: t("گوگل درخواست‌های این پلن را برای بهبود مدل‌هایش نگه می‌دارد و ممکن است افراد آن‌ها را بخوانند؛ برای کد یا دادهٔ محرمانه به کار نبرید."),
   },
   {
     id: "oauth-zcode-zai",
@@ -622,6 +636,18 @@ const FREE_ITEMS = [
     keyOptional: true,
     riskNote: t("ساخت تصویر و ویدیو ندارد. گوگل ممکن است درخواست‌های زیاد را کند یا مسدود کند."),
   },
+  {
+    id: "free-gemini-web3",
+    tab: "free",
+    title: t("Gemini Web 3 (مرورگر، آزمایشی)"),
+    subtitle: t("Gemini 4 با کوکی حساب، از راه یک Chromium واقعی روی همین سرور؛ فقط متن"),
+    badge: t("آزمایشی"),
+    logo: "geminicli",
+    kind: "openai",
+    preset: "gemini-web3",
+    forcedIsolated: true,
+    riskNote: t("کند است (۳۰ تا ۶۰ ثانیه برای هر پاسخ) و گاهی خطا می‌دهد. پروکسی را «direct» بگذارید: از آی‌پی خود سرور پذیرفته شد، ولی از خروجی قلعه نه. برای کار پایدار، Antigravity یا Google AI Studio بهتر است."),
+  },
 ];
 
 const ACP_COMMON_ENV_KEYS = [
@@ -1013,10 +1039,12 @@ export function AddEngineDrawer({ open, onClose, data, onAdded }) {
     </div>
   );
 
-  return (
+  // On <body> in the page's direction (audit 12-17: rendered inside Settings it fell under the
+  // settings' own stacking layers, and its dir was fixed to rtl for English too).
+  return createPortal(
     <AnimatePresence>
       {open ? (
-        <div className="fixed inset-0 z-50 flex justify-end" dir="rtl" role="dialog" aria-modal="true" aria-label={t("افزودن موتور هوش مصنوعی")}>
+        <div className="fixed inset-0 z-[60] flex justify-end" dir={isRtl ? "rtl" : "ltr"} role="dialog" aria-modal="true" aria-label={t("افزودن موتور هوش مصنوعی")}>
           <motion.div
             key="backdrop"
             initial={{ opacity: 0 }}
@@ -1366,7 +1394,7 @@ export function AddEngineDrawer({ open, onClose, data, onAdded }) {
                       <div className="space-y-1.5">
                         <div className="flex items-center justify-between gap-2">
                           <span className={labelCls}>
-                            {selected.preset === "gemini-web"
+                            {selected.preset === "gemini-web" || selected.preset === "gemini-web3"
                               ? t("مقدار هدر Cookie از تب gemini.google.com")
                               : multiKey
                                 ? t("کلیدهای API (هر خط یک کلید برای چرخش خودکار)")
@@ -1378,7 +1406,7 @@ export function AddEngineDrawer({ open, onClose, data, onAdded }) {
                                 {t(selected.helpLabel || t("دریافت کلید"))} <ExternalLink className="size-3" />
                               </a>
                             ) : null}
-                            {selected.kind === "openai" && selected.preset !== "gemini-web" && !selected.codexCli ? (
+                            {selected.kind === "openai" && selected.preset !== "gemini-web" && selected.preset !== "gemini-web3" && !selected.codexCli ? (
                               <button type="button" onClick={() => setMultiKey((v) => !v)} className="text-[11px] text-primary hover:underline">
                                 {multiKey ? t("حالت تک‌کلید") : t("چند کلید (چرخش ۴۲۹)")}
                               </button>
@@ -1628,6 +1656,7 @@ export function AddEngineDrawer({ open, onClose, data, onAdded }) {
           </motion.div>
         </div>
       ) : null}
-    </AnimatePresence>
+    </AnimatePresence>,
+    document.body,
   );
 }

@@ -105,3 +105,20 @@ test("a lost part: the message is answered with the gap said, and the next messa
     await h.close();
   }
 });
+
+// 2026-12 audit (manager.mjs receivePeerAgent): the Telegram link to an agent's chat never let go, so
+// one chat collected 23 unrelated requests over days.
+test("an agent's next message continues its chat while that is recent; after a quiet while it opens a new one", async () => {
+  const h = await peerHarness();
+  try {
+    await h.receive(`لاگ n8n را ببین\n\n${h.sig}`);
+    await h.receive(`و این هم پیوستش\n\n${h.sig}`);
+    assert.equal(h.sends[1].chatId, h.sends[0].chatId, "a follow-up minutes later joins the same chat");
+    // An hour of silence: the next message is a new request.
+    h.store.db.prepare("UPDATE chats SET updated_at = ? WHERE id = ?").run(new Date(Date.now() - 3600_000).toISOString(), h.sends[0].chatId);
+    await h.receive(`یک کار جدا: دیسک یزد\n\n${h.sig}`);
+    assert.notEqual(h.sends[2].chatId, h.sends[0].chatId);
+  } finally {
+    await h.close();
+  }
+});

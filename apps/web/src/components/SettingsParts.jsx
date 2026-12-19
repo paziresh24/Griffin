@@ -1,6 +1,7 @@
 // Settings building blocks: a titled group of rows in one card, one row, and what every page shares —
 // the switch, the «؟» that explains a setting where it stands, and the tabs of a page.
-import { Popover, Switch } from "radix-ui";
+import { Popover } from "radix-ui";
+import { Switch as UiSwitch } from "./Switch.jsx";
 import { motion } from "motion/react";
 import { CircleHelp, Loader2 } from "lucide-react";
 import { isRtl, t } from "../i18n.js";
@@ -61,16 +62,13 @@ export function Toggle({ on, label, disabled = false, busy = false, onChange }) 
   return (
     <span className="flex shrink-0 items-center gap-2">
       {busy ? <Loader2 className="size-3.5 animate-spin text-muted-foreground" /> : null}
-      <Switch.Root
+      <UiSwitch
         checked={on}
         disabled={disabled || busy}
         onCheckedChange={onChange}
-        dir="ltr"
-        className="relative h-6 w-11 shrink-0 rounded-full bg-muted transition-colors data-[state=checked]:bg-primary disabled:opacity-50"
-        aria-label={label}
-      >
-        <Switch.Thumb className="block size-5 translate-x-0.5 rounded-full bg-background shadow transition-transform duration-200 data-[state=checked]:translate-x-[1.375rem]" />
-      </Switch.Root>
+        label={label}
+        size="md"
+      />
     </span>
   );
 }

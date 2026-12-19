@@ -88,6 +88,54 @@ describe("codex-cli provider", () => {
     setAccounts([]);
   });
 
+  const textOf = async (p, msg, opts = {}) => {
+    let out = "";
+    const run = await p.create({ cwd: dataDir, ...opts }).send(msg, { onDelta: (d) => d.update.type === "text-delta" && (out += d.update.text) });
+    const res = await run.wait();
+    assert.equal(res.status, "finished", JSON.stringify(res));
+    return out;
+  };
+
+  it("sends images as image inputs and a PDF as a temp file named in the text", async () => {
+    const p = createCodexCliProvider({ id: idOf("openai-t10"), dataDir, spawnImpl, env });
+    const msg = { text: "INPUT", images: [{ data: "aGk=", mimeType: "image/jpeg" }], files: [{ name: "a b.pdf", mimeType: "application/pdf", data: "JVBERi0=" }] };
+    const input = JSON.parse(await textOf(p, msg));
+    assert.equal(input[0].type, "text");
+    assert.match(input[0].text, /^INPUT\n\n\[فایل PDF پیوست: .*1-a_b\.pdf\]$/);
+    assert.deepEqual(input[1], { type: "image", url: "data:image/jpeg;base64," });
+  });
+
+  it("gives Codex's shell the chat's commit identity", async () => {
+    const p = createCodexCliProvider({ id: idOf("openai-t11"), dataDir, spawnImpl, env });
+    const set = JSON.parse(await textOf(p, "SHOWCFG", { gitAuthor: { name: "Erfan", email: "e@x.y" } }));
+    assert.deepEqual(set, { GIT_AUTHOR_NAME: "Erfan", GIT_AUTHOR_EMAIL: "e@x.y", GIT_COMMITTER_NAME: "Erfan", GIT_COMMITTER_EMAIL: "e@x.y" });
+    const plain = createCodexCliProvider({ id: idOf("openai-t11b"), dataDir, spawnImpl, env });
+    assert.equal(await textOf(plain, "SHOWCFG"), "null", "no identity, no override");
+  });
+
+  it("answers Codex's MCP tool approval: a trusted engine allows Griffin's tools", async () => {
+    const p = createCodexCliProvider({ id: idOf("openai-t12"), dataDir, spawnImpl, env });
+    const write = { description: "w", inputSchema: { type: "object" }, execute: async () => "ok" };
+    assert.equal(await textOf(p, "APPROVE:repo_write", { customTools: { repo_write: write } }), 'ANS:{"answers":{"q1":{"answers":["Allow"]}}}');
+  });
+
+  it("an isolated engine allows only tools the catalog marks read-only", async () => {
+    const p = createCodexCliProvider({ id: idOf("openai-t13"), dataDir, securityProfile: SECURITY_ISOLATED, spawnImpl, env });
+    const customTools = {
+      reader: { description: "r", inputSchema: { type: "object" }, annotations: { readOnlyHint: true }, execute: async () => "" },
+      pg_query: { description: "q", inputSchema: { type: "object" }, readOnly: false, execute: async () => "" },
+    };
+    assert.equal(await textOf(p, "APPROVE:reader", { customTools }), 'ANS:{"answers":{"q1":{"answers":["Allow"]}}}');
+    const p2 = createCodexCliProvider({ id: idOf("openai-t13b"), dataDir, securityProfile: SECURITY_ISOLATED, spawnImpl, env });
+    assert.equal(await textOf(p2, "APPROVE:pg_query", { customTools }), 'ANS:{"answers":{"q1":{"answers":["Cancel"]}}}');
+  });
+
+  it("unwrapMcpContent returns the tool's text, not the JSON of its blocks", async () => {
+    const { unwrapMcpContent } = await import("../src/providers/codex-cli.mjs");
+    assert.equal(unwrapMcpContent([{ type: "text", text: "a" }, { type: "image", data: "x" }]), "a\n[image]");
+    assert.equal(unwrapMcpContent({ message: "boom" }), "boom");
+  });
+
   it("an isolated profile gets a read-only sandbox", async () => {
     const p = createCodexCliProvider({ id: idOf("openai-t4"), dataDir, securityProfile: SECURITY_ISOLATED, spawnImpl, env });
     assert.equal(p.securityProfile, SECURITY_ISOLATED);

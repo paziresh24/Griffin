@@ -125,14 +125,15 @@ export function buildInbox({ store, asks, isActive = () => false }) {
   // runner.mjs LIMIT_RESUME_KEY: { <chatId>: { at, tries } } of chats that continue by themselves
   // after the plan limit resets — their kept message goes again then, nothing for him to do.
   const resuming = store.getKv("limit-resume") || {};
-  for (const row of store.db.prepare("SELECT key, value FROM kv WHERE key >= 'kept:' AND key < 'kept;'").all()) {
-    const chatId = row.key.slice(5);
-    const list = parse(row.value);
+  const keptRows = store.kvWithPrefix ? store.kvWithPrefix("kept:") : new Map(store.db.prepare("SELECT key, value FROM kv WHERE key >= 'kept:' AND key < 'kept;'").all().map((row) => [row.key, parse(row.value)]));
+  for (const [key, list] of keptRows) {
+    const chatId = key.slice(5);
     if (!Array.isArray(list) || !list.length) continue;
-    // deleteChat leaves the kv row behind. A mother chat's failure is the desk's (its «ارسال نشد»
-    // card, which «ولش کن» lets go for good). A sim chain is a rehearsal. A closed (archived) chat leaves the board.
+    // A read never deletes: an archived chat keeps its held messages for when it is unarchived,
+    // and a deleted chat's leftovers go in the background sweep (db.mjs sweepOrphanChatKv).
     const chat = store.getChat(chatId);
-    if (!chat || chat.archived || chatId in resuming || motherInfo(store, chatId) || isActive(chatId)) continue;
+    if (!chat || chat.archived) continue;
+    if (chatId in resuming || motherInfo(store, chatId) || isActive(chatId)) continue;
     if (chat.sim || store.getChat(store.rootChatId(chatId))?.sim) continue;
     kept.push({
       id: `kept:${chatId}`,
@@ -171,9 +172,10 @@ export function buildInbox({ store, asks, isActive = () => false }) {
   }));
 
   const todos = {};
-  for (const row of store.db.prepare("SELECT key, value FROM kv WHERE key >= 'todo:' AND key < 'todo;'").all()) {
-    const summary = todoSummary(parse(row.value));
-    if (summary) todos[row.key.slice(5)] = summary;
+  const todoRows = store.kvWithPrefix ? store.kvWithPrefix("todo:") : new Map(store.db.prepare("SELECT key, value FROM kv WHERE key >= 'todo:' AND key < 'todo;'").all().map((row) => [row.key, parse(row.value)]));
+  for (const [key, value] of todoRows) {
+    const summary = todoSummary(value);
+    if (summary) todos[key.slice(5)] = summary;
   }
 
   const items = [...approvals, ...questions, ...telegram, ...kept, ...notes, ...chores];

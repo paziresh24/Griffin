@@ -58,12 +58,12 @@ test("each composer carries the queue peek right under the scheduled one", () =>
   assert.match(peek, /api\(`\/api\/chats\/\$\{chatId\}\/queue\/\$\{item\.eventId\}`, \{ method: "DELETE" \}\)/);
 });
 
-test("the time row under a bubble hangs below the label instead of rising over it", () => {
+test("the time row under a bubble takes its own height (icons never run into the next turn)", () => {
   const thread = fs.readFileSync(new URL("../src/components/Thread.jsx", import.meta.url), "utf8");
   const message = thread.slice(thread.indexOf("function UserMessage("), thread.indexOf("function SendState("));
-  const row = message.match(/<span className="([^"]*\bh-0\b[^"]*)">\s*<MessageTime/)[1].split(" ");
-  assert.ok(!row.includes("items-center"), "centred on a zero-height row, half of it sits on the line above");
-  for (const cls of ["items-start", "flex-wrap", "pointer-coarse:h-auto"]) assert.ok(row.includes(cls), cls);
+  const row = message.match(/<span className="(g-msg-actions [^"]*)">\s*<MessageTime/)[1].split(" ");
+  assert.ok(!row.includes("h-0"), "a zero-height row let its buttons hang over the next message (588 §3)");
+  for (const cls of ["min-h-7", "flex-wrap", "items-center"]) assert.ok(row.includes(cls), cls);
 });
 
 test("a colleague's words are never the owner's draft: a third-party «📥 …» or any other sender stays in the thread", () => {
@@ -81,7 +81,8 @@ test("«حذف» on a message merged into a kept item says so instead of «not i
   // It names the button that is there: the failed run's bar has «حل شد», not a «حذف».
   assert.match(QUEUE_MERGED_TOAST, /«حل شد»/);
   assert.doesNotMatch(QUEUE_MERGED_TOAST, /«حذف»/);
-  assert.match(fs.readFileSync(new URL("../src/components/Thread.jsx", import.meta.url), "utf8"), /<Check className="size-3" \/> (\{t\("حل شد"\)\}|حل شد)/);
+  // The bar's «حل شد» is an icon named so (aria-label and tooltip), the name the toast uses.
+  assert.match(fs.readFileSync(new URL("../src/components/Thread.jsx", import.meta.url), "utf8"), /aria-label=\{t\("حل شد"\)\}[^>]*>\s*<Check className="size-3\.5" \/>/);
   assert.match(takeOutError({ status: 404, message: "not queued" }), /دیگر در صف نیست/);
   assert.equal(takeOutError({ status: 500, message: "boom" }), "boom");
   assert.equal(takeOutError({}), "انجام نشد");

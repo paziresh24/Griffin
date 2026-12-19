@@ -199,17 +199,53 @@ export const authMethodOf = (flavor, conn) => flavor.authMethodId || conn.authMe
 
 // An ACP permission request lists options ({optionId, kind: allow_once|allow_always|reject_once|reject_always}).
 // A trusted engine may use the agent's own tools like Claude Code does; an isolated one only Griffin's bridge.
-export function permissionOutcome(req, { trusted }) {
+// Griffin's own bridge tools are MCP calls (kind "other"/none); the agent's native shell, file and
+// fetch tools carry one of these kinds. «griffin» in a native call's title or input (cat
+// /data/griffin.sqlite) used to count as ours and was allowed on an isolated engine (audit Critical-4).
+// allowNative: true = all of the agent's own tools, "read" = only its reads (a read-only side chat),
+// false = none (a chain with no file access: a colleague's, the desk, a chat holding others' words).
+const NATIVE_KINDS = new Set(["execute", "edit", "delete", "move", "read", "fetch", "search", "think", "switch_mode"]);
+const NATIVE_READ_KINDS = new Set(["read", "search", "fetch", "think"]);
+export function permissionOutcome(req, { trusted, allowNative = true }) {
   const options = req?.params?.options || [];
   const call = req?.params?.toolCall || {};
-  const ours = /griffin/i.test(`${call.title || ""} ${call.kind || ""} ${JSON.stringify(call.rawInput || {}).slice(0, 200)} ${call._meta ? JSON.stringify(call._meta).slice(0, 200) : ""}`);
-  const wantAllow = trusted || ours;
+  const ours = !NATIVE_KINDS.has(String(call.kind || "")) && /griffin/i.test(`${call.title || ""} ${call._meta ? JSON.stringify(call._meta).slice(0, 200) : ""}`);
+  const native = allowNative === "read" ? NATIVE_READ_KINDS.has(String(call.kind || "")) : Boolean(allowNative);
+  const wantAllow = ours || (trusted && native);
   const pick = (kinds) => options.find((o) => kinds.includes(o.kind));
   const chosen = wantAllow ? pick(["allow_once", "allow_always"]) : pick(["reject_once", "reject_always"]);
   return chosen ? { outcome: { outcome: "selected", optionId: chosen.optionId } } : { outcome: { outcome: "cancelled" } };
 }
 
+// sessionId -> allowNative, only while a turn of that session runs (set when the session is known,
+// dropped when the turn ends), so the map cannot grow with every session ever opened.
+const sessionNativeAccess = new Map();
+export const nativeAccessSessions = () => sessionNativeAccess.size;
+/**
+ * What the agent's own tools may do in this run, from the run's fileAccess (index.mjs): an object = the
+ * owner's attended chat (write: [] = read-only side), null/false = a chain without file access. A caller that
+ * passes no fileAccess at all (tests, probes, direct use) keeps the engine's trusted default.
+ */
+export function nativeAccessOf(options = {}) {
+  if (!options || !Object.prototype.hasOwnProperty.call(options, "fileAccess")) return true;
+  const fa = options.fileAccess;
+  if (!fa) return false;
+  if (options.readOnly || (Array.isArray(fa.write) && fa.write.length === 0 && !fa.unrestricted)) return "read";
+  return true;
+}
 const connections = new Map(); // "<flavor>/<id>" -> { fingerprint, conn }
+// Shutdown: every ACP agent process this server started goes with it (index.mjs).
+export function stopAllAcpConnections() {
+  for (const { conn } of connections.values()) {
+    try {
+      conn.stop();
+    } catch {
+      /* already gone */
+    }
+  }
+  connections.clear();
+  sessionNativeAccess.clear();
+}
 export function connectionFor(flavor, id, { bin, egress = null, spawnImpl, env = process.env, trusted = true } = {}) {
   const key = `${flavor.key}/${id}`;
   const fingerprint = JSON.stringify([bin, acpDirs(flavor, id, env).root, egress?.proxyUrl || "", egress?.timezone || "", trusted]);
@@ -223,7 +259,13 @@ export function connectionFor(flavor, id, { bin, egress = null, spawnImpl, env =
     args: flavor.args([]),
     prepare: () => ensureDirs(flavor, id, env),
     spawnImpl,
-    onRequest: (req) => (req.method === "session/request_permission" ? permissionOutcome(req, { trusted }) : {}),
+    onRequest: (req) => {
+      if (req.method !== "session/request_permission") return {};
+      const sid = req?.params?.sessionId;
+      // A session with no turn running here (its turn ended, or never ours) gets no native tools: fail closed.
+      const allowNative = sid && sessionNativeAccess.has(sid) ? sessionNativeAccess.get(sid) : false;
+      return permissionOutcome(req, { trusted, allowNative });
+    },
   });
   connections.set(key, { fingerprint, conn });
   return conn;
@@ -491,15 +533,18 @@ export function createAcpAuth(flavor, { dataDir = "", binary = "", egressOf = ()
 const plainToolName = (name) =>
   String(name || "tool")
     .replace(/^(?:Run |Call )?mcp__[A-Za-z0-9_-]+__/, "")
-    .replace(/^(?:Run |Call )?mcp_griffin_[0-9a-f]{4,}_/i, "") || "tool";
+    .replace(/^(?:Run |Call )?mcp_griffin_(?:[0-9a-f]{4,}_)?/i, "") || "tool";
 const mcpTool = (name, args) => ({ type: "mcp", args: { providerIdentifier: "custom-user-tools", toolName: plainToolName(name), args: args && typeof args === "object" ? args : {} } });
 
 // What the chat shows for an agent's tool call, in the names every other engine shows (owner 2026-12-07:
 // Antigravity's rows read «Run mcp_griffin_85c278e9_tool_call» and «File ../workspace/…»). agy runs a
 // bridged Griffin tool through its tool_call proxy ({ name, arguments }): the row is that real tool. The
 // agent's own tools (kind read / edit / execute / search / fetch) get Claude's names and argument names.
-const PROXY_CALL = /^(?:(?:Run|Call) )?(?:mcp__[A-Za-z0-9_-]+__|mcp_griffin_[0-9a-f]{4,}_)?tool_call$/i;
-const PROXY_SEARCH = /^(?:(?:Run|Call) )?(?:mcp__[A-Za-z0-9_-]+__|mcp_griffin_[0-9a-f]{4,}_)?tool_search$/i;
+// The hash in agy's prefix is optional: 546 rows read «Run mcp_griffin_tool_call» (no hash) and stayed raw.
+const PROXY_CALL = /^(?:(?:Run|Call) )?(?:mcp__[A-Za-z0-9_-]+__|mcp_griffin_(?:[0-9a-f]{4,}_)?)?tool_call$/i;
+const PROXY_SEARCH = /^(?:(?:Run|Call) )?(?:mcp__[A-Za-z0-9_-]+__|mcp_griffin_(?:[0-9a-f]{4,}_)?)?tool_search$/i;
+/** A tool_call proxy row whose real tool is not known yet (agy sends the arguments in a later update). */
+export const bareProxyCall = (view) => PROXY_CALL.test(String(view?.title || "")) && !(typeof view?.raw?.name === "string" && view.raw.name);
 const strip = (title, prefix) => String(title || "").replace(new RegExp(`^${prefix}\\s+`, "i"), "").trim();
 const TURN_BUSY = /another turn is already in progress|turn (?:is )?already (?:running|in progress)/i;
 export function toolView(u = {}, prev = null) {
@@ -532,13 +577,34 @@ export function toolView(u = {}, prev = null) {
       return { ...base, name: plainToolName(title || kind), args: raw };
   }
 }
-const contentText = (content) =>
-  maskText(
-    (Array.isArray(content) ? content : [])
-      .map((c) => (c?.content?.text ?? c?.text ?? (c?.type === "diff" ? `diff ${c.path || ""}` : "")) || "")
-      .join("\n"),
-  );
-const toolResult = (u) => ({ status: u.status === "failed" ? "error" : "success", value: { content: [{ type: "text", text: contentText(u.content) }] } });
+// An MCP content array as this bridge hands it to the agent: [{type:"text", text}, {type:"image", …}].
+const looksLikeMcpContent = (row) => row && typeof row === "object" && (row.type === "text" || row.type === "image" || row.type === "resource");
+// Antigravity gives a tool's MCP result back as ONE text: the content array itself, JSON-stringified
+// («[{"type":"text","text":"{\"media\":{…}}"}]»). Stored as-is, the card, Telegram and every JSON reader see
+// raw text — show_media showed a wall of text instead of the file (owner, 2026-12-15). Flatten it into the
+// parts the rest of the app already knows how to read.
+export function acpContentParts(content) {
+  const out = [];
+  for (const block of Array.isArray(content) ? content : []) {
+    const text = block?.content?.text ?? block?.text ?? (block?.type === "diff" ? `diff ${block.path || ""}` : "");
+    if (typeof text !== "string" || !text.trim()) continue;
+    let inner = null;
+    try {
+      inner = JSON.parse(text);
+    } catch {
+      inner = null;
+    }
+    if (Array.isArray(inner) && inner.length && inner.every(looksLikeMcpContent)) {
+      for (const part of inner) if (typeof part?.text === "string" && part.text.trim()) out.push(maskText(part.text));
+      continue;
+    }
+    out.push(maskText(text));
+  }
+  return out;
+}
+// One text part per real result, so result.js (and every tool view) parses the summary JSON it expects.
+export const acpToolResult = (u) => ({ status: u.status === "failed" ? "error" : "success", value: { content: acpContentParts(u.content).map((text) => ({ type: "text", text })) } });
+const toolResult = acpToolResult;
 
 export function createAcpProvider(flavor, { id, defaultModel = flavor.defaultModel, binary = "", dataDir = "", egress = null, securityProfile = SECURITY_TRUSTED, spawnImpl, env = process.env, settle: settleOverride = {} } = {}) {
   const settleCfg = { ...ACP_SETTLE, ...settleOverride };
@@ -624,15 +690,29 @@ export function createAcpProvider(flavor, { id, defaultModel = flavor.defaultMod
           settle(result);
         };
         let cancelled = false;
+        let wakeCancelled;
+        const cancelledWait = new Promise((resolve) => (wakeCancelled = resolve));
         let mcp = null;
         const run = {
           id: randomUUID(),
           supports: (cap) => cap === "cancel",
           async cancel() {
             cancelled = true;
+            wakeCancelled();
             mcp?.close().catch(() => {});
-            if (sessionId) conn().notify("session/cancel", { sessionId });
-            else finish({ status: "cancelled" });
+            if (!sessionId) return finish({ status: "cancelled" });
+            const sid = sessionId;
+            conn().notify("session/cancel", { sessionId: sid });
+            // An agent that ignores session/cancel (Kimi kept its turn and the next message hit «another turn is
+            // already in progress»): after a grace period the turn ends here and that session is closed, so the
+            // stop is real and the next message opens a clean, seeded session.
+            const graceMs = settleCfg.cancelGraceMs ?? 15_000;
+            setTimeout(() => {
+              if (settled) return;
+              conn().request("session/close", { sessionId: sid }).catch(() => {});
+              if (sessionId === sid) sessionId = null;
+              finish({ status: "cancelled" });
+            }, graceMs).unref?.();
           },
           wait: () => done,
         };
@@ -640,6 +720,7 @@ export function createAcpProvider(flavor, { id, defaultModel = flavor.defaultMod
 
         (async () => {
           let off = () => {};
+          let nativeSid = null;
           const calls = new Map();
           let sawThought = false;
           let pendingReply = "";
@@ -675,13 +756,33 @@ export function createAcpProvider(flavor, { id, defaultModel = flavor.defaultMod
               tools,
               proxy: proxy ? {} : null,
               restartLegacy: flavor.restartLegacyMcp === true,
+              schema: flavor.mcpSchema || null,
+              // Answer a person-waiting tool a little before the agent's own MCP client would cut it.
+              waitLimitMs: flavor.mcpCallTimeoutMs ? Math.max(5_000, flavor.mcpCallTimeoutMs - 10_000) : 0,
             });
             if (cancelled) return finish({ status: "cancelled" });
             const mcpServers = mcp.command ? [{ name: "griffin", command: mcp.command[0], args: mcp.command.slice(1), env: [] }] : [];
-            const rules = options.rules ? String(options.rules).trim() : "";
+            const nativeAccess = trusted ? nativeAccessOf(options) : false;
+            // Said up front, so the agent does not try its own shell, get refused and try again (Kimi: 46/225 refusals).
+            const nativeNote = !trusted || nativeAccess === true ? ""
+              : nativeAccess === "read" ? "Your own built-in tools may only read in this chat; make no edits and run no commands."
+              : "Your own built-in shell and file tools are turned off in this chat; use only the griffin tools.";
+            const rules = [options.rules ? String(options.rules).trim() : "", nativeNote].filter(Boolean).join("\n\n");
             const meta = rules && flavor.sessionMeta ? flavor.sessionMeta(rules, c.agentInfo) : null;
+            const bindNative = (sid) => {
+              if (nativeSid && nativeSid !== sid) sessionNativeAccess.delete(nativeSid);
+              nativeSid = sid;
+              if (sid) sessionNativeAccess.set(sid, nativeAccess);
+            };
+            if (sessionId) bindNative(sessionId);
+            // An agent without a system channel gets the rules once, at the head of a fresh session's first message.
+            const withRules = (body) => (rules && !meta ? `<system-rules>\n${rules}\n</system-rules>\n\n${body}` : body);
             const sessionParams = { cwd: options.cwd || process.cwd(), mcpServers, ...(meta ? { _meta: meta } : {}) };
-            const resuming = Boolean(sessionId) && !mcp.newSession;
+            // A session from before tool bindings (restartLegacyMcp) cannot be resumed with working tools. It is
+            // reported gone, so the runner opens a fresh session seeded with the chat; opening one here would
+            // have started it blank (a resumed turn carries no seed).
+            if (sessionId && mcp.newSession) throw Object.assign(new Error(`Session not found: ${sessionId} (tool binding from an older version)`), { code: "agent_not_found" });
+            const resuming = Boolean(sessionId);
             const made = resuming
               ? await c.request("session/resume", { sessionId, ...sessionParams }).catch((resumeError) =>
                   c.request("session/load", { sessionId, ...sessionParams }).catch((loadError) => {
@@ -691,6 +792,7 @@ export function createAcpProvider(flavor, { id, defaultModel = flavor.defaultMod
               : await c.request("session/new", sessionParams);
             if (!resuming) sessionId = String(made?.sessionId || "");
             if (!sessionId) throw new Error(`${flavor.key} session did not start`);
+            bindNative(sessionId);
             const modelOption = rememberSessionModels(made);
             mcp.remember(sessionId);
             sendOptions.onSessionId?.(sessionId);
@@ -710,6 +812,7 @@ export function createAcpProvider(flavor, { id, defaultModel = flavor.defaultMod
             const watch = newSettleWatch(settleCfg.now);
             // Silence watchdog state: when the agent last said anything, and the tools it started and has not finished.
             let lastSeenAt = Date.now();
+            let streamUsage = null;
             const openTools = new Set();
             const outcome = flavor.watchPromptOutcome ? await flavor.watchPromptOutcome({ sessionId, env: runEnv, id }) : null;
             off = c.onNotification((m) => {
@@ -717,6 +820,10 @@ export function createAcpProvider(flavor, { id, defaultModel = flavor.defaultMod
               const u = flavor.normalizeUpdate ? flavor.normalizeUpdate(m.params.update || {}) : m.params.update || {};
               watch.seen(u);
               lastSeenAt = Date.now();
+              if (u.sessionUpdate === "usage_update") {
+                const candidate = usageOf(u.usage || u);
+                if (candidate) streamUsage = candidate;
+              }
               switch (u.sessionUpdate) {
                 case "agent_message_chunk":
                   if (u.content?.type === "text") {
@@ -741,28 +848,38 @@ export function createAcpProvider(flavor, { id, defaultModel = flavor.defaultMod
                 case "tool_call": {
                   flushPendingReply();
                   const view = toolView(u);
-                  calls.set(u.toolCallId, view);
-                  if (u.status !== "completed" && u.status !== "failed") openTools.add(u.toolCallId);
-                  emit({ type: "tool-call-started", callId: u.toolCallId, toolCall: mcpTool(view.name, view.args) });
-                  if (u.status === "completed" || u.status === "failed") emit({ type: "tool-call-completed", callId: u.toolCallId, toolCall: { ...mcpTool(view.name, view.args), result: toolResult(u) } });
+                  const ended = u.status === "completed" || u.status === "failed";
+                  if (!ended) openTools.add(u.toolCallId);
+                  // A bare «tool_call» proxy row is held until an update names the real tool: stored as it came, it
+                  // was a raw «Run mcp_griffin_tool_call» row whose card never matched its result.
+                  const hold = !ended && bareProxyCall(view);
+                  calls.set(u.toolCallId, { ...view, started: !hold });
+                  if (!hold) emit({ type: "tool-call-started", callId: u.toolCallId, toolCall: mcpTool(view.name, view.args) });
+                  if (ended) emit({ type: "tool-call-completed", callId: u.toolCallId, toolCall: { ...mcpTool(view.name, view.args), result: toolResult(u) } });
                   break;
                 }
-                case "tool_call_update":
-                  if (u.status === "completed" || u.status === "failed") openTools.delete(u.toolCallId);
-                  if ((u.status === "completed" || u.status === "failed") && calls.has(u.toolCallId)) {
-                    // The update may carry what the first message lacked (the real input, the title).
-                    const view = toolView(u, calls.get(u.toolCallId));
-                    emit({ type: "tool-call-completed", callId: u.toolCallId, toolCall: { ...mcpTool(view.name, view.args), result: toolResult(u) } });
+                case "tool_call_update": {
+                  const ended = u.status === "completed" || u.status === "failed";
+                  if (ended) openTools.delete(u.toolCallId);
+                  const prev = calls.get(u.toolCallId);
+                  if (!prev) break;
+                  // The update may carry what the first message lacked (the real input, the title).
+                  const view = toolView(u, prev);
+                  if (!prev.started && (ended || !bareProxyCall(view))) {
+                    emit({ type: "tool-call-started", callId: u.toolCallId, toolCall: mcpTool(view.name, view.args) });
                   }
+                  calls.set(u.toolCallId, { ...view, started: prev.started || ended || !bareProxyCall(view) });
+                  if (ended) emit({ type: "tool-call-completed", callId: u.toolCallId, toolCall: { ...mcpTool(view.name, view.args), result: toolResult(u) } });
                   break;
+                }
               }
             });
 
             let text = typeof message === "string" ? message : String(message?.text || "");
             // A fresh session (account moved, session lost, rewind) knows nothing of the chat: seed it
-            // with the earlier turns, as the Claude and OpenAI providers do (2026-12-08: moving to the
-            // next Antigravity account lost the whole history).
-            if (!resuming) text = acpSeedPrompt(options.seedMessages, text);
+            // with the earlier turns, as the Claude and OpenAI providers do. Also inject system rules
+            // for ACP registry agents that lack flavor.sessionMeta (Kimi/Qwen/Gemini CLI).
+            if (!resuming) text = withRules(acpSeedPrompt(options.seedMessages, text));
             // An agent that still holds the previous turn (Kimi Code: «Invalid request: another turn is already
             // in progress», 2026-12-08, the chat died) is asked to cancel it and the message goes again, twice at most.
             let result;
@@ -805,7 +922,40 @@ export function createAcpProvider(flavor, { id, defaultModel = flavor.defaultMod
                 if (attempt >= 2 || cancelled || !TURN_BUSY.test(String(promptError?.message || promptError))) throw promptError;
                 conn().notify("session/cancel", { sessionId });
                 await new Promise((resolve) => setTimeout(resolve, settleCfg.busyRetryMs ?? 2000 * (attempt + 1)));
+                // A cancel that changes nothing means the session itself is wedged (Kimi Code keeps its turn after a
+                // restart, 2026-12-16: the person's message never got an answer). Stop knocking on it: close it and
+                // start a clean session, seeded with the chat, so the turn still runs.
+                if (attempt >= 1) {
+                  try {
+                    await c.request("session/close", { sessionId }).catch(() => {});
+                  } catch {}
+                  const fresh = await c.request("session/new", sessionParams).catch(() => null);
+                  if (!fresh?.sessionId) throw promptError;
+                  sessionId = String(fresh.sessionId);
+                  bindNative(sessionId);
+                  rememberSessionModels(fresh);
+                  mcp.remember(sessionId);
+                  sendOptions.onSessionId?.(sessionId);
+                  await applyModel();
+                  // `text` already carries the seed and rules when this turn opened a fresh session.
+                  promptText = resuming ? withRules(acpSeedPrompt(options.seedMessages, text)) : text;
+                }
               }
+            }
+            // A person's answer to a question the agent's own MCP client could not wait for (Kimi cuts a call
+            // at 60 s): wait for it here — the question stays open and the run blocked on it — and hand it to the
+            // agent as its next prompt, instead of closing the question when the turn ends.
+            for (let waits = mcp.takeWaits?.() || []; waits.length && !cancelled && String(result?.stopReason || "end_turn") === "end_turn"; waits = mcp.takeWaits?.() || []) {
+              const answers = [];
+              for (const w of waits) {
+                const value = await Promise.race([w.answer, cancelledWait]);
+                if (cancelled) break;
+                answers.push(`«${w.question}» → ${typeof value === "string" ? value : JSON.stringify(value)}`);
+              }
+              if (cancelled) break;
+              flushPendingReply();
+              const answerText = `(سیستم) جواب سؤالی که با ${waits[0].name} پرسیده بودی رسید:\n${answers.join("\n")}\nکار را با همین جواب ادامه بده.`;
+              result = await guarded(c.request("session/prompt", { sessionId, prompt: [{ type: "text", text: answerText }] }, 0));
             }
             const stop = String(result?.stopReason || "end_turn");
             if (stop === "cancelled" || cancelled) return finish({ status: "cancelled" });
@@ -820,7 +970,7 @@ export function createAcpProvider(flavor, { id, defaultModel = flavor.defaultMod
               // An agent that reports a failed turn as end_turn: its own log says what happened.
               const failure = outcome ? await outcome(result) : undefined;
               if (failure) return finish({ status: "error", error: failure });
-              const usage = usageOf(result?.usage);
+              const usage = usageOf(result?.usage) || streamUsage;
               if (usage) emit({ type: "turn-ended", usage });
               return finish(cancelled ? { status: "cancelled" } : { status: "finished" });
             }
@@ -846,6 +996,7 @@ export function createAcpProvider(flavor, { id, defaultModel = flavor.defaultMod
             });
           } finally {
             off();
+            if (nativeSid) sessionNativeAccess.delete(nativeSid);
             if (mcp) await mcp.close().catch(() => {});
           }
         })();

@@ -139,3 +139,27 @@ test("the ops room is not told that nobody answers (critical mode asks the owner
   assert.ok(silent.length, "a scheduled job still decides by itself");
   assert.ok(silent.every((s) => !/ops room/.test(s)));
 });
+
+// 2026-12 audit: newer Claude Code keeps its steps with TaskCreate/TaskUpdate, not TodoWrite, and the
+// board showed no steps at all for those runs.
+test("TaskCreate / TaskUpdate keep the board's step list like TodoWrite does", async () => {
+  const fs = await import("node:fs");
+  const os = await import("node:os");
+  const path = await import("node:path");
+  const { openStore } = await import("../src/db.mjs");
+  const { watchTodos } = await import("../src/todos.mjs");
+  const store = openStore(path.join(fs.mkdtempSync(path.join(os.tmpdir(), "griffin-tasks-")), "db.sqlite"));
+  const chat = store.createChat({ title: "x" });
+  const stop = watchTodos(store);
+  const done = (name, args, result) => store.appendEvent(chat.id, null, "tool.done", { name, args, result: { status: "success", value: result } });
+  done("TaskCreate", { subject: "خواندن لاگ‌ها", description: "…" }, "Task #1 created successfully: خواندن لاگ‌ها");
+  done("TaskCreate", { subject: "رفع خطا" }, "Task #2 created successfully: رفع خطا");
+  done("TaskUpdate", { taskId: "1", status: "in_progress" }, "Updated task #1 status");
+  let todos = store.getKv(`todo:${chat.id}`).todos;
+  assert.deepEqual(todos.map((t) => [t.content, t.status]), [["خواندن لاگ‌ها", "in_progress"], ["رفع خطا", "pending"]]);
+  done("TaskUpdate", { taskId: "1", status: "completed" }, "ok");
+  done("TaskUpdate", { taskId: "2", status: "deleted" }, "ok");
+  todos = store.getKv(`todo:${chat.id}`).todos;
+  assert.deepEqual(todos.map((t) => [t.content, t.status]), [["خواندن لاگ‌ها", "completed"]]);
+  stop();
+});

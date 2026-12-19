@@ -2,18 +2,19 @@ import { humanModelName, modelMatches, modelName } from "../model-names.js";
 import { useEffect, useRef, useState } from "react";
 import { EngineLogo, engineLogoId, engineIconSrc } from "./EngineLogo.jsx";
 import { ENGINE_LOGOS } from "../engine-logos.js";
-import { flushSync } from "react-dom";
+import { createPortal, flushSync } from "react-dom";
 import { Popover } from "radix-ui";
 import { Command } from "cmdk";
 import { AnimatePresence, animate, motion, useMotionValue, useReducedMotion } from "motion/react";
-import { Check, ChevronDown, Search, ChevronLeft, ChevronRight, ChevronsUpDown, CircleHelp, FilePen, Hand, Infinity as InfinityIcon, ListTree, Moon, Plus, Sparkles, Sun, Bot } from "lucide-react";
+import { Check, ChevronDown, Search, ChevronLeft, ChevronRight, ChevronsUpDown, CircleHelp, FilePen, Hand, Infinity as InfinityIcon, Layers, List, ListTree, Moon, Plus, Sparkles, Sun, Bot } from "lucide-react";
 import { toast } from "sonner";
 import { api, peekPolled, refreshPolled, usePolling } from "../api.js";
 import { useFlag, useLook } from "../ui-prefs.js";
 import { NovaSheet, useIsMobile } from "./NovaSheet.jsx";
 import { agentMeta, PROVIDER_META } from "../brand.js";
-import { DEFAULT_EFFORT, modelHeld } from "../model-policy.js";
+import { DEFAULT_EFFORT, isHeavyModel } from "../model-policy.js";
 import { isMember } from "../auth-me.js";
+import { askConfirm } from "../dialog.jsx";
 import { locale, t, isRtl } from "../i18n.js";
 
 // The chat's mode, as Claude Desktop's mode menu (owner 2026-10-17). The three asking modes apply to
@@ -39,15 +40,16 @@ export function loadDoctor() {
   if (!doctorCache.promise || Date.now() - doctorCache.at > 15 * 60_000) doctorCache = { at: Date.now(), promise: api("/api/doctor").catch(() => null) };
   return doctorCache.promise;
 }
-export function useDoctor() {
-  const [report, setReport] = useState(null);
+export function useDoctor(active = true) {
+  const [report, setReport] = useState(() => (doctorCache.promise && Date.now() - doctorCache.at <= 15 * 60_000 ? null : null));
   useEffect(() => {
+    if (!active && !doctorCache.promise) return undefined;
     let alive = true;
     loadDoctor().then((r) => alive && setReport(r));
     return () => {
       alive = false;
     };
-  }, []);
+  }, [active]);
   return report;
 }
 // Engine accounts whose key or access the provider refused (doctor cause bad_key/blocked/license): an amber dot in the model picker.
@@ -121,7 +123,7 @@ export function ModeToggle({ mode, onChange, named = false, chatId = null }) {
                 {mode === m.value ? <Check className="mt-1 size-4 shrink-0 text-primary" /> : null}
               </button>
             ))}
-            <AccessPanel access={access} />
+            <AccessPanel access={access} chatId={chatId} />
           </div>
         </NovaSheet>
       </>
@@ -162,7 +164,7 @@ export function ModeToggle({ mode, onChange, named = false, chatId = null }) {
               {mode === m.value ? <Check className="mt-0.5 size-3.5 shrink-0 text-primary" /> : null}
             </button>
           ))}
-          <AccessPanel access={access} />
+          <AccessPanel access={access} chatId={chatId} />
         </Popover.Content>
       </Popover.Portal>
     </Popover.Root>
@@ -171,13 +173,47 @@ export function ModeToggle({ mode, onChange, named = false, chatId = null }) {
 
 // What this chat can really do right now, under the modes: the engine and its tier, and each
 // automatic limit with its reason (isolated engine, shell closed by someone else's words, reroute).
-function AccessPanel({ access }) {
+// The reasons are written out (they used to sit in a tooltip, which a phone never shows), and the
+// owner can open the shell of a chat closed by someone else's words in one click (after a confirm):
+// the login-cookie route /api/chats/:id/access/unlock (a script's bearer token is refused there).
+function AccessPanel({ access, chatId = null }) {
+  const [busy, setBusy] = useState(false);
   if (!access) return null;
   const tier = { full: t("دسترسی کامل"), held: t("شل بسته"), isolated: t("ایزوله") }[access.tier] || access.tier;
+  const notes = (access.notes || []).filter((n) => n?.text);
+  const canUnlock = Boolean(chatId) && access.tier === "held" && !isMember();
+  const unlock = async () => {
+    const yes = await askConfirm(t("شل این گفتگو باز شود؟ متنی از دیگران (تلگرام، وب، همکار) در آن آمده؛ از این به بعد ابزارها بدون این محدودیت اجرا می‌شوند."), { yes: t("باز کن"), danger: true });
+    if (!yes) return;
+    setBusy(true);
+    try {
+      await api(`/api/chats/${chatId}/access/unlock`, { method: "POST" });
+      refreshPolled(`/api/chats/${chatId}/access`);
+      toast.success(t("شل این گفتگو باز شد"));
+    } catch (error) {
+      toast.error(t("باز نشد"), { description: String(error?.message || error) });
+    } finally {
+      setBusy(false);
+    }
+  };
   return (
-    <div className="mt-1 flex items-center justify-between gap-2 border-t px-2.5 py-2 text-xs">
-      <span className="truncate text-muted-foreground">{access.engine.label}{access.engine.model ? ` · ${access.engine.model}` : ""}</span>
-      <span title={access.notes.map((n) => n.text).join("\n") || undefined} className={`shrink-0 rounded-md px-1.5 py-0.5 ${access.tier === "full" ? "bg-primary/10 text-primary" : "bg-amber-500/15 text-amber-700 dark:text-amber-400"}`}>{tier}</span>
+    <div className="mt-1 space-y-1.5 border-t px-2.5 py-2 text-xs">
+      <div className="flex items-center justify-between gap-2">
+        <span className="truncate text-muted-foreground">{access.engine.label}{access.engine.model ? ` · ${access.engine.model}` : ""}</span>
+        <span className={`shrink-0 rounded-md px-1.5 py-0.5 ${access.tier === "full" ? "bg-primary/10 text-primary" : "bg-amber-500/15 text-amber-700 dark:text-amber-400"}`}>{tier}</span>
+      </div>
+      {notes.length ? (
+        <ul className="max-w-72 space-y-1 leading-5 text-muted-foreground">
+          {notes.map((n, i) => (
+            <li key={i} className={n.level === "warn" ? "text-amber-700 dark:text-amber-400" : ""}>{n.text}</li>
+          ))}
+        </ul>
+      ) : null}
+      {canUnlock ? (
+        <button type="button" onClick={unlock} disabled={busy} className="press w-full rounded-lg border border-amber-500/40 px-2 py-1 text-amber-700 hover:bg-amber-500/10 disabled:opacity-60 dark:text-amber-400">
+          {busy ? t("در حال باز کردن…") : t("باز کردن شل همین گفتگو")}
+        </button>
+      ) : null}
     </div>
   );
 }
@@ -218,7 +254,7 @@ function ModeMenu({ mode, onChange, access = null, chatId = null }) {
               {mode === m.value ? <Check className="mt-0.5 size-3.5 shrink-0 text-primary" /> : null}
             </button>
           ))}
-          <AccessPanel access={access} />
+          <AccessPanel access={access} chatId={chatId} />
         </Popover.Content>
       </Popover.Portal>
     </Popover.Root>
@@ -481,11 +517,130 @@ function FamilyMark({ logo, account, label }) {
   return <EngineLogo id={logo} iconSrc={engineIconSrc(account)} fallback={initial} className="size-5" bare />;
 }
 
-export function ModelPicker({ model, onChange, agent = "griffin", compact = false, icons = false, footer = null, mobileFooter = null, route = null }) {
+const EFFORT_SHORT_EN = { low: "Low", medium: "Medium", high: "High", xhigh: "Xhigh", max: "Max" };
+const EFFORT_ORDER = ["low", "medium", "high", "xhigh", "max"];
+const isDeepByName = (id) => isHeavyModel(id) || /gpt-?6\.\d+-astra|gpt-?5(?:\.\d+)?-pro|\bo[134]-pro\b|ultra|heavy/i.test(String(id || ""));
+
+function orbitLevel(score, ceiling = 65) {
+  if (score == null) return 0;
+  const r = score / Math.max(40, ceiling);
+  if (r >= 0.84) return 4;
+  if (r >= 0.7) return 3;
+  if (r >= 0.53) return 2;
+  return 1;
+}
+
+function modelGroupId(id, score, ceiling = 65) {
+  if (isDeepByName(id)) return "deep";
+  if (score == null) return "other";
+  const r = score / Math.max(40, ceiling);
+  if (r >= 0.83) return "deep";
+  if (r >= 0.61) return "daily";
+  return "fast";
+}
+
+function OrbitGlyph({ score, id, ceiling = 65 }) {
+  if (score == null) return null;
+  const lvl = orbitLevel(score, ceiling);
+  const grp = modelGroupId(id, score, ceiling);
+  const tone = grp === "deep" ? "text-emerald-600 dark:text-emerald-400" : grp === "daily" ? "text-sky-600 dark:text-sky-400" : "text-muted-foreground";
+  return (
+    <span className={`inline-flex size-5 shrink-0 items-center justify-center ${tone}`} aria-label={t("سطح {n} از ۴", { n: lvl.toLocaleString(locale) })}>
+      <svg width="18" height="18" viewBox="0 0 18 18" aria-hidden>
+        <circle cx="9" cy="9" r="7.4" fill="none" stroke="currentColor" strokeWidth={lvl >= 3 ? "1.35" : "1.15"} opacity={lvl === 4 ? "0.95" : lvl === 3 ? "0.48" : "0.18"} />
+        <circle cx="9" cy="9" r="4.6" fill="none" stroke="currentColor" strokeWidth={lvl >= 2 ? "1.45" : "1.15"} opacity={lvl >= 3 ? "0.95" : lvl === 2 ? "0.7" : "0.22"} />
+        <circle cx="9" cy="9" r={lvl === 4 ? "2.4" : "1.9"} fill="currentColor" />
+      </svg>
+    </span>
+  );
+}
+
+function ModelScoreTooltip({ tip, ceiling, sameRank }) {
+  if (!tip?.entry || !tip?.rect || typeof document === "undefined") return null;
+  const { entry, rect } = tip;
+  const score = entry.m?.score;
+  if (score == null) return null;
+  const lvl = orbitLevel(score, ceiling);
+  const scores = entry.m?.scores;
+  const resolved = entry.m?.scoreEffortResolved;
+  const capped = Boolean(entry.m?.scoreCappedAtMax);
+  const heavy = isDeepByName(entry.id);
+  const eq = sameRank(score) && !entry.selected;
+  const fa = (n) => Number(n).toLocaleString(locale);
+  const width = 272;
+  const left = Math.max(12, Math.min(window.innerWidth - width - 12, rect.left + rect.width / 2 - width / 2));
+  const above = rect.top > 135;
+  const top = above ? rect.top - 10 : rect.bottom + 10;
+
+  return createPortal(
+    <div
+      dir={isRtl ? "rtl" : "ltr"}
+      role="tooltip"
+      className="pointer-events-none fixed z-[80] w-[17rem] rounded-xl border bg-card p-2.5 text-xs text-card-foreground shadow-xl"
+      style={{ left, top, transform: above ? "translateY(-100%)" : "none" }}
+    >
+      <div className="flex items-center justify-between gap-2">
+        <span className="font-semibold text-foreground">{t("سطح {n} از ۴", { n: fa(lvl) })}</span>
+        <span className="tabular-nums text-[11px] text-muted-foreground">{t("امتیاز {n} از ۱۰۰", { n: fa(score) })}</span>
+      </div>
+      {scores?.fixed != null ? (
+        <div dir="ltr" className="mt-1.5 flex flex-wrap gap-1">
+          <span className="inline-flex items-center gap-1 rounded-md border border-primary/35 bg-primary/15 px-1.5 py-0.5 text-[11px] font-medium text-primary tabular-nums">
+            <span>Fixed</span>
+            <span>{scores.fixed}</span>
+          </span>
+        </div>
+      ) : scores ? (
+        <div dir="ltr" className="mt-1.5 flex flex-wrap gap-1">
+          {EFFORT_ORDER.filter((ef) => scores[ef] != null).map((ef) => {
+            const active = ef === resolved;
+            return (
+              <span
+                key={ef}
+                className={`inline-flex items-center gap-1 rounded-md border px-1.5 py-0.5 text-[11px] tabular-nums ${
+                  active
+                    ? "border-primary/40 bg-primary/15 font-semibold text-primary"
+                    : "border-border bg-muted/60 text-muted-foreground"
+                }`}
+              >
+                <span>{EFFORT_SHORT_EN[ef]}</span>
+                <span>{scores[ef]}</span>
+              </span>
+            );
+          })}
+        </div>
+      ) : null}
+      {capped && resolved && EFFORT_SHORT_EN[resolved] ? (
+        <div className="mt-1.5 flex items-center gap-1.5 text-[11px] text-muted-foreground">
+          <span>{t("بیشترین سطح این مدل:")}</span>
+          <span dir="ltr" className="rounded border bg-muted px-1.5 py-0.5 text-[10px] font-medium text-foreground">{EFFORT_SHORT_EN[resolved]}</span>
+        </div>
+      ) : null}
+      {heavy ? (
+        <p className="mt-1.5 flex items-center gap-1.5 text-[11px] text-amber-600 dark:text-amber-400">
+          <span aria-hidden className="size-1.5 shrink-0 rounded-full bg-amber-500" />
+          <span>{t("مدل سنگین (مناسب کارهای عمیق)")}</span>
+        </p>
+      ) : null}
+      {eq ? (
+        <p className="mt-1 flex items-center gap-1.5 text-[11px] text-emerald-600 dark:text-emerald-400">
+          <span aria-hidden className="size-1.5 shrink-0 rounded-full bg-emerald-500" />
+          <span>{t("جایگزین هم‌رده هنگام سقف")}</span>
+        </p>
+      ) : null}
+    </div>,
+    document.body,
+  );
+}
+
+export function ModelPicker({ model, onChange, agent = "griffin", compact = false, icons = false, footer = null, mobileFooter = null, effort = "", onEffortChange = null, route = null }) {
   const agentData = usePolling("/api/agents", 60_000);
   const profile = agentData?.agents?.find((a) => a.id === agent);
-  const data = usePolling("/api/models?provider=all", 10 * 60_000);
+  // The score is read at the chat's effort (the server falls back to medium; high efforts beyond a model's cap use its max).
+  const scoreEffort = EFFORT_ORDER.includes(effort) ? effort : "medium";
+  const data = usePolling(`/api/models?provider=all&effort=${scoreEffort}`, 10 * 60_000);
   const models = (data?.models || []).filter((m) => m.id !== "default");
+  const ceiling = data?.scoreCeiling || 65;
   const [open, setOpen] = useState(false);
   const [view, setView] = useState({ kind: "models", account: null });
   const [accounts, setAccounts] = useState(() => peekPolled("/api/providers")?.providers || []);
@@ -493,13 +648,24 @@ export function ModelPicker({ model, onChange, agent = "griffin", compact = fals
   const menuRef = useRef(null);
   const [picked, setPicked] = useState({}); // the account chosen per service, while the page lives
   const [acctOpen, setAcctOpen] = useState(false); // the account list of the shown service, in place of its models
+  const [groupInProvider, setGroupInProvider] = useState(() => {
+    try { return localStorage.getItem("griffin.modelPickerGroup") === "1"; } catch { return false; }
+  });
+  const [tip, setTip] = useState(null);
   const [filter, setFilter] = useState("");
   const look = useLook();
   const karsara = look === "karsara";
   const nova = look === "nova";
   const mobile = useIsMobile();
   const labels = useFlag("modelLabels"); // «نام نسخهٔ مدل‌ها» (ui-prefs.js)
-  const bad = badKeys(useDoctor());
+  // Only probe engines when the picker is actually opened (or reuse an existing doctor report): running
+  // /api/doctor on every page mount probed 21 engines for ~5.7 s right while chats were opening.
+  const bad = badKeys(useDoctor(open));
+
+  const setGroupedPref = (next) => {
+    setGroupInProvider(next);
+    try { localStorage.setItem("griffin.modelPickerGroup", next ? "1" : "0"); } catch {}
+  };
 
   const runs = runsOn(profile);
   const [pinnedAccount, pinnedId] = String(model || "").includes(":") ? model.split(/:(.*)/s) : [runs.provider || "cursor", model || ""];
@@ -509,6 +675,16 @@ export function ModelPicker({ model, onChange, agent = "griffin", compact = fals
   // is left believing the chat runs the model they picked (owner 2026-11-28: «با اینکه مدل دیگه‌ای
   // انتخاب شده ولی با یک مدل خیلی ضعیف‌تر کار پیش می‌ره»). `route` = GET /api/chats/:id/route.
   const pin = pinnedOf(model);
+  // Artificial Analysis Intelligence Index of a model (server: /api/models `score`), so the rank is read here, not searched
+  // elsewhere (owner 2026-12-16). «هم‌رده» = what the automatic switch may move this chat to: at most `below` weaker, `above` stronger.
+  const scoreFor = (accountId, id) => models.find((m) => m.provider === accountId && m.id === id)?.score ?? null;
+  const pinScore = model ? scoreFor(pinnedAccount, pinnedId) : null;
+  const band = data?.scoreBand || { below: 3, above: 10 };
+  // The model this chat is on (its pin, else what it runs now): the score every other row is read against.
+  const curProvider = model ? pinnedAccount : route?.run?.provider || runs.provider || "";
+  const curId = model ? pinnedId : route?.run?.model || runs.model || "";
+  const baseScore = curId ? scoreFor(curProvider, curId) : null;
+  const sameRank = (score) => baseScore !== null && score !== null && score >= baseScore - band.below && score <= baseScore + band.above;
   const moved = Boolean(route && pin && route.run?.model && !(route.run.provider === pin.provider && route.run.model === pin.model));
   // The same model on another account of its kind IS the chosen model (keepPinnedModel): fine, no warning.
   const keptModel = moved && pin.model === route.run?.model;
@@ -522,6 +698,8 @@ export function ModelPicker({ model, onChange, agent = "griffin", compact = fals
   };
   // Karsara has no «خودکار» on the chip: it names the model that will run (the agent's own).
   const name = model ? nameOf(pinnedAccount, pinnedId) : labels && runs.model ? nameOf(runs.provider, runs.model) : t("خودکار");
+  const actualName = otherModel && route?.run?.model ? nameOf(route.run.provider, route.run.model) : null;
+  const chipName = actualName && actualName !== name ? `${name} → ${actualName}` : name;
   const infoOf = (id) => accounts.find((a) => a.id === id);
   const ready = (id) => {
     const info = infoOf(id);
@@ -578,7 +756,8 @@ export function ModelPicker({ model, onChange, agent = "griffin", compact = fals
       return { ...e, target, until, selected, name: humanModelName(e.m, f.key) };
     });
   };
-  const browseFamily = shown.find((f) => f.key === (view.family || familyOf(infoOf(current), current))) || shown[0] || { key: "", ids: [] };
+  const isAllView = view.family === "__all__";
+  const browseFamily = shown.find((f) => f.key === (view.family && view.family !== "__all__" ? view.family : familyOf(infoOf(current), current))) || shown[0] || { key: "", ids: [] };
   const browse = accountIn(browseFamily) || current;
   const browsingInfo = infoOf(browse);
   const browseInfo = browsingInfo;
@@ -588,10 +767,61 @@ export function ModelPicker({ model, onChange, agent = "griffin", compact = fals
   const visibleRows = listed.length ? listed : entries;
   const olderBrowsing = listed.length ? entries.filter((e) => e.more) : [];
   const needle = filter.trim().toLowerCase();
-  const rows = needle ? [] : visibleRows.filter((e) => e.target);
+  // Cross-provider «همه» list: every visible model across every shown service, grouped by capability/level.
+  const allViewEntries = (() => {
+    if (!isAllView || needle) return [];
+    const out = [];
+    for (const f of shown) {
+      const fEntries = entriesOf(f);
+      const fListed = fEntries.filter((e) => !e.more);
+      for (const e of fListed.length ? fListed : fEntries) out.push({ ...e, family: f });
+    }
+    return out;
+  })();
+  const GROUP_META = [
+    { id: "deep", title: t("کارهای سخت و عمیق"), sub: t("معماری، دیباگ، تحلیل"), pip: "bg-emerald-500" },
+    { id: "daily", title: t("کدنویسی و کار روزمره"), sub: t("متعادل، سریع و دقیق"), pip: "bg-sky-500" },
+    { id: "fast", title: t("پاسخ سریع و سبک"), sub: t("خلاصه، جستجو، کار ساده"), pip: "bg-muted-foreground/60" },
+    { id: "other", title: t("سایر مدل‌ها"), sub: t("بدون رتبهٔ عمومی"), pip: "bg-border" },
+  ];
+  const groupEntries = (list) => {
+    const readyList = list.filter((e) => Boolean(e.target));
+    const offList = list.filter((e) => !e.target);
+    const byScore = (a, b) => (b.m.score ?? -1) - (a.m.score ?? -1);
+    const sections = [];
+    for (const g of GROUP_META) {
+      const items = readyList.filter((e) => modelGroupId(e.id, e.m.score, ceiling) === g.id).sort(byScore);
+      if (items.length) sections.push({ ...g, items });
+    }
+    if (offList.length) {
+      sections.push({
+        id: "limited",
+        title: t("موقتاً سقف پر"),
+        sub: t("پس از باز شدن سقف دوباره آماده می‌شوند"),
+        pip: "bg-amber-500",
+        items: [...offList].sort(byScore),
+      });
+    }
+    return sections;
+  };
+  const groupedSections = needle
+    ? []
+    : isAllView
+    ? groupEntries(allViewEntries)
+    : groupInProvider
+    ? groupEntries(visibleRows.map((e) => ({ ...e, family: browseFamily })))
+    : null;
+  const byScoreDesc = (a, b) => (b.m.score ?? -1) - (a.m.score ?? -1);
+  const flatProviderRows = visibleRows.some((e) => e.m.score != null) ? [...visibleRows].sort(byScoreDesc) : visibleRows;
+  const rows = needle
+    ? []
+    : groupedSections
+    ? groupedSections.flatMap((s) => s.items).filter((e) => e.target)
+    : flatProviderRows.filter((e) => e.target);
   const defaultId = browsingInfo?.defaultModel || (browse === runs.provider ? runs.model : "") || "";
   const matches = (e) => modelMatches(e.m, needle, labels) || e.name.toLowerCase().includes(needle);
   const openEngines = () => {
+    setTip(null);
     setOpen(false);
     window.location.hash = "#/settings/providers";
   };
@@ -602,6 +832,7 @@ export function ModelPicker({ model, onChange, agent = "griffin", compact = fals
 
   const onOpenChange = (next) => {
     setOpen(next);
+    setTip(null);
     if (next) {
       setView({ kind: "models", account: null });
       setShowOlder(false);
@@ -611,6 +842,7 @@ export function ModelPicker({ model, onChange, agent = "griffin", compact = fals
     }
   };
   const pick = (id) => {
+    setTip(null);
     onChange(id);
     setOpen(false);
   };
@@ -648,9 +880,13 @@ export function ModelPicker({ model, onChange, agent = "griffin", compact = fals
   // A model id the list lacks, on an OpenAI-compatible endpoint (not a plan or a CLI agent): offered when the search finds nothing.
   const offerTyped = Boolean(needle) && !searchGroups.length && kindOfAccount(browse) === "openai" && !browsingInfo?.plan && !browsingInfo?.acpAgent;
   const dot = (id) => (isBroken(id) ? "bg-red-500" : !ready(id) ? "bg-muted-foreground/40" : limitedNow(infoOf(id)) ? "bg-amber-500" : "bg-emerald-500");
-  const modelRow = (e, i, numbered, f = browseFamily) => {
+  const showTip = (entry, el) => {
+    if (entry.m?.score == null || !el) return;
+    setTip({ entry, rect: el.getBoundingClientRect() });
+  };
+  const modelRow = (e, i, numbered, f = browseFamily, showMark = false) => {
     const off = !e.target;
-    const elsewhere = e.target && e.target !== accountIn(f) && f.ids.filter(ready).length > 1;
+    const elsewhere = !showMark && e.target && e.target !== accountIn(f) && f.ids.filter(ready).length > 1;
     return (
       <button
         key={`${f.key}:${e.id}`}
@@ -659,26 +895,32 @@ export function ModelPicker({ model, onChange, agent = "griffin", compact = fals
         className={rowStyle}
         aria-disabled={off || undefined}
         title={off ? (e.until ? t("سقف حساب‌های این مدل تا {time} پر است.", { time: untilText(e.until) }) : t("هیچ حساب روشنی این مدل را ندارد.")) : e.id}
+        onMouseEnter={(ev) => showTip(e, ev.currentTarget)}
+        onMouseLeave={() => setTip(null)}
+        onFocus={(ev) => showTip(e, ev.currentTarget)}
+        onBlur={() => setTip(null)}
         onClick={() => { if (!off) pick(`${e.target}:${e.id}`); }}
       >
+        {showMark ? <span className="inline-flex size-4 shrink-0 items-center justify-center"><FamilyMark logo={familyLogo(f)} account={infoOf(accountIn(f))} label={familyLabel(f)} /></span> : null}
         <span className={`min-w-0 truncate text-start ${off ? "text-muted-foreground/60" : ""}`}><span className="ltr">{e.name}</span></span>
+        {!off && !needle && !showMark && e.id === defaultId && f.key === browseFamily.key ? <span className={tag}>{t("پیش‌فرض")}</span> : null}
         {off ? <span className={tag}>{e.until ? t("تا {time}", { time: untilText(e.until) }) : t("در دسترس نیست")}</span> : null}
-        {!off && !needle && e.id === defaultId && f.key === browseFamily.key ? <span className={tag}>{t("پیش‌فرض")}</span> : null}
+        {!off && elsewhere ? <span className={`${muted} ltr max-w-[6rem] truncate`}>{accountName(e.target, accounts, models)}</span> : null}
         <span className="flex-1" />
-        {!off && elsewhere ? <span className={`${muted} ltr max-w-[7rem] truncate`}>{accountName(e.target, accounts, models)}</span> : null}
-        {e.selected ? <Check className="size-4 shrink-0 text-primary" /> : null}
-        {numbered && !off && i < 9 ? <kbd className="hidden w-4 shrink-0 text-center font-sans text-[11px] text-muted-foreground sm:block">{(i + 1).toLocaleString(locale)}</kbd> : null}
+        <OrbitGlyph score={e.m.score} id={e.id} ceiling={ceiling} />
+        <span className="flex w-4 shrink-0 justify-center">{e.selected ? <Check className="size-4 text-primary" /> : null}</span>
+        <span className="hidden w-4 shrink-0 text-center sm:block">{numbered && !off && i >= 0 && i < 9 ? <kbd className="font-sans text-[11px] text-muted-foreground">{(i + 1).toLocaleString(locale)}</kbd> : null}</span>
       </button>
     );
   };
   const railButton = (f) => {
-    const on = !needle && browseFamily.key === f.key;
+    const on = !needle && !isAllView && browseFamily.key === f.key;
     const label = familyLabel(f);
     return (
       <button
         key={f.key}
         type="button"
-        onClick={() => { setFilter(""); setShowOlder(false); setAcctOpen(false); setView({ kind: "models", family: f.key }); }}
+        onClick={() => { setFilter(""); setShowOlder(false); setAcctOpen(false); setTip(null); setView({ kind: "models", family: f.key }); }}
         title={f.ids.some(usable) ? label : `${label} · ${f.ids.some((id) => ready(id) && !isBroken(id) && limitedNow(infoOf(id))) ? t("سقف پر") : t("در دسترس نیست")}`}
         aria-pressed={on}
         className={`${railItem} ${on ? "bg-muted text-foreground" : "text-muted-foreground"}`}
@@ -698,10 +940,33 @@ export function ModelPicker({ model, onChange, agent = "griffin", compact = fals
   const accountButton = readyAccounts.length > 1 ? (
     <button type="button" onClick={() => setAcctOpen((v) => !v)} aria-expanded={acctOpen} aria-label={t("حساب: {name}", { name: browseName })} className="flex min-h-8 min-w-0 items-center gap-1.5 rounded-lg border px-2 text-xs text-muted-foreground transition-colors hover:bg-muted hover:text-foreground aria-expanded:bg-muted aria-expanded:text-foreground">
       <span aria-hidden className={`size-1.5 shrink-0 rounded-full ${dot(browse)}`} />
-      <span className="ltr min-w-0 max-w-[10rem] truncate">{browseName}</span>
+      <span className="ltr min-w-0 max-w-[9rem] truncate">{browseName}</span>
       <ChevronDown className={`size-3.5 shrink-0 transition-transform ${acctOpen ? "rotate-180" : ""}`} />
     </button>
   ) : browseName !== browseLabel ? <span className="ltr min-w-0 truncate text-xs font-normal text-muted-foreground">{browseName}</span> : null;
+  // Rock-steady 2-icon segmented toggle inside any provider: flat list vs grouped by capability level (zero morphing/jumping).
+  const viewSwitch = !acctOpen && visibleRows.length > 1 ? (
+    <div role="group" aria-label={t("نحوهٔ نمایش")} className="inline-flex shrink-0 items-center rounded-lg border bg-muted p-0.5">
+      <button
+        type="button"
+        onClick={() => setGroupedPref(false)}
+        aria-pressed={!groupInProvider}
+        title={t("فهرست ساده")}
+        className={`grid size-6 place-items-center rounded-md transition-colors ${!groupInProvider ? "bg-card text-foreground shadow-sm" : "text-muted-foreground hover:text-foreground"}`}
+      >
+        <List className="size-3.5" aria-hidden />
+      </button>
+      <button
+        type="button"
+        onClick={() => setGroupedPref(true)}
+        aria-pressed={groupInProvider}
+        title={t("دسته‌بندی بر اساس سطح و کاربرد")}
+        className={`grid size-6 place-items-center rounded-md transition-colors ${groupInProvider ? "bg-card text-foreground shadow-sm" : "text-muted-foreground hover:text-foreground"}`}
+      >
+        <Layers className="size-3.5" aria-hidden />
+      </button>
+    </div>
+  ) : null;
   const accountList = (
     <div role="radiogroup" aria-label={t("حساب")}>
       {readyAccounts.map((id) => {
@@ -731,14 +996,34 @@ export function ModelPicker({ model, onChange, agent = "griffin", compact = fals
       })}
     </div>
   );
+  const renderGroupedSections = (sections, showMark) => sections.map((sec) => (
+    <div key={sec.id} className="pb-1">
+      <div className="flex items-baseline justify-between gap-2 px-2.5 pb-1 pt-2 first:pt-1">
+        <span className="inline-flex shrink-0 items-center gap-1.5 text-[11px] font-semibold text-foreground">
+          <span aria-hidden className={`size-1.5 shrink-0 rounded-full ${sec.pip}`} />
+          <span>{sec.title}</span>
+        </span>
+        <span className="min-w-0 truncate text-[10.5px] text-muted-foreground">{sec.sub}</span>
+      </div>
+      {sec.items.map((e) => modelRow(e, rows.indexOf(e), true, e.family || browseFamily, showMark))}
+    </div>
+  ));
   const menuBody = (
     <div ref={menuRef} className="flex min-h-0 flex-1 flex-col">
       {moved ? (
         <p className={`m-1 rounded-lg px-2.5 py-2 text-xs ${otherModel ? "bg-amber-500/10 text-amber-700 dark:text-amber-400" : "bg-muted text-muted-foreground"}`} role="status">
           <span className="block">
             {t("اجرا: {model}", { model: route.run.model })}
+            {scoreFor(route.run.provider, route.run.model) !== null ? <b className="mx-1 tabular-nums">({Number(scoreFor(route.run.provider, route.run.model)).toLocaleString(locale)})</b> : null}
             <span className={muted}> {t("روی {account}", { account: accountName(route.run.provider, accounts, models) })}</span>
           </span>
+          {pinScore !== null && scoreFor(route.run.provider, route.run.model) !== null ? (
+            <span className="block font-medium">
+              {sameRank(scoreFor(route.run.provider, route.run.model))
+                ? t("هم‌امتیاز با {model} ({n}) — جایگزین هم‌رده", { model: pin.model, n: Number(pinScore).toLocaleString(locale) })
+                : t("امتیاز {model}: {n} — مدل متفاوت است", { model: pin.model, n: Number(pinScore).toLocaleString(locale) })}
+            </span>
+          ) : null}
           {route.why ? <span className="block opacity-80">{route.why}</span> : null}
         </p>
       ) : null}
@@ -748,7 +1033,7 @@ export function ModelPicker({ model, onChange, agent = "griffin", compact = fals
           <input dir="ltr" value={filter} onChange={(e) => setFilter(e.target.value)} placeholder={t("جستجوی مدل…")} aria-label={t("جستجوی مدل")} className="min-w-0 flex-1 bg-transparent py-2 text-sm outline-none" />
         </div>
       </div>
-      <div className="flex min-h-0 flex-1 flex-col sm:h-[22rem] sm:flex-initial sm:flex-row">
+      <div className="flex min-h-0 flex-1 flex-col sm:h-[22.5rem] sm:flex-initial sm:flex-row">
         <div className="scrollbar-thin flex shrink-0 gap-1 overflow-x-auto px-2 py-1 sm:w-[4.75rem] sm:flex-col sm:overflow-y-auto sm:overflow-x-hidden sm:border-e sm:px-1.5" aria-label={t("موتورها")}>
           <button
             type="button"
@@ -760,13 +1045,24 @@ export function ModelPicker({ model, onChange, agent = "griffin", compact = fals
             <Sparkles className="size-5 shrink-0" />
             <span className={railText}>{t("خودکار")}</span>
           </button>
+          <button
+            type="button"
+            onClick={() => { setFilter(""); setShowOlder(false); setAcctOpen(false); setTip(null); setView({ kind: "models", family: "__all__" }); }}
+            title={t("همهٔ مدل‌های در دسترس با دسته‌بندی سطح و کاربرد")}
+            aria-pressed={!needle && isAllView}
+            className={`${railItem} ${!needle && isAllView ? "bg-muted text-primary" : "text-muted-foreground"}`}
+          >
+            <Layers className="size-5 shrink-0" />
+            <span className={railText}>{t("همه")}</span>
+          </button>
+          <div className="mx-1.5 my-0.5 hidden h-px bg-border sm:block" aria-hidden />
           {shown.map(railButton)}
           <button type="button" onClick={openEngines} title={t("افزودن یا تنظیم موتور")} className={`${railItem} text-muted-foreground`}>
             <Plus className="size-5 shrink-0" />
             <span className={railText}>{t("افزودن")}</span>
           </button>
         </div>
-        <div className="scrollbar-thin max-h-[50vh] min-w-0 flex-1 overflow-y-auto px-1.5 py-1 sm:h-full sm:max-h-none">
+        <div onScroll={() => tip && setTip(null)} className="scrollbar-thin max-h-[50vh] min-w-0 flex-1 overflow-y-auto px-1.5 py-1 sm:h-full sm:max-h-none">
           {needle ? (
             <>
               {searchGroups.map(({ f, own }) => (
@@ -783,15 +1079,26 @@ export function ModelPicker({ model, onChange, agent = "griffin", compact = fals
               ) : null}
               {!searchGroups.length && !offerTyped ? <p className="px-2.5 py-3 text-xs text-muted-foreground">{t("مدلی با این نام نیست.")}</p> : null}
             </>
+          ) : isAllView ? (
+            <>
+              <div className="flex min-h-9 items-center justify-between gap-2 px-2.5 pb-1 pt-1">
+                <span className="min-w-0 truncate text-xs font-medium">{t("همهٔ مدل‌ها")}</span>
+                <span dir="ltr" className="shrink-0 rounded-md border bg-muted/60 px-1.5 py-0.5 text-[11px] font-medium text-muted-foreground">{EFFORT_SHORT_EN[scoreEffort]}</span>
+              </div>
+              {groupedSections?.length ? renderGroupedSections(groupedSections, true) : (
+                <p className="px-2.5 py-3 text-xs text-muted-foreground">{t("مدلی پیدا نشد")}</p>
+              )}
+            </>
           ) : (
             <>
-              <div className="flex min-h-9 items-center gap-2 px-2.5 pb-1 pt-1">
+              <div className="flex min-h-9 items-center gap-1.5 px-2.5 pb-1 pt-1">
                 <span className="min-w-0 flex-1 truncate text-xs font-medium">{browseLabel}</span>
+                {viewSwitch}
                 {accountButton}
               </div>
               {acctOpen ? accountList : (
                 <>
-                  {visibleRows.map((e, i) => modelRow(e, rows.indexOf(e), true))}
+                  {groupedSections ? renderGroupedSections(groupedSections, false) : flatProviderRows.map((e) => modelRow(e, rows.indexOf(e), true))}
                   {!entries.length ? (
                     <div className="px-2.5 py-3 text-xs text-muted-foreground">
                       <p>{t("فهرست مدل این موتور در دسترس نیست.")}</p>
@@ -814,6 +1121,7 @@ export function ModelPicker({ model, onChange, agent = "griffin", compact = fals
         </div>
       </div>
       {footer ? <div className="shrink-0 border-t px-1 pt-1 empty:hidden">{footer}</div> : null}
+      {open ? <ModelScoreTooltip tip={tip} ceiling={ceiling} sameRank={sameRank} /> : null}
     </div>
   );
   if (nova && mobile) {
@@ -823,12 +1131,12 @@ export function ModelPicker({ model, onChange, agent = "griffin", compact = fals
           type="button"
           aria-label={t("مدل: {name}", { name })}
           title={`${name} · ${accountName(current, accounts, models)}${isBroken(current) ? t(" — کلید این موتور رد شده") : ""}${moved ? t(" — اجرا: {model} روی {account}{why}", { model: route.run.model, account: accountName(route.run.provider, accounts, models), why: route.why ? ` (${route.why})` : "" }) : ""}`}
-          className={karsara ? "g-pill press inline-flex min-w-0 shrink-0 items-center gap-1" : "g-text-btn press inline-flex min-w-0 shrink-0 items-center gap-1 text-muted-foreground transition-colors hover:text-foreground data-[state=open]:text-foreground h-8 max-w-48 px-1.5 text-xs"}
+          className={karsara ? "g-pill press inline-flex min-w-0 shrink-0 items-center gap-1" : `g-text-btn press inline-flex min-w-0 shrink-0 items-center gap-1 text-muted-foreground transition-colors hover:text-foreground data-[state=open]:text-foreground h-8 ${otherModel ? "max-w-60" : "max-w-48"} px-1.5 text-xs`}
         >
           {isBroken(current) ? <BadKeyDot /> : null}
           {otherModel ? <span aria-hidden className="inline-block size-1.5 shrink-0 rounded-full bg-amber-500" /> : null}
           {/* Karsara's chip has no sliding text: a swap caught mid-way left both names drawn over each other. */}
-          {!data || !agentData ? <span className="inline-block h-3 w-16 animate-pulse rounded bg-muted" aria-hidden /> : karsara ? <span className="ltr min-w-0 truncate">{name}</span> : <SwapText text={name} className={model ? "ltr" : ""} />}
+          {!data || !agentData ? <span className="inline-block h-3 w-16 animate-pulse rounded bg-muted" aria-hidden /> : karsara ? <span className="ltr min-w-0 truncate">{chipName}</span> : <SwapText text={chipName} className={model || otherModel ? "ltr" : ""} />}
         </button>}</span>
         <NovaSheet open={open} onOpenChange={onOpenChange} title={t("انتخاب مدل")}>
           <div className="g-nova-model-sheet">
@@ -844,18 +1152,18 @@ export function ModelPicker({ model, onChange, agent = "griffin", compact = fals
       <Popover.Trigger asChild>
         <button
           type="button"
-          aria-label={t("مدل: {name}", { name })}
+          aria-label={t("مدل: {name}", { name: chipName })}
           title={`${name} · ${accountName(current, accounts, models)}${isBroken(current) ? t(" — کلید این موتور رد شده") : ""}${moved ? t(" — اجرا: {model} روی {account}{why}", { model: route.run.model, account: accountName(route.run.provider, accounts, models), why: route.why ? ` (${route.why})` : "" }) : ""}`}
-          className={karsara ? "g-pill press inline-flex min-w-0 shrink-0 items-center gap-1" : "g-text-btn press inline-flex min-w-0 shrink-0 items-center gap-1 text-muted-foreground transition-colors hover:text-foreground data-[state=open]:text-foreground h-8 max-w-48 px-1.5 text-xs"}
+          className={karsara ? "g-pill press inline-flex min-w-0 shrink-0 items-center gap-1" : `g-text-btn press inline-flex min-w-0 shrink-0 items-center gap-1 text-muted-foreground transition-colors hover:text-foreground data-[state=open]:text-foreground h-8 ${otherModel ? "max-w-60" : "max-w-48"} px-1.5 text-xs`}
         >
           {isBroken(current) ? <BadKeyDot /> : null}
           {otherModel ? <span aria-hidden className="inline-block size-1.5 shrink-0 rounded-full bg-amber-500" /> : null}
           {/* Karsara's chip has no sliding text: a swap caught mid-way left both names drawn over each other. */}
-          {!data || !agentData ? <span className="inline-block h-3 w-16 animate-pulse rounded bg-muted" aria-hidden /> : karsara ? <span className="ltr min-w-0 truncate">{name}</span> : <SwapText text={name} className={model ? "ltr" : ""} />}
+          {!data || !agentData ? <span className="inline-block h-3 w-16 animate-pulse rounded bg-muted" aria-hidden /> : karsara ? <span className="ltr min-w-0 truncate">{chipName}</span> : <SwapText text={chipName} className={model || otherModel ? "ltr" : ""} />}
         </button>
       </Popover.Trigger>
       <Popover.Portal>
-        <Popover.Content align="end" side="top" sideOffset={8} onKeyDown={onKeyDown} collisionPadding={16} className="g-menu pop z-50 flex max-h-[min(30rem,var(--radix-popover-content-available-height))] w-[28rem] max-w-[calc(100vw-1rem)] flex-col overflow-hidden rounded-xl border bg-card shadow-xl">
+        <Popover.Content align="end" side="top" sideOffset={8} onKeyDown={onKeyDown} collisionPadding={16} className="g-menu pop z-50 flex max-h-[min(30rem,var(--radix-popover-content-available-height))] w-[26rem] max-w-[calc(100vw-1rem)] flex-col overflow-hidden rounded-xl border bg-card shadow-xl">
           {menuBody}
         </Popover.Content>
       </Popover.Portal>

@@ -1,4 +1,6 @@
 import { useEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
+import { toast } from "sonner";
 import { AreaChart, Download, Loader2, Maximize2, Table2, X } from "lucide-react";
 import { api } from "../api.js";
 import { useApiBase } from "../base.js";
@@ -192,6 +194,8 @@ function VegaView({ spec, height, maximized = false, onView }) {
     return () => {
       cancelled = true;
       resizeObserver?.disconnect();
+      // A finalized view must not stay the card's: «دانلود PNG» on it threw (audit 12-17: table shown).
+      if (view) onView?.((current) => (current === view ? null : current));
       view?.finalize();
     };
   }, [spec, height, maximized, theme, onView]);
@@ -203,7 +207,9 @@ function VegaView({ spec, height, maximized = false, onView }) {
 function DataTable({ datasets }) {
   const [active, setActive] = useState(Object.keys(datasets)[0]);
   const rows = datasets[active] || [];
-  const columns = [...new Set(rows.slice(0, 50).flatMap((row) => Object.keys(row)))].filter((c) => c !== "t");
+  // «t» is the time of each row: shown first, as a time (audit 12-17: it was dropped from the table).
+  const keys = [...new Set(rows.slice(0, 50).flatMap((row) => Object.keys(row)))];
+  const columns = keys.includes("t") ? ["t", ...keys.filter((c) => c !== "t")] : keys;
   return (
     <div className="space-y-2">
       {Object.keys(datasets).length > 1 ? (
@@ -218,12 +224,12 @@ function DataTable({ datasets }) {
       <div className="ltr max-h-72 overflow-auto rounded border">
         <table className="w-full text-xs">
           <thead className="sticky top-0 bg-card">
-            <tr>{columns.map((c) => <th key={c} className="px-2 py-1 text-start font-medium text-muted-foreground">{c}</th>)}</tr>
+            <tr>{columns.map((c) => <th key={c} className="px-2 py-1 text-start font-medium text-muted-foreground">{c === "t" ? t("زمان") : c}</th>)}</tr>
           </thead>
           <tbody>
             {rows.slice(0, 1000).map((row, i) => (
               <tr key={i} className="border-t">
-                {columns.map((c) => <td key={c} className="whitespace-nowrap px-2 py-1 font-mono">{formatCell(row[c])}</td>)}
+                {columns.map((c) => <td key={c} className="whitespace-nowrap px-2 py-1 font-mono">{c === "t" ? formatTime(row[c]) : formatCell(row[c])}</td>)}
               </tr>
             ))}
           </tbody>
@@ -239,12 +245,22 @@ function formatCell(value) {
   return String(value ?? "");
 }
 
+function formatTime(value) {
+  const n = Number(value);
+  const at = Number.isFinite(n) ? new Date(n < 1e12 ? n * 1000 : n) : new Date(String(value));
+  return Number.isNaN(at.getTime()) ? String(value ?? "") : at.toLocaleString(locale, { dateStyle: "short", timeStyle: "short" });
+}
+
 async function downloadPng(view, title) {
-  const url = await view.toImageURL("png", 2);
-  const link = document.createElement("a");
-  link.href = url;
-  link.download = `${title || "chart"}.png`;
-  link.click();
+  try {
+    const url = await view.toImageURL("png", 2);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = `${title || "chart"}.png`;
+    link.click();
+  } catch (error) {
+    toast.error(t("تصویر نمودار ساخته نشد: {message}", { message: error?.message || "" }));
+  }
 }
 
 // Card for the agent's visualize tool: the chart inline, with a full-screen canvas and a table.
@@ -311,7 +327,8 @@ export function ChartCard({ args = {}, result, isError, status }) {
         {chart ? (
           <>
             <IconButton label={t("جدول داده")} active={table} onClick={() => setTable(!table)}><Table2 className="size-4" /></IconButton>
-            <IconButton label={t("دانلود PNG")} onClick={() => view && downloadPng(view, title)}><Download className="size-4" /></IconButton>
+            {/* With the table shown there is no drawn chart: the PNG waits for it. */}
+            {table ? null : <IconButton label={t("دانلود PNG")} onClick={() => view && downloadPng(view, title)}><Download className="size-4" /></IconButton>}
             {canvas ? null : <IconButton label={t("بوم تمام‌صفحه")} onClick={() => setCanvas(true)}><Maximize2 className="size-4" /></IconButton>}
           </>
         ) : null}
@@ -356,7 +373,7 @@ export function ChartCard({ args = {}, result, isError, status }) {
     return (
       <>
         <div className="my-2 rounded-lg border bg-card px-3 py-2 text-sm text-muted-foreground">{t("{title} — در بوم باز است", { title })}</div>
-        <div className="fixed inset-0 z-50 flex flex-col bg-background/95 p-2 backdrop-blur sm:p-4" role="dialog" aria-modal="true" aria-label={title}>
+        {createPortal(<div className="fixed inset-0 z-50 flex flex-col bg-background/95 p-2 backdrop-blur sm:p-4" role="dialog" aria-modal="true" aria-label={title}>
           <div className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-xl border bg-card shadow-2xl">
             <div className="flex shrink-0 items-start border-b">
               <div className="min-w-0 flex-1">{header}</div>
@@ -365,7 +382,7 @@ export function ChartCard({ args = {}, result, isError, status }) {
             <div ref={canvasArea} className="min-h-0 flex-1 overflow-auto px-3 py-3 sm:px-5">{body}</div>
             {footer ? <div className="shrink-0 border-t">{footer}</div> : null}
           </div>
-        </div>
+        </div>, document.body)}
       </>
     );
   }

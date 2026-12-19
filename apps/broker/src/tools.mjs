@@ -613,20 +613,20 @@ export function createTools({
       inputSchema: {
         type: "object",
         properties: {
-          host: { type: "string", pattern: "^[A-Za-z0-9._-]{1,253}$", description: "hostname or IP, e.g. 203.0.113.57 or app.example.com" },
+          host: { type: "string", pattern: "^[A-Za-z0-9][A-Za-z0-9._-]{0,252}$", description: "hostname or IP, e.g. 203.0.113.57 or app.example.com" },
           command: { type: "string", minLength: 1, maxLength: 16000 },
           description: STEP_TITLE,
           port: { type: "integer", minimum: 1, maximum: 65535, description: "SSH port (default 22)" },
-          user: { type: "string", pattern: "^[A-Za-z0-9._-]{1,32}$", description: `login user (default ${sshUser})` },
+          user: { type: "string", pattern: "^[A-Za-z0-9][A-Za-z0-9._-]{0,31}$", description: `login user (default ${sshUser})` },
         },
         required: ["host", "command"],
         additionalProperties: false,
       },
       async execute(args) {
         const host = String(args.host || "");
-        if (!/^[A-Za-z0-9._-]{1,253}$/.test(host)) throw new ToolInputError("invalid host");
+        if (!/^[A-Za-z0-9][A-Za-z0-9._-]{0,252}$/.test(host)) throw new ToolInputError("invalid host");
         const user = args.user ? String(args.user) : sshUser;
-        if (!/^[A-Za-z0-9._-]{1,32}$/.test(user)) throw new ToolInputError("invalid user");
+        if (!/^[A-Za-z0-9][A-Za-z0-9._-]{0,31}$/.test(user)) throw new ToolInputError("invalid user");
         const port = Number(args.port) || 22;
         const command = String(args.command || "").trim();
         if (!command) throw new ToolInputError("invalid command: empty");

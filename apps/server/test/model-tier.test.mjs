@@ -2,7 +2,7 @@
 // while a same-tier model on another provider was free (owner 2026-12-12).
 import test from "node:test";
 import assert from "node:assert/strict";
-import { equivalentModel, equivalentTwins, modelTier, scoreOf, setModelLabeler, setScoreTable } from "../src/model-tier.mjs";
+import { equivalentModel, equivalentTwins, modelTier, resolveScore, scoreCeiling, scoreOf, setModelLabeler, setScoreTable } from "../src/model-tier.mjs";
 import { keepPinnedModel } from "../src/model-policy.mjs";
 import { pickRoute } from "../src/plan-fallback.mjs";
 import { rankByState } from "../src/engine-state.mjs";
@@ -129,3 +129,112 @@ test("fetchScores walks every page", async () => {
   assert.equal(rows.length, 3);
   assert.ok(/page=1/.test(seen[0]) && /page=2/.test(seen[1]));
 });
+
+import { scopeSwitch } from "../src/plan-fallback.mjs";
+
+test("«same kind only» no longer closes a model of the chat's own score (colleagues' chats died on the Claude 5-hour limit)", () => {
+  const rows = parseScores({ data: [row("claude-sonnet-5-5", "Claude Sonnet 5.5", 55), row("gemini-4-hydrogen", "Gemini 4 Hydrogen", 54), row("glm-5-4", "GLM-5.4", 42)] });
+  setScoreTable(rows);
+  const list = [
+    { provider: "claude-2", model: "sonnet" },
+    { provider: "claude", model: "sonnet" },
+    { provider: "antigravity2", model: "gemini-4-hydrogen" },
+    { provider: "zai", model: "glm-5.4" },
+  ];
+  const kind = (id) => (id === "claude-2" || id === "claude" ? "claude" : id);
+  const home = list[0];
+  const keep = (c) => equivalentModel(home.model, c.model);
+  const closed = scopeSwitch(list, { home, auto: () => true, kind, sameKind: true });
+  assert.deepEqual(closed.map((c) => c.provider), ["claude-2", "claude"], "as before: only Claude");
+  const open = scopeSwitch(list, { home, auto: () => true, kind, sameKind: true, keep });
+  assert.deepEqual(open.map((c) => c.provider), ["claude-2", "claude", "antigravity2"], "hydrogen (54) joins, GLM-5.4 (42) is weaker and stays out");
+  const noAuto = scopeSwitch(list, { home, auto: (id) => id !== "antigravity2", kind, sameKind: true, keep });
+  assert.ok(!noAuto.some((c) => c.provider === "antigravity2"), "an account with auto off is still never switched to");
+  setScoreTable([]);
+});
+
+test("effort: the score is read at the chat's effort (Sonnet 5.5 medium 31, headline 55), on both sides", () => {
+  setScoreTable(parseScores({ data: [
+    row("claude-sonnet-5-5", "Claude Sonnet 5.5", 55, "2026-09-28"), row("claude-sonnet-5-5-medium", "Sonnet 5.5 (medium)", 31, "2026-09-28"), row("claude-sonnet-5-5-high", "Sonnet 5.5 (high)", 41, "2026-09-28"),
+    row("gemini-4-hydrogen", "Gemini 4 Hydrogen", 54, "2026-11-12"), row("gemini-4-hydrogen-medium", "Gemini 4 Hydrogen (medium)", 41, "2026-11-12"), row("gemini-4-hydrogen-high", "Gemini 4 Hydrogen (high)", 51, "2026-11-12"),
+    row("kimi-k3-1-pro", "Kimi K3.1 Pro", 47),
+  ] }));
+  assert.equal(scoreOf("sonnet"), 55);
+  assert.equal(scoreOf("sonnet", "medium"), 31);
+  assert.equal(scoreOf("sonnet", "high"), 41);
+  assert.equal(scoreOf("sonnet", "max"), 55, "max = the headline row");
+  assert.equal(scoreOf("kimi-k3.1-pro", "medium"), 47, "no variants: the headline row");
+  // medium: hydrogen 41 vs Sonnet 31 is 10 stronger (inside +10); the other way round Sonnet is 10 weaker (outside -3)
+  assert.ok(equivalentModel("sonnet", "gemini-4-hydrogen", "medium"));
+  assert.ok(!equivalentModel("gemini-4-hydrogen", "sonnet", "medium"));
+  // high: 51 vs 41 — same story; headline: 54 vs 55 equal both ways
+  assert.ok(equivalentModel("gemini-4-hydrogen", "sonnet") && equivalentModel("sonnet", "gemini-4-hydrogen"));
+  setScoreTable([]);
+});
+
+import { fetchSharedScores } from "../src/model-scores.mjs";
+test("shared scores: an install without a key reads another Griffin's public table, validated and cached", async () => {
+  const body = { source: "Artificial Analysis Intelligence Index", rows: [{ slug: "claude-sonnet-5-5", name: "Sonnet", score: 55, released: "2026-09-28" }, { slug: "bad", score: "x" }, null] };
+  const rows = await fetchSharedScores({ url: "https://x/y", fetchImpl: async () => ({ ok: true, json: async () => body }) });
+  assert.equal(rows.length, 1);
+  await assert.rejects(fetchSharedScores({ fetchImpl: async () => ({ ok: true, json: async () => ({ rows: [] }) }) }), /no rows/);
+  await assert.rejects(fetchSharedScores({ fetchImpl: async () => ({ ok: false, status: 502 }) }), /502/);
+  const kv = new Map();
+  const store = { getKv: (k) => kv.get(k), setKv: (k, v) => kv.set(k, v) };
+  const got = await refreshScores({ store, key: "", sharedUrl: "https://x/y", fetchImpl: async () => ({ ok: true, json: async () => body }), now: 5 });
+  assert.equal(got.length, 1);
+  assert.equal(kv.get("model-scores").from, "shared");
+  assert.deepEqual(await refreshScores({ store: { getKv: () => null, setKv() {} }, key: "", sharedUrl: null }), []);
+});
+
+test("resolveScore: models lacking a requested high effort fall back to their own highest; mid-gaps step down cleanly", () => {
+  setScoreTable(parseScores({ data: [
+    row("claude-sonnet-5-5", "Claude Sonnet 5.5 (Max, Default Fallback)", 55, "2026-09-28"),
+    row("claude-sonnet-5-5-low", "Claude Sonnet 5.5 (Low)", 26, "2026-09-28"),
+    row("claude-sonnet-5-5-medium", "Claude Sonnet 5.5 (Medium)", 31, "2026-09-28"),
+    row("claude-sonnet-5-5-high", "Claude Sonnet 5.5 (High)", 41, "2026-09-28"),
+    row("claude-sonnet-5-5-xhigh", "Claude Sonnet 5.5 (Xhigh)", 50, "2026-09-28"),
+    row("gemini-4-neon", "Gemini 4 Neon (Xhigh)", 62, "2026-11-18"),
+    row("gemini-4-neon-low", "Gemini 4 Neon (Low)", 44, "2026-11-18"),
+    row("gemini-4-neon-medium", "Gemini 4 Neon (Medium)", 55, "2026-11-18"),
+    row("gemini-4-neon-high", "Gemini 4 Neon (High)", 60, "2026-11-18"),
+    row("glm-5-4", "GLM-5.4 (Max)", 42, "2026-10-01"),
+    row("glm-5-4-low", "GLM-5.4 (Low)", 31, "2026-10-01"),
+    row("glm-5-4-high", "GLM-5.4 (High)", 36, "2026-10-01"),
+    row("kimi-k3-1-pro", "Kimi K3.1 Pro", 47, "2026-10-01"),
+  ] }));
+  assert.equal(scoreCeiling(), 62);
+  const neonMax = resolveScore("gemini-4-neon", "max");
+  assert.equal(neonMax.score, 62);
+  assert.equal(neonMax.resolvedEffort, "xhigh");
+  assert.equal(neonMax.cappedAtMax, true);
+  assert.deepEqual(neonMax.scores, { low: 44, medium: 55, high: 60, xhigh: 62 });
+
+  const glmMed = resolveScore("glm-5.4", "medium");
+  assert.equal(glmMed.score, 31, "missing medium steps down to low, never jumps to max");
+  assert.equal(glmMed.resolvedEffort, "low");
+  assert.equal(glmMed.cappedAtMax, false);
+
+  const kimiMax = resolveScore("kimi-k3.1-pro", "max");
+  assert.equal(kimiMax.score, 47);
+  assert.equal(kimiMax.resolvedEffort, "fixed");
+  assert.deepEqual(kimiMax.scores, { fixed: 47 });
+  setScoreTable([]);
+});
+
+test("fixed-score models (no effort breakdown) are compared at headline so Kimi K3.1 Pro (47) never substitutes for Opus (59, medium 48)", () => {
+  setModelLabeler((id) => (id === "syn:large:vision" ? "Synthetic large (Kimi K3.1 Pro)" : null));
+  setScoreTable(parseScores({ data: [
+    row("claude-opus-5-5", "Claude Opus 5.5 (Max)", 59, "2026-09-22"),
+    row("claude-opus-5-5-medium", "Claude Opus 5.5 (Medium)", 48, "2026-09-22"),
+    row("claude-opus-5-5-high", "Claude Opus 5.5 (High)", 52, "2026-09-22"),
+    row("gemini-4-carbon", "Gemini 4 Carbon (Max)", 60, "2026-11-18"),
+    row("gemini-4-carbon-medium", "Gemini 4 Carbon (Medium)", 58, "2026-11-18"),
+    row("kimi-k3-1-pro", "Kimi K3.1 Pro", 47, "2026-10-23"),
+  ] }));
+  assert.equal(equivalentModel("opus", "syn:large:vision", "medium"), false, "fixed 47 is compared against Opus headline 59, never throttled medium 48");
+  assert.equal(equivalentModel("opus", "gemini-4-carbon", "medium"), true, "Carbon medium 58 is a real frontier twin of Opus medium 48");
+  setModelLabeler(null);
+  setScoreTable([]);
+});
+

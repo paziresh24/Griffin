@@ -3,13 +3,15 @@
 // it, and the top button of the chat shows it. Kept on this device, the same for every chat.
 
 export const PANE_VIEWS = ["plan", "changes", "terminal", "browser", "side"];
+export const EXTRA_PANE_VIEWS = ["backlog"];
+const ALL_VIEWS = [...PANE_VIEWS, ...EXTRA_PANE_VIEWS];
 export const emptyPane = () => ({ open: false, tabs: ["plan"], tab: "plan", pinned: "plan" });
 
 export function cleanPane(value) {
   const base = emptyPane();
   if (!value || typeof value !== "object") return base;
-  const tabs = Array.isArray(value.tabs) ? [...new Set(value.tabs)].filter((id) => PANE_VIEWS.includes(id)) : base.tabs;
-  const pinned = value.pinned == null ? null : PANE_VIEWS.includes(value.pinned) ? value.pinned : base.pinned;
+  const tabs = Array.isArray(value.tabs) ? [...new Set(value.tabs)].filter((id) => ALL_VIEWS.includes(id)) : base.tabs;
+  const pinned = value.pinned == null ? null : ALL_VIEWS.includes(value.pinned) ? value.pinned : base.pinned;
   const all = pinned && !tabs.includes(pinned) ? [pinned, ...tabs] : tabs;
   return { open: Boolean(value.open), tabs: all, tab: all.includes(value.tab) ? value.tab : all[0] || "plan", pinned };
 }
@@ -38,7 +40,7 @@ export function paneReducer(state, action) {
       return { ...state, pinned: action.id, tabs: [action.id, ...state.tabs.filter((id) => id !== action.id)] };
     }
     case "togglePanel": {
-      if (!PANE_VIEWS.includes(action.id)) return state;
+      if (!ALL_VIEWS.includes(action.id)) return state;
       if (!state.open) {
         return { ...state, open: true, tabs: [action.id], tab: action.id, pinned: state.pinned === action.id ? state.pinned : null };
       }

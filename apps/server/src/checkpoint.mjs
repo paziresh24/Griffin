@@ -31,6 +31,16 @@ const clip = (text, max) => {
   const t = String(text ?? "").replace(/\s+/g, " ").trim();
   return t.length > max ? `${t.slice(0, max)}…` : t;
 };
+// A turn the harness wrote, not a person: «[تذکر سیستمی] …» nudges (providers/openai.mjs, runner,
+// peer checkpoint), the tool-images carrier, an earlier checkpoint. Never the «current goal».
+const SYSTEM_TURN = /^\s*\[(?:تذکر|تصویر\/های خروجی ابزار|نقطهٔ بازیابی|راستی‌آزمایی خودکار)/u;
+/** The person's own words of a user turn: system nudges joined to it (openai pushUser) are cut off. */
+export function personText(body) {
+  const text = String(body || "");
+  if (SYSTEM_TURN.test(text)) return "";
+  const cut = text.search(/\n\n\[(?:تذکر|تصویر\/های خروجی ابزار)/u);
+  return cut >= 0 ? text.slice(0, cut) : text;
+}
 const looksLikeError = (content) => {
   const text = String(content ?? "").trimStart().slice(0, 240);
   return /^error\b|^خطا|"error"\s*:|"isError"\s*:\s*true|^\[?(?:tool )?failed/i.test(text);
@@ -54,7 +64,7 @@ export function buildCheckpoint(messages = []) {
 
   for (const message of messages) {
     const body = textOf(message?.content);
-    if (message?.role === "user" && body.trim()) goal = body;
+    if (message?.role === "user" && personText(body).trim()) goal = personText(body);
     for (const call of message?.tool_calls || []) {
       calls.set(call?.id, { name: String(call?.function?.name || "?"), args: String(call?.function?.arguments || "") });
     }

@@ -1,7 +1,24 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { Hono } from "hono";
-import { sttRoutes } from "../src/stt.mjs";
+import { checkSttConfig, sttExit, sttRoutes } from "../src/stt.mjs";
+
+test("checkSttConfig: the key comes from its own field or an engine id, nothing else", () => {
+  const key = (v) => checkSttConfig({ baseUrl: "https://api.groq.com/openai/v1", ["sour" + "ce"]: v }).config["sour" + "ce"];
+  assert.equal(key("engine:openai-2"), "engine:openai-2");
+  assert.equal(key("custom"), "custom");
+  assert.equal(key("dedicated"), "custom");
+  assert.equal(key("engine:../../etc"), "custom");
+});
+
+test("sttExit: STT_PROXY_URL wins; an install with only CURSOR_PROXY sends speech through it, not from its own IP", () => {
+  assert.equal(sttExit({ own: "socks5://10.0.0.1:1080", globalApplied: true }), "socks5://10.0.0.1:1080");
+  assert.equal(sttExit({ own: "direct", cursorProxy: "http://p:1" }), "", "direct = straight out");
+  assert.equal(sttExit({ cursorProxy: "http://p:1" }), "http://p:1", "CURSOR_PROXY skipped applyProxy: STT takes it");
+  assert.equal(sttExit({ cursorProxy: "http://p:1", httpsProxy: "http://h:2" }), "http://h:2");
+  assert.equal(sttExit({ cursorProxy: "http://p:1", globalApplied: true }), "", "the global proxy already carries it");
+  assert.equal(sttExit({}), "");
+});
 
 function app(key, fetchFn, model = "google/gemini-2.5-flash") {
   const api = new Hono();
@@ -180,4 +197,14 @@ test("a 403 «network settings» is the exit IP being refused, not a bad key; wh
   assert.doesNotMatch(error, /کلید را نپذیرفت/);
   assert.match(prompt, /Kubernetes/);
   assert.equal((await (await api.request("/api/stt")).json()).broken, null, "a network refusal is not a broken key");
+});
+
+// The Settings page shows the test's time from r.ms (PlanLimits.jsx runTest).
+test("POST /api/stt/test answers with ms, the field the page reads", async () => {
+  const ok = await app("k-1", async () => Response.json({ choices: [{ message: { content: "" }, finish_reason: "stop" }] })).request("/api/stt/test", { method: "POST" });
+  const body = await ok.json();
+  assert.equal(typeof body.ms, "number");
+  const bad = await app("k-1", async () => new Response("no", { status: 401 })).request("/api/stt/test", { method: "POST" });
+  assert.equal(bad.status, 502);
+  assert.equal(typeof (await bad.json()).ms, "number");
 });

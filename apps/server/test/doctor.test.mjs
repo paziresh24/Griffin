@@ -5,6 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import { openStore } from "../src/db.mjs";
 import { classifyEngineError, createDoctor } from "../src/doctor.mjs";
+import { setAccounts } from "../src/providers/ids.mjs";
 
 test("engine errors are classified by cause", () => {
   assert.equal(classifyEngineError({ status: 401, text: "invalid x-api-key" }), "bad_key");
@@ -15,37 +16,73 @@ test("engine errors are classified by cause", () => {
   assert.equal(classifyEngineError({ network: true, text: "ENOTFOUND" }), "network");
   assert.equal(classifyEngineError({ status: 404, text: "model not found" }), "model");
   assert.equal(classifyEngineError({ status: 401, text: "⚠ This service has been disabled in this account for violation of Terms of Service. Please submit an appeal to continue using this product." }), "blocked");
+  // Other vendors' ban words are persistent too, not a plain 403 probed again every pass.
+  assert.equal(classifyEngineError({ status: 403, text: "This organization has been disabled." }), "blocked");
+  assert.equal(classifyEngineError({ status: 403, text: "PERMISSION_DENIED: account suspended for violating our usage policies" }), "blocked");
+  assert.equal(classifyEngineError({ status: 403, text: "Request not allowed" }), "forbidden");
 });
 
-test("an agent on a rejected engine moves to one that answers, and back once it heals", async () => {
+test("an agent on a rejected engine moves to a working engine of its own family, keeps its model, and goes back once it heals", async (t) => {
+  setAccounts([{ id: "claude-2", kind: "claude" }]);
+  t.after(() => setAccounts([]));
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "doctor-"));
   const store = openStore(path.join(dir, "t.sqlite"));
-  const agent = store.listAgentProfiles()[0];
-  store.updateAgentProfile(agent.id, { provider: "claude" });
-  const keys = { claude: "sk-ant-api-bad", openai: "sk-good", cursor: "" };
+  const [agent, other] = store.listAgentProfiles();
+  store.updateAgentProfile(agent.id, { provider: "claude", model: "opus" });
+  if (other) store.updateAgentProfile(other.id, { provider: "openai", model: "m" });
+  const keys = { claude: "sk-ant-api-bad", "claude-2": "sk-ant-api-good", openai: "sk-good", cursor: "" };
   let claudeOk = false;
-  const fetchImpl = async (url) => {
-    if (String(url).includes("anthropic")) return claudeOk ? new Response("{}", { status: 200 }) : new Response("invalid x-api-key", { status: 401 });
+  const fetchImpl = async (url, init = {}) => {
+    if (String(url).includes("anthropic")) return claudeOk || init.headers?.["x-api-key"] === keys["claude-2"] ? new Response("{}", { status: 200 }) : new Response("invalid x-api-key", { status: 401 });
     return new Response("{}", { status: 200 });
   };
   const doctor = createDoctor({
     store,
     runner: { cancel: async () => {} },
-    providers: { cursor: { listModels: async () => [] }, openai: { defaultModel: "m" } },
+    providers: { cursor: { listModels: async () => [] }, openai: { kind: "openai", defaultModel: "m" }, claude: { kind: "claude" }, "claude-2": { kind: "claude" } },
     providerKey: (id) => keys[id],
     providerConfig: () => ({}),
-    engineIds: ["cursor", "claude", "openai"],
+    engineIds: ["cursor", "openai", "claude", "claude-2"],
     dataDir: dir,
     fetchImpl,
   });
   const first = await doctor.heal();
   assert.equal(first.engines.find((e) => e.id === "claude").cause, "bad_key");
-  assert.equal(store.getAgentProfile(agent.id).provider, "openai");
+  assert.equal(store.getAgentProfile(agent.id).provider, "claude-2", "same family, not the first engine that answered");
+  assert.equal(store.getAgentProfile(agent.id).model, "opus", "the model is kept");
+  if (other) assert.equal(store.getAgentProfile(other.id).provider, "openai", "an agent on a working engine is not touched");
   assert.ok(first.applied.some((line) => line.startsWith(`agent ${agent.id}:`)));
 
   claudeOk = true;
   await doctor.heal();
   assert.equal(store.getAgentProfile(agent.id).provider, "claude");
+  assert.equal(store.getAgentProfile(agent.id).model, "opus");
+});
+
+test("a move to another family is offered by hand only, and maps the model to the target's default", async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "doctor-"));
+  const store = openStore(path.join(dir, "t.sqlite"));
+  const agent = store.listAgentProfiles()[0];
+  store.updateAgentProfile(agent.id, { provider: "claude", model: "opus" });
+  const keys = { claude: "sk-ant-api-bad", openai: "sk-good" };
+  const doctor = createDoctor({
+    store,
+    runner: { cancel: async () => {} },
+    providers: { openai: { kind: "openai", defaultModel: "gpt-x" }, claude: { kind: "claude" } },
+    providerKey: (id) => keys[id],
+    providerConfig: () => ({}),
+    engineIds: ["openai", "claude"],
+    dataDir: dir,
+    fetchImpl: async (url) => (String(url).includes("anthropic") ? new Response("invalid x-api-key", { status: 401 }) : new Response("{}", { status: 200 })),
+  });
+  const r = await doctor.heal();
+  assert.equal(store.getAgentProfile(agent.id).provider, "claude", "not moved by itself");
+  const check = r.checks.find((c) => c.id === `agent:${agent.id}`);
+  assert.equal(check.fix.auto, false);
+  await doctor.fix(check.fix.id);
+  assert.deepEqual([store.getAgentProfile(agent.id).provider, store.getAgentProfile(agent.id).model], ["openai", "gpt-x"]);
+  await doctor.fix(`restore:${agent.id}`);
+  assert.deepEqual([store.getAgentProfile(agent.id).provider, store.getAgentProfile(agent.id).model], ["claude", "opus"]);
 });
 
 test("a subscription engine is probed through its own sign-in, never sent to api.openai.com as a key (2026-11-22)", async () => {
@@ -137,6 +174,24 @@ test("an ACP agent is probed through its own sign-in, not reported as a missing 
   assert.notEqual(ok.cause, "no_key");
   health = { ok: false, status: 401, error: "not_signed_in" };
   assert.equal((await doctor.probeEngine("openai-kimi")).cause, "bad_key");
+});
+
+test("a Google AI Ultra card is probed through opencode's own sign-in, not as a missing key (2026-12-17)", async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "doctor-"));
+  const store = openStore(path.join(dir, "t.sqlite"));
+  let health = { ok: true, status: 200, mode: "google-ultra" };
+  const doctor = createDoctor({
+    store,
+    runner: { cancel: async () => {} },
+    providers: { "openai-gu": { kind: "openai", plan: "google-ultra", mode: "google-ultra", health: async () => health } },
+    providerKey: () => "",
+    providerConfig: () => ({ plan: "google-ultra" }),
+    engineIds: ["openai-gu"],
+    dataDir: dir,
+  });
+  assert.equal((await doctor.probeEngine("openai-gu")).ok, true);
+  health = { ok: false, status: 401, mode: "google-ultra", error: "not_signed_in" };
+  assert.equal((await doctor.probeEngine("openai-gu")).cause, "bad_key");
 });
 
 test("cancel_stuck leaves a run alone by age: only the sweep decides, and heal never does it", async () => {
@@ -373,4 +428,39 @@ test("doctor report includes capabilities and offers one-click remove_mcp for du
   assert.equal(fixed.ok, true);
   assert.deepEqual(removed, ["browser"]);
 });
+
+test("gemini-web3 passive probe uses /healthz?check=session (no quota spend) and maps 401 to bad_key", async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "doctor-gw3-"));
+  const store = openStore(path.join(dir, "t.sqlite"));
+  const seen = [];
+  let status = 200;
+  const doctor = createDoctor({
+    store,
+    runner: {},
+    providers: { "openai-gw3": { kind: "openai", defaultModel: "gemini-4-hydrogen" } },
+    providerKey: () => "__Secure-1PSID=a; __Secure-1PSIDTS=b",
+    providerConfig: () => ({ preset: "gemini-web3", baseUrl: "http://127.0.0.1:4992/v1" }),
+    engineIds: ["openai-gw3"],
+    dataDir: dir,
+    fetchImpl: async (url, init) => {
+      seen.push({ url: String(url), method: init?.method || "GET" });
+      return new Response(status === 200 ? '{"ok":true,"signedIn":true}' : '{"error":{"message":"session expired"}}', { status });
+    },
+  });
+
+  const ok = await doctor.probeEngine("openai-gw3");
+  assert.equal(ok.ok, true);
+  assert.deepEqual(seen[0], { url: "http://127.0.0.1:4992/healthz?check=session", method: "GET" });
+
+  status = 401;
+  const expired = await doctor.probeEngine("openai-gw3");
+  assert.equal(expired.ok, false);
+  assert.equal(expired.cause, "bad_key");
+
+  status = 200;
+  const manual = await doctor.probeEngine("openai-gw3", { optIn: true });
+  assert.equal(manual.ok, true);
+  assert.deepEqual(seen[2], { url: "http://127.0.0.1:4992/v1/chat/completions", method: "POST" });
+});
+
 

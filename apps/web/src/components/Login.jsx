@@ -72,6 +72,14 @@ function RequiredTwoStep({ onDone }) {
           </div>
         </div>
         <TwoStepSection required onDone={onDone} />
+        {/* Not now, or not this person: leave the session (audit 12-17: no exit from this screen). */}
+        <button
+          type="button"
+          onClick={() => post("/api/auth/logout", {}).finally(() => window.location.reload())}
+          className="mx-auto block text-xs text-muted-foreground underline-offset-4 hover:text-foreground hover:underline"
+        >
+          {t("خروج")}
+        </button>
       </div>
     </div>
   );
@@ -181,6 +189,10 @@ function Login({ onDone }) {
               />
             </label>
             <p className="text-xs leading-5 text-muted-foreground">{t("کد اپ Authenticator گوشی‌تان را بزنید؛ اگر گوشی دم دست نیست، یکی از کدهای بازیابی.")}</p>
+            {/* A way back to the token box (audit 12-17: the code step had no exit but a reload). */}
+            <button type="button" onClick={() => { setNeedCode(false); setCode(""); setError(null); }} className="text-xs text-muted-foreground underline-offset-4 hover:text-foreground hover:underline">
+              {t("ورود با توکن دیگر")}
+            </button>
           </div>
         ) : null}
         {error ? <p className="text-sm text-bad">{error}</p> : null}

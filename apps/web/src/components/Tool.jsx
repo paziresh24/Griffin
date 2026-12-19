@@ -1,6 +1,6 @@
 import { createContext, useContext, useEffect, useState } from "react";
 import { DotsSpinner } from "./Spinner.jsx";
-import { AnimatePresence, motion } from "motion/react";
+import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import { Streamdown } from "streamdown";
 import { code } from "@streamdown/code";
 import { agentMeta, BRAND } from "../brand.js";
@@ -26,9 +26,12 @@ import { sentStatus } from "../telegram.js";
 import {
   AlertTriangle, AppWindow, Boxes, Check, ChevronDown, CircleDashed, CircleHelp, Cloud, Copy, Database, Eye, EyeOff, ExternalLink, FileText, FolderTree, GitBranch,
   Globe, HardDrive, KeyRound, Lock, Network, Send, ListChecks, Loader2, PencilLine, Router, ScrollText, Search, Server, ShieldAlert, Terminal, Trash2, Workflow, X,
-  Square, Activity, AlarmClock, CalendarClock, BookOpen, Users, Pause, Inbox, Camera, Keyboard, MousePointerClick, Settings2,
+  Square, RotateCw, Activity, AlarmClock, CalendarClock, BookOpen, Users, Pause, Inbox, Camera, Keyboard, MousePointerClick, Settings2,
 } from "lucide-react";
 import { locale, t } from "../i18n.js";
+import { toast } from "sonner";
+import { useAction } from "../action.js";
+import { copyText } from "../copy.js";
 import { todoList } from "../todos.js";
 
 // Peer-call child chats of the open chat (ask_agent/delegate), so a running peer card can link to
@@ -65,7 +68,7 @@ const TOOLS = {
   kube_exec: { icon: ScrollText, label: t("دستور داخل پاد"), subtitle: (a) => [a.cluster, a.namespace, a.pod].filter(Boolean).join(" / ") },
   kube_df: { icon: HardDrive, label: t("فضای دیسک پاد"), subtitle: (a) => [a.cluster, a.namespace, a.pod, a.path].filter(Boolean).join(" / "), open: true },
   metrics_query: { icon: Search, label: t("کوئری Prometheus"), subtitle: (a) => [a.cluster, a.range, a.promql].filter(Boolean).join(" · "), open: false },
-  pg_query: { icon: Database, label: t("کوئری Postgres"), subtitle: (a) => `${a.cluster}/${a.namespace}/${a.name}${a.database ? `/${a.database}` : ""}${a.write ? " ✎" : ""}`, open: true },
+  pg_query: { icon: Database, label: t("کوئری Postgres"), subtitle: (a) => [a.cluster, a.namespace, a.name, a.database].filter(Boolean).join("/") + (a.write ? " ✎" : ""), open: true },
   show_media: { icon: FileText, label: t("نمایش فایل"), subtitle: (a) => a.title || a.path || a.url, open: true },
   // preview_start draws its own card (PreviewCard); the rest are plain rows.
   preview_start: { icon: AppWindow, label: t("پیش‌نمایش اپ"), subtitle: (a) => a.title || a.command, open: true },
@@ -80,7 +83,9 @@ const TOOLS = {
   inbox_route: { icon: Send, label: t("مسیردهی صندوق تلگرام"), subtitle: (a) => a.chatId },
   telegram_send: { icon: Send, label: t("ارسال در تلگرام"), subtitle: (a) => a.chat, open: true },
   // Telegram v2: the mother chat's threads and the one way text reaches a colleague.
-  delegate: { icon: Workflow, label: t("ترد تازه"), subtitle: (a) => String(a.request || "").split("\n")[0] },
+  // Hands work to an agent (a mother chat's thread is one kind of it): not «a new thread» everywhere.
+  delegate: { icon: Workflow, label: t("سپردن به ایجنت"), subtitle: (a) => [a.agent, a.tier && a.tier !== "auto" ? a.tier : a.model, String(a.request || "").split("\n")[0]].filter(Boolean).join(" · ") },
+  run_workers: { icon: Workflow, label: t("کارگرهای موازی"), subtitle: (a) => (Array.isArray(a.tasks) ? t("{n} کار", { n: a.tasks.length.toLocaleString(locale) }) : ""), open: true },
   subtasks: { icon: Workflow, label: t("پیگیری ترد"), subtitle: (a) => a.action },
   team_threads: { icon: ListChecks, label: t("ترد‌های همه") },
   thread_join: { icon: Users, label: t("همان مسئله"), subtitle: (a) => a.thread },
@@ -229,7 +234,7 @@ const TOOLS = {
   visualize: { icon: Activity, label: t("رسم نمودار"), subtitle: (a) => a.title },
   end_agent: { icon: Check, label: t("پایان گفتگو") },
   notify_owner: { icon: Send, label: t("اعلان به گوشی شما"), subtitle: (a) => a.text },
-  tell_owner: { icon: Send, label: t("خبر به صاحب‌کار"), subtitle: (a) => a.text },
+  tell_owner: { icon: Send, label: t("خبر به مالک"), subtitle: (a) => a.text },
   build_tool: { icon: Server, label: t("درخواست ساخت ابزار"), subtitle: (a) => a.title, open: true },
   alerts_active: { icon: AlertTriangle, label: t("هشدارهای فعال"), subtitle: (a) => a.cluster },
   telegram_edit: { icon: Send, label: t("ویرایش پیام تلگرام"), subtitle: (a) => a.chat, open: true },
@@ -282,6 +287,7 @@ const TOOLS = {
   team_reply: { icon: Send, label: t("جواب به دستیار همکار") },
   network_ask: { icon: Send, label: t("پرسش از ایجنت همکار"), subtitle: (a) => a.agent, open: true },
   network_reply: { icon: Send, label: t("جواب به ایجنت همکار"), subtitle: (a) => a.agent },
+  network_cancel: { icon: X, label: t("لغو کار ایجنت همکار"), subtitle: (a) => a.agent },
   network_connect: { icon: Users, label: t("وصل شدن به ایجنت همکار"), subtitle: (a) => a.url },
   network_send_file: { icon: Users, label: t("فرستادن فایل به ایجنت همکار"), subtitle: (a) => String(a.path || "").split("/").pop() },
   peer_invite: { icon: Users, label: t("دعوت همکار به ایجنت‌ها"), subtitle: (a) => a.label || a.id, open: true },
@@ -334,6 +340,36 @@ const TOOLS = {
 // A running step under the Karsara skin: a thin spinning ring instead of a spinner icon.
 const Ring = () => <DotsSpinner label={t("در حال اجرا")} shape="grid" />;
 
+// A tool's state at the end of its row: the running dots turn into ✓ or ✕ with a short spring (the
+// old one swapped in 0ms — audit 12-17 «running→✓/✕»). `quietDone`: a finished row shows nothing
+// (Karsara's flat rows). `cancelled`: «متوقف شد». No motion with reduced motion.
+function StatusMark({ running, isError, cancelled = false, karsara = false, quietDone = karsara, size = "size-4", color }) {
+  const reduced = useReducedMotion();
+  const state = running ? "run" : cancelled ? "stop" : isError ? "err" : quietDone ? "none" : "ok";
+  const mark =
+    state === "run" ? (karsara ? <Ring /> : <Loader2 className={`${size} animate-spin text-muted-foreground`} style={color ? { color } : undefined} />)
+    : state === "stop" ? <span className="text-xs text-muted-foreground">{t("متوقف شد")}</span>
+    : state === "err" ? <X className={`${size} text-bad`} aria-label={t("خطا")} />
+    : state === "ok" ? <Check className={`${size} text-ok`} aria-label={t("انجام شد")} />
+    : null;
+  return (
+    <AnimatePresence mode="popLayout" initial={false}>
+      {mark ? (
+        <motion.span
+          key={state}
+          className="flex"
+          initial={reduced ? { opacity: 0 } : { opacity: 0, scale: 0.4, rotate: state === "ok" ? -30 : 0 }}
+          animate={{ opacity: 1, scale: 1, rotate: 0 }}
+          exit={reduced ? { opacity: 0 } : { opacity: 0, scale: 0.6 }}
+          transition={reduced ? { duration: 0.1 } : { type: "spring", stiffness: 520, damping: 26, mass: 0.6 }}
+        >
+          {mark}
+        </motion.span>
+      ) : null}
+    </AnimatePresence>
+  );
+}
+
 // A file path shortened to its last two segments, so the one-line row stays readable (Karsara).
 // The icon a tool wears (the work log's timeline puts it where the dot was).
 export function toolIcon(name) {
@@ -368,7 +404,9 @@ export function ToolCard(props) {
   if (props.toolName === "settings_suggest") return <SettingsSuggestCard {...props} />;
   if (props.toolName === "preview_start") return <PreviewCard {...props} />;
   if (props.toolName === "ask_agent") return <PeerCard {...props} />;
-  if (props.toolName === "task") return <TaskCard {...props} />;
+  // Cursor's `task` and Claude Code's `Agent` (older `Task`): a sub-agent with its own subchat.
+  if (props.toolName === "task" || props.toolName === "Agent" || props.toolName === "Task") return <TaskCard {...props} />;
+  if (props.toolName === "run_workers") return <WorkersCard {...props} />;
   // A consult that ran but got no answer (timeout, the asking chat stopped) is a failure on the row too.
   if (props.toolName === "consult") return <GenericToolCard {...props} isError={props.isError || props.result?.state === "failed"} />;
   // The board's «باز کردن» scrolls to this card (focus.js): by the chore id, or by title for older ones.
@@ -382,7 +420,9 @@ function PeerCard({ args = {}, result, isError, status }) {
   const meta = agentMeta(args.agent);
   const task = String(args.request || "").trim();
   const taskLine = task.length > 90 ? `${task.slice(0, 90)}…` : task;
-  const markdown = String(envelope?.summary || envelope?.brief || "").trim();
+  // A failed ask's reason opens too (audit 12-17: an error with no summary could not be opened at all).
+  const failure = isError ? String((typeof result === "string" ? result : envelope?.error || envelope?.message) || "").trim() : "";
+  const markdown = String(envelope?.summary || envelope?.brief || failure || "").trim();
   const hasBody = Boolean(markdown || (envelope?.unknowns?.length) || (envelope?.facts?.length));
   const [open, setOpen] = useState(false);
   const expanded = open;
@@ -390,6 +430,7 @@ function PeerCard({ args = {}, result, isError, status }) {
   const liveChild = running
     ? children.find((child) => child.agent === args.agent && child.runStatus === "running") || null
     : null;
+  const [stopChild, stopping] = useAction(() => api(`/api/chats/${liveChild.id}/cancel`, { method: "POST" }), { failText: t("زیرایجنت متوقف نشد") });
   const headline = running
     ? t("{label} در حال انجام {v}…", { label: meta.label, v: taskLine || t("درخواست") })
     : isError
@@ -406,71 +447,53 @@ function PeerCard({ args = {}, result, isError, status }) {
         background: `color-mix(in srgb, ${meta.color} 10%, var(--card))`,
       }}
     >
-      <button
-        type="button"
-        onClick={() => !running && hasBody && setOpen(!expanded)}
-        className={karsara ? "g-tool-head flex w-full items-start gap-1.5 rounded-md px-1.5 py-1 text-start text-sm hover:bg-muted" : "flex w-full items-start gap-2.5 px-3 py-2.5 text-start text-sm hover:bg-black/5 dark:hover:bg-white/5"}
-        disabled={running || !hasBody}
-      >
-        <AgentGlyph id={args.agent} className={karsara ? "mt-0.5 size-4" : "mt-0.5 size-7"} />
-        <div className="min-w-0 flex-1 space-y-0.5">
-          <p className={`font-medium leading-snug ${running ? "shimmer" : ""}`} dir="auto" style={{ color: meta.color }}>
-            {headline}
-          </p>
-          {!running && task ? (
-            <p className="text-xs text-muted-foreground" dir="auto">{taskLine}</p>
-          ) : null}
-        </div>
-        <span className="ms-auto flex shrink-0 items-center gap-1.5 pt-0.5">
+      {/* The row opens the answer; the actions sit beside it, never inside the toggle (a button inside a
+          disabled button got no clicks at all while the agent ran — audit 12-17), as icons with a tooltip. */}
+      <div className={karsara ? "flex items-start gap-1" : "flex items-start"}>
+        <button
+          type="button"
+          onClick={() => !running && hasBody && setOpen(!expanded)}
+          className={karsara ? "g-tool-head flex min-w-0 flex-1 items-start gap-1.5 rounded-md px-1.5 py-1 text-start text-sm hover:bg-muted disabled:hover:bg-transparent" : "flex min-w-0 flex-1 items-start gap-2.5 px-3 py-2.5 text-start text-sm hover:bg-black/5 disabled:hover:bg-transparent dark:hover:bg-white/5"}
+          disabled={running || !hasBody}
+          aria-expanded={hasBody ? expanded : undefined}
+        >
+          <AgentGlyph id={args.agent} className={karsara ? "mt-0.5 size-4" : "mt-0.5 size-7"} />
+          <div className="min-w-0 flex-1 space-y-0.5">
+            <p className={`font-medium leading-snug ${running ? "shimmer" : ""}`} dir="auto" style={{ color: meta.color }}>
+              {headline}
+            </p>
+            {!running && task ? (
+              <p className="text-xs text-muted-foreground" dir="auto">{taskLine}</p>
+            ) : null}
+            {liveChild?.model || args.tier || args.model ? (
+              <p className="text-xs text-muted-foreground"><bdi className="ltr font-mono text-[11px]">{[liveChild?.model || args.model, args.tier && args.tier !== "auto" ? args.tier : null].filter(Boolean).join(" · ")}</bdi></p>
+            ) : null}
+          </div>
+        </button>
+        <span className={`flex shrink-0 items-center gap-1 ${karsara ? "pt-0.5" : "pe-2 pt-2"}`}>
           {running && liveChild ? (
-            <button
-              type="button"
-              onClick={(e) => { e.stopPropagation(); navigate(liveChild.id); }}
-              className="inline-flex items-center gap-1 rounded-md border px-2 py-1 text-[11px] font-medium hover:bg-muted"
-              style={{ borderColor: `${meta.color}55` }}
-              title={t("باز کردن چت این ایجنت (زنده)")}
-            >
-              <ExternalLink className="size-3" />
-              {t("دیدن چت")}
+            <button type="button" onClick={() => navigate(liveChild.id)} className="press inline-flex size-7 items-center justify-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground" title={t("باز کردن چت این ایجنت (زنده)")} aria-label={t("باز کردن چت این ایجنت (زنده)")}>
+              <ExternalLink className="size-3.5" />
             </button>
           ) : null}
           {running && liveChild ? (
-            <button
-              type="button"
-              onClick={(e) => { e.stopPropagation(); api(`/api/chats/${liveChild.id}/cancel`, { method: "POST" }).catch(() => {}); }}
-              className="inline-flex items-center gap-1 rounded-md border border-bad/40 px-2 py-1 text-[11px] font-medium text-bad hover:bg-bad/10"
-              title={t("توقف این زیرایجنت")}
-            >
-              <Square className="size-3" />
-              {t("توقف")}
+            <button type="button" onClick={() => stopChild()} disabled={stopping} className="press inline-flex size-7 items-center justify-center rounded-md text-bad hover:bg-bad/10 disabled:opacity-60" title={t("توقف این زیرایجنت")} aria-label={t("توقف این زیرایجنت")}>
+              {stopping ? <Loader2 className="size-3.5 animate-spin" /> : <Square className="size-3.5" />}
             </button>
           ) : null}
           {!running && envelope?.chatRef ? (
-            <button
-              type="button"
-              onClick={(e) => { e.stopPropagation(); navigate(envelope.chatRef); }}
-              className="inline-flex items-center gap-1 rounded-md border px-2 py-1 text-[11px] font-medium hover:bg-muted"
-              style={{ borderColor: `${meta.color}55` }}
-              title={t("باز کردن چت این ایجنت")}
-            >
-              <ExternalLink className="size-3" />
-              {t("چت")}
+            <button type="button" onClick={() => navigate(envelope.chatRef)} className="press inline-flex size-7 items-center justify-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground" title={t("باز کردن چت این ایجنت")} aria-label={t("باز کردن چت این ایجنت")}>
+              <ExternalLink className="size-3.5" />
             </button>
           ) : null}
-          {running ? (
-            karsara ? <Ring /> : <Loader2 className="size-4 animate-spin" style={{ color: meta.color }} />
-          ) : isError ? (
-            <X className="size-4 text-bad" />
-          ) : karsara ? null : (
-            <Check className="size-4 text-ok" />
-          )}
+          <StatusMark running={running} isError={isError} karsara={karsara} color={meta.color} />
           {!running && hasBody ? (
             <motion.span animate={{ rotate: expanded ? 180 : 0 }} transition={{ duration: 0.2 }} className="flex">
               <ChevronDown className="size-4 text-muted-foreground" />
             </motion.span>
           ) : null}
         </span>
-      </button>
+      </div>
       <AnimatePresence initial={false}>
         {expanded && !running && hasBody ? (
           <motion.div
@@ -620,9 +643,12 @@ function TaskCard({ args = {}, result, isError, status, callId }) {
   const [error, setError] = useState(null);
   const description = String(args.description || "").trim() || t("زیرایجنت");
   const steps = Array.isArray(result?.conversationSteps) ? result.conversationSteps : [];
-  const summary = taskFinalText(steps);
+  // Claude's Agent returns only its final text (no conversationSteps).
+  const summary = steps.length ? taskFinalText(steps) : agentText(result);
   const hasBody = Boolean(summary || steps.length || isError);
   const toolCount = steps.filter((s) => s?.toolCall).length;
+  // Which kind of sub-agent and on which model (Claude's Agent: subagent_type, model).
+  const meta = [args.subagent_type, args.model].filter((v) => typeof v === "string" && v.trim()).join(" · ");
   const karsara = ["karsara", "nova"].includes(useLook()); // flat rows, not cards: Karsara and «نوا» (Claude desktop)
 
   const openSubchat = async (e) => {
@@ -654,6 +680,7 @@ function TaskCard({ args = {}, result, isError, status, callId }) {
             <p className={`font-medium leading-snug ${running ? "shimmer" : ""}`} dir="auto">
               {running ? t("زیرایجنت در حال انجام {description}…", { description }) : t("زیرایجنت · {description}", { description })}
             </p>
+            {meta ? <p className="text-xs text-muted-foreground"><bdi className="ltr font-mono text-[11px]">{meta}</bdi></p> : null}
             {!running && steps.length ? (
               <p className="text-xs text-muted-foreground">
                 {toolCount ? t("{toLocaleString} ابزار", { toLocaleString: toolCount.toLocaleString(locale) }) : null}
@@ -703,6 +730,67 @@ function TaskCard({ args = {}, result, isError, status, callId }) {
           </motion.div>
         ) : null}
       </AnimatePresence>
+    </div>
+  );
+}
+
+// The text a Claude Agent call returned: a string, {content:[{text}]} or a list of parts.
+function agentText(result) {
+  if (result == null) return "";
+  if (typeof result === "string") return result;
+  const parts = Array.isArray(result) ? result : Array.isArray(result.content) ? result.content : Array.isArray(result.value?.content) ? result.value.content : null;
+  if (!parts) return typeof result.text === "string" ? result.text : "";
+  return parts.map((p) => (typeof p === "string" ? p : typeof p?.text === "string" ? p.text : "")).filter(Boolean).join("\n");
+}
+
+// run_workers: each task with its lane (read/write), the model it runs on and its chat; the children
+// (publicChat) say which still run. The receipts reach the chat as one message when the plan ends.
+function WorkersCard({ args = {}, result, isError, status }) {
+  const running = status?.type === "running" || result === undefined;
+  const out = result && typeof result === "object" ? result : null;
+  const tasks = Array.isArray(args.tasks) ? args.tasks : [];
+  const started = new Map((Array.isArray(out?.started) ? out.started : []).map((s) => [String(s.id), s]));
+  const queued = (Array.isArray(out?.queued) ? out.queued : []).flat().map(String);
+  const children = useContext(ChatChildrenContext);
+  const childOf = (subtask) => (subtask ? children.find((c) => c.id === subtask) : null);
+  const failed = isError || Boolean(out?.error);
+  const karsara = ["karsara", "nova"].includes(useLook()); // flat rows, not cards: Karsara and «نوا» (Claude desktop)
+  return (
+    <div className={karsara ? "my-0.5" : `my-2 overflow-hidden rounded-xl border bg-card ${failed ? "border-bad/50" : ""}`}>
+      <div className={karsara ? "g-tool-head flex items-center gap-1.5 rounded-md px-1.5 py-1 text-sm" : "flex items-center gap-2.5 px-3 py-2.5 text-sm"}>
+        <Workflow className={`size-4 shrink-0 ${running ? "animate-pulse text-signal" : "text-muted-foreground"}`} />
+        <p className={`min-w-0 flex-1 font-medium ${running ? "shimmer" : ""}`}>
+          {t("کارگرهای موازی")} · {t("{n} کار", { n: tasks.length.toLocaleString(locale) })}
+          {out?.model ? <bdi className="ltr ms-1.5 font-mono text-[11px] text-muted-foreground">{out.model}</bdi> : null}
+        </p>
+        {running ? (karsara ? <Ring /> : <Loader2 className="size-4 animate-spin text-muted-foreground" />) : failed ? <X className="size-4 text-bad" /> : null}
+      </div>
+      {failed && typeof result === "string" ? <p className="border-t px-3 py-1.5 text-xs text-bad" dir="auto">{result}</p> : null}
+      {tasks.length ? (
+        <ul className={karsara ? "g-tool-body my-1 space-y-1 rounded-lg border px-3 py-2 text-xs" : "space-y-1 border-t px-3 py-2 text-xs"}>
+          {tasks.map((task) => {
+            const id = String(task?.id ?? "");
+            const s = started.get(id);
+            const child = childOf(s?.subtask);
+            const write = Boolean(task?.write || (Array.isArray(task?.writes) && task.writes.length));
+            const state = child?.runStatus === "running" ? t("در حال کار") : child?.runStatus === "error" ? t("شکست خورد") : child?.runStatus ? t("تمام شد") : s ? t("شروع شد") : queued.includes(id) ? t("در نوبت") : "";
+            const model = s?.model || child?.model || "";
+            return (
+              <li key={id} className="flex items-center gap-2">
+                <span className="g-tag shrink-0 font-mono" dir="ltr">{id}</span>
+                <span className="min-w-0 flex-1 truncate" dir="auto">{String(task?.request || "").split("\n")[0]}</span>
+                <span className="shrink-0 text-muted-foreground">{write ? t("نوشتن") : t("خواندن")}{state ? ` · ${state}` : ""}</span>
+                {model ? <bdi className="ltr shrink-0 font-mono text-[11px] text-muted-foreground">{model}</bdi> : null}
+                {s?.subtask ? (
+                  <button type="button" onClick={() => navigate(s.subtask)} className="inline-flex shrink-0 items-center gap-1 rounded-md border px-1.5 py-0.5 text-[11px] hover:bg-muted" title={t("باز کردن چت این کارگر")}>
+                    <ExternalLink className="size-3" />
+                  </button>
+                ) : null}
+              </li>
+            );
+          })}
+        </ul>
+      ) : null}
     </div>
   );
 }
@@ -788,21 +876,37 @@ function GenericToolCard({ toolName, args = {}, result, isError, status, callId 
           ) : null}
           <span className="ms-auto flex shrink-0 items-center gap-2">
             {result?.source ? <SourceBadge source={result.source} attempts={result.attempts} /> : null}
-            {running ? <Ring /> : result?.cancelled ? <span className="text-xs">{t("متوقف شد")}</span> : isError ? <X className="size-3.5 text-bad" /> : null}
+            <StatusMark running={running} cancelled={Boolean(result?.cancelled)} isError={isError} karsara size="size-3.5" />
             <ChevronDown className={`size-3.5 transition-transform duration-200 ${expanded ? "rotate-180" : ""}`} />
           </span>
         </button>
-        {expanded && !running ? (
-          <div className="g-tool-body my-1 rounded-lg border px-3 py-2 text-sm">
-            <ToolBody toolName={toolName} args={args} result={result} isError={isError} callId={callId} />
-          </div>
-        ) : null}
+        <AnimatePresence initial={false}>
+          {expanded && !running ? (
+            <motion.div
+              key="kbody"
+              initial={{ height: 0, opacity: 0 }}
+              animate={{ height: "auto", opacity: 1 }}
+              exit={{ height: 0, opacity: 0 }}
+              transition={{ duration: 0.2, ease: [0.22, 1, 0.36, 1] }}
+              className="overflow-hidden"
+            >
+              <div className="g-tool-body my-1 rounded-lg border px-3 py-2 text-sm">
+                <ToolBody toolName={toolName} args={args} result={result} isError={isError} callId={callId} />
+              </div>
+            </motion.div>
+          ) : null}
+        </AnimatePresence>
       </div>
     );
   }
 
   return (
-    <div className={`my-2 overflow-hidden rounded-lg border bg-card ${isError ? "border-bad/50" : ""}`}>
+    <motion.div
+      initial={live ? { opacity: 0, y: 5 } : false}
+      animate={{ opacity: 1, y: 0 }}
+      transition={{ duration: 0.18, ease: [0.22, 1, 0.36, 1] }}
+      className={`my-2 overflow-hidden rounded-xl border bg-card transition-colors ${isError ? "border-bad/50" : ""}`}
+    >
       <button
         type="button"
         onClick={() => setOpen(!expanded)}
@@ -817,15 +921,7 @@ function GenericToolCard({ toolName, args = {}, result, isError, status, callId 
         {subtitle ? <span className="ltr min-w-0 truncate font-mono text-xs text-muted-foreground">{subtitle}</span> : null}
         <span className="ms-auto flex shrink-0 items-center gap-2">
           {result?.source ? <SourceBadge source={result.source} attempts={result.attempts} /> : null}
-          {running ? (
-            <Loader2 className="size-4 animate-spin text-muted-foreground" />
-          ) : result?.cancelled ? (
-            <span className="text-xs text-muted-foreground">{t("متوقف شد")}</span>
-          ) : isError ? (
-            <X className="size-4 text-bad" />
-          ) : (
-            <Check className="size-4 text-ok" />
-          )}
+          <StatusMark running={running} cancelled={Boolean(result?.cancelled)} isError={isError} />
           <motion.span animate={{ rotate: expanded ? 180 : 0 }} transition={{ duration: 0.2 }} className="flex">
             <ChevronDown className="size-4 text-muted-foreground" />
           </motion.span>
@@ -847,7 +943,7 @@ function GenericToolCard({ toolName, args = {}, result, isError, status, callId 
           </motion.div>
         ) : null}
       </AnimatePresence>
-    </div>
+    </motion.div>
   );
 }
 
@@ -885,9 +981,9 @@ function LazyToolBody({ toolName, args, lazy, callId }) {
   if (state.loaded) return <ToolBody toolName={toolName} args={args} result={state.loaded.result} isError={state.loaded.isError} />;
   if (state.failed) {
     return (
-      <p className="text-xs text-muted-foreground">
-        {t("نتیجه نیامد.")}{" "}
-        <button type="button" className="text-primary underline" onClick={() => setState((s) => ({ ...s, failed: false, attempt: s.attempt + 1 }))}>{t("تلاش دوباره")}</button>
+      <p className="flex items-center gap-1.5 text-xs text-muted-foreground">
+        {t("نتیجه نیامد.")}
+        <button type="button" title={t("تلاش دوباره")} aria-label={t("تلاش دوباره")} className="press inline-flex size-6 items-center justify-center rounded-md text-primary hover:bg-muted" onClick={() => setState((s) => ({ ...s, failed: false, attempt: s.attempt + 1 }))}><RotateCw className="size-3.5" /></button>
       </p>
     );
   }
@@ -1184,7 +1280,7 @@ function SecretRow({ name, value }) {
       <button type="button" onClick={() => setShown(!shown)} className="press shrink-0 text-muted-foreground hover:text-foreground" aria-label={t("نمایش")}>
         {shown ? <EyeOff className="size-3.5" /> : <Eye className="size-3.5" />}
       </button>
-      <button type="button" onClick={() => navigator.clipboard?.writeText(value).then(() => { setCopied(true); setTimeout(() => setCopied(false), 1500); }, () => {})} className="press shrink-0 text-muted-foreground hover:text-foreground" aria-label={t("کپی")}>
+      <button type="button" onClick={async () => { if (!(await copyText(value))) return toast.error(t("کپی نشد")); setCopied(true); setTimeout(() => setCopied(false), 1500); }} className="press shrink-0 text-muted-foreground hover:text-foreground" aria-label={t("کپی")}>
         {copied ? <Check className="size-3.5 text-ok" /> : <Copy className="size-3.5" />}
       </button>
     </div>

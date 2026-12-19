@@ -474,6 +474,26 @@ describe("scenario matrix: provider context management", () => {
     assert.ok(disk.messages.some((m) => m.role === "user" && /وضعیت بده و ادامه بده/.test(String(m.content))), "nudge landed in the session");
     assertSessionWellFormed(disk.messages, "nudge");
   });
+
+  it("a soft nudge (peer checkpoint) waits for the round boundary, is logged, and never makes two user turns in a row", async () => {
+    const cwd = tempWorkspace();
+    mock.play([
+      { type: "tool", id: "s1", name: "echo", args: { text: "x" } },
+      { type: "text", text: "تمام شد" },
+    ]);
+    const updates = [];
+    const agent = provider(baseUrl).create({ cwd, customTools: APPS });
+    const run = await agent.send("شروع", { onDelta: ({ update }) => updates.push(update) });
+    await run.nudge("[تذکر سیستمی] وضعیت را بگو", { soft: true });
+    const result = await run.wait();
+    assert.equal(result.status, "finished", "the request in flight was not aborted");
+    const disk = sessionOnDisk(cwd, agent.agentId);
+    const at = disk.messages.findIndex((m) => m.role === "user" && /وضعیت را بگو/.test(JSON.stringify(m.content)));
+    assert.ok(at > 0, "the note landed in the session");
+    assert.equal(disk.messages[at - 1].role, "tool", "after the tool round, not in the middle of it");
+    for (let i = 1; i < disk.messages.length; i += 1) assert.ok(!(disk.messages[i].role === "user" && disk.messages[i - 1].role === "user"), "no two user turns in a row");
+    assert.ok(updates.some((u) => u.type === "nudge" && u.kind === "note"), "the nudge is an event of the run");
+  });
 });
 
 describe("scenario matrix: guard and ask funnel (simulated owner)", () => {

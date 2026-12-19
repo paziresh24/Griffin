@@ -45,9 +45,21 @@ const MAX_DEPTH = 8;
 const seenSecrets = new Set();
 const MIN_SEEN = 12;
 
+// A value that is no credential by its shape: a URL or host name, a path, a sentence. Remembered, it
+// was masked in every chat for the rest of the process — a secret named GITLAB_URL turned every
+// mention of the GitLab address into *** (audit 2026-12). A URL's own password is remembered instead.
+const URL_LIKE = /^[a-z][a-z0-9+.-]*:\/\/\S+$/i;
+const HOST_OR_PATH = /^(?:[a-z0-9-]+\.)+[a-z]{2,}(?::\d+)?(?:\/\S*)?$|^[~.]?\/[\w./-]+$/i;
 function remember(value) {
-  const text = String(value);
-  if (text.length < MIN_SEEN) return;
+  let text = String(value);
+  if (URL_LIKE.test(text)) {
+    try {
+      text = decodeURIComponent(new URL(text).password || "");
+    } catch {
+      return;
+    }
+  }
+  if (text.length < MIN_SEEN || HOST_OR_PATH.test(text) || /\s/.test(text.trim())) return;
   seenSecrets.add(text);
   if (seenSecrets.size > 2000) seenSecrets.delete(seenSecrets.values().next().value);
 }
@@ -55,11 +67,18 @@ function remember(value) {
 // Free-text masking only for tools whose args/results are known to embed credentials verbatim.
 const LITERAL_TOOLS = new Set(["debug_exec", "kube_exec", "pg_query", "infisical_get", "infisical_upsert"]);
 
+// What follows «token:», «password=» in code and JSON without being a secret: a literal, a type, a
+// variable or a call that reads the secret from somewhere else. Masking those turned
+// `{"has_token":true}` into `{"has_token":***` and `password=os.environ["X"]` into broken code before
+// the model saw it (audit 2026-12).
+const NOT_A_SECRET_VALUE = /^(?:true|false|null|none|nil|undefined|string|number|boolean|bool|int|str|bytes|any|object|required|optional|\d{1,6}|\*+|<[^>]*>?|\[redacted\]|REDACTED)$|^[$%{([<]|^(?:process\.env|os\.environ|os\.getenv|env\.|getenv|secrets?\.|config\.|settings\.|self\.|this\.|ENV\[)|\(/i;
+const maskLiteral = (match, prefix, _group2, value) => (NOT_A_SECRET_VALUE.test(value) ? match : `${prefix}${MASK}`);
+
 function maskString(value, { literals = false } = {}) {
   let out = value;
   for (const secret of seenSecrets) if (out.includes(secret)) out = out.split(secret).join(MASK);
   out = out.replace(PEM_PRIVATE, MASK).replace(JWT, MASK).replace(TOKEN_LITERAL, MASK).replace(ARVAN_TOKEN, MASK);
-  if (literals) out = out.replace(LITERAL_SECRET, `$1${MASK}`);
+  if (literals) out = out.replace(LITERAL_SECRET, maskLiteral);
   return out.replace(SQL_PASSWORD, (_m, prefix) => `${prefix}'${MASK}'`);
 }
 
@@ -120,10 +139,16 @@ export function maskText(value) {
 // Text the owner did not type, made inert for the Claude CLI before it reaches the agent. The CLI
 // reads "@/any/path" (or "@.env", "@~/…") anywhere in a user message into the message (no tool
 // call, no permission check), and runs a message starting with "/" as a local command or skill. A
-// zero-width space after such an "@" and before a line's leading "/" keeps both as plain text. An
-// "@" inside a word (an email, git@host:repo) is not a mention and stays. Applying it twice adds
-// nothing.
-export const inertText = (text) => String(text ?? "").replace(/(?<![\p{L}\p{N}_.+-])@(?!\u200b)/gu, "@\u200b").replace(/^(\s*)\//gm, "$1\u200b/");
+// zero-width space after such an "@" and before the message's leading "/" keeps both as plain text.
+// Only where the CLI would act (audit 2026-12: U+200B in every "@decorator", "@Override", "@user" and
+// before every line's "/" broke code and repo_edit matches): an "@" that starts a path or an MCP
+// resource (\u00ab@/\u2026\u00bb, \u00ab@~/\u2026\u00bb, \u00ab@./\u2026\u00bb, \u00ab@.env\u00bb, \u00ab@"\u2026"\u00bb, \u00ab@src/x\u00bb, \u00ab@file.txt\u00bb, \u00ab@server:res\u00bb), and a "/" that
+// starts the message itself \u2014 a "/" on a later line is no command. An "@" inside a word (an email,
+// git@host:repo) is not a mention and stays. Applying it twice adds nothing.
+export const inertText = (text) =>
+  String(text ?? "")
+    .replace(/(?<![\p{L}\p{N}_.+-])@(?!\u200b)(?=["'~./\\]|[\w.-]*[/\\][^\s]|[\w-]+(?:\.[\w-]+)*\.[A-Za-z0-9]{1,8}(?![\w(])|[\w-]+:[\w/])/gu, "@\u200b")
+    .replace(/^(\s*)\//, "$1\u200b/");
 
 // The way out: an agent copies what it read, so an inert "@\u200busername" can come back in a
 // Telegram send or a chat lookup, where it is no longer a mention or a resolvable handle. Every

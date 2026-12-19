@@ -7,7 +7,7 @@ import { clockLabel, exactTime } from "../elapsed.js";
 import { locale, t } from "../i18n.js";
 import { useLook } from "../ui-prefs.js";
 import { NovaMascot } from "./NovaMascot.jsx";
-import { askConfirm, askPrompt } from "../dialog.jsx";
+import { askConfirm } from "../dialog.jsx";
 
 // Griffin's incident layer: alerts from this install's data sources (Grafana-style: the broker's clusters,
 // Alertmanager/Grafana/Prometheus, a webhook, a Telegram alert channel) grouped into incidents, sorted
@@ -73,10 +73,46 @@ export function IncidentsPage({ onBack }) {
               {t("منابع داده")}
             </button>
           </div>
+          <OpsModeChoice />
         </div>
         {tab === "incidents" ? <IncidentsTab onSources={() => setTab("sources")} /> : <SourcesTab />}
       </div>
     </div>
+  );
+}
+
+// OPS_MODE where the incidents are (it sat only under Settings → بازارچه): what the ops room does
+// with them. Owner only (a member's /api/config answer has no rows); it takes effect after a restart.
+const OPS_MODES = [["off", t("خاموش")], ["record", t("فقط ثبت")], ["critical", t("فقط بحرانی‌ها")], ["shadow", t("سایه")]];
+function OpsModeChoice() {
+  const [value, setValue] = useState(null);
+  const [busy, setBusy] = useState(false);
+  useEffect(() => {
+    api("/api/config").then((d) => {
+      const row = (d?.settings || []).find((r) => r.key === "OPS_MODE");
+      if (row) setValue(row.effective || row.value || "off");
+    }, () => {});
+  }, []);
+  if (value == null) return null;
+  const pick = async (next) => {
+    setBusy(true);
+    try {
+      await api("/api/config", { method: "PATCH", body: { OPS_MODE: next } });
+      setValue(next);
+      toast.success(t("ذخیره شد؛ بعد از راه‌اندازی دوباره اعمال می‌شود"));
+    } catch (e) {
+      toast.error(e.message);
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <label className="ms-auto flex items-center gap-1.5 text-xs text-muted-foreground" title={t("اتاق عملیات با حادثه‌ها چه کند")}>
+      <span className="hidden sm:inline">{t("اتاق عملیات")}</span>
+      <select disabled={busy} value={value} onChange={(e) => pick(e.target.value)} className="rounded-lg border bg-background px-2 py-1 text-xs">
+        {OPS_MODES.map(([id, label]) => <option key={id} value={id}>{label}</option>)}
+      </select>
+    </label>
   );
 }
 
@@ -232,26 +268,17 @@ function AlertGroup({ items, expanded, setExpanded, onChanged }) {
   );
 }
 
+// «عمدی است»: one small form (which member, why, for how long) instead of three prompts in a row.
 function AckButton({ incident: i, onDone }) {
   const [busy, setBusy] = useState(false);
+  const [form, setForm] = useState(null); // { member, reason, days } while it is open
   const acked = Boolean(i.ack);
-  async function run() {
-    let body;
-    if (acked) {
-      body = { remove: true, member: i.ack[0]?.member || "" };
-    } else {
-      const member = i.members.length > 1 ? (await askPrompt(t("کدام مورد عمدی است؟ خالی = کل حادثه\n{join}", { join: i.members.slice(0, 10).join("\n") }), "")) : "";
-      if (member === null) return;
-      const reason = (await askPrompt(t("چرا عمدی است؟ ({name} دیگر برای این بیدار نمی‌شود)", { name: BRAND.name }), ""));
-      if (!reason) return;
-      const days = (await askPrompt(t("تا چند روز؟ خالی = تا وقتی برش دارید"), ""));
-      if (days === null) return;
-      body = { member: member.trim(), reason, ...(Number(days) > 0 ? { days: Number(days) } : {}) };
-    }
+  async function send(body) {
     setBusy(true);
     try {
       await api(`/api/incidents/${i.id}/ack`, { method: "POST", body });
       toast.success(acked ? t("برداشته شد") : t("ثبت شد: عمدی"));
+      setForm(null);
       onDone?.();
     } catch (e) {
       toast.error(e.message);
@@ -259,10 +286,52 @@ function AckButton({ incident: i, onDone }) {
       setBusy(false);
     }
   }
+  if (acked) {
+    return (
+      <button type="button" disabled={busy} onClick={() => send({ remove: true, member: i.ack[0]?.member || "" })} className="press rounded-full border px-3 py-1 text-xs hover:bg-muted">
+        {t("برداشتن «عمدی»")}
+      </button>
+    );
+  }
+  if (!form) {
+    return (
+      <button type="button" onClick={() => setForm({ member: "", reason: "", days: "" })} className="press rounded-full border px-3 py-1 text-xs hover:bg-muted">
+        {t("عمدی است")}
+      </button>
+    );
+  }
+  const field = "w-full rounded-lg border bg-background px-2.5 py-1.5 text-xs outline-none focus:border-primary";
   return (
-    <button type="button" disabled={busy} onClick={run} className="press rounded-full border px-3 py-1 text-xs hover:bg-muted">
-      {acked ? t("برداشتن «عمدی»") : t("عمدی است")}
-    </button>
+    <form
+      className="w-full space-y-2 rounded-xl border bg-muted/30 p-2.5 text-xs"
+      onSubmit={(e) => {
+        e.preventDefault();
+        if (!form.reason.trim()) return;
+        send({ member: form.member.trim(), reason: form.reason.trim(), ...(Number(form.days) > 0 ? { days: Number(form.days) } : {}) });
+      }}
+    >
+      {i.members.length > 1 ? (
+        <label className="block space-y-1">
+          <span className="text-muted-foreground">{t("کدام مورد عمدی است؟")}</span>
+          <select className={field} value={form.member} onChange={(e) => setForm({ ...form, member: e.target.value })}>
+            <option value="">{t("کل حادثه")}</option>
+            {i.members.slice(0, 30).map((m) => <option key={m} value={m}>{m}</option>)}
+          </select>
+        </label>
+      ) : null}
+      <label className="block space-y-1">
+        <span className="text-muted-foreground">{t("چرا عمدی است؟ ({name} دیگر برای این بیدار نمی‌شود)", { name: BRAND.name })}</span>
+        <input autoFocus className={field} value={form.reason} onChange={(e) => setForm({ ...form, reason: e.target.value })} dir="auto" />
+      </label>
+      <label className="block space-y-1">
+        <span className="text-muted-foreground">{t("تا چند روز؟ خالی = تا وقتی برش دارید")}</span>
+        <input className={field} inputMode="numeric" value={form.days} onChange={(e) => setForm({ ...form, days: e.target.value.replace(/[\u06F0-\u06F9]/g, (d) => String(d.charCodeAt(0) - 0x06f0)).replace(/\D/g, "") })} dir="ltr" />
+      </label>
+      <div className="flex gap-2">
+        <button type="submit" disabled={busy || !form.reason.trim()} className="press rounded-full bg-primary px-3 py-1 font-medium text-primary-foreground disabled:opacity-50">{t("ثبت")}</button>
+        <button type="button" onClick={() => setForm(null)} className="press rounded-full bg-muted px-3 py-1">{t("انصراف")}</button>
+      </div>
+    </form>
   );
 }
 

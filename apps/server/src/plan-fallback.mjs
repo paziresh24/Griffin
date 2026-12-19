@@ -257,9 +257,12 @@ export function pickFallback(list, current, { usable, nameOf, kindOf = (id) => i
 // The automatic switch's reach (Engines page, owner 2026-11-14): the chat's first engine (home) always
 // stays; any other candidate stays only when its account takes part in the switch (auto) and, with
 // sameKind, when it is of home's kind. Nothing to compare without a home: the list as it is.
-export function scopeSwitch(list, { home, auto, kind, sameKind }) {
+// keep(c): a candidate that stays even when «same kind only» is on — a model of the same score as the chat's
+// own (model-tier.mjs): that is the stricter promise (owner 2026-12-16: every colleague's chat died on
+// «You've hit your 5-hour limit» because the only other Claude login was broken and «same kind» closed the rest).
+export function scopeSwitch(list, { home, auto, kind, sameKind, keep = () => false }) {
   if (!home) return list;
-  return list.filter((c) => c.provider === home.provider || (auto(c.provider) && (!sameKind || kind(c.provider) === kind(home.provider))));
+  return list.filter((c) => c.provider === home.provider || (auto(c.provider) && (!sameKind || kind(c.provider) === kind(home.provider) || keep(c))));
 }
 
 export function soonestFutureReset(times, { errorResetAt = null, now = Date.now() } = {}) {

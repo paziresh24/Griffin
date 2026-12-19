@@ -4,7 +4,10 @@ import { ENGINE_LOGOS } from "../engine-logos.js";
 
 export { ACP_LOGO, engineLogoId, engineIconSrc } from "../engine-logos.js";
 
-const sized = (svg) => svg.replace("<svg ", '<svg width="100%" height="100%" ');
+const sized = (svg) =>
+  svg
+    .replace(/\s(?:width|height)="[^"]*"/g, "")
+    .replace("<svg ", '<svg width="100%" height="100%" ');
 const dataUrl = (svg) => `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`;
 const IMG = Object.fromEntries(Object.entries(ENGINE_LOGOS).filter(([, l]) => l.kind === "color").map(([id, l]) => [id, dataUrl(sized(l.svg))]));
 

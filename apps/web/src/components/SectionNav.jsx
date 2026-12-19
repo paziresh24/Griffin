@@ -11,7 +11,7 @@ import { useBackClose } from "../lib/back-stack.js";
 import { useEffect, useRef, useState } from "react";
 import { Dialog, Popover } from "radix-ui";
 import { Command } from "cmdk";
-import { AlarmClock, ChevronUp, Command as CommandIcon, Grip, MessageCircle, MessageSquare, Moon, PanelLeftClose, Pin, PinOff, Plus, Radar, Search, Settings2, Store, Sun, TerminalSquare, Users } from "lucide-react";
+import { AlarmClock, ChevronUp, Command as CommandIcon, Grip, Loader2, MessageCircle, MessageSquare, Moon, PanelLeftClose, Pin, PinOff, Plus, Radar, Search, Settings2, Sparkles, Store, Sun, TerminalSquare, Users } from "lucide-react";
 import { orderNav } from "../drag.js";
 import { moduleNavItems, sectionOn } from "../modules.js";
 import { isMember } from "../auth-me.js";
@@ -19,7 +19,10 @@ import { useModuleBadges, useModuleList, useModuleRoute } from "../module-hooks.
 import { badgeText } from "../chat-tools.js";
 import { NAV_ITEMS, setUiPrefs, useLook, useUiPrefs } from "../ui-prefs.js";
 import { isPlainClick } from "../sidebar-width.js";
-import { api, navigate } from "../api.js";
+import { navigate } from "../api.js";
+import { foldText } from "../chat-list.js";
+import { focusText } from "../focus.js";
+import { useChatSearch } from "./ChatSearch.jsx";
 import { MODULE_ICONS } from "./ModulePage.jsx";
 import { useNavDrag } from "./SidebarDrag.jsx";
 import { locale, t, isRtl } from "../i18n.js";
@@ -356,12 +359,14 @@ export function SectionsPalette({ chats = [], onNewChat = null, theme = "dark", 
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
   useBackClose(open, () => setOpen(false));
-  const [remoteHits, setRemoteHits] = useState([]);
-  const on = nova || navStyleOf(flags) === "menu";
+  // The sidebar's own search (ChatSearch.jsx): words in messages (with their snippet) and the descriptive one.
+  const search = useChatSearch(open ? query : "", { delay: 180 });
+  const on = true; // Ctrl/⌘+K works across ALL skins & nav styles!
   useEffect(() => {
     if (!on) return undefined;
     const onKey = (event) => {
-      if (!(event.ctrlKey || event.metaKey) || event.altKey || event.shiftKey || event.key.toLowerCase() !== "k") return;
+      if (!(event.ctrlKey || event.metaKey) || event.altKey || event.shiftKey) return;
+      if (event.code !== "KeyK" && event.key.toLowerCase() !== "k") return;
       event.preventDefault();
       setOpen((v) => !v);
     };
@@ -374,29 +379,33 @@ export function SectionsPalette({ chats = [], onNewChat = null, theme = "dark", 
     };
   }, [on]);
   useEffect(() => {
-    if (!open) { setQuery(""); setRemoteHits([]); }
+    if (!open) setQuery("");
   }, [open]);
-  useEffect(() => {
-    if (!open || !nova) { setRemoteHits([]); return; }
-    const qStr = query.trim();
-    if (qStr.length < 2) { setRemoteHits([]); return; }
-    let alive = true;
-    const timer = setTimeout(() => {
-      api(`/api/chats/search?q=${encodeURIComponent(qStr)}&limit=8`).then((r) => {
-        if (alive) setRemoteHits(Array.isArray(r?.hits) ? r.hits : []);
-      }).catch(() => {});
-    }, 180);
-    return () => { alive = false; clearTimeout(timer); };
-  }, [open, nova, query]);
+  const describing = search.describing;
+  const runDescribe = () => search.describe();
+  const describedHits = search.described ? search.hits || [] : [];
+  const remoteHits = !search.described ? search.hits || [] : [];
   if (!on) return null;
   const close = () => setOpen(false);
   const q = query.trim();
-  const qLow = q.toLowerCase();
+  // cmdk's own filter is off (shouldFilter={false}): it filtered the server's hits a second time by
+  // their visible label, so a chat found by its messages vanished. Titles, sections and commands are
+  // matched here instead, folded like the sidebar's (yeh/kaf, the half-space left out).
+  const fold = (s) => foldText(String(s || "").replace(/‌/g, ""));
+  const qFold = fold(q);
+  const matches = (...texts) => !q || texts.some((s) => fold(s).includes(qFold));
   const found = q
-    ? chats.filter((c) => !c.sideOf && String(c.title || "").toLowerCase().includes(qLow)).slice(0, 10)
-    : (nova ? chats.filter((c) => !c.sideOf && !c.archived && (!c.source || c.source === "manual") && !c.jobId && !c.peer).slice(0, 10) : []);
+    ? chats.filter((c) => !c.sideOf && matches(c.title)).slice(0, 10)
+    : chats.filter((c) => !c.sideOf && !c.archived).slice(0, 10);
   const seen = new Set(found.map((c) => c.id));
-  const extraHits = nova ? remoteHits.filter((h) => !seen.has(h.chatId || h.id)).slice(0, 6) : [];
+  const extraHits = remoteHits.filter((h) => !seen.has(h.chatId || h.id)).slice(0, 8);
+  const chatTitleOf = (id, fallback) => chats.find((c) => c.id === id)?.title || fallback || t("گفتگو");
+  const plain = (snippet) => String(snippet || "").replace(/[\u0002\u0003]/g, "");
+  // A chat found by its words opens where they are (older pages fetched when needed, focus.js).
+  const openHit = (id) => {
+    navigate(id);
+    focusText(q);
+  };
   const item = (key, value, Icon, label, kind, onSelect) => (
     <Command.Item key={key} value={value} onSelect={() => { close(); onSelect(); }} className="g-sn-palette-item">
       <Icon className="size-4" />
@@ -410,7 +419,7 @@ export function SectionsPalette({ chats = [], onNewChat = null, theme = "dark", 
         <Dialog.Overlay className="overlay fixed inset-0 z-[68] bg-black/45 backdrop-blur-[2px]" />
         <Dialog.Content dir={isRtl ? "rtl" : "ltr"} className={`g-sn-palette pop fixed z-[69] overflow-hidden border bg-card shadow-2xl ${nova ? "g-nova-palette inset-0 flex h-dvh w-screen flex-col rounded-none border-0 sm:inset-auto sm:left-1/2 sm:top-[10vh] sm:block sm:h-auto sm:w-[min(35rem,calc(100vw-2rem))] sm:-translate-x-1/2 sm:rounded-[14px] sm:border" : "left-1/2 top-[10vh] w-[min(35rem,calc(100vw-2rem))] -translate-x-1/2 rounded-[14px]"}`}>
           <Dialog.Title className="sr-only">{t("جستجو")}</Dialog.Title>
-          <Command loop>
+          <Command loop shouldFilter={false}>
             <div className="g-sn-palette-input">
               <Search className="size-[18px] shrink-0 text-muted-foreground" />
               <Command.Input autoFocus value={query} onValueChange={setQuery} placeholder={nova ? t("جستجو در گفتگوها و بخش‌ها…") : t("برو به بخش، گفتگو یا کار…")} />
@@ -418,39 +427,56 @@ export function SectionsPalette({ chats = [], onNewChat = null, theme = "dark", 
               <button type="button" onClick={() => setOpen(false)} className="inline-flex h-8 items-center rounded-lg px-2 text-sm text-muted-foreground hover:bg-muted hover:text-foreground sm:hidden">{t("بستن")}</button>
             </div>
             <Command.List className="scrollbar-thin max-h-[calc(100dvh-76px)] overflow-y-auto p-1.5 sm:max-h-[380px]">
-              <Command.Empty className="px-3 py-8 text-center text-sm text-muted-foreground"><div className="flex flex-col items-center gap-2">{nova ? <NovaMascot size={42} mood="curious" /> : null}<span>{t("چیزی پیدا نشد")}</span></div></Command.Empty>
-              {nova && (found.length > 0 || extraHits.length > 0) ? (
-                <Command.Group heading={q ? t("نتایج گفتگوها") : t("گفتگوهای اخیر")}>
-                  {found.map((c) => item(`c:${c.id}`, t("گفتگو {title} {id}", { title: c.title, id: c.id }), MessageSquare, c.title, t("گفتگو"), () => navigate(c.id)))}
-                  {extraHits.map((h) => {
+              <Command.Empty className="px-3 py-8 text-center text-sm text-muted-foreground">
+                <div className="flex flex-col items-center gap-2.5">
+                  {nova ? <NovaMascot size={42} mood="curious" /> : null}
+                  <span>{t("چیزی پیدا نشد")}</span>
+                  {q.length >= 3 ? (
+                    <button type="button" onClick={runDescribe} disabled={describing} className="press inline-flex items-center gap-1.5 rounded-lg bg-primary/10 px-3 py-1.5 text-xs font-medium text-primary hover:bg-primary/15 disabled:opacity-60">
+                      {describing ? <Loader2 className="size-3.5 animate-spin" /> : <Sparkles className="size-3.5" />}
+                      {t("جستجوی توصیفی با هوش مصنوعی")}
+                    </button>
+                  ) : null}
+                </div>
+              </Command.Empty>
+              {q.length >= 3 ? (
+                <div className="mb-1 flex items-center justify-between gap-2 rounded-lg bg-muted/40 px-2.5 py-1.5 text-xs">
+                  <span className="truncate text-muted-foreground">{t("یادَت نیست اسمش چی بود؟ توصیفی بگرد")}</span>
+                  <button type="button" onClick={runDescribe} disabled={describing} className="press inline-flex shrink-0 items-center gap-1 rounded-md bg-primary/10 px-2 py-1 font-medium text-primary hover:bg-primary/15 disabled:opacity-60">
+                    {describing ? <Loader2 className="size-3 animate-spin" /> : <Sparkles className="size-3" />}
+                    {t("جستجوی توصیفی")}
+                  </button>
+                </div>
+              ) : null}
+              {describedHits.length > 0 ? (
+                <Command.Group heading={t("نتایج جستجوی توصیفی")}>
+                  {describedHits.map((h) => {
                     const id = h.chatId || h.id;
-                    return item(`hit:${id}`, `${h.title || ""} ${h.snippet || ""} ${q}`, MessageSquare, h.title || t("گفتگو"), t("متن"), () => navigate(id));
+                    const title = chatTitleOf(id, h.title);
+                    const why = h.why || h.snippet || "";
+                    return item(`desc:${id}`, `desc:${id}`, Sparkles, title, why ? why.slice(0, 36) : t("توصیفی"), () => navigate(id));
                   })}
                 </Command.Group>
               ) : null}
-              {nova ? (
-                <Command.Group heading={t("کارها")}>
-                  {item("new", t("کار گفتگوی جدید"), Plus, t("گفتگوی جدید"), t("کار"), () => (onNewChat ? onNewChat() : navigate(null)))}
-                  {onTheme ? item("theme", `${t("تم روشن")} ${t("تم تیره")} theme dark light`, theme === "dark" ? Sun : Moon, theme === "dark" ? t("تغییر به تم روشن") : t("تغییر به تم تیره"), t("ظاهر"), () => onTheme(theme === "dark" ? "light" : "dark")) : null}
-                  {item("settings", t("کار تنظیمات"), Settings2, t("تنظیمات"), t("کار"), () => goTo("/settings"))}
+              {(found.length > 0 || extraHits.length > 0) ? (
+                <Command.Group heading={q ? t("نتایج گفتگوها") : t("گفتگوهای اخیر")}>
+                  {found.map((c) => item(`c:${c.id}`, `c:${c.id}`, MessageSquare, c.title, t("گفتگو"), () => navigate(c.id)))}
+                  {extraHits.map((h) => {
+                    const id = h.chatId || h.id;
+                    const title = chatTitleOf(id, h.title);
+                    return item(`hit:${id}`, `hit:${id}`, MessageSquare, title, h.snippet ? plain(h.snippet).slice(0, 32) : t("متن"), () => openHit(id));
+                  })}
                 </Command.Group>
               ) : null}
-              <Command.Group heading={t("بخش‌ها")}>
-                {items.map((s) => item(s.id, t("بخش {label}", { label: s.label }), s.icon, s.label, t("بخش"), () => goTo(s.path)))}
-                {item("market", t("بخش بازارچه"), Store, t("بازارچه"), t("بخش"), openMarket)}
+              <Command.Group heading={t("کارها")}>
+                {matches(t("گفتگوی جدید"), "new chat") ? item("new", "new", Plus, t("گفتگوی جدید"), t("کار"), () => (onNewChat ? onNewChat() : navigate(null))) : null}
+                {onTheme && matches(t("تم روشن"), t("تم تیره"), "theme dark light") ? item("theme", "theme", theme === "dark" ? Sun : Moon, theme === "dark" ? t("تغییر به تم روشن") : t("تغییر به تم تیره"), t("ظاهر"), () => onTheme(theme === "dark" ? "light" : "dark")) : null}
+                {matches(t("تنظیمات"), "settings") ? item("settings", "settings", Settings2, t("تنظیمات"), t("کار"), () => goTo("/settings")) : null}
               </Command.Group>
-              {!nova && found.length ? (
-                <Command.Group heading={t("گفتگوها")}>
-                  {found.map((c) => item(`c:${c.id}`, t("گفتگو {title} {id}", { title: c.title, id: c.id }), MessageSquare, c.title, t("گفتگو"), () => navigate(c.id)))}
-                </Command.Group>
-              ) : null}
-              {!nova ? (
-                <Command.Group heading={t("کارها")}>
-                  {item("new", t("کار گفتگوی جدید"), Plus, t("گفتگوی جدید"), t("کار"), () => (onNewChat ? onNewChat() : navigate(null)))}
-                  {onTheme ? item("theme", `${t("تم روشن")} ${t("تم تیره")} theme dark light`, theme === "dark" ? Sun : Moon, theme === "dark" ? t("تغییر به تم روشن") : t("تغییر به تم تیره"), t("ظاهر"), () => onTheme(theme === "dark" ? "light" : "dark")) : null}
-                  {item("settings", t("کار تنظیمات"), Settings2, t("تنظیمات"), t("کار"), () => goTo("/settings"))}
-                </Command.Group>
-              ) : null}
+              <Command.Group heading={t("بخش‌ها")}>
+                {items.filter((s) => matches(s.label, s.id)).map((s) => item(s.id, `section:${s.id}`, s.icon, s.label, t("بخش"), () => goTo(s.path)))}
+                {!isMember() && matches(t("بازارچه"), "market") ? item("market", "market", Store, t("بازارچه"), t("بخش"), openMarket) : null}
+              </Command.Group>
             </Command.List>
             <div className="g-sn-palette-foot hidden sm:flex">
               <span><kbd className="g-sn-kbd">↑</kbd><kbd className="g-sn-kbd">↓</kbd> {t("انتخاب")}</span>

@@ -49,16 +49,64 @@ export function WorkbenchPage({ onBack }) {
   );
 }
 
+// A chat's terminal outlives the panel that shows it: moved between the bottom strip and the workspace
+// pane («نوا»), it keeps its output, folder and history (audit 12-17: the move wiped everything), and a
+// command still running when it moved lands in the same place. Keyed by `session` (chat id : tab).
+const termSessions = new Map(); // session -> { lines, cwd, history, busy, listeners }
+function termSession(key, init) {
+  if (!key) return null;
+  if (!termSessions.has(key)) {
+    termSessions.set(key, { ...init(), listeners: new Set() });
+    if (termSessions.size > 40) termSessions.delete(termSessions.keys().next().value);
+  }
+  return termSessions.get(key);
+}
+/** The terminal tabs a chat has open (shared by both places a chat's terminal shows). */
+const termTabs = new Map();
+export function useTermTabs(chatId) {
+  const [tabs, setTabsState] = useState(() => termTabs.get(chatId) || { tabs: [1], current: 1 });
+  const set = (next) => {
+    termTabs.set(chatId, next);
+    setTabsState(next);
+  };
+  return [tabs, set];
+}
+
 // path: where a command runs. A chat's own folder (ChatPane.jsx) starts with no cwd: the server starts it there.
-export function Terminal({ path = "/api/sandbox/exec", startCwd = "/root", intro = null }) {
-  const [lines, setLines] = useState([{ kind: "info", text: intro || t("ترمینال sandbox. یک دستور بنویس و Enter بزن.") }]);
+export function Terminal({ path = "/api/sandbox/exec", startCwd = "/root", intro = null, session = null }) {
+  const first = () => ({ lines: [{ kind: "info", text: intro || t("ترمینال sandbox. یک دستور بنویس و Enter بزن.") }], cwd: startCwd, history: [], busy: false });
+  const kept = termSession(session, first);
+  const [lines, setLinesState] = useState(() => (kept ? kept.lines : first().lines));
   const [cmd, setCmd] = useState("");
-  const [cwd, setCwd] = useState(startCwd);
-  const [busy, setBusy] = useState(false);
-  const [history, setHistory] = useState([]);
+  const [cwd, setCwdState] = useState(() => (kept ? kept.cwd : startCwd));
+  const [busy, setBusyState] = useState(() => Boolean(kept?.busy));
+  const [history, setHistoryState] = useState(() => (kept ? kept.history : []));
   const [hi, setHi] = useState(-1);
   const endRef = useRef(null);
   useEffect(() => { endRef.current?.scrollIntoView(); }, [lines]);
+  // Every change goes to the session too, and a session changed elsewhere (a run that finished after
+  // the panel moved) shows here.
+  useEffect(() => {
+    if (!kept) return undefined;
+    const sync = () => {
+      setLinesState(kept.lines);
+      setCwdState(kept.cwd);
+      setBusyState(kept.busy);
+      setHistoryState(kept.history);
+    };
+    kept.listeners.add(sync);
+    sync();
+    return () => kept.listeners.delete(sync);
+  }, [kept]);
+  const write = (field, setter) => (value) => {
+    if (!kept) return setter(value);
+    kept[field] = typeof value === "function" ? value(kept[field]) : value;
+    for (const fn of kept.listeners) fn();
+  };
+  const setLines = write("lines", setLinesState);
+  const setCwd = write("cwd", setCwdState);
+  const setBusy = write("busy", setBusyState);
+  const setHistory = write("history", setHistoryState);
 
   const run = async () => {
     const command = cmd.trim();

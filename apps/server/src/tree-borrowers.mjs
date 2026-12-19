@@ -7,7 +7,24 @@
 
 const MAX_HOPS = 20;
 
-const upOf = (store, chat) => chat?.side_of || store.getKv?.(`fork-of:${chat?.id}`) || null;
+// A sub-agent chat (ask_agent / delegate / run_workers / consult: parent_chat_id) with no repo of its own
+// works in its parent's tree too (2026-12-18: it lost the worktree and every repo_* tool, so a worker
+// asked to read the code could not).
+const upOf = (store, chat) => chat?.side_of || store.getKv?.(`fork-of:${chat?.id}`) || (chat?.parent_chat_id && !chat.repo ? chat.parent_chat_id : null);
+
+// Sub-agent chats of these parents that have no repo of their own (they work in the parent's tree).
+function subAgentRows(store, parentId) {
+  if (!store.db?.prepare) return [];
+  try {
+    return store.db
+      .prepare(`SELECT c.id, c.archived, EXISTS (SELECT 1 FROM runs r WHERE r.chat_id = c.id AND r.status = 'running') AS running
+        FROM chats c WHERE c.parent_chat_id = ? AND (c.repo IS NULL OR c.repo = '')`)
+      .all(String(parentId))
+      .map((row) => ({ id: row.id, archived: row.archived, running: Boolean(row.running), subAgent: true }));
+  } catch {
+    return [];
+  }
+}
 
 // The chat whose worktree this chat works in: up through side_of / fork-of to the first chat that
 // has neither (a fork of a fork works where its source did).
@@ -23,13 +40,15 @@ export function treeOwnerId(store, chatId) {
   return id;
 }
 
-// Every chat working in this chat's tree (side chats, forks, and theirs), with archived.
+// Every chat working in this chat's tree (side chats, forks, sub-agent chats, and theirs), with archived.
+// A sub-agent row carries subAgent: true.
 export function treeBorrowers(store, chatId) {
   const out = [];
   const seen = new Set([chatId]);
   const queue = [chatId];
   while (queue.length && out.length < 500) {
-    for (const row of store.listTreeBorrowers(queue.shift())) {
+    const id = queue.shift();
+    for (const row of [...store.listTreeBorrowers(id), ...subAgentRows(store, id)]) {
       if (seen.has(row.id)) continue;
       seen.add(row.id);
       out.push(row);
@@ -39,7 +58,8 @@ export function treeBorrowers(store, chatId) {
   return out;
 }
 
-export const hasLiveBorrower = (store, chatId) => treeBorrowers(store, chatId).some((row) => !row.archived);
+// Sub-agent chats are never archived by anyone: one holds an archived chat's tree only while it runs.
+export const hasLiveBorrower = (store, chatId) => treeBorrowers(store, chatId).some((row) => (row.subAgent ? row.running && !row.archived : !row.archived));
 
 // After a change to chatId: the chat whose tree may be given back now — its tree's owner, once that
 // owner is archived and nobody working in its tree is still open — or null.

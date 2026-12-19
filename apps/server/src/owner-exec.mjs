@@ -24,31 +24,63 @@ export const OUTSIDE_TEXT_TOOLS = Object.freeze([
   "chrome_tabs", "chrome_snapshot", "chrome_act", "chrome_eval", "chrome_devtools", "chrome_cdp",
   "network_ask", "network_reply", "chat_read", "inbox_list", "feed_read", "team_threads",
 ]);
+// Text other people wrote that comes back from the platform (audit High-4): pod logs, MR/issue
+// bodies and files of any GitLab project, database rows, object-store files. They taint an owner
+// chat's griffin-owner exec, not the ops room's (reading logs is how the room finds a cause).
+export const PLATFORM_TEXT_TOOLS = Object.freeze([
+  "kube_logs", "gitlab_file", "gitlab_mr", "gitlab_mr_changes", "gitlab_search", "gitlab_commits",
+  "pg_query", "sepidar_query", "s3_get",
+]);
+const OWNER_TAINT_TOOLS = Object.freeze([...OUTSIDE_TEXT_TOOLS, ...PLATFORM_TEXT_TOOLS]);
 
 // A user event whose `from` is not one of these was written by someone else. "reminder" is this
 // chat's own `later` note (app.mjs), written by its agent: it carries nothing the chat had not seen.
 const OWN_FROM = Object.freeze(["owner_web", "reminder"]);
+// The ops room is fed by the alert intake (from kind "incident"): its own input, not a stranger's.
+const OPS_FROM = Object.freeze([...OWN_FROM, "incident"]);
 
-const TAINT_SQL = `
+const taintSql = (ids, tools, from) => `
   SELECT 1 FROM events
-  WHERE chat_id IN (?, ?) AND (
-    (type = 'tool.started' AND json_extract(data, '$.name') IN (${OUTSIDE_TEXT_TOOLS.map(() => "?").join(", ")}))
-    OR (type = 'user' AND json_extract(data, '$.from') IS NOT NULL AND COALESCE(json_extract(data, '$.from.kind'), '') NOT IN (${OWN_FROM.map(() => "?").join(", ")})))
+  WHERE chat_id IN (${ids.map(() => "?").join(", ")}) AND (
+    (type = 'tool.started' AND json_extract(data, '$.name') IN (${tools.map(() => "?").join(", ")}))
+    OR (type = 'user' AND json_extract(data, '$.from') IS NOT NULL AND COALESCE(json_extract(data, '$.from.kind'), '') NOT IN (${from.map(() => "?").join(", ")})))
   LIMIT 1`;
 
 /** ownerExecTrust(chatId) → true when kube_exec in this chat may run as griffin-owner, decided
  *  at call time (a chat can read Telegram mid-run). */
 export function createOwnerExecTrust({ store, ownerRooted }) {
-  let stmt = null;
-  const tainted = (id, root) => Boolean((stmt ||= store.db.prepare(TAINT_SQL)).get(id, root, ...OUTSIDE_TEXT_TOOLS, ...OWN_FROM));
+  const stmts = new Map(); // `${ids}|${ops}` -> prepared statement
+  // Every chat whose context this one carries: itself, each parent up to the root (an intermediate
+  // delegated chat can read outside text too — audit High-4), a side chat's main chat, a fork's source.
+  function chainOf(chatId) {
+    const ids = [];
+    const queue = [String(chatId)];
+    while (queue.length && ids.length < 24) {
+      const id = queue.shift();
+      if (!id || ids.includes(id)) continue;
+      ids.push(id);
+      const chat = store.getChat?.(id);
+      for (const up of [chat?.parent_chat_id, chat?.side_of, store.getKv?.(`fork-of:${id}`)]) if (up) queue.push(String(up));
+    }
+    return ids;
+  }
+  const tainted = (ids, tools, from) => {
+    const key = `${ids.length}|${tools.length}|${from.length}`;
+    if (!stmts.has(key)) stmts.set(key, store.db.prepare(taintSql(ids, tools, from)));
+    return Boolean(stmts.get(key).get(...ids, ...tools, ...from));
+  };
   return function ownerExecTrust(chatId) {
     if (!chatId) return false;
     const root = store.rootChatId?.(chatId) || chatId;
     const rootChat = store.getChat?.(root);
     if (!rootChat || rootChat.sim) return false;
-    if (rootChat.caller === OPS_CALLER) return true;
+    const ids = chainOf(chatId);
+    if (!ids.includes(String(root))) ids.push(String(root));
+    // The ops room's emergency work runs as owner — unless the room (or a chat under it) read
+    // someone else's text; the alert intake's own messages do not count (was: always, audit High-4).
+    if (rootChat.caller === OPS_CALLER) return !tainted(ids, OUTSIDE_TEXT_TOOLS, OPS_FROM);
     if (!ownerChat(store, chatId, { ownerRooted })) return false;
-    return !tainted(chatId, root);
+    return !tainted(ids, OWNER_TAINT_TOOLS, OWN_FROM);
   };
 }
 

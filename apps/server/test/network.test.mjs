@@ -589,3 +589,52 @@ test("member addresses: only u-<name> under an install, and card entries stay bo
   assert.equal(cleanMembers([{ id: "u-ab", name: "x".repeat(500) }])[0].name.length, 60);
   assert.deepEqual(cleanMembers("nope"), []);
 });
+
+// 2026-12 audit: a member up but out of engine (canThink false) was sent requests that sat there until
+// they expired; and a queued message whose answer was lost went again and again (7 times in 36 h).
+test("a member that cannot think right now gets nothing: the message waits, then goes once, with an idempotency key", async () => {
+  const hosts = {};
+  const sent = [];
+  const calls = [];
+  const net = async (url, init = {}) => {
+    const u = new URL(url);
+    if (u.pathname === "/mcp" && init.body) {
+      const body = JSON.parse(init.body);
+      if (body.method === "tools/call") calls.push(body.params);
+    }
+    return hosts[u.host].app.request(u.pathname, init);
+  };
+  let thinking = false;
+  const runner = { isActive: () => false, send: async (chatId, msg) => sent.push({ chatId, text: msg.text }) };
+  const a = (hosts["a.example.com"] = install("a.example.com", net, { chats: ["chat-1"], runner }));
+  hosts["b.example.com"] = install("b.example.com", net, { presence: () => ({ canThink: thinking }) });
+  await connectPair(a);
+  await a.n.probeAll();
+  const r = await a.n.tools("chat-1").network_ask.execute({ agent: "b-example-com", message: "صف پیامک" });
+  assert.equal(r.state, "queued");
+  assert.match(r.note, /plan limit/);
+  assert.equal(calls.filter((c) => c.name === "griffin_send").length, 0, "nothing sent while it cannot think");
+  thinking = true;
+  await a.n.probeAll();
+  await waitFor(() => sent.length);
+  const sends = calls.filter((c) => c.name === "griffin_send");
+  assert.equal(sends.length, 1);
+  assert.match(sends[0].arguments.messageId, /^outbox-/, "a resend of the same queued message is the same task on the member");
+  assert.match(sent[0].text, /got: صف پیامک/);
+});
+
+test("three failed requests to one member stop a chat's automatic re-asking until someone writes there", async () => {
+  const hosts = {};
+  const sent = [];
+  const net = (url, init = {}) => hosts[new URL(url).host].app.request(new URL(url).pathname, init);
+  const runner = { isActive: () => false, send: async (chatId, msg) => sent.push({ chatId, text: msg.text }) };
+  const a = (hosts["a.example.com"] = install("a.example.com", net, { chats: ["chat-1"], runner }));
+  hosts["b.example.com"] = install("b.example.com", net);
+  await connectPair(a);
+  const t = Date.now();
+  a.kv.set("netfail:chat-1:b-example-com", [t - 3000, t - 2000, t - 1000]);
+  await assert.rejects(a.n.tools("chat-1").network_ask.execute({ agent: "b-example-com", message: "دوباره" }), /do not retry automatically/);
+  a.kv.set("netfail:chat-1:b-example-com", [t - 3000, t - 2000]);
+  const ok = await a.n.tools("chat-1").network_ask.execute({ agent: "b-example-com", message: "دوباره" });
+  assert.equal(ok.state, "completed");
+});

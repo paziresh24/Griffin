@@ -6,6 +6,18 @@
 import { redactArgs, redactResult } from "./redact.mjs";
 
 const MAX_STRING = 32_000;
+const NUDGE_NOTES = {
+  stale: "بعد از سکوت طولانی، تذکر ادامه به موتور داده شد",
+  leaked: "جواب شبیه خلاصهٔ داخلی موتور بود؛ دوباره خواسته شد",
+  empty: "نوبت خالی بود؛ ادامه خواسته شد",
+  malformed: "فراخوانی ابزار نامعتبر بود؛ دوباره خواسته شد",
+  continue: "جواب قول کاری را داد؛ ادامهٔ همان کار خواسته شد",
+  errors: "چند خطای پشت‌سرهم؛ خواندن خطاها خواسته شد",
+  silent: "مدتی بی‌متن کار کرد؛ یک خط پیشرفت خواسته شد",
+  "small-commands": "دستورهای کوچک پشت‌سرهم؛ اسکریپت کامل خواسته شد",
+  stuck: "همان فراخوانی تکرار شد؛ تذکر داده شد",
+  note: "یادداشت وضعیت به موتور رسید",
+};
 
 export function eventsFromUpdate(update) {
   switch (update?.type) {
@@ -29,6 +41,9 @@ export function eventsFromUpdate(update) {
     // The engine took a steered message into its next request: the thread places it there.
     case "user-message-appended":
       return [{ type: "user.read", data: {} }];
+    // A system nudge an engine put into its own session (providers/openai.mjs): shown, never hidden.
+    case "nudge":
+      return [{ type: "run.phase", data: { phase: "nudge", note: NUDGE_NOTES[update.kind] || "تذکر سیستمی به موتور", detail: { kind: update.kind || null } } }];
     case "summary-started":
       return [{ type: "run.phase", data: { phase: "summarizing" } }];
     // An engine retrying a refused/dropped request, or a closed plan window (web run-phase.js labels).
@@ -62,7 +77,9 @@ function toolData(update) {
     name = args.providerIdentifier === "custom-user-tools" ? args.toolName : `mcp:${args.toolName}`;
     args = args.args ?? null;
   }
-  return { callId: update.callId, name, args: redactArgs(name, clip(args)) };
+  // parentCallId: a Claude sub-agent's own call, tagged with its Agent call (claude-events.mjs) — kept so
+  // the sub-agent's transcript can be opened as a subchat (tasks.mjs).
+  return { callId: update.callId, name, args: redactArgs(name, clip(args)), ...(update.parentCallId ? { parentCallId: String(update.parentCallId) } : {}) };
 }
 
 export function clip(value, depth = 0) {

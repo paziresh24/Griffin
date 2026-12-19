@@ -1,6 +1,9 @@
 // What the owner was typing, kept per chat in the browser: a reload or a look at
 // another chat does not lose it. An emptied box (sent or cleared) forgets it.
-export const MAX_DRAFT_CHARS = 50_000;
+// A long paste (a log, a file) is a draft too: kept up to here. Above it (or with a full quota) the box's
+// text stays in the box and the last copy that fit stays stored — never silently erased (audit 12-17:
+// a 50k+ paste dropped the saved draft without a word); saveDraft says so, and the composer tells once.
+export const MAX_DRAFT_CHARS = 200_000;
 const key = (chatId) => `griffin:draft:${chatId || "new"}`;
 
 export function loadDraft(storage, chatId) {
@@ -11,13 +14,20 @@ export function loadDraft(storage, chatId) {
   }
 }
 
+/** Stores the box's text; returns "saved", "cleared", "too-big" or "failed" (storage blocked or full). */
 export function saveDraft(storage, chatId, text) {
   try {
-    if (!storage) return;
-    if (!text || !text.trim() || text.length > MAX_DRAFT_CHARS) storage.removeItem(key(chatId));
-    else storage.setItem(key(chatId), text);
+    if (!storage) return "failed";
+    if (!text || !text.trim()) {
+      storage.removeItem(key(chatId));
+      return "cleared";
+    }
+    if (text.length > MAX_DRAFT_CHARS) return "too-big";
+    storage.setItem(key(chatId), text);
+    return "saved";
   } catch {
     /* private mode or a full quota: typing goes on */
+    return "failed";
   }
 }
 

@@ -23,7 +23,7 @@ import { ConfigSection, FeatureHelp, FeaturesSection, featureBadges, useFeatureR
 import { profileChanged } from "../profile.js";
 import { TokensSection } from "./Tokens.jsx";
 import { UsageBadge } from "./Usage.jsx";
-import { SttSection } from "./PlanLimits.jsx";
+import { SttSection } from "./SttSection.jsx";
 import { AgentsPage } from "./Agents.jsx";
 import { AppearanceSection } from "./Appearance.jsx";
 import { ModulesSection } from "./Modules.jsx";
@@ -34,6 +34,8 @@ import { blockedBy, featureDepth, featureOf, featureOn, featureValue } from "../
 import { Compare } from "./SettingsPreview.jsx";
 import { agoPhrase, connectionRows } from "../karsara-shell.js";
 import { exactTime } from "../elapsed.js";
+import { foldText } from "../chat-list.js";
+import { knowledgeLinkQuery } from "../why.js";
 import { ProxyStep } from "./Setup.jsx";
 import { UpdateNotice } from "./UpdateNotice.jsx";
 import { SettingsSuggestions, useSettingsAsk } from "./SettingsSuggest.jsx";
@@ -392,9 +394,10 @@ export function SettingsPage({ onBack, onSection, theme, onTheme, modal = false 
             ) : current.id === "chat" ? (
               <div className="space-y-6">
                 <ChatPrefsSection />
-                <SttSection />
                 <PushSection />
               </div>
+            ) : current.id === "voice" ? (
+              <SttSection />
             ) : current.id === "appearance" ? (
               <AppearanceSection onSection={setSection} theme={theme} onTheme={onTheme} focus={focus} />
             ) : current.id === "users" && !member ? (
@@ -832,7 +835,7 @@ function IntegrationRow({ integration, onChange, base = "/api/integrations" }) {
 // «گفتگو»: the chat switches of /api/config (settings-features.js, group chat), all live. The next-message
 // suggestion is one question made of an install setting and a per-user flag: off, in a row above the
 // box, or as ghost text in it.
-const CHAT_KEYS = ["ENTER_KEY", "AUTO_CONTINUE", "PLAN_FALLBACK", "PLAN_APPROVAL", "SIDE_CHAT", "CHAT_SEARCH_MESSAGES"];
+const CHAT_KEYS = ["ENTER_KEY", "AUTO_CONTINUE", "PLAN_FALLBACK", "EQUAL_MODEL_SWITCH", "PLAN_APPROVAL", "SIDE_CHAT", "CHAT_SEARCH_MESSAGES", "SETTINGS_NUDGES"];
 const CHAT_ICONS = { AUTO_CONTINUE: RefreshCw, SIDE_CHAT: MessageSquare };
 
 function ChatPrefsSection() {
@@ -1224,6 +1227,7 @@ function KnowledgeSection() {
   const [trash, setTrash] = useState([]);
   const [editing, setEditing] = useState(null); // { key, agent, file, title, body }
   const [confirmDel, setConfirmDel] = useState(null); // key waiting for the second «حذف»
+  const [noteQuery, setNoteQuery] = useState(() => knowledgeLinkQuery());
 
   const load = useCallback(
     () => Promise.all([api("/api/knowledge"), api("/api/knowledge/trash")]).then(([notes, bin]) => { setData(notes); setTrash(bin.trash || []); }, (e) => toast.error(e.message)),
@@ -1280,10 +1284,13 @@ function KnowledgeSection() {
   };
   counts.all = counts.pending + counts.reviewed;
   counts.trash = trash.length;
+  // The words typed in «جستجو در دانش», in a note's title, file or text (folded like the chat search).
+  const words = foldText(noteQuery).split(" ").filter(Boolean);
+  const hasWords = (x) => !words.length || words.every((w) => foldText(`${x.title} ${x.file} ${x.body || ""}`).includes(w));
   const shown = view === "trash"
     ? []
     : all
-        .map(([agent, notes]) => [agent, notes.filter((x) => view === "all" || (view === "reviewed") === Boolean(x.reviewed))])
+        .map(([agent, notes]) => [agent, notes.filter((x) => (view === "all" || (view === "reviewed") === Boolean(x.reviewed)) && hasWords(x))])
         .filter(([, notes]) => notes.length);
 
   return (
@@ -1302,6 +1309,13 @@ function KnowledgeSection() {
           </button>
         ))}
       </div>
+      {view === "trash" ? null : (
+        <label className="flex items-center gap-2 rounded-lg border bg-background px-3 py-1.5 text-sm">
+          <Search className="size-4 shrink-0 text-muted-foreground" />
+          <input value={noteQuery} onChange={(e) => setNoteQuery(e.target.value)} placeholder={t("جستجو در دانش (عنوان، نام فایل یا متن)")} className="min-w-0 flex-1 bg-transparent outline-none placeholder:text-muted-foreground" dir="auto" />
+          {noteQuery ? <button type="button" onClick={() => setNoteQuery("")} aria-label={t("پاک کردن جستجو")} className="rounded p-0.5 text-muted-foreground hover:bg-muted"><X className="size-3.5" /></button> : null}
+        </label>
+      )}
 
       {view === "trash" ? (
         trash.length ? (
@@ -1411,12 +1425,10 @@ function KnowledgeSection() {
                         <>
                           <pre className="scrollbar-thin max-h-80 overflow-y-auto whitespace-pre-wrap rounded-lg bg-background p-3 text-xs leading-5" dir="auto">{note.body}</pre>
                           <div className="mt-3 flex items-center gap-2">
-                            {auto ? null : (
-                              <button type="button" onClick={() => { setConfirmDel(null); setEditing({ key, agent, file: note.file, title: note.title, body: note.body }); }} className="press inline-flex items-center gap-1 rounded-full bg-muted px-3 py-1.5 text-xs">
-                                <Pencil className="size-3" />
-                                {t("ویرایش")}
-                              </button>
-                            )}
+                            <button type="button" onClick={() => { setConfirmDel(null); setEditing({ key, agent, file: note.file, title: note.title, body: note.body }); }} className="press inline-flex items-center gap-1 rounded-lg bg-muted px-3 py-1.5 text-xs hover:bg-muted/80">
+                              <Pencil className="size-3" />
+                              {t("ویرایش")}
+                            </button>
                             {confirmDel === key ? (
                               <>
                                 <span className="text-xs text-muted-foreground">{t("مطمئنی؟ بازیابی‌شدنی است.")}</span>

@@ -207,24 +207,48 @@ export function createShowMedia({ store, workspace, resolveRoots = null, fetchIm
             if (args?.path) {
               const roots = (resolveRoots ? resolveRoots(chatId) : [workspace]).map((r) => path.resolve(r));
               const given = String(args.path);
-              let target = null;
-              let rootUsed = roots[0];
+              // Every root by its real path: a symlink is followed and the file it really is must sit
+              // inside one of this caller's roots (never /data/owner.token through a link).
+              const realRoots = [];
               for (const root of roots) {
-                const candidate = path.resolve(root, given);
-                if (candidate === root || candidate.startsWith(`${root}${path.sep}`)) {
-                  try {
-                    const stat = await fs.stat(candidate);
-                    if (stat.isFile()) {
-                      target = candidate;
-                      rootUsed = root;
-                      break;
-                    }
-                  } catch {
-                    // try next root
-                  }
+                try {
+                  realRoots.push(await fs.realpath(root));
+                } catch {
+                  // root may not exist yet
                 }
               }
-              if (!target) throw new Error("path must be a file inside the workspace");
+              const within = (p) => realRoots.find((r) => p === r || p.startsWith(`${r}${path.sep}`)) || null;
+              let target = null;
+              let rootUsed = realRoots[0] || roots[0];
+              let escaped = false;
+              for (const root of roots) {
+                const candidate = path.resolve(root, given);
+                if (candidate !== root && !candidate.startsWith(`${root}${path.sep}`)) continue;
+                let realTarget;
+                try {
+                  realTarget = await fs.realpath(candidate);
+                } catch {
+                  continue; // not here: try the next root
+                }
+                const inRoot = within(realTarget);
+                // A link that leaves every allowed root is refused; one that leads into another allowed
+                // root (agent folder -> elsewhere in the workspace) is fine (audit R8: try the next root).
+                if (!inRoot) {
+                  escaped = true;
+                  continue;
+                }
+                try {
+                  const stat = await fs.stat(realTarget);
+                  if (stat.isFile()) {
+                    target = realTarget;
+                    rootUsed = inRoot;
+                    break;
+                  }
+                } catch {
+                  // try next root
+                }
+              }
+              if (!target) throw new Error(escaped ? "symlink escapes allowed workspace" : "path must be a file inside the workspace");
               const stat = await fs.stat(target);
               if (stat.size > MAX_MEDIA_BYTES) throw new Error(`file is ${stat.size} bytes; the limit is ${MAX_MEDIA_BYTES}`);
               file = { name: path.basename(target), mimeType: null, data: await fs.readFile(target), source: `workspace ${path.relative(rootUsed, target)}` };

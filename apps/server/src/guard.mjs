@@ -130,6 +130,32 @@ export function fenceBackdoors(tools, { chatId, store = null, caller = "?" } = {
 // This install's own servers (GRIFFIN_OWN_HOSTS, comma-separated) and the sandbox aliases.
 const ownHosts = () => new Set(["griffin", "debug", "capsule", ...String(process.env.GRIFFIN_OWN_HOSTS || "").split(",").map((h) => h.trim()).filter(Boolean)]);
 
+// An address the way ssh resolves it (audit Critical-6): «127.0.0.1», «localhost», «0», a decimal
+// (3232291886) or hex (0xc0a8dc2e) IPv4, a trailing dot or a short alias all reach Griffin's own
+// boxes while missing the literal OWN_HOSTS strings. -> "loopback" | dotted IPv4 | the lowered name.
+export function sshHostKey(raw) {
+  let host = String(raw || "").trim().toLowerCase().replace(/\.+$/, "");
+  if (host.startsWith("[") && host.endsWith("]")) host = host.slice(1, -1);
+  if (/^(localhost|localhost\.localdomain|ip6-localhost|ip6-loopback|::1?|0:0:0:0:0:0:0:[01])$/.test(host) || host.endsWith(".localhost")) return "loopback";
+  const v4mapped = /^::ffff:(\d+\.\d+\.\d+\.\d+)$/.exec(host);
+  if (v4mapped) host = v4mapped[1];
+  // inet_aton forms: 1-4 parts, each decimal, 0x-hex or 0-octal; the last part fills the remaining bytes.
+  const parts = host.split(".");
+  if (parts.length <= 4 && parts.every((p) => /^(0x[0-9a-f]+|0[0-7]*|[1-9]\d*)$/.test(p))) {
+    const nums = parts.map((p) => (p.startsWith("0x") ? parseInt(p, 16) : p.length > 1 && p.startsWith("0") ? parseInt(p, 8) : Number(p)));
+    const last = nums.pop();
+    if (nums.every((n) => n <= 255) && last < 2 ** (8 * (4 - nums.length))) {
+      const value = nums.reduce((acc, n, i) => acc + n * 2 ** (8 * (3 - i)), 0) + last;
+      const dotted = [24, 16, 8, 0].map((shift) => Math.floor(value / 2 ** shift) % 256).join(".");
+      return dotted.startsWith("127.") || dotted === "0.0.0.0" ? "loopback" : dotted;
+    }
+  }
+  return host;
+}
+// The owner's kubeconfig on the bastions is readable by the griffin user (/home/griffin/.kube/owner):
+// a plain ssh_exec read of it is a full cluster-admin credential, so it is never free.
+const OWNER_KUBECONFIG = /\.kube\/owner\b|kube\/owner\b|KUBECONFIG=\S*owner/;
+
 // Changes to shared infrastructure that cannot be taken back by the agent itself.
 const NEEDS_APPROVAL = new Map([
   ["mikrotik_forward_add", "باز کردن پورت روی روتر"],
@@ -160,6 +186,21 @@ const NEEDS_APPROVAL = new Map([
 
 const ROOT_TOKEN_REASON =
   `توکن گیت‌لب مالِ خودِ ${OWNER.nameFa} است و در این زنجیره خوانده/استفاده نمی‌شود (هیچ توکن دیگری هم جایگزینش نیست). برای تغییر ریپو از MR (gitlab_propose) استفاده کن یا مانع را به درخواست‌کننده بگو.`;
+
+// The install's own control plane: a call that can make Griffin run a program (an MCP stdio server),
+// send a vault key to a URL it names (an engine, an incident source, an STT/config URL) or reroute its
+// traffic (a proxy, a bot). Free in the owner's clean chats (they are not guarded at all); asked for
+// in a guarded one — his chat holding someone else's words, an auto-made feedback chat — instead of
+// running on that text's say-so (audit Critical-5). Not in classify: reviewers never see these.
+export function controlVerdict(name, args = {}) {
+  const a = args || {};
+  if (name === "mcp_server_add") return { approve: "افزودن سرور MCP به این نصب" };
+  if (name === "incident_source_set") return { approve: "تغییر منبع داده/هشدار (آدرس و کلیدش)" };
+  if (name === "engine_manage" && ["add", "update", "signin", "remove", "settings"].includes(a.action)) return { approve: `تغییر موتورهای هوش مصنوعی (${a.action})` };
+  if (name === "connection_manage" && ["update", "add_bot", "remove", "set_proxy"].includes(a.action)) return { approve: `تغییر اتصال‌های پیام‌رسان/پروکسی (${a.action})` };
+  if (name === "app_settings_set" && a.config && typeof a.config === "object" && Object.keys(a.config).length) return { approve: `تغییر تنظیمات برنامه: ${Object.keys(a.config).slice(0, 6).join("، ")}` };
+  return null;
+}
 
 // -> null (free) | { block: reason } | { approve: reason }
 export function classify(name, args = {}) {
@@ -194,8 +235,9 @@ export function classify(name, args = {}) {
     // Griffin's own servers (the app host .46, the debug node, the old capsule): the same question as
     // debug_exec there, whoever the user (security audit 2026-10-29: ssh_exec to .46 was free while
     // debug_exec host "griffin" asked).
-    const host = String(args?.host || "").trim().toLowerCase();
-    if (ownHosts().has(host)) return { approve: `اجرای دستور با SSH روی سرور خودِ گریفین (${host})` };
+    if (OWNER_KUBECONFIG.test(command)) return { approve: "خواندن/استفاده از kubeconfig مالک (griffin-owner) روی bastion" };
+    const host = sshHostKey(args?.host);
+    if (host === "loopback" || ownHosts().has(host) || ownHosts().has(host.replace(/\.(local|lan|internal|localdomain|home\.arpa)$/, ""))) return { approve: `اجرای دستور با SSH روی سرور خودِ گریفین (${args?.host})` };
     // The user griffin is read-only by construction (no sudo but docker ps/logs, no write to anyone's
     // files), so asking added nothing. Another user asks.
     if (!args?.user || args.user === "griffin") return null;
@@ -270,11 +312,13 @@ export function routerApiReadOnly(command, args = []) {
 // Persian answers make ASCII \b useless (word chars are [A-Za-z0-9_] only), so word ends are
 // expressed with a Unicode lookahead: "بله، بساز" is a yes, "بساز ولی جدا" too, "none" is not a no.
 const YES_RE = /^(بله|آره|باشه|برو|بزن|انجام|تأیید|تایید|yes|y|ok|۱|1)(?![\p{L}\p{N}])/iu;
-const NO_RE = /^(نه|خیر|نرو|نکن|انصراف|cancel|no|n)(?![\p{L}\p{N}])/iu;
+// «صبر کن», «فعلاً», «لغو», «بعداً», «وایسا», «دست نگه دار» are holds, not a go: anything-not-a-no
+// used to count them as consent (audit 2026-12, بخش ۲ High-6).
+const NO_RE = /^(نه|خیر|نرو|نکن|انصراف|لغو|کنسل|صبر|فعلا|فعلاً|فعلن|بعدا|بعداً|بعدن|وایسا|وایستا|دست ?نگه|نگه ?دار|هنوز ?نه|الان ?نه|منتظر|cancel|no|n|wait|stop|hold|later|not ?yet)(?![\p{L}\p{N}])/iu;
 // Negations the owner slips mid-sentence («مرج نکن», «فعلاً لازم نیست») — an anchored ^ can't see these.
 // توقف also matches متوقف (substring); متوفقف is the owner's live typo of متوقف (2026-09-29: the answer
 // «متوفقف شو» to an approval card meant STOP, and anything-not-a-no would have counted it as consent).
-const NEG_ANYWHERE = /نکن|نزن|نشه|نمی ?خوام|نمی ?خواهم|بی ?خیال|لازم نیست|رد شود|نخواستم|توقف|متوفقف|بس کن|ولش کن|کافیه/i;
+const NEG_ANYWHERE = /نکن|نزن|نشه|نمی ?خوام|نمی ?خواهم|بی ?خیال|لازم نیست|رد شود|نخواستم|توقف|متوفقف|بس کن|ولش کن|کافیه|لغو|صبر کن|دست نگه|فعلاً نه|فعلا نه|بعداً|بعدا(?!\p{L})/iu;
 
 // Consent on a yes/no card in the owner's own words: anything that is not a no counts — owners
 // answer «مرج کن», «تأیید — مرج شود», «دوباره تأیید می‌کنم» and none of those matched the literal
@@ -371,6 +415,15 @@ const intents = new Map(); // rootChatId -> { text, at }
 // A chain is peer-rooted when the ROOT chat's caller is a peer agent (a delegated subtask carries
 // its own caller, so only the root answers "whose request is this?"). Test stores without getChat
 // simply say no.
+function opsRooted(store, chatId) {
+  try {
+    const root = store?.rootChatId?.(chatId) || chatId;
+    return store?.getChat?.(root)?.caller === "ops";
+  } catch {
+    return false;
+  }
+}
+
 function peerRooted(store, chatId) {
   try {
     const root = store?.rootChatId?.(chatId) || chatId;
@@ -774,8 +827,12 @@ export function guardTools(tools, { chatId, asks, store = null, caller = "?", ex
           store?.recordApproval?.({ chatId, caller, tool: name, args: redactArgs(name, args), decision: "blocked", detail: verdict.block });
           return refused(verdict.block);
         }
-        // A colleague's Telegram chain only reads (handoff.mjs): the write is refused with the way
-        // to hand it to the owner's own chats, and nobody is asked per call.
+        // A colleague's Telegram or peer chain on «escalate» only reads (handoff.mjs): a write is refused
+        // with the way to hand it to the owner's own chats. Only the owner's own explicit word lets one
+        // through — a remembered yes for this exact call, a learned grant for this person and scope, his
+        // order in this thread, a fresh ask_owner yes, his per-colleague in-pod trust — and a fresh «no»
+        // (decision cache or veto) always wins. Nothing passes on the chain's own say-so (no
+        // own-namespace kube_exec/kube_create default here: that is «بپرس» mode's rule).
         if (mode === "escalate") {
           // A plain read inside a pod is how a cause gets found (handoff.mjs podReadOnly). Its output
           // goes to a colleague's conversation, so it is masked here, not only in the timeline.
@@ -783,9 +840,48 @@ export function guardTools(tools, { chatId, asks, store = null, caller = "?", ex
             store?.recordApproval?.({ chatId, caller, tool: name, args: redactArgs(name, args), decision: "pod-read" });
             return redactResult(name, await inner(args));
           }
+          const rootId = store?.rootChatId?.(chatId) || chatId;
+          const known = decisions.get(decisionKey(store, chatId, name, args));
+          if (known && Date.now() - known.at < DECISION_TTL_MS) {
+            if (!known.yes) return refused("Owner همین کار را قبلاً رد کرده؛ دوباره نپرس و راه دیگری هم برای دور زدنش نزن — به درخواست‌کننده بگو چه چیزی لازم بود و چرا انجام نشد", known.conf);
+            return redactResult(name, await inner(args));
+          }
+          const veto = vetoes.get(rootId);
+          if (veto && Date.now() < veto.until) {
+            vetoes.delete(rootId);
+            store?.recordApproval?.({ chatId, caller, tool: name, args: redactArgs(name, args), decision: "vetoed", approver: "owner", detail: `Owner تازه به سوال مرتبط پاسخ منفی داد: ${veto.question}` });
+            return refused("Owner تازه به درخواست مرتبطِ همین زنجیره پاسخ «نه» داده؛ همین کار را دوباره نپرس — نتیجه را به درخواست‌کننده گزارش کن");
+          }
+          const learned = learnedGrant(store, chatId, name, args);
+          if (learned) {
+            store?.recordApproval?.({ chatId, caller, tool: name, args: redactArgs(name, args), decision: "learned", approver: "owner", detail: `قبلاً برای همین شخص و همین محدوده «بله» گفته شده (${learned.at})` });
+            return redactResult(name, await inner(args));
+          }
+          const order = ownerOrder(store, chatId);
+          if (order) {
+            learnGrant(store, chatId, name, args, order.text);
+            store?.recordApproval?.({ chatId, caller, tool: name, args: redactArgs(name, args), decision: "owner-ordered", approver: "owner", detail: `${OWNER.nameFa} خودش در همین گفتگو نوشت: «${order.text}»` });
+            return redactResult(name, await inner(args));
+          }
+          const blessing = blessings.get(rootId);
+          if (blessing && Date.now() < blessing.until) {
+            blessings.delete(rootId);
+            store?.recordApproval?.({ chatId, caller, tool: name, args: redactArgs(name, args), decision: "blessed", approver: "owner", detail: `پوشش یافت با تأیید ask_owner همین زنجیره: «${blessing.question}» → «${blessing.answer}»` });
+            return redactResult(name, await inner(args));
+          }
+          if (name === "kube_exec" && peerRooted(store, chatId) && peerTrust(store, chatId)?.inPod) {
+            store?.recordApproval?.({ chatId, caller, tool: name, args: redactArgs(name, args), decision: "trusted", detail: "همکارِ مورد اعتماد Owner برای اجرای داخل پاد" });
+            return redactResult(name, await inner(args));
+          }
           const reason = escalateReason(verdict.approve) + (name === "kube_exec" ? POD_READ_HINT : "");
           store?.recordApproval?.({ chatId, caller, tool: name, args: redactArgs(name, args), decision: "escalate", detail: verdict.approve });
           return refused(reason);
+        }
+        // The ops room has nobody to ask (asks.mjs refuses its guard questions): a plain read inside a
+        // pod (handoff.mjs podReadOnly: cat/grep/…, rabbitmqctl list_*/status) runs without one.
+        if (name === "kube_exec" && opsRooted(store, chatId) && podReadOnly(args?.command)) {
+          store?.recordApproval?.({ chatId, caller, tool: name, args: redactArgs(name, args), decision: "pod-read" });
+          return redactResult(name, await inner(args));
         }
         if (mode === "refuse") {
           const reason = `${verdict.approve} برای «${caller}» از این مسیر مجاز نیست؛ این کار را صاحب زیرساخت (Owner) باید مستقیم انجام دهد`;

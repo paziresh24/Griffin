@@ -90,3 +90,13 @@ test("telegram_send to a colleague's agent goes over the network; to a human it 
   assert.equal(toHuman.sent, true);
   assert.deepEqual(sentTo, [["10000002", "سلام آقای توکلی"]]);
 });
+
+// 2026-12 audit: a colleague whose assistant once signed from his own account was routed to that agent
+// for good — replies meant for him (also an older row with no chatType) went over the network.
+test("a human's own account stays Telegram even after his assistant signed from it", () => {
+  const human = { external_id: "777", name: "ابوالفضل کریمی", username: "karimi", access: { peerAgent: { user: "karimibot" } } };
+  assert.equal(isAgentPerson(human), false);
+  assert.equal(isAgentPerson({ ...human, meta: { chatType: "user" } }), false);
+  assert.equal(routeFor(human, [karimiAgent]).route, "telegram");
+  assert.equal(decideSend({ person: human, agents: [karimiAgent] }).go, "telegram");
+});

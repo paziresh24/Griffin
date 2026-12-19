@@ -83,9 +83,9 @@ html[data-agent="arvan-ban"] {
   --accent: color-mix(in srgb, #039595 14%, white);
 }
 html.dark[data-agent="arvan-ban"] {
-  --primary: #039595;
-  --primary-foreground: #041212;
-  --accent: color-mix(in srgb, #039595 22%, #1a1f28);
+  --primary: #2dd4bf;
+  --primary-foreground: #042f2e;
+  --accent: color-mix(in srgb, #2dd4bf 18%, #1a1f28);
 }
 html[data-agent="nsin-ban"] {
   --primary: #22b8c8;
@@ -119,8 +119,20 @@ html.dark[data-agent="nsin-ban"] {
   --color-ok: var(--ok);
   --color-warn: var(--warn);
   --color-bad: var(--bad);
+  --color-destructive: var(--bad);
   --color-emergency: var(--emergency);
+  /* One radius scale, all derived from the skin's --radius (default .75rem, nova/karsara .5rem):
+     rounded-lg IS the skin radius, as before the overhaul; sm/md/xl keep Tailwind's steps.
+     Plain CSS uses the --r-* aliases below so every corner follows the same steps. */
   --radius-lg: var(--radius);
+}
+
+:root {
+  --r-xs: 0.25rem;
+  --r-sm: 0.375rem;
+  --r-md: var(--radius);
+  --r-lg: calc(var(--radius) + 0.25rem);
+  --r-pill: 999px;
 }
 
 html,
@@ -441,8 +453,11 @@ body {
   .pop[data-side="right"] { --pop-dx: -6px; --pop-dy: 0px; }
   .overlay { animation: fade-in 200ms ease-out; }
   .overlay[data-state="closed"] { animation: fade-out 150ms ease-in forwards; }
-  /* A message arriving into the open thread (Thread.jsx useEntering): a fade, nothing moves. */
-  .msg-in { animation: fade-in 220ms ease-out; }
+  /* A message arriving into the open thread (Thread.jsx useEntering): a fade with a 6px rise on a soft
+     spring curve (audit 12-17, 588 §4), so a new answer or message settles in instead of popping. */
+  .msg-in { animation: msg-rise 280ms cubic-bezier(0.16, 1, 0.3, 1) both; }
+  /* A bar or notice that appears above/below the thread (host alerts, connection, usage advice). */
+  .g-banner-in { animation: banner-in 220ms cubic-bezier(0.16, 1, 0.3, 1) both; }
   /* «در حال ارسال…» shows only if the send lasts. */
   .g-send-state { animation: fade-in 200ms ease-out 700ms both; }
   /* The box shrinks back after a send (and grows with the text) instead of snapping. */
@@ -461,6 +476,8 @@ body {
   to { opacity: 0; transform: translate(var(--pop-dx, 0px), var(--pop-dy, 4px)) scale(0.97); }
 }
 @keyframes fade-in { from { opacity: 0; } }
+@keyframes msg-rise { from { opacity: 0; transform: translateY(6px); } }
+@keyframes banner-in { from { opacity: 0; transform: translateY(-4px); } }
 @keyframes fade-out { to { opacity: 0; } }
 /* A card the board just opened (focus.js): a short ring, both skins. */
 .flash { border-radius: 10px; animation: flash 2.4s ease-out; }
@@ -578,7 +595,7 @@ body {
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .press, .pop, .pop[data-state="closed"], .overlay, .overlay[data-state="closed"], .msg-in, .g-send-state, .row-in { animation: none; transition: none; }
+  .press, .pop, .pop[data-state="closed"], .overlay, .overlay[data-state="closed"], .msg-in, .g-send-state, .row-in, .g-banner-in { animation: none; transition: none; }
   .composer-box textarea { transition: none; }
   .effort-thumb { transition: none; }
 }
@@ -623,8 +640,6 @@ html[dir="ltr"] .rtl-mirror { transform: scaleX(-1); }
   font-weight: 100 900;
   font-display: swap;
   src: local("IRANSansX"), local("IRANSansXV"), local("IRANSansX Regular"), local("IRANSansX-Regular");
-  /* Karsara pins the variable face's weight axis: every weight draws as 400, so markdown bold
-     («**ترتیب:**») and font-medium/semibold read as plain text there. Same pin here. */
   font-variation-settings: "wght" 400;
 }
 
@@ -710,7 +725,7 @@ html[dir="ltr"] .rtl-mirror { transform: scaleX(-1); }
 }
 [data-look="karsara"] .agent-dots i { display: none; }
 @keyframes karsara-spin { to { transform: rotate(360deg); } }
-[data-look="karsara"] :is(.press, button):active:not(:disabled) { transform: none; }
+[data-look="karsara"] :is(.press, button):active:not(:disabled) { transform: scale(0.98); }
 [data-look="karsara"] :focus-visible { outline: 2px solid color-mix(in srgb, var(--primary) 60%, transparent); outline-offset: 1px; }
 [data-look="karsara"] :is(textarea, input):focus-visible { outline: none; }
 [data-look="karsara"] :is(.shadow-xl, .shadow-lg) { box-shadow: 0 4px 16px rgba(0, 0, 0, 0.14) !important; }
@@ -1477,6 +1492,7 @@ html:not([data-look="karsara"]) .g-repo-top:has([data-state="open"]) {
 
 /* Words the sidebar's search found inside the opened chat (focus.js focusText), and in a row's snippet. */
 ::highlight(search-hit) { background-color: color-mix(in srgb, #facc15 55%, transparent); color: inherit; }
+::highlight(search-hit-current) { background-color: color-mix(in srgb, #f97316 70%, transparent); color: inherit; }
 .search-snippet mark { background: color-mix(in srgb, #facc15 45%, transparent); color: inherit; border-radius: 2px; padding: 0 1px; }
 
 /* ---------------------------------------------------------------------------------------------
@@ -1620,7 +1636,7 @@ html:not([data-look="karsara"]) .g-repo-top:has([data-state="open"]) {
   color: var(--foreground);
   -webkit-font-smoothing: antialiased;
 }
-[data-look="nova"] :is(.press, button):active:not(:disabled) { transform: none; }
+[data-look="nova"] :is(.press, button):active:not(:disabled) { transform: scale(0.98); }
 [data-look="nova"] :focus-visible { outline: 2px solid color-mix(in srgb, var(--nova-brand) 65%, transparent); outline-offset: 1px; }
 [data-look="nova"] :is(textarea, input):focus-visible { outline: none; }
 [data-look="nova"] :is(.shadow-sm, .shadow, .shadow-md) { box-shadow: none !important; }
@@ -1920,7 +1936,7 @@ html:not([data-look="karsara"]) .g-repo-top:has([data-state="open"]) {
   padding: 0;
 }
 [data-look="nova"] .g-nova-banners:empty { display: none; }
-[data-look="nova"] .g-nova-banners > :not(:first-child) { display: none !important; }
+[data-look="nova"] .g-nova-banners { flex-direction: column; align-items: center; gap: 6px; }
 [data-look="nova"] .g-nova-banners > * {
   margin: 0 !important;
   padding: 5px 6px 5px 6px !important;
@@ -4372,8 +4388,6 @@ html:not([data-look="karsara"]) .g-repo-top:has([data-state="open"]) {
   text-overflow: ellipsis;
   font-weight: 500;
 }
-[data-look="nova"] .g-nova-banners .g-host-notice-ok { display: none !important; }
-[data-look="nova"] .g-nova-banners .g-host-notice-x { display: inline-flex !important; }
 @media (max-width: 639px) {
   [data-look="nova"] .g-nova-banners > * { max-width: 100%; width: 100% !important; }
   /* The board scrolls under the box; the box stays at the bottom of the screen. */

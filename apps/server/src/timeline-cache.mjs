@@ -105,7 +105,10 @@ function foldVersion() {
 }
 // A fold of at least this many events is worth keeping a snapshot of (one page of the store is 2000).
 const SNAP_MIN_EVENTS = 3000;
+const RAW_BYTES = Symbol.for("griffin.rawEventBytes");
 
+// 2000 events per SQLite read: foldEvents is now linear (~4 ms per 1000 events), and RAW_BYTES avoids
+// re-stringifying every event's data, so a 2000-event page takes ~10 ms while yielding 8× less often than 250.
 export function createTimelineCache({ store, maxBytes = 256 * 1024 * 1024, pageSize = 2000, snapMinEvents = SNAP_MIN_EVENTS }) {
   const fold = typeof store.getTimelineSnap === "function" ? foldVersion() : null;
   const snapping = new Set(); // chats whose snapshot is being written
@@ -114,12 +117,22 @@ export function createTimelineCache({ store, maxBytes = 256 * 1024 * 1024, pageS
   const entries = new Map(); // chatId -> entry; insertion order is least recently used first
   const pending = new Map(); // chatId -> the refresh in flight
   let bytes = 0;
-  const dropped = new Map(); // chatId -> how often it was dropped, so a fold under way then is not stored
+  // chatId -> how often it was dropped while a fold or a snapshot write was under way, so neither
+  // stores what it made of the old log. Cleared once nothing of that chat is in flight.
+  const dropped = new Map();
+  const settle = (chatId) => {
+    if (!pending.has(chatId) && !snapping.has(chatId)) dropped.delete(chatId);
+  };
 
   // The folded object is measured at about twice its JSON on the heap; the JSON itself (only the
   // full-timeline answer makes it) counts once more when it exists. Until then the JSON's size is
   // estimated from the events folded in.
-  const size = (entry) => (entry.full ? entry.full.length * 3 : entry.approx * 2) + (entry.packed?.length || 0);
+  // The tails' bodies (and their gzip) count too: they were outside the budget (audit 2026-12).
+  const size = (entry) => {
+    let tails = 0;
+    for (const tail of entry.tails?.values() || []) tails += tail.body.length + (tail.packed?.length || 0);
+    return (entry.full ? entry.full.length * 3 : entry.approx * 2) + (entry.packed?.length || 0) + tails;
+  };
 
   function forget(chatId) {
     const entry = entries.get(chatId);
@@ -168,6 +181,7 @@ export function createTimelineCache({ store, maxBytes = 256 * 1024 * 1024, pageS
         console.error(`[timelines] snapshot ${chatId}: ${error.message}`);
       } finally {
         snapping.delete(chatId);
+        settle(chatId);
       }
     });
   }
@@ -185,7 +199,7 @@ export function createTimelineCache({ store, maxBytes = 256 * 1024 * 1024, pageS
     let folded = 0;
     for (;;) {
       const events = store.eventsAfter(chatId, timeline.lastEventId, pageSize);
-      for (const event of events) approx += (JSON.stringify(event.data)?.length || 0) + 64;
+      for (const event of events) approx += (event[RAW_BYTES] ?? (JSON.stringify(event.data)?.length || 0)) + 64;
       if (events.length) timeline = foldEvents(events, timeline);
       folded += events.length;
       if (events.length < pageSize) break;
@@ -221,11 +235,16 @@ export function createTimelineCache({ store, maxBytes = 256 * 1024 * 1024, pageS
         const body = Buffer.from(JSON.stringify({ timeline: { ...timeline, messages: liteMessages(timeline.messages.slice(cut), chatId), ...(cut ? { earlier: cut } : {}) }, rev }));
         tail = { body, packed: null, packing: null };
         tail.gzip = () => {
-          tail.packing ||= gzip(body, { level: 4 }).then((packed) => (tail.packed = packed));
+          tail.packing ||= gzip(body, { level: 4 }).then((packed) => {
+            tail.packed = packed;
+            if (entries.get(chatId) === entry) keep(chatId, entry);
+            return packed;
+          });
           return tail.packing;
         };
         entry.tails.set(limit, tail);
         if (entry.tails.size > TAILS_KEPT) entry.tails.delete(entry.tails.keys().next().value);
+        if (entries.get(chatId) === entry) keep(chatId, entry);
       }
       return tail;
     };
@@ -249,7 +268,7 @@ export function createTimelineCache({ store, maxBytes = 256 * 1024 * 1024, pageS
     if (!work) {
       work = refresh(chatId).finally(() => {
         if (pending.get(chatId) === work) pending.delete(chatId);
-        if (!pending.has(chatId)) dropped.delete(chatId);
+        settle(chatId);
       });
       pending.set(chatId, work);
     }
@@ -257,8 +276,8 @@ export function createTimelineCache({ store, maxBytes = 256 * 1024 * 1024, pageS
   }
 
   function drop(chatId) {
-    // Only a fold that is under way needs the mark; it is cleared when that fold ends.
-    if (pending.has(chatId)) dropped.set(chatId, (dropped.get(chatId) || 0) + 1);
+    // Only a fold or a snapshot write under way needs the mark; it is cleared when they end.
+    if (pending.has(chatId) || snapping.has(chatId)) dropped.set(chatId, (dropped.get(chatId) || 0) + 1);
     forget(chatId);
     pending.delete(chatId);
     try {

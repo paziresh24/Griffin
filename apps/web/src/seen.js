@@ -30,7 +30,8 @@ let request = null;
 let rev = 0;
 let pending = {}; // reads not sent yet
 let pendingSoft = {}; // passive looks not sent yet (the open chat, the tab coming back)
-let inflight = {}; // reads on their way: a pull answered meanwhile must not undo them
+let inflight = {}; // explicit reads on their way: a pull answered meanwhile must not undo them
+let inflightSoft = {}; // passive looks on their way: never override server MARKED_UNREAD
 let pushTimer = null;
 let syncing = null;
 let polling = false;
@@ -126,7 +127,8 @@ async function flush() {
   if (!request || !(Object.keys(set).length || Object.keys(soft).length)) return;
   pending = {};
   pendingSoft = {};
-  inflight = { ...inflight, ...soft, ...set };
+  inflight = { ...inflight, ...set };
+  inflightSoft = { ...inflightSoft, ...soft };
   try {
     const answer = await request("/api/seen", { method: "PUT", body: { set, soft } });
     // Only our own write since the last pull: the map we hold is already the server's.
@@ -137,7 +139,8 @@ async function flush() {
     pushTimer = setTimeout(flush, 5000);
     pushTimer.unref?.();
   } finally {
-    for (const [id, value] of Object.entries({ ...soft, ...set })) if (inflight[id] === value) delete inflight[id];
+    for (const [id, value] of Object.entries(set)) if (inflight[id] === value) delete inflight[id];
+    for (const [id, value] of Object.entries(soft)) if (inflightSoft[id] === value) delete inflightSoft[id];
   }
 }
 
@@ -145,7 +148,9 @@ async function flush() {
 function adopt(serverMap, serverRev) {
   const next = { ...serverMap, ...inflight, ...pending };
   // a passive look the server has not heard yet never hides an unread mark the server holds
-  for (const [id, value] of Object.entries(pendingSoft)) if (serverMap[id] !== MARKED_UNREAD) next[id] = value;
+  for (const [id, value] of Object.entries({ ...inflightSoft, ...pendingSoft })) {
+    if (serverMap[id] !== MARKED_UNREAD && !(id in inflight) && !(id in pending)) next[id] = value;
+  }
   rev = serverRev || 0;
   const same = JSON.stringify(next) === JSON.stringify(map());
   cache = next;

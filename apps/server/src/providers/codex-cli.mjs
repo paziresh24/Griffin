@@ -5,11 +5,13 @@ import path from "node:path";
 import readline from "node:readline";
 import { PROVIDER_OPENAI, SECURITY_TRUSTED } from "./ids.mjs";
 import { openMcpTurn } from "./mcp-bridge.mjs";
+import { toolReadOnly } from "../worker-tools.mjs";
 import { genv } from "../env.mjs";
 import { hardenedEnv } from "../claude-safety.mjs";
 import { accountEgressEnv } from "../account-egress.mjs";
 import { maskText } from "../redact.mjs";
 import { createTurnGate, gateAgent, maxTurnsFromEnv } from "./turn-gate.mjs";
+import os from "node:os";
 
 // A ChatGPT/Codex subscription through OpenAI's own `codex app-server` (JSON-RPC on stdio) instead of
 // Griffin calling chatgpt.com/backend-api with the CLI's OAuth client. The binary signs in, refreshes and
@@ -85,9 +87,26 @@ export function createAppServer({ id, bin, env, spawnImpl = nodeSpawn, requestTi
   let nextId = 0;
   const pending = new Map();
   const listeners = new Set();
-  // The server asks, the answer is policy and never per run (one app-server carries many threads):
-  // no command or patch is approved here, MCP elicitations of Griffin's own bridge are accepted.
-  const requestHandler = (req) => (req.method === "mcpServer/elicitation/request" ? { action: "accept", content: {} } : /Approval$/.test(req.method) ? { decision: "decline" } : {});
+  // threadId -> the running turn's answer to a question about one of its own tools (MCP tool approvals).
+  const approvers = new Map();
+  // The server asks. No shell command or patch is approved here (approvalPolicy «never»: the sandbox decides).
+  // A Griffin tool Codex wants confirmed (its MCP tool approval, asked as a request_user_input question or as
+  // an elicitation tagged codex_approval_kind) goes to the turn that owns the thread: Griffin's tools are the
+  // chat's own, already filtered and guarded by Griffin, so the turn approves read-only ones always and the
+  // rest on a trusted engine. Without an owning turn the old answers stand: other elicitations of Griffin's
+  // own bridge are accepted, a question gets no answer (= declined).
+  const requestHandler = (req) => {
+    const decide = approvers.get(req.params?.threadId);
+    if (req.method === "item/tool/requestUserInput") return decide ? answerQuestions(req.params, decide) : { answers: {} };
+    if (req.method === "mcpServer/elicitation/request") {
+      const meta = req.params?._meta;
+      if (meta?.codex_approval_kind && decide) {
+        return decide({ itemId: null, toolName: meta.tool_name || null }) ? { action: "accept", content: {}, _meta: null } : { action: "decline", content: null, _meta: null };
+      }
+      return { action: "accept", content: {} };
+    }
+    return /Approval$/.test(req.method) ? { decision: "decline" } : {};
+  };
   let stderrTail = "";
 
   const failAll = (error) => {
@@ -190,6 +209,13 @@ export function createAppServer({ id, bin, env, spawnImpl = nodeSpawn, requestTi
       listeners.add(fn);
       return () => listeners.delete(fn);
     },
+    /** While a turn runs on threadId: fn({ itemId, toolName }) → true approves that tool call. */
+    setApprover(threadId, fn) {
+      approvers.set(threadId, fn);
+      return () => {
+        if (approvers.get(threadId) === fn) approvers.delete(threadId);
+      };
+    },
     stop() {
       const proc = child;
       child = null;
@@ -222,6 +248,10 @@ export function appServerFor(id, { bin, egress = null, spawnImpl, env = process.
 export const stopAppServer = (id) => {
   servers.get(id)?.server.stop();
   servers.delete(id);
+};
+// Shutdown: every codex app-server this server started goes with it (index.mjs).
+export const stopAllAppServers = () => {
+  for (const id of [...servers.keys()]) stopAppServer(id);
 };
 
 // ---------------------------------------------------------------- sign-in (official device code)
@@ -307,13 +337,70 @@ export function createCodexCliAuth({ dataDir = "", binary = "", egressOf = () =>
 
 // ---------------------------------------------------------------- the provider
 
+// Codex's MCP tool approval is a request_user_input question whose options include «Allow» (and a decline /
+// cancel one). Each such question is answered Allow when the turn approves the tool, else with its decline option.
+const ALLOW_LABEL = /^allow$/i;
+const DECLINE_LABEL = /^(decline|deny|cancel|reject)\b/i;
+export function answerQuestions(params = {}, decide) {
+  const answers = {};
+  for (const q of params.questions || []) {
+    const options = Array.isArray(q?.options) ? q.options : [];
+    const allow = options.find((o) => ALLOW_LABEL.test(String(o?.label || "").trim()));
+    if (!allow) continue; // not an approval question: left unanswered
+    const no = options.find((o) => DECLINE_LABEL.test(String(o?.label || "").trim()));
+    if (decide({ itemId: params.itemId || null, toolName: null })) answers[q.id] = { answers: [allow.label] };
+    else if (no) answers[q.id] = { answers: [no.label] };
+  }
+  return { answers };
+}
+
+
+// Images reach Codex as data-URL image inputs. A PDF (Codex takes no PDF input) is written to a private temp
+// file named in the text, so the model can read it with its shell (pdftotext) instead of never seeing it.
+export function codexInput(message, text, { tmpRoot = os.tmpdir(), onDir = () => {} } = {}) {
+  const obj = message && typeof message === "object" ? message : {};
+  const images = (obj.images || []).filter((image) => image?.data);
+  const pdfs = (obj.files || []).filter((file) => file?.data && file.mimeType === "application/pdf");
+  const paths = [];
+  if (pdfs.length) {
+    const dir = fs.mkdtempSync(path.join(tmpRoot, "griffin-codex-att-"));
+    onDir(dir);
+    pdfs.forEach((file, i) => {
+      const base = String(file.name || "file.pdf").replace(/[^\w.\-]+/g, "_").slice(-80) || "file.pdf";
+      const p = path.join(dir, `${i + 1}-${base.toLowerCase().endsWith(".pdf") ? base : `${base}.pdf`}`);
+      fs.writeFileSync(p, Buffer.from(String(file.data), "base64"), { mode: 0o600 });
+      paths.push(p);
+    });
+  }
+  const body = paths.length ? `${text}\n\n[فایل PDF پیوست: ${paths.join("، ")}]` : text;
+  return [
+    { type: "text", text: body || (images.length ? "(image)" : ""), text_elements: [] },
+    ...images.map((image) => ({ type: "image", url: `data:${image.mimeType || "image/png"};base64,${String(image.data)}` })),
+  ];
+}
+
+// The chat's commit identity (the owner's GitLab name/email) for every shell command Codex runs on the thread:
+// Codex's own shell_environment_policy.set, given per thread as a config override (the app-server is per account).
+export const codexGitEnv = (author) =>
+  author?.email ? { GIT_AUTHOR_NAME: author.name || author.email, GIT_AUTHOR_EMAIL: author.email, GIT_COMMITTER_NAME: author.name || author.email, GIT_COMMITTER_EMAIL: author.email } : {};
+
 const limitCodes = new Set(["usageLimitExceeded", "rateLimitExceeded", "sessionBudgetExceeded", "serverOverloaded"]);
 const errorInfoName = (info) => (typeof info === "string" ? info : info && typeof info === "object" ? Object.keys(info)[0] || "" : "");
 
 const mcpTool = (name, args) => ({ type: "mcp", args: { providerIdentifier: "custom-user-tools", toolName: String(name || "tool"), args: args && typeof args === "object" ? args : {} } });
+// An MCP result's content blocks as the text the tool returned, never the JSON of the block list; a non-text
+// block (an image) becomes a short marker, an error object its message.
+export const unwrapMcpContent = (content) => {
+  if (typeof content === "string") return content;
+  if (Array.isArray(content) && content.length && content.every((p) => p && typeof p === "object" && typeof p.type === "string")) {
+    return content.map((p) => (p.type === "text" && typeof p.text === "string" ? p.text : `[${p.type}]`)).join("\n");
+  }
+  if (content && typeof content === "object" && !Array.isArray(content) && typeof content.message === "string") return content.message;
+  return JSON.stringify(content ?? "");
+};
 const toolResult = (item) => ({
   status: item.status === "failed" || item.error ? "error" : "success",
-  value: { content: [{ type: "text", text: maskText(typeof item.result === "string" ? item.result : JSON.stringify(item.result?.content ?? item.result ?? item.error ?? item.aggregatedOutput ?? "")) }] },
+  value: { content: [{ type: "text", text: maskText(typeof item.result === "string" ? item.result : unwrapMcpContent(item.result?.content ?? item.result ?? item.error ?? item.aggregatedOutput ?? "")) }] },
 });
 
 // Codex's own sandbox (workspace-write / read-only) needs bubblewrap + user namespaces. The Griffin container has neither
@@ -393,6 +480,7 @@ export function createCodexCliProvider({ id, defaultModel = DEFAULT_CODEX_CLI_MO
         let turnId = null;
         let interrupted = false;
         let mcp = null;
+        const attachmentDirs = []; // PDF copies for this turn, removed when it ends
         const run = {
           id: randomUUID(),
           supports: (cap) => cap === "cancel",
@@ -413,6 +501,8 @@ export function createCodexCliProvider({ id, defaultModel = DEFAULT_CODEX_CLI_MO
             const tools = options.customTools || {};
             const home = codexHomeDir(id, { ...env, ...(dataDir ? { GRIFFIN_DATA: dataDir } : {}) });
             const config = { ...THREAD_CONFIG };
+            const gitEnv = codexGitEnv(options.gitAuthor);
+            if (Object.keys(gitEnv).length) config["shell_environment_policy.set"] = gitEnv;
             const bindTools = async (sessionId) => {
               mcp = await openMcpTurn({ root: home, chatId: options.chatId, sessionId, tools });
               config.mcp_servers = mcp.command
@@ -432,9 +522,11 @@ export function createCodexCliProvider({ id, defaultModel = DEFAULT_CODEX_CLI_MO
               ...(rules ? { developerInstructions: rules } : {}),
             };
             let started;
+            let resumedThread = false;
             if (threadId) {
               // A thread Codex no longer has (its rollout was cleaned up, another CODEX_HOME) starts again rather than failing the chat.
               started = await srv.request("thread/resume", { threadId, ...threadParams }).catch((error) => (isThreadNotFoundError(error) ? null : Promise.reject(error)));
+              resumedThread = Boolean(started);
               if (!started) {
                 threadId = null;
                 await mcp.close();
@@ -453,7 +545,16 @@ export function createCodexCliProvider({ id, defaultModel = DEFAULT_CODEX_CLI_MO
             let usage = null;
             let failure = null;
             const items = new Map();
-            off = srv.onNotification((m) => {
+            // Codex asks to confirm a Griffin tool → whether this turn runs it (see requestHandler).
+            const trusted = securityProfile === SECURITY_TRUSTED;
+            const offApprover = typeof srv.setApprover === "function"
+              ? srv.setApprover(threadId, ({ itemId, toolName }) => {
+                  if (trusted) return true;
+                  const name = toolName || (itemId && items.get(itemId)?.tool) || "";
+                  return name === "tool_search" || (Boolean(tools[name]) && toolReadOnly(name, tools[name]));
+                })
+              : () => {};
+            const offNotes = srv.onNotification((m) => {
               const p = m.params || {};
               if (p.threadId && p.threadId !== threadId) return;
               switch (m.method) {
@@ -501,10 +602,20 @@ export function createCodexCliProvider({ id, defaultModel = DEFAULT_CODEX_CLI_MO
                 }
               }
             });
-            const text = typeof message === "string" ? message : String(message?.text || "");
+            off = () => (offNotes(), offApprover());
+            const rawText = typeof message === "string" ? message : String(message?.text || "");
+            let text = rawText;
+            // Seed fresh Codex threads with prior conversation history (matching Claude/OpenAI/ACP fallback parity).
+            if (!resumedThread && Array.isArray(options.seedMessages) && options.seedMessages.length) {
+              const transcript = options.seedMessages
+                .slice(-24)
+                .map((m) => `${m.role === "assistant" ? "Assistant" : "User"}: ${String(m.content || "").slice(0, 2000)}`)
+                .join("\n\n");
+              if (transcript) text = `[سابقهٔ گفتگوی قبلی — صرفاً برای تداوم زمینه]\n${transcript}\n\n[پیام فعلی]\n${rawText}`;
+            }
             const turn = await srv.request("turn/start", {
               threadId,
-              input: [{ type: "text", text, text_elements: [] }],
+              input: codexInput(message, text, { onDir: (dir) => attachmentDirs.push(dir) }),
               model,
               ...(sendOptions.effort ? { effort: sendOptions.effort } : {}),
             });
@@ -519,6 +630,7 @@ export function createCodexCliProvider({ id, defaultModel = DEFAULT_CODEX_CLI_MO
           } finally {
             off();
             if (mcp) await mcp.close().catch(() => {});
+            for (const dir of attachmentDirs) fs.rmSync(dir, { recursive: true, force: true });
           }
         })();
         return run;

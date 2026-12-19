@@ -275,3 +275,26 @@ test("a chat with a reminder still to run gets a clock in both sidebars, like th
     assert.match(src, /chat\.reminderAt \? [\s\S]{0,120}<BellRing /, file);
   }
 });
+
+test("search: a message hit from another tab is listed, not dropped; one no list holds comes as a small row", async () => {
+  const { searchChats, searchPool } = await import("../src/chat-list.js");
+  const tab = [{ id: "a", title: "کلاستر" }];
+  const all = [...tab, { id: "tg", title: "تلگرام آیدا", source: "telegram" }];
+  const hits = [{ id: "tg", snippet: "\u0002مبین\u0003" , message: "u9" }, { id: "gone", title: "رشتهٔ فرعی", snippet: "مبین" }];
+  const pool = searchPool(tab, all, hits);
+  assert.deepEqual(pool.map((c) => c.id), ["a", "tg", "gone"]);
+  assert.equal(pool[1].searchElsewhere, true);
+  const found = searchChats(pool, "مبین", hits);
+  assert.deepEqual(found.map((c) => c.id), ["tg", "gone"]);
+  assert.equal(found[0].searchMessage, "u9", "the message to open at");
+  assert.equal(searchPool(tab, all, null), tab);
+});
+
+test("descriptive search: the model's order, its reason kept even when the title also matches", async () => {
+  const { describedChats } = await import("../src/chat-list.js");
+  const all = [{ id: "a", title: "QuestDB" }, { id: "b", title: "x" }];
+  const out = describedChats(all, [{ id: "b", why: "دربارهٔ هیدروژن" }, { id: "a", why: "عنوانش QuestDB است" }, { id: "z", title: "بایگانی", why: "قدیمی" }]);
+  assert.deepEqual(out.map((c) => c.id), ["b", "a", "z"]);
+  assert.equal(out[1].searchWhy, "عنوانش QuestDB است");
+  assert.equal(out[2].title, "بایگانی");
+});

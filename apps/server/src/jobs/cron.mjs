@@ -133,7 +133,11 @@ export function nextCron(expression, from, timeZone = DEFAULT_TZ) {
       const utc = local.getTime() - offset;
       // A zone change between now and then (DST elsewhere) shifts the wall-clock target.
       const realOffset = tzOffsetMs(new Date(utc), timeZone);
-      return new Date(local.getTime() - realOffset);
+      const shifted = local.getTime() - realOffset;
+      // A wall-clock time the spring-forward skips maps back before `from`: returned, the job ran
+      // again at every tick (2026-12 audit). Then it runs at the skipped minute's real instant.
+      if (shifted > from.getTime()) return new Date(shifted);
+      if (utc > from.getTime()) return new Date(utc);
     }
   }
   return null;

@@ -264,13 +264,21 @@ function redactToken(tok, opts) {
       while (end < rest.length && rest[end] !== "/" && rest[end] !== "?" && rest[end] !== "#") end++;
       const authority = rest.slice(0, end);
       const host = authority.slice(authority.lastIndexOf("@") + 1);
+      // For a model reading a chat (chat_read, consult) the path is the point («which MR, which
+      // dashboard»): it stays, minus its query/fragment, with any token-shaped run inside it redacted.
+      if (opts?.keepUrlPaths && end < rest.length && rest[end] === "/" && !rest.toLowerCase().includes(SLACK_HOOK)) {
+        const tail = rest.slice(end);
+        const q = tail.search(/[?#]/);
+        const pathPart = q < 0 ? tail : tail.slice(0, q);
+        return [`${redactPlain(tok.slice(0, s))[0]}${tok.slice(s, u)}://${host}${pathPart.split("/").map(redactFree).join("/")}${q < 0 ? "" : "?…"}`, null];
+      }
       return [`${redactPlain(tok.slice(0, s))[0]}${tok.slice(s, u)}://${host}${end < rest.length ? "/…" : ""}`, null];
     }
   }
   return redactPlain(tok, opts);
 }
 
-export function redactSecrets(text, { maxLength = MAX_REDACT_INPUT } = {}) {
+export function redactSecrets(text, { maxLength = MAX_REDACT_INPUT, keepUrlPaths = false } = {}) {
   const src = String(text || "");
   const parts = (src.length > maxLength ? src.slice(0, maxLength) : src).split(/(\s+)/);
   let pending = null;
@@ -355,7 +363,7 @@ export function redactSecrets(text, { maxLength = MAX_REDACT_INPUT } = {}) {
       pending = "bearer";
       continue;
     }
-    [parts[i], pending] = redactToken(tok, { afterRamz });
+    [parts[i], pending] = redactToken(tok, { afterRamz, keepUrlPaths });
   }
   return parts.join("");
 }
@@ -519,7 +527,8 @@ export function createPush({
         if (backgroundNext.delete(chatId) && runId) backgroundRuns.add(runId);
       } else if (event.type === "run.finished") {
         const background = runId != null && backgroundRuns.delete(runId);
-        if (event.data?.status === "cancelled") return;
+        // The runner retries on fallback or sends this turn on at once (follow-through): the next run.finished carries the answer.
+        if (event.data?.status === "cancelled" || event.data?.retrying || event.data?.continues) return;
         if (runId != null && !once(`run:${runId}`)) return;
         lastAnswer(chatId)
           .then((text) => {

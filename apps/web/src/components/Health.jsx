@@ -20,6 +20,7 @@ function stateOf(check) {
 
 export function StatusSection() {
   const health = usePolling("/api/health", 15_000);
+  const engines = (usePolling("/api/providers", 60_000)?.providers || []).filter((p) => p.enabled);
 
   if (!health) {
     return (
@@ -31,15 +32,15 @@ export function StatusSection() {
   }
 
   const providers = [
-    ["Cursor", health.cursor],
     ["Claude", health.claude],
     ["OpenAI", health.openai],
+    ...(health.cursor && !notConfigured(health.cursor) ? [["Cursor", health.cursor]] : []),
   ].filter(([, check]) => check);
   const clusters = Object.entries(health.clusters || {});
   const ops = health.ops;
   const opsBad = Boolean(ops && ops.mode !== "off" && (ops.error || (ops.lastPollAt && !ops.lastOkAt)));
   const problems = [
-    ...providers.map(([, c]) => stateOf(c) === "bad"),
+    ...(engines.length ? engines.map((p) => engineState(p) === "bad") : providers.map(([, c]) => stateOf(c) === "bad")),
     !health.broker?.ok,
     ...clusters.map(([, c]) => !c.api?.ok),
     opsBad,
@@ -59,9 +60,16 @@ export function StatusSection() {
       </div>
 
       <Group title={t("مدل‌ها")}>
-        {providers.map(([name, check]) => (
-          <Item key={name} icon={name === "Cursor" ? Sparkles : Bot} title={name} trailing={<Check check={check} />} />
-        ))}
+        {/* Every engine account this install has on (GET /api/providers), not three fixed names
+            (audit 12-17: Claude/OpenAI/Cursor were hardcoded); the old checks stay when the list
+            is not in yet. */}
+        {engines?.length
+          ? engines.map((p) => (
+            <Item key={p.id} icon={Bot} title={p.label || p.name || p.id} trailing={<Pill state={engineState(p)} title={p.health?.error || p.state || ""}>{engineStateLabel(p)}</Pill>} />
+          ))
+          : providers.map(([name, check]) => (
+            <Item key={name} icon={name === "Cursor" ? Sparkles : Bot} title={name} trailing={<Check check={check} />} />
+          ))}
       </Group>
 
       <Group title={t("زیرساخت")}>
@@ -101,6 +109,23 @@ export function StatusSection() {
       ) : null}
     </div>
   );
+}
+
+// The machine Griffin runs on (GET /api/host, from /proc): live while this page is open.
+// An engine account's state as the page's three colours, and its word.
+// (The same reading as the Engines page's card, Providers.jsx computeStatus.)
+function engineState(p) {
+  if (p.blocked || p.licenseRequired || p.state === "auth" || p.state === "credit" || (p.hasKey && p.health && !p.health.ok)) return "bad";
+  if (!p.hasKey || p.state === "limited") return "warn";
+  return "ok";
+}
+function engineStateLabel(p) {
+  if (p.blocked || p.licenseRequired) return t("مسدود");
+  if (!p.hasKey || p.state === "auth") return t("نیاز به ورود");
+  if (p.state === "credit") return t("اعتبار تمام");
+  if (p.state === "limited") return t("محدود");
+  if (p.health && !p.health.ok) return t("پاسخ نداد");
+  return t("سالم");
 }
 
 // The machine Griffin runs on (GET /api/host, from /proc): live while this page is open.

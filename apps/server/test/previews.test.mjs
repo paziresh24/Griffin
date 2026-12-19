@@ -170,7 +170,7 @@ test("the proxy: prefix stripped, cookie and headers cleaned, redirect and csp r
     assert.match(res.headers.get("content-security-policy"), /sandbox allow-scripts/, "no preview host: the page is sandboxed");
     assert.doesNotMatch(res.headers.get("content-security-policy"), /allow-same-origin/);
     const cookies = res.headers.getSetCookie();
-    assert.deepEqual(cookies, ["a=1; Path=/", "b=2"], "Domain dropped; no routing cookie in path mode");
+    assert.deepEqual(cookies, [], "path-mode previews on the main origin strip Set-Cookie to prevent session fixation");
 
     const moved = await s.previews.handle(new Request(`${base}/old`));
     assert.equal(moved.status, 302);

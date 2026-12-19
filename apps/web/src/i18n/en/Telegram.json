@@ -123,5 +123,10 @@
   "هر ۲ ساعت": "Every 2 hours",
   "هر ۴ ساعت": "Every 4 hours",
   "👍 واکنش گذاشت": "👍 reacted",
-  "👋 فقط سلام؛ منتظر پیام اصلی": "👋 just a greeting; waiting for the real message"
+  "👋 فقط سلام؛ منتظر پیام اصلی": "👋 just a greeting; waiting for the real message",
+  "سقف مدل پر شده؛ سوییچ خودکار به مدل هم‌امتیاز فقط وقتی حسابی آزاد باشد کار می‌کند. «دوباره» را بزنید.": "The model hit its limit; the automatic switch to an equal-score model works only when an account is free. Press «Retry».",
+  "تبدیل به متن": "Transcribe",
+  "در حال تبدیل…": "Transcribing…",
+  "چیزی در پیام صوتی شنیده نشد.": "No speech detected in voice message.",
+  "دانلود صدا": "Download audio"
 }

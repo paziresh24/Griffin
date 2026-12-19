@@ -4,6 +4,7 @@ import http from "node:http";
 import path from "node:path";
 import { redactForModel } from "./isolation.mjs";
 import { maskText } from "../redact.mjs";
+import { toolReadOnly } from "../worker-tools.mjs";
 
 // A resuming agent may keep its original argv. The lease path stays bound to its session;
 // its port and token live only as long as one turn.
@@ -65,10 +66,10 @@ function readJsonBody(req) {
 // tools do not ride along in every prompt. tool_search lists matching tools with their schemas; tool_call runs one.
 export const PROXY_TOOL_SEARCH = "tool_search";
 export const PROXY_TOOL_CALL = "tool_call";
-export const PROXY_CORE_TOOLS = ["repo_read", "repo_list", "repo_search", "repo_edit", "repo_write", "repo_git", "knowledge_list", "ask_owner"];
+export const PROXY_CORE_TOOLS = ["repo_read", "repo_list", "repo_search", "repo_edit", "repo_write", "repo_git", "knowledge_list", "ask_owner", "tool_output_read"];
 
 export function searchTools(entries, query, limit = 8) {
-  const words = String(query || "").toLowerCase().split(/[^a-z0-9_]+/).filter(Boolean);
+  const words = String(query || "").toLowerCase().split(/[^\p{L}\p{N}_]+/u).filter(Boolean);
   const scored = entries.map(([name, def]) => {
     const hay = `${name} ${def.description || ""}`.toLowerCase();
     return [words.length ? words.filter((w) => hay.includes(w)).length : 1, name, def];
@@ -76,7 +77,54 @@ export function searchTools(entries, query, limit = 8) {
   return scored.filter(([n]) => n > 0).sort((a, b) => b[0] - a[0] || a[1].localeCompare(b[1])).slice(0, limit).map(([, name, def]) => ({ name, description: def.description || name, inputSchema: def.inputSchema || { type: "object", properties: {} } }));
 }
 
-export async function startIsolatedMcpServer(isolatedTools, { proxy = null } = {}) {
+/** MCP annotations from the tool catalog (worker-tools.mjs toolReadOnly), never a guess from the name. */
+export function toolAnnotations(name, def) {
+  if (def?.annotations && typeof def.annotations === "object") return def.annotations;
+  return toolReadOnly(name, def) ? { readOnlyHint: true, destructiveHint: false, openWorldHint: false } : { readOnlyHint: false };
+}
+
+/**
+ * A JSON schema Gemini's function declarations accept (Antigravity crashed the whole turn on
+ * mikrotik_print.where's `enum: [""]` and jobs_create.deliverTo's union): no empty/null enum values,
+ * one type instead of a type list, the first non-null branch of anyOf/oneOf, no allOf/const/$schema.
+ */
+export function geminiSafeSchema(schema) {
+  if (Array.isArray(schema)) return schema.map(geminiSafeSchema);
+  if (!schema || typeof schema !== "object") return schema;
+  const union = Array.isArray(schema.anyOf) ? schema.anyOf : Array.isArray(schema.oneOf) ? schema.oneOf : null;
+  if (union) {
+    const { anyOf, oneOf, ...rest } = schema;
+    const branch = union.find((s) => s && typeof s === "object" && s.type !== "null") || { type: "string" };
+    return geminiSafeSchema({ ...branch, ...rest, ...(rest.description || branch.description ? { description: rest.description || branch.description } : {}) });
+  }
+  const out = {};
+  for (const [k, v] of Object.entries(schema)) {
+    if (k === "$schema" || k === "const" || k === "allOf" || k === "$ref" || k === "definitions" || k === "$defs") continue;
+    if (k === "type" && Array.isArray(v)) out.type = v.find((t) => t !== "null") || "string";
+    else if (k === "enum") {
+      const values = (Array.isArray(v) ? v : []).filter((x) => x != null && String(x) !== "");
+      if (values.length) out.enum = values;
+    } else if (k === "properties" && v && typeof v === "object") out.properties = Object.fromEntries(Object.entries(v).map(([n, s]) => [n, geminiSafeSchema(s)]));
+    else if (k === "items") out.items = geminiSafeSchema(Array.isArray(v) ? v[0] : v);
+    else if (k === "additionalProperties" && v && typeof v === "object") out.additionalProperties = geminiSafeSchema(v);
+    else out[k] = v;
+  }
+  // Gemini takes enum only on strings.
+  if (out.enum) {
+    out.enum = out.enum.map(String);
+    out.type = "string";
+  }
+  if (Array.isArray(out.required) && out.properties) out.required = out.required.filter((n) => n in out.properties);
+  return out;
+}
+
+const PERSON_WAIT_TOOLS = new Set(["ask_owner", "ask_requester"]);
+export const PERSON_WAIT_EARLY =
+  "The question is shown to the person and stays open. Their answer will come to you as the next message in this chat. Do not ask it again: say in one line what you are waiting for and end this turn now.";
+
+export async function startIsolatedMcpServer(isolatedTools, { proxy = null, schema = null, waitLimitMs = 0 } = {}) {
+  const shapeSchema = schema === "gemini" ? geminiSafeSchema : (s) => s;
+  const waits = []; // person-waiting calls answered early: { name, question, answer: Promise }
   const token = randomBytes(24).toString("hex");
   let active = true;
   const toolEntries = Object.entries(isolatedTools || {}).filter(([, def]) => def && typeof def.execute === "function");
@@ -87,7 +135,26 @@ export async function startIsolatedMcpServer(isolatedTools, { proxy = null } = {
     const def = isolatedTools?.[rawName] || isolatedTools?.[rawName.replace(/^griffin_/, "")];
     if (!def || typeof def.execute !== "function") return text(`Unknown or withheld tool: ${rawName}`, true);
     try {
-      const redacted = redactForModel(await def.execute(args || {}), maskText);
+      const call = Promise.resolve(def.execute(args || {}));
+      let running = call;
+      // An agent whose own MCP client kills a call after a fixed time (Kimi: 60 s) never sees a person's
+      // answer to ask_owner: the call is cut and the answer lands in a dead call. Answer it before then; the
+      // question stays open (the run stays blocked on it) and the provider hands the answer to the agent as
+      // its next prompt once its turn is over (takeWaits, acp-core.mjs).
+      const name = rawName.replace(/^griffin_/, "");
+      if (waitLimitMs > 0 && PERSON_WAIT_TOOLS.has(name)) {
+        let timer;
+        let early = false;
+        const cut = new Promise((resolve) => (timer = setTimeout(() => {
+          early = true;
+          resolve(PERSON_WAIT_EARLY);
+        }, waitLimitMs)));
+        running = Promise.race([call, cut]).finally(() => clearTimeout(timer));
+        running.then(() => {
+          if (early) waits.push({ name, question: String(args?.question || ""), answer: call.catch((error) => ({ error: String(error?.message || error) })) });
+        }, () => {});
+      }
+      const redacted = redactForModel(await running, maskText);
       if (redacted && typeof redacted === "object" && Array.isArray(redacted.content)) return redacted;
       return text(typeof redacted === "string" ? redacted : JSON.stringify(redacted ?? ""));
     } catch (error) {
@@ -133,11 +200,20 @@ export async function startIsolatedMcpServer(isolatedTools, { proxy = null } = {
     }
     if (msg.method === "tools/list") {
       const listed = core ? toolEntries.filter(([name]) => core.has(name)) : toolEntries;
-      const tools = listed.map(([name, def]) => ({ name, description: def.description || name, inputSchema: def.inputSchema || { type: "object", properties: {} } }));
+      const tools = listed.map(([name, def]) => ({
+        name,
+        description: def.description || name,
+        inputSchema: shapeSchema(def.inputSchema || { type: "object", properties: {} }),
+        annotations: toolAnnotations(name, def),
+      }));
       if (core) {
+        // The names of every tool behind the proxy ride in tool_search's description: the agent knows what
+        // exists without a search that might miss (a Persian query, a synonym) and hiding it for good.
+        const hidden = toolEntries.map(([name]) => name).filter((name) => !core.has(name));
+        const searchHelp = `Find other tools by what they do. Returns their names, descriptions and input schemas; run one with tool_call.${hidden.length ? ` Tools available this way: ${hidden.join(", ")}.` : ""}`;
         tools.push(
-          { name: PROXY_TOOL_SEARCH, description: "Find other tools by what they do. Returns their names, descriptions and input schemas; run one with tool_call.", inputSchema: { type: "object", properties: { query: { type: "string", description: "words about what you need" } } } },
-          { name: PROXY_TOOL_CALL, description: "Run a tool found with tool_search by its exact name.", inputSchema: { type: "object", properties: { name: { type: "string" }, arguments: { type: "object" } }, required: ["name"] } },
+          { name: PROXY_TOOL_SEARCH, description: searchHelp, inputSchema: { type: "object", properties: { query: { type: "string", description: "words about what you need, or a tool's exact name" } } }, annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: false } },
+          { name: PROXY_TOOL_CALL, description: "Run a tool found with tool_search by its exact name.", inputSchema: { type: "object", properties: { name: { type: "string" }, arguments: { type: "object" } }, required: ["name"] }, annotations: { readOnlyHint: false } },
         );
       }
       return reply({ result: { tools } });
@@ -145,7 +221,10 @@ export async function startIsolatedMcpServer(isolatedTools, { proxy = null } = {
     if (msg.method === "tools/call") {
       const rawName = String(msg.params?.name || "");
       const args = msg.params?.arguments || {};
-      if (core && rawName === PROXY_TOOL_SEARCH) return reply({ result: text(JSON.stringify(searchTools(toolEntries, args.query), null, 1)) });
+      if (core && rawName === PROXY_TOOL_SEARCH) {
+        const found = searchTools(toolEntries, args.query).map((t) => ({ ...t, inputSchema: shapeSchema(t.inputSchema) }));
+        return reply({ result: text(JSON.stringify(found, null, 1)) });
+      }
       if (core && rawName === PROXY_TOOL_CALL) return reply({ result: await runTool(String(args.name || ""), args.arguments) });
       return reply({ result: await runTool(rawName, args) });
     }
@@ -160,6 +239,8 @@ export async function startIsolatedMcpServer(isolatedTools, { proxy = null } = {
   return {
     port: addr.port,
     token,
+    /** The person-waiting calls answered early, handed over once (each: { name, question, answer: Promise }). */
+    takeWaits: () => waits.splice(0, waits.length),
     close: () => {
       active = false;
       return new Promise((resolve) => server.close(() => resolve()));
@@ -196,7 +277,7 @@ function writeBinding(file, binding) {
   }
 }
 
-export async function openMcpTurn({ root, chatId, sessionId, tools, proxy = null, restartLegacy = false }) {
+export async function openMcpTurn({ root, chatId, sessionId, tools, proxy = null, restartLegacy = false, schema = null, waitLimitMs = 0 }) {
   root = path.resolve(root);
   const directory = path.join(root, "mcp-sessions");
   const bridge = path.join(root, "mcp-bridge.mjs");
@@ -236,12 +317,13 @@ export async function openMcpTurn({ root, chatId, sessionId, tools, proxy = null
     // Clear a stale lease left by a previous process even when this turn has zero tools.
     fs.rmSync(state, { force: true });
     if (Object.values(tools).some((tool) => typeof tool?.execute === "function")) {
-      server = await startIsolatedMcpServer(tools, { proxy });
+      server = await startIsolatedMcpServer(tools, { proxy, schema, waitLimitMs });
       fs.writeFileSync(state, JSON.stringify({ port: server.port, token: server.token }), { flag: "wx", mode: 0o600 });
     }
     return {
       command: server ? [process.execPath, bridge, state] : null,
       newSession,
+      takeWaits: () => server?.takeWaits() || [],
       remember: (nativeId) => { if (nativeId) writeBinding(bindingPath(directory, nativeId), binding); },
       close,
     };

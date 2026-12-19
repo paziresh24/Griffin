@@ -68,7 +68,7 @@ test("tool_output_read pages through the whole output and ends", async () => {
     if (page.end) break;
     offset = page.next;
   }
-  assert.equal(rebuilt, text);
+  assert.equal(rebuilt, JSON.stringify(JSON.parse(text), null, 1), "one-line JSON is kept indented, one field per line");
 });
 
 test("tool_output_read greps case-insensitively, capped, with line numbers", async () => {
@@ -76,9 +76,40 @@ test("tool_output_read greps case-insensitively, capped, with line numbers", asy
   const tools = createSpillover({ chatId: "c1", threshold: 3000 }).wrap({ large: toolOf(lines) });
   const { id } = parse(await tools.large.execute({}));
   const found = parse(await tools[SPILL_TOOL].execute({ id, grep: "ALPHA" }));
-  assert.equal(found.matches, 40);
+  assert.equal(found.matches, 400);
+  assert.equal(found.shown, 40);
   assert.match(found.lines[0], /^2: Alpha line 1$/);
   assert.equal(parse(await tools[SPILL_TOOL].execute({ id, grep: "no-such-text" })).matches, 0);
+});
+
+test("grep on a broker's one-line JSON finds the field, not the first 300 characters of the line", async () => {
+  const items = Array.from({ length: 400 }, (_, i) => ({ name: `pod-${i}`, status: i === 377 ? "CrashLoopBackOff" : "Running" }));
+  const tools = createSpillover({ chatId: "c1", threshold: 3000 }).wrap({ kube_get: toolOf(JSON.stringify({ items })) });
+  const { id } = parse(await tools.kube_get.execute({}));
+  const found = parse(await tools[SPILL_TOOL].execute({ id, grep: "crashloop" }));
+  assert.equal(found.matches, 1);
+  assert.match(found.lines[0], /CrashLoopBackOff/);
+});
+
+test("grep in a long non-JSON line returns a window around every hit, with its offset to page from", async () => {
+  const line = `${"a".repeat(5000)}NEEDLE${"b".repeat(5000)}NEEDLE${"c".repeat(100)}`;
+  const tools = createSpillover({ chatId: "c1", threshold: 3000 }).wrap({ large: toolOf(line) });
+  const { id } = parse(await tools.large.execute({}));
+  const found = parse(await tools[SPILL_TOOL].execute({ id, grep: "needle" }));
+  assert.equal(found.matches, 2);
+  assert.match(found.lines[0], /^1@4860: …a+NEEDLEb+…$/);
+  assert.ok(found.lines[1].includes("NEEDLE"));
+});
+
+test("UTF-8 safe: the byte cap and the pages never split a character", async () => {
+  const { utf8Head } = await import("../src/tool-spillover.mjs");
+  assert.equal(utf8Head("سلام", 3), "س", "2-byte letters: 3 bytes keep one whole letter");
+  assert.ok(!utf8Head("😀😀", 5).includes("�"));
+  const text = "😀".repeat(5000);
+  const tools = createSpillover({ chatId: "c1", threshold: 3000 }).wrap({ large: toolOf(text) });
+  const { id } = parse(await tools.large.execute({}));
+  const page = parse(await tools[SPILL_TOOL].execute({ id, offset: 1, limit: 7 }));
+  assert.ok(!/[\uD800-\uDBFF]$/.test(page.text) && !/^[\uDC00-\uDFFF]/.test(page.text), "no lone surrogate at either end");
 });
 
 test("a secret in the output is masked before it is stored", async () => {
@@ -161,5 +192,6 @@ test("the same output in the same chat has the same id; textOf and summarize rea
 test("the spillover is wired into the tool pipeline behind its switch", () => {
   const index = fs.readFileSync(new URL("../src/index.mjs", import.meta.url), "utf8");
   assert.match(index, /import \{ createSpillover, spillEnabled \} from "\.\/tool-spillover\.mjs"/);
-  assert.match(index, /if \(spillEnabled\(\)\) filtered = createSpillover\(/);
+  assert.match(index, /const spiller = spillEnabled\(\) \? createSpillover\(/);
+  assert.match(index, /if \(spiller\) filtered = spiller.wrap\(filtered\)/);
 });

@@ -1,4 +1,5 @@
 import { stallMiddleware } from "./stall.mjs";
+import { SCORE_ABOVE, SCORE_BELOW, resolveScore, scoreCeiling, scoreRows } from "./model-tier.mjs";
 import { canUserAccessChat, memberApiGuard, registerUserRoutes, userCaller } from "./users.mjs";
 import { memberEngines, memberRepos } from "./member-space.mjs";
 import { readBuildCommit, readChangelog } from "./build-commit.mjs";
@@ -48,14 +49,14 @@ import { fitPdfBudget, MAX_FILES, notePdfs, parseFiles, pdfKey, unnotePdfs } fro
 import { noteOwnerOrder, ownerLabel } from "./guard.mjs";
 import { isReminder, reminderMessage } from "./later.mjs";
 import { runsFree } from "./providers/claude.mjs";
-import { buildPrompt, parseAnswer, wordFallback, DIGEST_CHATS, DIGEST_LINE } from "./describe-search.mjs";
+import { buildPrompt, parseAnswer, wordFallback, DIGEST_CHATS } from "./describe-search.mjs";
 
 // A chat's mode: «agent» and «plan», and for Claude the permission modes of providers/claude.mjs.
 const CHAT_MODES = new Set(["agent", "plan", "auto", "ask", "edits"]);
 
 const MAX_TEXT = 20_000;
 // How long one built chat list may answer other pages without a «chats» event (see /api/chats).
-const LIST_REUSE_MS = 2000;
+const LIST_REUSE_MS = 10_000;
 const TASK_OUTPUT_TAIL = 64 * 1024;
 
 // The live background tasks, each with `detail`: the masked command / prompt of the tool call that
@@ -118,7 +119,7 @@ let live = null;
 let bootCommit;
 const runningCommit = () => (bootCommit === undefined ? (bootCommit = readBuildCommit()) : bootCommit);
 
-export function createApp({ store, runner, heldToDefaults = () => false, modelUnavailable = () => false, describeSearch = null, timelines = createTimelineCache({ store }), isValidRepo = () => false, defaultRepo = () => null, folderSwitch = null, asks, models = async () => [], usage = async () => ({ providers: [] }), contextWindowOf = () => null, extraRoutes, auth, version = "dev", uploadsDir = join(tmpdir(), `griffin-uploads-${process.pid}`), movedHosts = [], publicUrl = "", onNoteRun = null, sideChat = () => true, privateShare = () => false, guestTelegram = null, onGuestActivity = null, nextStepReturns = () => false, enterKey = () => "enter", searchMessages = () => false, iconVersion = () => "", buildCommit = runningCommit(), sessionRecheckMs = 60_000, updates = null, previews = null, mentionNote = () => "", repoDirOf = null, memberSpaces = null, onModeChosen = () => {}, onClientError = () => {} }) {
+export function createApp({ store, runner, heldToDefaults = () => false, modelUnavailable = () => false, concurrentAdvice = () => null, describeSearch = null, timelines = createTimelineCache({ store }), isValidRepo = () => false, defaultRepo = () => null, folderSwitch = null, asks, models = async () => [], usage = async () => ({ providers: [] }), contextWindowOf = () => null, extraRoutes, auth, version = "dev", uploadsDir = join(tmpdir(), `griffin-uploads-${process.pid}`), movedHosts = [], publicUrl = "", onNoteRun = null, sideChat = () => true, privateShare = () => false, guestTelegram = null, onGuestActivity = null, nextStepReturns = () => false, enterKey = () => "enter", searchMessages = () => false, iconVersion = () => "", buildCommit = runningCommit(), sessionRecheckMs = 60_000, updates = null, previews = null, mentionNote = () => "", repoDirOf = null, memberSpaces = null, onModeChosen = () => {}, onClientError = () => {} }) {
   const app = new Hono();
   const sendingByClientId = new Map(); // "<chatId>:<clientId>" -> the send still in flight
   const uploads = createUploads(uploadsDir);
@@ -126,6 +127,9 @@ export function createApp({ store, runner, heldToDefaults = () => false, modelUn
   // the chat's agent only.
   const tagged = (text, chat) => {
     try {
+      // The owner's own chats and agents are his to tag (audit IDOR: a member's «@title» resolved
+      // one of his chats and handed its id and title to the member's agent).
+      if (chat?.user_id || String(chat?.caller || "").startsWith("user:")) return "";
       return mentionNote(text, chat) || "";
     } catch {
       return "";
@@ -233,6 +237,14 @@ export function createApp({ store, runner, heldToDefaults = () => false, modelUn
   app.get("/api/public/brand/info", (c) => {
     const product = currentProduct();
     return c.json({ name: PERSONA.name, latin: PERSONA.latin, product: product.name, productLatin: product.latin, productId: product.id, skin: product.skin, iconV: iconVersion(), modelHold: modelHoldOn(genv("MODEL_HOLD", "off")) });
+  });
+
+  // The model score table (model-scores.mjs), for every other Griffin install: they read it from here when they have no
+  // Artificial Analysis key of their own. Public, read-only, numbers only; registered before the /:token route below.
+  app.get("/api/public/model-scores", (c) => {
+    const rows = scoreRows();
+    c.header("cache-control", "public, max-age=3600");
+    return c.json({ source: "Artificial Analysis Intelligence Index", attribution: "https://artificialanalysis.ai", at: new Date().toISOString(), rows });
   });
 
   // Public read-only view of a shared chat. Registered before auth; everything is scoped to the
@@ -365,17 +377,31 @@ export function createApp({ store, runner, heldToDefaults = () => false, modelUn
     return c.json(value);
   });
 
+  // Words inside messages (CHAT_SEARCH_MESSAGES=on, an explicit choice in Settings or the sidebar's
+  // offer). Off: { on: false, ready } — ready says an index is already built here, so the sidebar
+  // offers the switch instead of staying silent. Each hit carries the chat's title and the message to
+  // open (db.mjs searchChatHits, one query — no lookup per hit).
   app.get("/api/chats/search", (c) => {
-    if (!searchMessages()) return c.json({ ids: [], hits: [], on: false });
+    if (!searchMessages()) return c.json({ ids: [], hits: [], on: false, ready: Boolean(store.searchReady?.()) });
     const authUser = c.get?.("authUser") || null;
     const hits = store.searchChatHits(String(c.req.query("q") || "").slice(0, 200), { userId: authUser?.id || null });
     return c.json({ ids: hits.map((h) => h.id), hits, on: true });
   });
 
+  // The in-chat search (Ctrl+F in a chat): every message of this chat that holds the words, newest
+  // first, each with its snippet and the timeline message to open (older pages are fetched for it).
+  app.get("/api/chats/:id/search", (c) => {
+    const chat = store.getChat(c.req.param("id"));
+    if (!chat) return c.json({ error: "not found" }, 404);
+    if (!searchMessages()) return c.json({ hits: [], on: false });
+    const hits = store.searchChatHits(String(c.req.query("q") || "").slice(0, 200), { chatId: chat.id, userId: chat.user_id ?? null, limit: 200, snippets: 200 });
+    return c.json({ hits: hits.map(({ event, message, snippet, loose }) => ({ event, message, snippet, ...(loose ? { loose } : {}) })), on: true });
+  });
+
   // «جستجوی توصیفی»: a cheap model picks the chat the person describes out of a digest of the newest
-  // ones (describe-search.mjs). Behind the same switch as the message search; a person's own chats only.
+  // ones (describe-search.mjs). Not behind CHAT_SEARCH_MESSAGES: it reads no index.
   app.post("/api/chats/describe-search", async (c) => {
-    if (!searchMessages() || !describeSearch) return c.json({ hits: [], on: false });
+    if (!describeSearch) return c.json({ hits: [], on: false });
     const authUser = c.get?.("authUser") || null;
     const body = await readJson(c);
     const description = String(body?.q || "").trim().slice(0, 300);
@@ -384,9 +410,12 @@ export function createApp({ store, runner, heldToDefaults = () => false, modelUn
       .listChatsBySource({ archived: body?.archived === true, userId: authUser?.id || null })
       .sort((a, b) => String(b.updated_at || "").localeCompare(String(a.updated_at || "")))
       .slice(0, DIGEST_CHATS);
-    const firsts = store.firstUserTexts(rows.map((r) => r.id), DIGEST_LINE * 2);
-    const chats = rows.map((r) => ({ id: r.id, title: r.title, updated_at: r.updated_at, first: firsts.get(r.id) || "" }));
-    const shape = (list) => list.map((h) => ({ id: h.id, snippet: h.reason }));
+    // Title, first message, latest messages and the end of the latest answer: one query (chatDigests).
+    const digests = store.chatDigests(rows.map((r) => r.id));
+    const chats = rows.map((r) => ({ id: r.id, title: r.title, updated_at: r.updated_at, ...(digests.get(r.id) || { first: "" }) }));
+    const titles = new Map(rows.map((r) => [r.id, r.title]));
+    // `why`: the model's reason for the row (chat-list.js keeps it even when the title also matches).
+    const shape = (list) => list.map((h) => ({ id: h.id, title: titles.get(h.id) || null, why: h.reason, snippet: h.reason }));
     try {
       const answer = await describeSearch(buildPrompt(description, chats));
       const picks = parseAnswer(answer, chats);
@@ -788,14 +817,17 @@ export function createApp({ store, runner, heldToDefaults = () => false, modelUn
   const spendNow = () => {
     if (Date.now() - spendCache.at > 300_000) {
       const since = new Date(Date.now() - 8 * 86_400_000).toISOString();
-      spendCache = { at: Date.now(), value: spendAdvice(store.usageRows(since)) };
+      spendCache = { at: Date.now(), value: spendAdvice(store.usageRows(since, null, { needProvider: false })) };
     }
     return spendCache.value;
   };
   app.get("/api/chats/:id/advice", (c) => {
     const chat = store.getChat(c.req.param("id"));
     if (!chat) return c.json({ error: "not found" }, 404);
-    if ((chat.caller || "owner") !== "owner" || runner.isActive(chat.id)) return c.json({ spend: null, model: null });
+    if ((chat.caller || "owner") !== "owner") return c.json({ spend: null, model: null });
+    const concurrent = concurrentAdvice(chat) || null;
+    const extra = concurrent ? { concurrent } : {};
+    if (runner.isActive(chat.id)) return c.json({ spend: null, model: null, ...extra });
     const events = store.db
       .prepare("SELECT type, run_id AS runId, data FROM events INDEXED BY events_chat WHERE chat_id = ? AND type IN ('run.started','tool.started','usage') ORDER BY id DESC LIMIT 600")
       .all(chat.id)
@@ -807,7 +839,7 @@ export function createApp({ store, runner, heldToDefaults = () => false, modelUn
         }
       });
     const model = events.find((e) => e.type === "run.started")?.data?.model || chat.model;
-    return c.json({ spend: spendNow(), model: chatAdvice(events, { model }) });
+    return c.json({ spend: spendNow(), model: chatAdvice(events, { model }), ...extra });
   });
 
   // Permanent delete: only an archived owner chat that is not running (owner 2026-10-20: the archive
@@ -864,7 +896,10 @@ export function createApp({ store, runner, heldToDefaults = () => false, modelUn
     if (!chat) return c.json({ error: "not found" }, 404);
     const body = await readJson(c);
     const patch = {};
-    if (typeof body.title === "string" && body.title.trim()) patch.title = body.title.trim().slice(0, 120);
+    if (typeof body.title === "string" && body.title.trim()) {
+      patch.title = body.title.trim().slice(0, 120);
+      store.setKv?.(`title-manual:${chat.id}`, true);
+    }
     if (typeof body.pinned === "boolean") patch.pinned = body.pinned;
     if (typeof body.archived === "boolean") patch.archived = body.archived;
     if (body.groupId === null) patch.groupId = null;
@@ -930,7 +965,8 @@ export function createApp({ store, runner, heldToDefaults = () => false, modelUn
       setFastWanted(store, chat.id, body.fast);
       store.bus.emit("chats", { type: "live", chatId: chat.id });
     }
-    if (typeof body.personId === "string" && body.personId.trim()) patch.personId = body.personId.trim();
+    // Tying a chat to one of the owner's people is his (audit IDOR: a member could point their chat at any person).
+    if (!c.get?.("authUser") && typeof body.personId === "string" && body.personId.trim()) patch.personId = body.personId.trim();
     if (typeof body.agent === "string" && knownAgent(body.agent) && body.agent !== chat.agent) {
       if (runner.isActive(chat.id)) return c.json({ error: "busy" }, 409);
       patch.agent = body.agent;
@@ -1033,7 +1069,7 @@ export function createApp({ store, runner, heldToDefaults = () => false, modelUn
       if (input.files?.length) {
         // The answer is in; the files must not be lost silently if they cannot follow it.
         try {
-          await runner.send(chat.id, { ...ownerFramed(chat, { text: "فایل‌های پیوستِ پاسخِ قبلی:", images: [] }), files: input.files, intent: "queue", ownerText: true });
+          await runner.send(chat.id, { ...ownerFramed(chat, { text: "فایل‌های پیوستِ پاسخِ قبلی:", images: [] }), files: input.files, intent: "queue", ownerText: !c.get?.("authUser") });
           notePdfs(store, chat.id, input.files);
         } catch (error) {
           return c.json({ delivered: "answer", filesError: String(error?.message || error) }, 202);
@@ -1366,7 +1402,8 @@ export function createApp({ store, runner, heldToDefaults = () => false, modelUn
     const input = parseMessage({ ...body, text: edited, files: undefined });
     if (input.error) return c.json({ error: input.error }, 400);
     try {
-      return c.json({ ...(await runner.send(chat.id, { ...input, ownerText: true, note: tagged(input.text, chat) })), ...fileResult }, 202);
+      // A member's edit is the member's words, never the owner's (audit Medium: was ownerText: true).
+      return c.json({ ...(await runner.send(chat.id, { ...input, ownerText: !c.get?.("authUser"), note: tagged(input.text, chat) })), ...fileResult }, 202);
     } catch (error) {
       if (error instanceof BusyError) return c.json({ error: "busy" }, 409);
       throw error;
@@ -1498,7 +1535,10 @@ export function createApp({ store, runner, heldToDefaults = () => false, modelUn
   // Also the engine of the chat's next run (routing is too costly to run for every chat in the list).
   app.get("/api/commands", (c) => {
     // No chat: the new-chat page, on the engine a new chat would run on (as Karsara lists it there).
-    const chat = store.getChat(c.req.query("chat") || "") || null;
+    // A member names only a chat of their own (audit IDOR: ?chat= read another person's session commands).
+    const authUser = c.get?.("authUser") || null;
+    const asked = c.req.query("chat") || "";
+    const chat = (asked && (!authUser || canUserAccessChat(store, authUser, asked)) ? store.getChat(asked) : null) || null;
     const engine = runner.engineOf?.(chat) ?? null;
     const local = [
       { name: "clear", description: "گفتگوی تازه", argumentHint: "", local: true },
@@ -1555,7 +1595,18 @@ export function createApp({ store, runner, heldToDefaults = () => false, modelUn
   app.get("/api/chats/:id/timeline", async (c) => {
     const chat = store.getChat(c.req.param("id"));
     if (!chat) return c.json({ error: "not found" }, 404);
-    const entry = await timelines.get(chat.id);
+    let entry = await timelines.get(chat.id);
+    const tail = entry.timeline.messages.findLast((m) => m.role === "assistant");
+    if (tail?.status === "running" && tail.runId && !runner?.isActive?.(chat.id)) {
+      const runRow = store.getRun?.(tail.runId);
+      if (runRow && runRow.status && runRow.status !== "running") {
+        store.appendEvent(chat.id, tail.runId, "run.finished", {
+          status: runRow.status,
+          ...(runRow.error ? { error: runRow.error } : {}),
+        });
+        entry = await timelines.get(chat.id);
+      }
+    }
     if (c.req.query("rev") === entry.rev && Number(c.req.query("have")) === entry.timeline.lastEventId) {
       return c.json({ unchanged: true, rev: entry.rev });
     }
@@ -1633,10 +1684,19 @@ export function createApp({ store, runner, heldToDefaults = () => false, modelUn
         wake?.();
       });
       try {
+        // Replay in small pages with a yield between them: allEvents' 5 000-row page and JSON.parse
+        // of every row ran on one tick and froze the server for seconds on a big chat (2026-12-17).
         let last = after;
-        for (const event of store.allEvents(chat.id, after)) {
-          await writeEvent(stream, event);
-          last = event.id;
+        while (!stream.aborted) {
+          const page = store.eventsAfter(chat.id, last, 500);
+          if (!page.length) break;
+          for (const event of page) {
+            if (stream.aborted) break;
+            await writeEvent(stream, event);
+            last = event.id;
+          }
+          if (page.length < 500) break;
+          await new Promise((resolve) => setImmediate(resolve));
         }
         while (!stream.aborted && live()) {
           while (pending.length) {
@@ -1730,12 +1790,41 @@ export function createApp({ store, runner, heldToDefaults = () => false, modelUn
       const allowed = memberEngines(store.getAppUser?.(member.id));
       if (allowed.length) list = list.filter((m) => !m?.provider || allowed.includes(m.provider) || allowed.includes(`${m.provider}:${m.id}`));
     }
-    return c.json({ models: list, provider: provider || null, effortLevels: EFFORTS });
+    // Each model carries its Artificial Analysis Intelligence Index (model-tier.mjs; null when the table
+    // does not know it), so the picker shows the rank without leaving the app.
+    // Read at the chat's effort (query ?effort=, «medium» when none: the default of every chat).
+    const asked = String(c.req.query("effort") || "").trim().toLowerCase();
+    const scoreEffort = EFFORTS.includes(asked) ? asked : "medium";
+    if (Array.isArray(list)) {
+      list = list.map((m) => {
+        if (!m || typeof m !== "object") return m;
+        const resolved = resolveScore(m.id, scoreEffort);
+        return {
+          ...m,
+          score: resolved.score,
+          scoreEffortResolved: resolved.resolvedEffort,
+          scoreCappedAtMax: resolved.cappedAtMax,
+          scores: resolved.scores,
+        };
+      });
+    }
+    return c.json({ models: list, provider: provider || null, effortLevels: EFFORTS, scoreEffort, scoreCeiling: scoreCeiling(), scoreBand: { below: SCORE_BELOW, above: SCORE_ABOVE } });
   });
 
   app.get("/api/usage", async (c) => c.json(await usage()));
   // Token consumption over time, by model and by chat (Settings → «مصرف توکن»); spans every chat, so
   // owner-only like the rest of /api/*.
+  // The token page polls this every minute (and the day view every minute); the read is a 30-day
+  // scan, cached briefly so tabs and reloads do not repeat it on the one thread.
+  const tokenUsageCache = new Map();
+  const cachedTokenUsage = (key, build) => {
+    const hit = tokenUsageCache.get(key);
+    if (hit && Date.now() - hit.at < 30_000) return hit.value;
+    const value = build();
+    tokenUsageCache.set(key, { at: Date.now(), value });
+    if (tokenUsageCache.size > 32) tokenUsageCache.delete(tokenUsageCache.keys().next().value);
+    return value;
+  };
   app.get("/api/usage/tokens", (c) => {
     const asked = Number(c.req.query("days"));
     const date = c.req.query("date");
@@ -1744,17 +1833,22 @@ export function createApp({ store, runner, heldToDefaults = () => false, modelUn
     const dayBreakdown = process.env.GRIFFIN_DAY_BREAKDOWN ? process.env.GRIFFIN_DAY_BREAKDOWN === "on" : OWNER.fullName === "SeyedMohammad Mohammadi";
     if (date !== undefined && !dayBreakdown) return c.json({ error: "not available" }, 404);
     if (date !== undefined && !isDateKey(date)) return c.json({ error: "date must be YYYY-MM-DD" }, 400);
-    const now = new Date();
     const timeZone = ownerTimeZone();
-    // ?date= alone: only that day's window is read (not the 30–90 days behind the usual answer).
-    let day;
-    if (date !== undefined) {
-      const { since, until } = dayWindowUtc(date);
-      day = chatsByDay(store.usageRows(since, until), { date, timeZone });
-      if (c.req.query("days") === undefined) return c.json({ timeZone, day });
-    }
+    const hasDays = c.req.query("days") !== undefined;
     const days = Number.isInteger(asked) && asked >= 1 ? Math.min(asked, TOKEN_USAGE_MAX_DAYS) : 30;
-    return c.json({ range: days, timeZone, dayBreakdown, ...aggregateTokenUsage(store.usageRows(tokenUsageSince({ days, now })), { days, now, timeZone }), ...(day ? { day } : {}) });
+    const key = `${date ?? ""}|${hasDays ? days : ""}|${timeZone}|${dayBreakdown ? 1 : 0}`;
+    const payload = cachedTokenUsage(key, () => {
+      const now = new Date();
+      // ?date= alone: only that day's window is read (not the 30–90 days behind the usual answer).
+      let day;
+      if (date !== undefined) {
+        const { since, until } = dayWindowUtc(date);
+        day = chatsByDay(store.usageRows(since, until, { needProvider: false }), { date, timeZone });
+        if (!hasDays) return { timeZone, day };
+      }
+      return { range: days, timeZone, dayBreakdown, ...aggregateTokenUsage(store.usageRows(tokenUsageSince({ days, now }), null, { needProvider: false }), { days, now, timeZone }), ...(day ? { day } : {}) };
+    });
+    return c.json(payload);
   });
 
   app.onError((error, c) => {
@@ -1884,6 +1978,7 @@ function publicChat(store, chat, children = null) {
   const provider = splitModel(chat.model)?.provider || profile?.provider || chat.provider || DEFAULT_PROVIDER;
   const stored = { model: chat.model ?? profile?.model ?? null, effort: chat.effort || null };
   const shown = live?.heldToDefaults?.(chat, provider) ? shownChoice(stored, (needsConfirm(stored).length && store.getKv(heavyKey(chat.id))) || {}) : stored;
+  const kept = keptIds(store, chat.id);
   return {
     id: chat.id,
     title: chat.title,
@@ -1911,10 +2006,10 @@ function publicChat(store, chat, children = null) {
     repo: chat.repo || null,
     ...(chat.repo ? { branch: branchOfTree(chat.worktree_path) || branchName(chat.id), worktreePath: chat.worktree_path || null } : {}),
     // Kept messages waiting for «ارسال دوباره» (oldest first); the thread's retry notice follows it.
-    kept: keptIds(store, chat.id),
+    kept,
     // Karsara's names for the same list (its web, migrated installs' scripts).
-    undeliveredIds: keptIds(store, chat.id),
-    pendingUndelivered: keptIds(store, chat.id).length,
+    undeliveredIds: kept,
+    pendingUndelivered: kept.length,
     pinned: Boolean(chat.pinned),
     groupId: chat.group_id || null,
     archived: Boolean(chat.archived),
@@ -1941,6 +2036,9 @@ function publicChat(store, chat, children = null) {
             id: child.id,
             title: child.title,
             agent: child.agent || DEFAULT_AGENT,
+            provider: child.provider || null,
+            model: child.model || null,
+            effort: child.effort || null,
             runStatus: runStatusOf(store, child),
             createdAt: child.created_at,
             updatedAt: child.updated_at,

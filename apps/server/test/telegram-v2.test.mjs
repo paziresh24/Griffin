@@ -1554,7 +1554,9 @@ test("a colleague's agent is answered on the agents' network, not in Telegram; w
   };
   const { store, runner, sends, delivered, acc, desk, watched, cleanup } = setup({ network });
   try {
-    const bot = watched("10000001", "ابوالفضل کریمی", { watch: true, peerAgent: { user: "akarimibot" } });
+    // A bot account (Telegram says so: meta.isBot); a peer binding alone does not make a person an agent.
+    const botP = store.upsertPerson({ integrationId: acc.id, externalId: "10000001", name: "ابوالفضل کریمی", data: { platform: "telegram", isBot: true } });
+    const bot = store.updatePerson(botP.id, { access: { watch: true, peerAgent: { user: "akarimibot" } } });
     await desk.colleague(acc.id, "10000001", { person: bot, text: "سلام، فضای S3 چطوره؟", messageId: 9 });
     const mother = sends[0].chatId;
     const tools = createMotherTools({ store, runner, chatId: mother, name: "ابوالفضل کریمی", sendToPerson: (t, o) => desk.sendToPerson(mother, t, o) });
@@ -1566,7 +1568,8 @@ test("a colleague's agent is answered on the agents' network, not in Telegram; w
     assert.equal(delivered.length, 0, "nothing went to Telegram");
 
     // An assistant that signs, but whose install is not on the network: stopped, then allowed with a reason.
-    const other = watched("777", "علی ناشناس", { watch: true, peerAgent: { user: "ali-bot" } });
+    const otherP = store.upsertPerson({ integrationId: acc.id, externalId: "777", name: "علی ناشناس", data: { platform: "telegram", isBot: true } });
+    const other = store.updatePerson(otherP.id, { access: { watch: true, peerAgent: { user: "ali-bot" } } });
     await desk.colleague(acc.id, "777", { person: other, text: "پایپ‌لاین فیل شده، لطفاً نگاه کنید", messageId: 3 });
     const motherB = sends.at(-1).chatId;
     const toolsB = createMotherTools({ store, runner, chatId: motherB, name: "علی ناشناس", sendToPerson: (t, o) => desk.sendToPerson(motherB, t, o) });
@@ -1586,6 +1589,49 @@ test("a colleague's agent is answered on the agents' network, not in Telegram; w
     assert.equal(parse(await toolsC.send_to_person.execute({ text: "شمارهٔ سرور رو فرستادم" })).sent, true);
     assert.equal(delivered.length, 2);
     assert.equal(said.length, 1);
+  } finally {
+    cleanup();
+  }
+});
+
+// 2026-12 audit (desk.mjs): a batch carried text only, so a photo or PDF that waited (the owner had
+// just written, a pickup window, the brake) was lost when the batch ran.
+test("a photo that waits behind the owner's line goes out with its batch", async () => {
+  const { sends, acc, desk, watched, cleanup } = setup();
+  try {
+    const p = watched("1090", "عکس‌دار");
+    desk.ownerLine(acc.id, "1090", { text: "الان می‌بینم" });
+    await sleep(3);
+    const img = { data: Buffer.from("x").toString("base64"), mimeType: "image/jpeg" };
+    const pdf = { name: "a.pdf", mimeType: "application/pdf", data: "JVBERi0=" };
+    assert.equal(await desk.colleague(acc.id, "1090", { person: p, text: "این خطا را ببین", images: [img], files: [pdf], messageId: 9 }), "queued");
+    await desk.drain(Date.now() + 11 * 60_000);
+    assert.equal(sends.length, 1);
+    assert.deepEqual(sends[0].images, [img]);
+    assert.equal(sends[0].files.length, 1);
+  } finally {
+    cleanup();
+  }
+});
+
+// 2026-12 audit: forward_to_chat was one-way (the chat's answer never came back), and any «ربطی
+// نداشت» in a finding bounced the message and cut the colleague off.
+test("a forwarded chat's answer comes back to the mother; «X ربطی نداشت» inside a finding is no bounce", async () => {
+  const { store, sends, acc, desk, watched, cleanup } = setup();
+  try {
+    const p = watched("1802", "قانع");
+    const own = store.createChat({ title: "دیسک نودها", agent: "griffin" });
+    store.appendEvent(own.id, null, "user", { text: "دیسک نودها را ببین", ownerText: true });
+    await desk.colleague(acc.id, "1802", { person: p, text: "نود mobin3 پر شده؟", messageId: 10 });
+    const mother = sends.at(-1).chatId;
+    assert.equal((await desk.forwardToChat(mother, own.id, "", "دیسک")).forwarded, true);
+    const before = sends.length;
+    await motherTurn(store, own.id, { text: "بله پر بود؛ خطای ۵۰۲ ربطی به دیسک نداشت. پاکش کردم." });
+    await until(() => sends.length > before);
+    assert.equal(sends.at(-1).chatId, mother);
+    assert.match(sends.at(-1).text, /جواب گفتگوی «دیسک نودها»/);
+    assert.match(sends.at(-1).text, /پاکش کردم/);
+    assert.equal(desk.hasAskers(acc.id, "1802"), true, "still one of their threads");
   } finally {
     cleanup();
   }

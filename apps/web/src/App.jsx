@@ -1,8 +1,11 @@
 import { useAuthMe } from "./auth-me.js";
-import { Suspense, lazy, memo, useCallback, useEffect, useMemo, useReducer, useRef, useState } from "react";
-import { Archive, ChevronDown, ChevronLeft, ChevronRight, GitCompare, Globe, ListChecks, Menu, MessagesSquare, Network, PanelRightOpen, Pencil, Pin, PinOff, Share2, Square, SquareTerminal, Trash2, Wifi, WifiOff, Zap } from "lucide-react";
+import { Suspense, lazy, memo, startTransition, useCallback, useEffect, useMemo, useReducer, useRef, useState } from "react";
+import { Archive, ArrowUpLeft, ChevronDown, ChevronLeft, ChevronRight, Coins, GitCompare, Globe, ListChecks, ListTodo, Loader2, Menu, MessagesSquare, Network, PanelRightOpen, Pencil, Pin, PinOff, RotateCw, Share2, Square, SquareTerminal, Trash2, Wifi, WifiOff, Zap } from "lucide-react";
+import { HeaderFanoosChip } from "./components/BacklogPane.jsx";
+import { AnimatePresence, motion } from "motion/react";
 import { Dialog, Popover } from "radix-ui";
-import { api, navigate, preloadPolls, usePolling, useBrowserRoute, useChats, usePageRoute, useRoute, useTelegramPerson, useTimeline } from "./api.js";
+import { humanModelName } from "./model-names.js";
+import { api, navigate, preloadPolls, usePolling, useBrowserRoute, useChats, usePageRoute, useRoute, useServerLink, useTelegramPerson, useTimeline } from "./api.js";
 import { connectionNotice } from "./timeline-memo.js";
 import { lastRun } from "@griffin/timeline";
 import { tabTitle } from "./tab-title.js";
@@ -18,7 +21,10 @@ import { GlobalPanel, MotherPanel, TelegramRedirect, WatchPill } from "./compone
 import { TelegramChat } from "./components/TelegramChat.jsx";
 import { LimitResetButton } from "./components/PlanLimits.jsx";
 import { motherName } from "./telegram.js";
-import { GriffinRuntime, unwrapResult } from "./runtime.jsx";
+import { GriffinRuntime, createdHere, runtimeKey, unwrapResult } from "./runtime.jsx";
+import { RouteBoundary } from "./components/RouteBoundary.jsx";
+import { useAction } from "./action.js";
+import { PageStage } from "./components/MotionPrimitives.jsx";
 import { Sidebar } from "./components/Sidebar.jsx";
 import { ServerDown } from "./components/ServerDown.jsx";
 import { PageSkeleton } from "./components/Skeleton.jsx";
@@ -66,7 +72,6 @@ import { locale, num, t, isRtl } from "./i18n.js";
 import { isHeavyEffort, isHeavyModel } from "./model-policy.js";
 import { DialogHost, askConfirm, askPrompt } from "./dialog.jsx";
 import { ImageLightboxHost } from "./components/ImageLightbox.jsx";
-import { NovaOnboarding } from "./components/NovaOnboarding.jsx";
 import { endedRuns, flashDone, playDone } from "./done-sound.js";
 import { NovaSheet, useIsMobile } from "./components/NovaSheet.jsx";
 
@@ -89,7 +94,12 @@ const PAGE_CHUNKS = {
 // fallback for ~300 ms, which was the blank moment on every first move to a section.
 const fetchedPages = {};
 const lazyPage = (name) => {
-  const Lazy = lazy(() => PAGE_CHUNKS[name]().then((m) => ({ default: m[name] })));
+  const Lazy = lazy(() =>
+    PAGE_CHUNKS[name]().then((m) => {
+      if (!m || !m[name]) throw new Error(`chunk ${name} unavailable`);
+      return { default: m[name] };
+    }),
+  );
   return function Page(props) {
     const Fetched = fetchedPages[name];
     return Fetched ? <Fetched {...props} /> : <Lazy {...props} />;
@@ -102,14 +112,11 @@ const PeersPage = lazyPage("PeersPage");
 const InboxPeoplePage = lazyPage("InboxPeoplePage");
 const SettingsPage = lazyPage("SettingsPage");
 const WorkbenchPage = lazyPage("WorkbenchPage");
-// Once the chat is up, the idle browser fetches the other pages too: moving to one then shows it at
-// once instead of a flash of «در حال بارگذاری…» (the first paint still downloads only the chat).
 function prefetchPages() {
-  const fetchAll = () => Object.entries(PAGE_CHUNKS).forEach(([name, load]) => load().then((m) => { fetchedPages[name] = m[name]; }, () => {}));
+  const fetchAll = () => Object.entries(PAGE_CHUNKS).forEach(([name, load]) => load().then((m) => { if (m?.[name]) fetchedPages[name] = m[name]; }, () => {}));
   if (window.requestIdleCallback) window.requestIdleCallback(fetchAll, { timeout: 4000 });
   else setTimeout(fetchAll, 2000);
 }
-// The wizard keyed by its flow (#/setup/<flow>), so moving between flows starts the new one fresh.
 const SetupPage = lazy(() =>
   import("./components/Setup.jsx").then((m) => ({
     default: (props) => <m.SetupPage key={m.setupFlowFromHash()} flow={m.setupFlowFromHash() || "first"} {...props} />,
@@ -121,16 +128,137 @@ function PageLoading() {
 const NO_CHILDREN = [];
 const SETUP_KNOWN = "griffin.setup-known";
 
-// The thread's connection state in the header (timeline-memo.js connectionNotice). `wrap`: the
-// phone's own row, where the whole sentence shows.
+// Connection notice pill: opaque bg-card surface so text behind never bleeds through, + smooth entrance/exit.
 function ConnectionNotice({ notice, onRetry, className = "flex", wrap = false, hideTextOnPhone = false }) {
-  const tone = notice.tone === "warn" ? "text-warn" : notice.tone === "ok" ? "text-ok" : "text-muted-foreground";
+  const [retrying, setRetrying] = useState(false);
+  const offline = typeof navigator !== "undefined" && navigator.onLine === false;
+  const tone =
+    notice.tone === "warn"
+      ? "border-warn/45 bg-card text-warn shadow-sm"
+      : notice.tone === "ok"
+        ? "border-ok/45 bg-card text-ok shadow-sm"
+        : "border-border bg-card text-muted-foreground shadow-sm";
+  const label = notice.tone === "warn" && offline ? t("اینترنت قطع است؛ پیام‌ها محفوظ است") : notice.text;
+  const retry = () => {
+    setRetrying(true);
+    try { onRetry?.(); } finally { setTimeout(() => setRetrying(false), 900); }
+  };
   return (
-    <span className={`min-w-0 items-center gap-1 text-xs ${tone} ${className}`} title={notice.text}>
+    <span className={`min-w-0 items-center gap-1.5 rounded-lg border px-2.5 py-1 text-xs ${tone} ${className}`} title={label}>
       {notice.tone === "warn" ? <WifiOff className="size-3.5 shrink-0" aria-hidden /> : notice.tone === "ok" ? <Wifi className="size-3.5 shrink-0" aria-hidden /> : null}
-      <span className={wrap ? "min-w-0" : hideTextOnPhone ? "hidden truncate sm:inline" : "truncate"}>{notice.text}</span>
-      {notice.action ? <button type="button" onClick={onRetry} className="press shrink-0 rounded-md px-1.5 py-0.5 underline hover:bg-muted">{notice.action}</button> : null}
+      <span className={wrap ? "min-w-0 leading-5" : hideTextOnPhone ? "hidden max-w-44 truncate sm:inline" : "max-w-48 truncate"}>{label}</span>
+      {notice.action ? (
+        <>
+          <button
+            type="button"
+            onClick={retry}
+            title={notice.action}
+            aria-label={notice.action}
+            className="press inline-flex size-6 shrink-0 items-center justify-center rounded-md hover:bg-muted"
+          >
+            <RotateCw className={`size-3.5 ${retrying ? "animate-spin" : ""}`} />
+          </button>
+          <button
+            type="button"
+            onClick={() => { window.location.hash = "/settings/health"; }}
+            title={t("بررسی سلامت و وضعیت سرور")}
+            aria-label={t("بررسی سلامت و وضعیت سرور")}
+            className="press hidden shrink-0 items-center gap-0.5 rounded-md px-1.5 py-0.5 text-[11px] hover:bg-muted sm:inline-flex"
+          >
+            {t("سلامت")} <ArrowUpLeft className="size-3" />
+          </button>
+        </>
+      ) : null}
     </span>
+  );
+}
+
+// Pages without a chat stream (Settings, sections, modules, the new chat page): the page's own link to
+// the server, said the same way as in a chat's header, floating at the foot; gone when live again.
+function PageConnectionNotice({ show }) {
+  const link = useServerLink();
+  const notice = show ? connectionNotice(link.state === "restored" ? "restored" : link.state === "reconnecting" ? "reconnecting" : null) : null;
+  return (
+    <AnimatePresence>
+      {notice ? (
+        <motion.div
+          key="page-link"
+          initial={{ opacity: 0, y: 8 }}
+          animate={{ opacity: 1, y: 0 }}
+          exit={{ opacity: 0, y: 8 }}
+          transition={{ duration: 0.18 }}
+          className="pointer-events-none fixed inset-x-0 bottom-[max(env(safe-area-inset-bottom),1rem)] z-40 flex justify-center px-4"
+          role="status"
+        >
+          <ConnectionNotice notice={notice} onRetry={link.retry} className="pointer-events-auto flex bg-card shadow-lg" />
+        </motion.div>
+      ) : null}
+    </AnimatePresence>
+  );
+}
+
+// Header total token pill: never flashes out on runStatus transitions, works across ALL skins,
+// opens a crisp breakdown popover (fresh vs total, per-model humanized names, link to /settings/tokens).
+// Only what the server really sends (GET /api/chats/:id): `usage` = input + output per model, `billed` =
+// everything billed (cache reads/writes too). The difference is the cache part; nothing is guessed.
+function HeaderTokenPill({ usage, billed, showBilled = false }) {
+  const fresh = Number(usage?.total || 0);
+  const total = Math.max(fresh, Number(billed?.total || 0));
+  if (!fresh && !total) return null;
+  const display = showBilled ? total : fresh || total;
+  const models = ((showBilled ? billed : usage) || usage || billed)?.byModel || [];
+  const cacheRead = billed?.total != null ? Math.max(0, total - fresh) : null;
+  return (
+    <Popover.Root>
+      <Popover.Trigger asChild>
+        <button
+          type="button"
+          className="press inline-flex h-7 shrink-0 items-center gap-1.5 rounded-lg border border-border/70 bg-muted/40 px-2 text-xs text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+          title={t("مصرف کل این گفتگو (برای تفکیک کلیک کنید)")}
+          aria-label={t("مصرف توکن این گفتگو")}
+        >
+          <Coins className="size-3.5 shrink-0 opacity-80" aria-hidden />
+          <bdi className="ltr font-medium tabular-nums text-foreground/90">{formatTokens(display)}</bdi>
+          <span className="hidden text-[11px] sm:inline">{t("توکن")}</span>
+        </button>
+      </Popover.Trigger>
+      <Popover.Portal>
+        <Popover.Content align="end" sideOffset={6} dir={isRtl ? "rtl" : "ltr"} className="pop z-50 w-64 space-y-2.5 rounded-2xl border bg-card p-3 text-xs shadow-xl">
+          <div className="flex items-center justify-between">
+            <span className="font-semibold text-foreground">{t("مصرف این گفتگو")}</span>
+            <bdi className="ltr font-semibold tabular-nums text-primary">{formatTokens(display)}</bdi>
+          </div>
+          <div className="grid grid-cols-2 gap-1.5 rounded-xl bg-muted/40 p-2 text-[11px]">
+            <div>
+              <span className="block text-muted-foreground">{t("ورودی و خروجی")}</span>
+              <bdi className="ltr font-medium tabular-nums text-foreground">{formatTokens(fresh)}</bdi>
+            </div>
+            <div>
+              <span className="block text-muted-foreground">{t("کش")}</span>
+              <bdi className="ltr font-medium tabular-nums text-foreground">{cacheRead == null ? "—" : formatTokens(cacheRead)}</bdi>
+            </div>
+          </div>
+          {models.length ? (
+            <ul className="space-y-1 border-t border-border/60 pt-2">
+              {models.map((m) => (
+                <li key={m.model} className="flex items-center justify-between gap-2 text-[11px]">
+                  <span className="min-w-0 truncate text-foreground/90" title={m.model} dir="auto">{humanModelName(m.model)}</span>
+                  <bdi className="ltr shrink-0 tabular-nums text-muted-foreground">{formatTokens(m.tokens)}</bdi>
+                </li>
+              ))}
+            </ul>
+          ) : null}
+          <button
+            type="button"
+            onClick={() => { window.location.hash = "/settings/tokens"; }}
+            className="press flex w-full items-center justify-between rounded-lg bg-muted/50 px-2.5 py-1.5 text-[11px] font-medium text-primary hover:bg-muted"
+          >
+            <span>{t("نمودار و گزارش کامل مصرف")}</span>
+            <ArrowUpLeft className="size-3.5" />
+          </button>
+        </Popover.Content>
+      </Popover.Portal>
+    </Popover.Root>
   );
 }
 
@@ -138,6 +266,23 @@ export default function App() {
   const me = useAuthMe();
   const member = me?.role === "member";
   const chatId = useRoute();
+  // Clicking an existing chat paints its selected sidebar row and header frame on frame 1 (< 8 ms),
+  // then mounts SokanRuntime + Thread on the next animation frame inside startTransition so heavy
+  // markdown/tool trees never freeze the click itself inside onhashchange.
+  const [mountedChatId, setMountedChatId] = useState(chatId);
+  const switchingChat = Boolean(chatId && mountedChatId !== chatId && !createdHere.has(chatId));
+  useEffect(() => {
+    if (!switchingChat) {
+      if (mountedChatId !== chatId) setMountedChatId(chatId);
+      return undefined;
+    }
+    const raf = requestAnimationFrame(() => {
+      startTransition(() => setMountedChatId(chatId));
+    });
+    return () => cancelAnimationFrame(raf);
+  }, [chatId, mountedChatId, switchingChat]);
+  const runtimeKeyRef = useRef({ key: chatId || "new", chatId });
+  if (!switchingChat && runtimeKeyRef.current.chatId !== chatId) runtimeKeyRef.current = { key: runtimeKey(runtimeKeyRef.current.key, runtimeKeyRef.current.chatId, chatId), chatId };
   const page = usePageRoute();
   const browserRoute = useBrowserRoute();
   // The core sections are modules (modules/<id>): one switched off in this install shows a note, not its page.
@@ -162,8 +307,12 @@ export default function App() {
   // Token use is only on the chat's own record (GET /api/chats/:id), not on the list: read it when
   // the chat opens and again when a run starts or ends.
   const [chatUsage, setChatUsage] = useState(null);
+  const lastUsageChat = useRef(null);
   useEffect(() => {
-    setChatUsage(null);
+    if (lastUsageChat.current !== chatId) {
+      lastUsageChat.current = chatId;
+      setChatUsage(null);
+    }
     if (!chatId) return undefined;
     let alive = true;
     api(`/api/chats/${chatId}`)
@@ -176,7 +325,6 @@ export default function App() {
   // «سرصفحهٔ گفتگو مثل کارسرا»: the header counts everything billed, as Karsara's does (usageBilled).
   const headerCounts = useFlag("headerCounts");
   const billedHeader = headerCounts;
-  const usageOfChat = (billedHeader ? chatUsage?.billed || chat?.usageBilled : chat?.usage || chatUsage?.usage) || null;
 
 
   useEffect(() => {
@@ -303,7 +451,7 @@ export default function App() {
 
   // A new chat never opens pinned on a model no account can serve right now: the remembered pick is dropped
   // from the draft (not from storage — it comes back once an account serves it again, on the next load).
-  const engineAccounts = usePolling("/api/providers", 60_000)?.providers;
+  const engineAccounts = usePolling(!chatId && draft.model ? "/api/providers" : null, 60_000)?.providers;
   useEffect(() => {
     if (chat || !draft.model) return;
     if (!modelRunnable(draft.model, engineAccounts, familyOf)) setDraft((d) => (d.model === draft.model ? { ...d, model: "" } : d));
@@ -412,14 +560,24 @@ export default function App() {
 
   // The composer shows a change at once (see `changed`): a chat outside the sidebar list (a Telegram
   // mother chat, a sub-agent's) is read only once, and the list reloads a moment after the PATCH.
-  const patchChat = (body) =>
-    api(`/api/chats/${chat.id}`, { method: "PATCH", body })
+  // The composer shows a new mode/model/effort/repo at once (the click answers at once), and goes back
+  // with the reason if the server refuses (audit 12-17: nothing moved until the answer, failures silent).
+  const patchChat = (body) => {
+    const keys = ["mode", "model", "effort", "agent", "repo", "provider"];
+    const id = chat.id;
+    const before = changed?.id === id ? changed : null;
+    const shown = Object.fromEntries(keys.filter((k) => k in body).map((k) => [k, body[k]]));
+    if (Object.keys(shown).length) setChanged({ id, fields: { ...(before?.fields || {}), ...shown } });
+    return api(`/api/chats/${id}`, { method: "PATCH", body })
       .then((data) => {
         if (!data?.chat) return;
-        const keys = ["mode", "model", "effort", "agent", "repo", "provider"];
         setChanged({ id: data.chat.id, fields: Object.fromEntries(keys.filter((k) => k in data.chat).map((k) => [k, data.chat[k]])) });
       })
-      .catch(setError);
+      .catch((error) => {
+        setChanged(before);
+        setError(error);
+      });
+  };
 
   const updateSettings = async (patch) => {
     // The repo: on an open chat until its worktree exists (after that RepoChips moves it with /folder), else the next chat's.
@@ -432,7 +590,7 @@ export default function App() {
     // effort live on the agents page. A fresh composer remembers them for the next chat.
     if (patch.model != null || patch.effort != null) {
       // Sonnet at «medium» is the default; a stronger model or higher effort needs a second confirmation.
-      const heavy = [isHeavyModel(patch.model) ? t("مدل {model}", { model: patch.model }) : "", isHeavyEffort(patch.effort) ? t("تلاش {effort}", { effort: patch.effort }) : ""].filter(Boolean);
+      const heavy = [isHeavyModel(patch.model) ? t("مدل {model}", { model: humanModelName(patch.model) }) : "", isHeavyEffort(patch.effort) ? t("تلاش {effort}", { effort: patch.effort }) : ""].filter(Boolean);
       if (heavy.length && !(await askConfirm(t("{what} از سهمیهٔ پلن بیشتر مصرف می‌کند. مطمئنی که این گفتگو با آن اجرا شود؟ (سوییچ وسط گفتگو یک بار کل آن را بدون کش پردازش می‌کند.)", { what: heavy.join(" + ") }), { danger: true, yes: t("بله، اجرا شود") }))) return;
       // Switching the model inside a started chat re-reads the whole chat without cache once (owner's colleague, 2026-11-02).
       const switching = chat && patch.model != null && patch.model !== (chat.model || "");
@@ -502,7 +660,8 @@ export default function App() {
   const showPlan = paneChat && planInfo.active && !planInfo.finished;
   const showTodos = !chatPlan && Boolean(runTodos?.length) && todoDone < runTodos.length;
   const subagents = chat?.mother ? [] : chat?.children || [];
-  const showSubagents = subagents.length > 0;
+  const runningSubagents = subagents.some((c) => c.runStatus === "running");
+  const showSubagents = subagents.length > 0 && (runningSubagents || chat?.runStatus === "running" || showPlan || showTodos);
   const hasWork = showPlan || showTodos || showSubagents;
   const [workMin, setWorkMin] = useState(false);
   // Only the running plan, already on the pinned plan button: a second pill in the header would repeat it.
@@ -516,6 +675,8 @@ export default function App() {
     showSubagents ? t("{n} زیرایجنت", { n: num(chat.childCount || subagents.length) }) : null,
   ].filter(Boolean).join(" · ");
   const workShort = showPlan ? `${num(planInfo.done)}/${num(planInfo.total)}` : showTodos ? `${num(todoDone)}/${num(runTodos.length)}` : num(chat?.childCount || subagents.length);
+  // The sub-agent count beside a plan/steps short (WorkFloat.jsx), instead of hidden behind it.
+  const workAgents = showSubagents && (showPlan || showTodos) ? num(chat.childCount || subagents.length) : null;
   // Off with the SIDE_CHAT switch (config.mjs; it rides on the chat list).
   const sideParent = sideChat && chatId && chat && !chat.parentChatId && !chat.sideOf && (chat.caller || "owner") === "owner" ? chatId : null;
   useEffect(() => {
@@ -534,7 +695,10 @@ export default function App() {
   }, [sideParent]);
   const clearSideSeed = useCallback(() => setSideSeed(null), []);
   useSideChats(sideParent, sideDispatch, pane.tab);
-  const paneAvailable = paneViews(Boolean(sideParent)).filter((v) => !member || (v.id !== "terminal" && v.id !== "changes"));
+  const hasFanoos = Array.isArray(moduleList)
+    ? moduleList.some((m) => m.id === "fanoos" && m.enabled !== false)
+    : pane.tabs.includes("backlog") || pane.pinned === "backlog";
+  const paneAvailable = paneViews(Boolean(sideParent), hasFanoos).filter((id) => !member || (id !== "terminal" && id !== "changes"));
   const sendToChat = useCallback((text) => api(`/api/chats/${chatId}/messages`, { method: "POST", body: { text, intent: chat?.runStatus === "running" ? "queue" : "send" } }).catch((e) => toast.error(e.message)), [chatId, chat?.runStatus]);
   // «ادامهٔ برنامه‌ریزی»: what he wants changed goes in the chat box; a phone's pane sits over that box.
   const refinePlan = useCallback(() => {
@@ -618,9 +782,9 @@ export default function App() {
       {browserRoute ? (
         <BrowserPanel key={browserRoute} chatId={browserRoute} exists standalone onClose={() => navigate(browserRoute)} />
       ) : page === "setup" ? (
-        <Suspense fallback={<PageLoading />}><SetupPage onClose={() => navigate(null)} /></Suspense>
+        <RouteBoundary resetKey="setup"><Suspense fallback={<PageLoading />}><SetupPage onClose={() => navigate(null)} theme={theme} onTheme={setTheme} /></Suspense></RouteBoundary>
       ) : page === "settings" && !nova ? (
-        <Suspense fallback={<PageLoading />}><SettingsPage onBack={() => navigate(null)} onSection={setSettingsSection} theme={theme} onTheme={setTheme} /></Suspense>
+        <RouteBoundary resetKey="settings"><Suspense fallback={<PageLoading />}><SettingsPage onBack={() => navigate(null)} onSection={setSettingsSection} theme={theme} onTheme={setTheme} /></Suspense></RouteBoundary>
       ) : (
         <>
           <ResizableSidebar initial={karsara ? SIDEBAR_WIDTH.karsara : SIDEBAR_WIDTH.initial} hidden={listHidden}>
@@ -642,10 +806,17 @@ export default function App() {
               onTheme={setTheme}
             />
           </ResizableSidebar>
+          <AnimatePresence>
           {drawer ? (
-            <div className="fixed inset-0 z-40 md:hidden">
-              <div className={`absolute inset-0 ${karsara ? "bg-black/40" : "bg-black/50"}`} onClick={() => setDrawer(false)} />
-              <div className={`g-nova-drawer-wrap absolute inset-y-0 start-0 ${nova ? "w-[min(86vw,320px)] max-w-[320px] shadow-2xl" : karsara ? "w-[86%] max-w-80 border-e" : "w-[90%] max-w-96 shadow-xl"}`}>
+            <motion.div key="drawer" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} transition={{ duration: 0.16 }} className="fixed inset-0 z-40 md:hidden">
+              <div className={`absolute inset-0 backdrop-blur-[1px] ${karsara ? "bg-black/40" : "bg-black/50"}`} onClick={() => setDrawer(false)} />
+              <motion.div
+                initial={{ x: isRtl ? "100%" : "-100%" }}
+                animate={{ x: 0 }}
+                exit={{ x: isRtl ? "100%" : "-100%" }}
+                transition={{ type: "spring", stiffness: 420, damping: 38, mass: 0.85 }}
+                className={`g-nova-drawer-wrap absolute inset-y-0 start-0 ${nova ? "w-[min(86vw,320px)] max-w-[320px] shadow-2xl" : karsara ? "w-[86%] max-w-80 border-e" : "w-[90%] max-w-96 shadow-xl"}`}
+              >
                 <SidebarView
                   chats={chats}
                   archived={archived}
@@ -663,20 +834,32 @@ export default function App() {
                   theme={theme}
                   onTheme={setTheme}
                 />
-              </div>
-            </div>
+              </motion.div>
+            </motion.div>
           ) : null}
+          </AnimatePresence>
 
           <main className="g-work-host flex min-w-0 flex-1 flex-col">
             {!page && chatId && hasWork ? (
-              <WorkFloat key={chatId} compact={workCompact} pill={workPill} short={workShort} onMinimize={minimizeWork} onRestore={restoreWork}>
+              <WorkFloat key={chatId} compact={workCompact} pill={workPill} short={workShort} agents={workAgents} onMinimize={minimizeWork} onRestore={restoreWork}>
                 {showSubagents ? <SubagentsBar chat={chat} /> : null}
                 {showTodos ? <TodoProgress todos={runTodos} /> : null}
                 {showPlan ? <PlanInChat part="running" plan={chatPlan} act={planAct} onOpen={() => paneDispatch({ type: "tab", id: "plan" })} /> : null}
               </WorkFloat>
             ) : null}
+            <RouteBoundary resetKey={`${page || "chat"}:${page === "m" ? window.location.hash : chatId || ""}`}>
             <Suspense fallback={<PageLoading />}>
-            {page === "m" && parseModuleRoute(window.location.hash) ? <div className="scrollbar-thin h-full overflow-y-auto"><ModulePage route={parseModuleRoute(window.location.hash)} onBack={() => navigate(null)} /></div> : pageOff(moduleList, page) ? <SectionOff onBack={() => navigate(null)} /> : page === "jobs" ? <JobsPage onBack={() => navigate(null)} /> : page === "incidents" ? <IncidentsPage onBack={() => navigate(null)} /> : page === "peers" ? <PeersPage onBack={() => navigate(null)} /> : page === "inbox" ? <InboxPeoplePage peerId={peopleRoute(window.location.hash)?.peerId || null} onBack={() => navigate(null)} /> : page === "telegram" ? (telegramView && telegramPerson ? <TelegramChat key={telegramPerson} personId={telegramPerson} onMenu={() => setDrawer(true)} /> : <TelegramRedirect personId={telegramPerson} />) : page === "agents" ? <AgentsPage onBack={() => navigate(null)} /> : page === "workbench" ? <WorkbenchPage onBack={() => navigate(null)} /> : <GriffinRuntime key={chatId || "new"} chatId={chatId} timeline={timeline} settings={settings} kept={chat?.kept || []} onError={onError}>
+            <PageStage className="flex min-h-0 flex-1 flex-col" routeKey={page === "m" ? `m:${window.location.hash.split("?")[0]}` : page || `chat:${runtimeKeyRef.current.key}`}>
+            {page === "m" && parseModuleRoute(window.location.hash) ? <div className="scrollbar-thin h-full overflow-y-auto"><ModulePage route={parseModuleRoute(window.location.hash)} onBack={() => navigate(null)} onMenu={() => setDrawer(true)} /></div> : pageOff(moduleList, page) ? <SectionOff onBack={() => navigate(null)} /> : page === "jobs" ? <JobsPage onBack={() => navigate(null)} onMenu={() => setDrawer(true)} /> : page === "incidents" ? <IncidentsPage onBack={() => navigate(null)} onMenu={() => setDrawer(true)} /> : page === "peers" ? <PeersPage onBack={() => navigate(null)} onMenu={() => setDrawer(true)} /> : page === "inbox" ? <InboxPeoplePage peerId={peopleRoute(window.location.hash)?.peerId || null} onBack={() => navigate(null)} /> : page === "telegram" ? (telegramView && telegramPerson ? <TelegramChat key={telegramPerson} personId={telegramPerson} onMenu={() => setDrawer(true)} /> : <TelegramRedirect personId={telegramPerson} />) : page === "agents" ? <AgentsPage onBack={() => navigate(null)} /> : page === "workbench" ? <WorkbenchPage onBack={() => navigate(null)} /> : switchingChat ? (
+              <div className="flex min-h-0 flex-1 flex-col">
+                <header className="g-thread-head border-b px-2 pb-2 pt-[max(env(safe-area-inset-top),0.5rem)] sm:px-4">
+                  <div className="flex min-h-9 items-center gap-2">
+                    <h1 className="min-w-0 flex-1 truncate text-sm font-medium" dir={textDir(chat?.title || t("در حال بارگذاری…"))}>{chat?.title || t("در حال بارگذاری…")}</h1>
+                  </div>
+                </header>
+                <PageLoading />
+              </div>
+            ) : <GriffinRuntime key={runtimeKeyRef.current.key} chatId={chatId} timeline={timeline} settings={settings} kept={chat?.kept || []} onError={onError}>
               <ChatChildrenContext.Provider value={chat?.children || NO_CHILDREN}>
               <ChatRecord.Provider value={chat}>
               <Thread
@@ -722,49 +905,58 @@ export default function App() {
                       </button>
                     ) : null}
                     {nova && chatId && chat ? (
-                      <NovaTitleMenu chat={chat} privateShare={privateShare} onDeleted={() => navigate(null)} paneViews={paneChat ? paneAvailable : []} onOpenPane={paneChat ? (id) => paneDispatch({ type: "togglePanel", id }) : null} />
+                      <div className="flex min-w-0 flex-1 items-center gap-1.5 overflow-hidden">
+                        <NovaTitleMenu chat={chat} privateShare={privateShare} onDeleted={() => navigate(null)} paneViews={paneChat ? paneAvailable : []} onOpenPane={paneChat ? (id) => paneDispatch({ type: "togglePanel", id }) : null} />
+                        {paneChat ? <HeaderFanoosChip chatId={chatId} compact={pane.open} onOpenBacklog={() => paneDispatch({ type: "tab", id: "backlog" })} /> : null}
+                      </div>
                     ) : (
-                      <h1 className="min-w-0 flex-1 truncate text-sm font-medium" dir={textDir(chat?.title || t("گفتگوی جدید"))}>{chat?.title || t("گفتگوی جدید")}</h1>
+                      <div className="flex min-w-0 flex-1 items-center gap-2 overflow-hidden">
+                        <h1 className="min-w-0 truncate text-sm font-medium" dir={textDir(chat?.title || t("گفتگوی جدید"))}>{chat?.title || t("گفتگوی جدید")}</h1>
+                        {paneChat ? <HeaderFanoosChip chatId={chatId} compact={pane.open} onOpenBacklog={() => paneDispatch({ type: "tab", id: "backlog" })} /> : null}
+                      </div>
                     )}
                     {chat?.mother && chat.personId && telegramView ? (
-                      <button type="button" onClick={() => { window.location.hash = `/telegram/${chat.personId}`; }} className="press shrink-0 rounded-full border px-2 py-0.5 text-[11px] text-muted-foreground hover:bg-muted hover:text-foreground">
+                      <button type="button" onClick={() => { window.location.hash = `/telegram/${chat.personId}`; }} className="press inline-flex h-7 shrink-0 items-center rounded-lg border px-2 text-[11px] text-muted-foreground hover:bg-muted hover:text-foreground">
                         {t("گفتگوی تلگرام")}
                       </button>
                     ) : null}
                     {chat?.mother && chat.personId ? <WatchPill personId={chat.personId} /> : null}
                     {telegramChat ? (
-                      <button type="button" onClick={() => setPanelSheet(true)} className="press shrink-0 rounded-full border px-2 py-0.5 text-[11px] text-muted-foreground hover:bg-muted md:hidden">
+                      <button type="button" onClick={() => setPanelSheet(true)} className="press inline-flex h-7 shrink-0 items-center rounded-lg border px-2 text-[11px] text-muted-foreground hover:bg-muted md:hidden">
                         {chat.mother ? t("ترد‌ها ({toLocaleString})", { toLocaleString: (chat.children || []).filter((c) => c.runStatus === "running").length.toLocaleString(locale) }) : t("پنل")}
                       </button>
                     ) : null}
-                    {chatId && notice ? (
-                      // «سرصفحهٔ گفتگو مثل کارسرا»: a lost connection moves to its own row on a phone (below).
-                      <ConnectionNotice notice={notice} onRetry={reconnect} hideTextOnPhone={Boolean(notice.action)} className={headerCounts && notice.action ? "hidden sm:flex" : "flex"} />
-                    ) : null}
-                    {!nova && usageOfChat?.total ? (
-                      <span
-                        className="flex shrink-0 items-center gap-1 text-xs text-muted-foreground"
-                        title={(usageOfChat.byModel || []).map((m) => `${m.model} ${formatTokens(m.tokens)}`).join(" · ")}
-                      >
-                        <Zap className="size-3" aria-hidden />
-                        <bdi className="ltr">{formatTokens(usageOfChat.total)}</bdi>
-                        <span className="hidden sm:inline">{t("توکن")}</span>
-                      </span>
-                    ) : null}
+                    {/* Two groups (588 §1.6: up to 11 items of four heights in one row): what the chat is
+                        doing (connection, tokens, caller, limit, work) and, after a hairline, the tools. */}
+                    <div className="g-head-status flex min-w-0 shrink items-center gap-1.5">
+                    <AnimatePresence initial={false}>
+                      {chatId && notice ? (
+                        <motion.span
+                          key={`conn-${notice.tone}-${notice.action ? "act" : "info"}`}
+                          initial={{ opacity: 0, y: -4, scale: 0.97 }}
+                          animate={{ opacity: 1, y: 0, scale: 1 }}
+                          exit={{ opacity: 0, y: -4, scale: 0.97 }}
+                          transition={{ duration: 0.16 }}
+                          className={headerCounts && notice.action ? "hidden sm:inline-flex" : "inline-flex"}
+                        >
+                          <ConnectionNotice notice={notice} onRetry={reconnect} hideTextOnPhone={Boolean(notice.action) && headerCounts} />
+                        </motion.span>
+                      ) : null}
+                    </AnimatePresence>
+                    <HeaderTokenPill usage={chatUsage?.usage || chat?.usage} billed={chatUsage?.billed || chat?.usageBilled} showBilled={billedHeader} />
                     {/* A Telegram chat says whose it is in its title; «به درخواست team» meant nothing. */}
                     {chat?.caller && chat.caller !== "owner" && chat.caller !== "team" && !chat.caller.startsWith("user:") ? (
-                      <span className="rounded-full bg-muted px-2 py-0.5 text-[11px] text-muted-foreground" dir="auto">
+                      <span className="inline-flex h-7 items-center rounded-lg border border-border/70 bg-muted/40 px-2 text-[11px] text-muted-foreground" dir="auto">
                         {t("به درخواست {v}", { v: ({ scheduler: t("زمان‌بند"), griffin: BRAND.name, "arvan-ban": t("آروان‌بان"), "nsin-ban": t("انسین‌بان"), "platform": t("پلتفرم‌بان"), task: t("زیرایجنت") })[chat.caller] || chat.caller })}
                       </span>
                     ) : null}
                     {headerCounts && chat?.limitResumeAt ? <LimitResumeChip chat={chat} className="hidden sm:flex" /> : null}
-                    {chatId && hasWork && !planOnButton ? <WorkPill pill={workPill} short={workShort} /> : null}
+                    {chatId && hasWork && !planOnButton ? <WorkPill pill={workPill} short={workShort} agents={workAgents} /> : null}
+                    </div>
+                    <span className="g-head-divider mx-0.5 hidden h-5 w-px shrink-0 bg-border sm:block" aria-hidden />
+                    <div className="g-head-tools flex shrink-0 items-center gap-1">
                     {paneChat ? <span className={nova ? "hidden sm:inline-flex" : "inline-flex"}><PaneButton pane={pane} dispatch={paneDispatch} summary={planInfo} available={paneAvailable} counts={{ plan: planInfo.active ? `${num(planInfo.done)}/${num(planInfo.total)}` : "", side: side.sides.length ? num(side.sides.length) : "" }} layout={novaLayout} setLayout={setNovaLayout} terminalOpen={novaTermOpen} onToggleTerminal={nova ? () => setNovaTermOpen((v) => !v) : null} /></span> : null}
-                    {chat?.parentChatId && chat.runStatus === "running" ? (
-                      <button type="button" onClick={() => stopChat(chat.id)} className="press inline-flex items-center gap-1 rounded-lg border px-2 py-1 text-xs text-bad hover:bg-bad/10">
-                        <Square className="size-3.5" /> {t("توقف")}
-                      </button>
-                    ) : null}
+                    {chat?.parentChatId && chat.runStatus === "running" ? <StopChatButton id={chat.id} /> : null}
                     {chatId ? <ModuleChatActions modules={moduleList} chat={chat ? { ...chat, id: chatId } : { id: chatId }} messages={timeline?.messages} /> : null}
                     <span className={nova ? "hidden sm:inline-flex" : "inline-flex"}><ShareButton chatId={chatId} privateShare={privateShare} /></span>
                     {nova && chatId ? (
@@ -774,6 +966,7 @@ export default function App() {
                     ) : null}
                     {nova ? null : <ThemeToggle theme={theme} onChange={setTheme} />}
                     <UpdateNotice place="top" />
+                    </div>
                     </div>
                     {/* One live region that stays in the page, so a screen reader hears each change once. */}
                     <span className="sr-only" role="status" aria-live="polite">{chatId && notice && notice.tone !== "muted" ? notice.text || "" : ""}</span>
@@ -785,13 +978,25 @@ export default function App() {
                         <SettingsNudge />
                         <UpdateNotice />
                         {headerCounts && chat?.limitResumeAt ? <LimitResumeChip chat={chat} className="sm:hidden" /> : null}
-                        {headerCounts && chatId && notice?.action ? <ConnectionNotice notice={notice} onRetry={reconnect} className="sm:hidden" wrap /> : null}
+                        <AnimatePresence initial={false}>
+                          {headerCounts && chatId && notice?.action ? (
+                            <motion.div key="mob-nova-conn" initial={{ opacity: 0, y: -4 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -4 }} transition={{ duration: 0.16 }} className="sm:hidden">
+                              <ConnectionNotice notice={notice} onRetry={reconnect} wrap />
+                            </motion.div>
+                          ) : null}
+                        </AnimatePresence>
                       </div>
                     </div>
                   ) : (
                     <>
                       {headerCounts && chat?.limitResumeAt ? <LimitResumeChip chat={chat} className="mx-3 mt-2 flex w-fit sm:hidden" /> : null}
-                      {headerCounts && chatId && notice?.action ? <ConnectionNotice notice={notice} onRetry={reconnect} className="mx-3 mt-2 flex sm:hidden" wrap /> : null}
+                      <AnimatePresence initial={false}>
+                        {headerCounts && chatId && notice?.action ? (
+                          <motion.div key="mob-conn" initial={{ opacity: 0, y: -4 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -4 }} transition={{ duration: 0.16 }} className="mx-3 mt-2 flex sm:hidden">
+                            <ConnectionNotice notice={notice} onRetry={reconnect} wrap />
+                          </motion.div>
+                        ) : null}
+                      </AnimatePresence>
                     </>
                   )}
                   </>
@@ -841,7 +1046,9 @@ export default function App() {
               </ChatRecord.Provider>
               </ChatChildrenContext.Provider>
             </GriffinRuntime>}
+            </PageStage>
           </Suspense>
+          </RouteBoundary>
           {nova && !page && paneChat && chatId ? <NovaBottomTerminal key={`term-${chatId}`} chatId={chatId} open={novaTermOpen} onClose={() => setNovaTermOpen(false)} onMoveToWorkspace={() => { setNovaTermOpen(false); paneDispatch({ type: "togglePanel", id: "terminal" }); }} /> : null}
           </main>
           {!page && chat?.mother ? <MotherPanel key={chat.id} chat={chat} sheet={panelSheet} onCloseSheet={() => setPanelSheet(false)} /> : null}
@@ -849,6 +1056,8 @@ export default function App() {
           {!page && paneChat && chatId && pane.open ? (
             <ChatPane
               chatId={chatId}
+              chat={chat}
+              messages={timeline?.messages}
               pane={pane}
               dispatch={paneDispatch}
               available={paneAvailable}
@@ -892,8 +1101,8 @@ export default function App() {
       <SectionsPalette chats={chats} onNewChat={() => newChatIn(null)} theme={theme} onTheme={setTheme} />
       <DialogHost />
       <ImageLightboxHost />
-      <NovaOnboarding disabled={page === "settings"} />
       <Toaster position="top-center" theme={theme} dir={isRtl ? "rtl" : "ltr"} closeButton toastOptions={{ className: "font-sans" }} />
+      <PageConnectionNotice show={Boolean(page) || !chatId} />
       <ServerDown />
       <FeedbackDialogs />
       {/* The sidebar foot has «ارسال بازخورد»; this corner one only while the list is hidden. */}
@@ -905,6 +1114,7 @@ export default function App() {
 // «نوا»: Claude desktop's clickable header title menu — inline rename, pin, archive or delete the open chat.
 const MOB_PANE_META = {
   plan: { Icon: ListChecks, label: () => t("پلن") },
+  backlog: { Icon: ListTodo, label: () => t("بک‌لاگ") },
   changes: { Icon: GitCompare, label: () => t("تغییرات") },
   terminal: { Icon: SquareTerminal, label: () => t("ترمینال") },
   browser: { Icon: Globe, label: () => t("مرورگر") },
@@ -946,7 +1156,7 @@ function NovaTitleMenu({ chat, privateShare = false, onDeleted, paneViews = [], 
   };
   const remove = async () => {
     setOpen(false);
-    const ok = await askConfirm(t("این گفتگو حذف شود؟"), { confirmLabel: t("حذف"), tone: "danger" });
+    const ok = await askConfirm(t("این گفتگو حذف شود؟"), { yes: t("حذف"), danger: true });
     if (!ok) return;
     try {
       await api(`/api/chats/${chat.id}`, { method: "DELETE" });
@@ -976,7 +1186,7 @@ function NovaTitleMenu({ chat, privateShare = false, onDeleted, paneViews = [], 
   }
   if (mobile) {
     return (
-      <div className="flex min-w-0 flex-1 justify-center">
+      <div className="flex min-w-0 justify-center">
         <button type="button" onClick={() => setOpen(true)} className="g-nova-title-btn inline-flex max-w-full items-center gap-1 rounded-lg px-2 py-1 text-start">
           <h1 className="min-w-0 truncate text-sm font-medium" dir={textDir(chat.title || t("گفتگو"))}>{chat.title || t("گفتگو")}</h1>
           <ChevronDown className="size-3.5 shrink-0 text-muted-foreground" />
@@ -1038,7 +1248,7 @@ function NovaTitleMenu({ chat, privateShare = false, onDeleted, paneViews = [], 
     );
   }
   return (
-    <div className="min-w-0 flex-1">
+    <div className="min-w-0">
       <Popover.Root open={open} onOpenChange={setOpen}>
         <Popover.Trigger asChild>
           <button type="button" className="g-nova-title-btn inline-flex max-w-full items-center gap-1.5 rounded-lg px-2 py-1 text-start">
@@ -1125,6 +1335,16 @@ function stopChat(id) {
   return api(`/api/chats/${id}/cancel`, { method: "POST" }).then(() => toast.success(t("متوقف شد")), (e) => toast.error(e.message));
 }
 
+// A sub-agent's «توقف» in the header: an icon the size of its neighbours, busy until the server answers.
+function StopChatButton({ id }) {
+  const [stop, stopping] = useAction(() => api(`/api/chats/${id}/cancel`, { method: "POST" }), { failText: t("متوقف نشد"), okText: t("متوقف شد") });
+  return (
+    <button type="button" onClick={() => stop()} disabled={stopping} title={t("توقف این زیرایجنت")} aria-label={t("توقف")} className="press inline-flex size-8 shrink-0 items-center justify-center rounded-lg border text-bad hover:bg-bad/10 disabled:opacity-60">
+      {stopping ? <Loader2 className="size-4 animate-spin" /> : <Square className="size-4" />}
+    </button>
+  );
+}
+
 function SubagentsBar({ chat }) {
   const [open, setOpen] = useState(false);
   const children = chat?.children || [];
@@ -1178,7 +1398,7 @@ function SubagentsBar({ chat }) {
 function LimitResumeChip({ chat, className = "" }) {
   const at = new Date(chat.limitResumeAt).toLocaleTimeString(locale, { hour: "2-digit", minute: "2-digit", hour12: false });
   return (
-    <span className={`${className} shrink-0 items-center gap-1 rounded-full bg-muted px-2 py-0.5 text-xs text-muted-foreground`} title={t("این گفتگو به سقف مصرف خورد و بعد از بازشدن سقف خودش ادامه می‌دهد")}>
+    <span className={`${className} inline-flex h-7 shrink-0 items-center gap-1 rounded-lg border border-border/70 bg-muted/40 px-2 text-xs text-muted-foreground`} title={t("این گفتگو به سقف مصرف خورد و بعد از بازشدن سقف خودش ادامه می‌دهد")}>
       {t("ادامهٔ خودکار ساعت {at}", { at })}
       <LimitResetButton chat={chat} />
       <button

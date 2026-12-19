@@ -46,7 +46,12 @@ test("inertText breaks a mention @ (paths included) and a leading /, keeps email
   assert.equal(inertText("@~/.ssh/id_rsa and @./x"), "@\u200b~/.ssh/id_rsa and @\u200b./x");
   assert.equal(inertText("/context"), "\u200b/context");
   assert.equal(inertText("  /compact now"), "  \u200b/compact now");
-  assert.equal(inertText("x\n/cmd @y"), "x\n\u200b/cmd @\u200by");
+  // Only the message's own start is a command, only a path or MCP resource is a live \u00ab@\u00bb (audit 2026-12:
+  // U+200B in every decorator, handle and later line broke code and repo_edit).
+  assert.equal(inertText("x\n/cmd @y"), "x\n/cmd @y");
+  assert.equal(inertText("@Override\npublic void run() {}\n@app.route('/x')"), "@Override\npublic void run() {}\n@app.route('/x')");
+  assert.equal(inertText("cc @Absajedi, see @src/index.mjs and @github:repos/x"), "cc @Absajedi, see @\u200bsrc/index.mjs and @\u200bgithub:repos/x");
+  assert.equal(inertText("thanks @user."), "thanks @user.");
   assert.equal(inertText(inertText("/a @/b")), inertText("/a @/b"));
   assert.equal(inertText("(@/etc/hosts) \"@.env\""), "(@\u200b/etc/hosts) \"@\u200b.env\"");
   // An "@" inside a word is not a mention: emails and git remotes stay usable.

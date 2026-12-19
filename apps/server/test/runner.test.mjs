@@ -362,6 +362,49 @@ test("sweepStale leaves a run that is waiting for an answer alone", async () => 
   fs.rmSync(dir, { recursive: true, force: true });
 });
 
+test("sweepStale: a run blocked on a question past blockedMs ends; a nudge does not restart the silence clock", async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "griffin-stale-ttl-"));
+  const store = openStore(path.join(dir, "db.sqlite"));
+  let nudges = 0;
+  const sdk = {
+    async create() {
+      return {
+        agentId: "a1",
+        async send() {
+          return { id: "r1", supports: () => true, async cancel() {}, nudge() { nudges += 1; }, async wait() { return new Promise(() => {}); } };
+        },
+        close() {},
+      };
+    },
+    async resume() {
+      throw new Error("not used");
+    },
+  };
+  let waiting = true;
+  const runner = createRunner({ store, sdk, agentOptions: async () => ({}), isBlocked: () => waiting, log: {} });
+  const chat = store.createChat({ title: "t" });
+  await runner.send(chat.id, { text: "سؤال" });
+  await until(() => runner.isActive(chat.id));
+  await new Promise((r) => setTimeout(r, 20));
+  assert.deepEqual(await runner.sweepStale({ staleMs: -1, blockedMs: 60_000 }), [], "within the TTL the question holds the run");
+  const ttl = await runner.sweepStale({ staleMs: -1, blockedMs: -1, forceMs: 999_999 });
+  assert.equal(ttl[0]?.action, "cancelled-blocked");
+
+  // A second chat: silent, nudged once, then cancelled after the short grace — not after a whole new window.
+  waiting = false;
+  const other = store.createChat({ title: "t2" });
+  await runner.send(other.id, { text: "کار" });
+  await until(() => runner.isActive(other.id));
+  await new Promise((r) => setTimeout(r, 20));
+  const first = await runner.sweepStale({ staleMs: 1, forceMs: 999_999 });
+  assert.ok(first.some((a) => a.chatId === other.id && a.action === "nudged"));
+  assert.equal(nudges, 1);
+  await new Promise((r) => setTimeout(r, 20));
+  const second = await runner.sweepStale({ staleMs: 1, forceMs: 999_999 });
+  assert.ok(second.some((a) => a.chatId === other.id && a.action === "cancelled"), "grace = staleMs/3, measured from the nudge");
+  fs.rmSync(dir, { recursive: true, force: true });
+});
+
 // run.started carries the model and provider the run really uses (the UI badge showed "auto").
 test("run.started is labelled with the resolved provider and model", async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "griffin-label-"));
@@ -510,6 +553,56 @@ test("a session lost at send time is retried once on a fresh one", async () => {
     await until(() => !store.runningRuns().length);
     assert.deepEqual(sends, ["stale", "fresh"]);
     assert.equal(store.getChat(chat.id).agent_id, "fresh");
+    // The retried run says so, so turn-end readers (delegates, push, Telegram) wait for the final one.
+    const ends = store.eventsAfter(chat.id).filter((e) => e.type === "run.finished").map((e) => [e.data.status, Boolean(e.data.retrying)]);
+    assert.deepEqual(ends, [["error", true], ["finished", false]]);
+  } finally {
+    store.close();
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("a Claude session made on one account is never resumed on another: a fresh session starts", async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "griffin-owner-"));
+  const store = openStore(path.join(dir, "db.sqlite"));
+  const calls = [];
+  const agent = (agentId) => ({
+    agentId,
+    async send() {
+      return { id: "r", supports: () => true, async cancel() {}, wait: async () => ({ status: "finished" }) };
+    },
+  });
+  const sdk = {
+    kind: "claude",
+    async create() { calls.push("create"); return agent("fresh"); },
+    async resume(id) { calls.push(`resume:${id}`); return agent(id); },
+  };
+  let account = "claude-b";
+  const runner = createRunner({ store, sdk, agentOptions: () => ({}), runLabel: () => ({ provider: account, model: "sonnet" }), log: {} });
+  try {
+    const chat = store.createChat({ title: "t" });
+    store.setAgentId(chat.id, "s-a");
+    store.setKv(`session-owner:${chat.id}`, { agentId: "s-a", provider: "claude-a" });
+    await runner.send(chat.id, { text: "سلام", images: [] });
+    await until(() => !store.runningRuns().length && calls.length);
+    assert.deepEqual(calls, ["create"], "account B never resumes account A's session");
+    assert.deepEqual(store.getKv(`session-owner:${chat.id}`), { agentId: "fresh", provider: "claude-b" });
+    // Same account next time: the session resumes.
+    calls.length = 0;
+    account = "claude-b";
+    await new Promise((r) => setTimeout(r, 20));
+    await runner.send(chat.id, { text: "باز", images: [] });
+    await new Promise((r) => setTimeout(r, 50));
+    await until(() => !store.runningRuns().length);
+    assert.ok(!calls.includes("create"), "same account: the session goes on");
+    // Cross-kind switch (e.g. claude-b -> openai-antigravity2): never passes Claude's session UUID to ACP resume!
+    calls.length = 0;
+    sdk.kind = "openai";
+    account = "openai-antigravity2";
+    await runner.send(chat.id, { text: "سوییچ", images: [] });
+    await until(() => !store.runningRuns().length && calls.length);
+    assert.deepEqual(calls, ["create"], "non-Claude engine never resumes a Claude session UUID");
+    assert.deepEqual(store.getKv(`session-owner:${chat.id}`), { agentId: "fresh", provider: "openai-antigravity2" });
   } finally {
     store.close();
     fs.rmSync(dir, { recursive: true, force: true });

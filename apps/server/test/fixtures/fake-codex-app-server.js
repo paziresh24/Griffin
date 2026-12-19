@@ -2,8 +2,15 @@
 import readline from "node:readline";
 const out = (m) => process.stdout.write(`${JSON.stringify({ jsonrpc: "2.0", ...m })}\n`);
 let signedIn = false;
+let lastConfig = null;
+const waiting = new Map(); // server request id -> fn(result)
 readline.createInterface({ input: process.stdin }).on("line", (line) => {
   const m = JSON.parse(line);
+  if (m.id !== undefined && !m.method && waiting.has(m.id)) {
+    const fn = waiting.get(m.id);
+    waiting.delete(m.id);
+    return fn(m.result);
+  }
   if (m.id === undefined) return;
   const ok = (result) => out({ id: m.id, result });
   switch (m.method) {
@@ -19,12 +26,29 @@ readline.createInterface({ input: process.stdin }).on("line", (line) => {
       if (m.method === "thread/resume" && m.params.threadId === "busy") return out({ id: m.id, error: { code: -32600, message: "thread busy: this thread already has an active writer" } });
       process.stderr.write(`CFG ${JSON.stringify({ sandbox: m.params.sandbox, approvalPolicy: m.params.approvalPolicy, mcp: Boolean(m.params.config?.mcp_servers?.griffin), model: m.params.model })}\n`);
       if (process.env.FAKE_CHECK_CONFIG === "1" && !(m.params.config?.["features.concurrent_reasoning_summaries"] === true && m.params.config?.mcp_optional_startup_grace_ms === 10000)) return out({ id: m.id, error: { code: -32602, message: "thread config missing T3 settings" } });
+      lastConfig = m.params.config || null;
       return ok({ thread: { id: m.params.threadId || "t1" } });
     case "turn/start": {
       const threadId = "t1";
       ok({ turn: { id: "u1", status: "inProgress", items: [] } });
       const text = m.params.input[0].text;
       const note = (method, params) => out({ method, params: { threadId, turnId: "u1", ...params } });
+      const say = (delta) => {
+        note("item/agentMessage/delta", { itemId: "a", delta });
+        note("turn/completed", { turn: { id: "u1", status: "completed", items: [] } });
+      };
+      if (text.startsWith("INPUT")) return setTimeout(() => say(JSON.stringify(m.params.input.map((i) => (i.type === "image" ? { type: i.type, url: i.url.slice(0, 23) } : { type: i.type, text: i.text })))), 10);
+      if (text === "SHOWCFG") return setTimeout(() => say(JSON.stringify(lastConfig?.["shell_environment_policy.set"] || null)), 10);
+      if (text.startsWith("APPROVE:")) {
+        // Codex's MCP tool approval: the item starts, then a request_user_input question with Allow / Cancel.
+        const tool = text.slice(8);
+        return setTimeout(() => {
+          note("item/started", { item: { id: "c9", type: "mcpToolCall", server: "griffin", tool, arguments: {}, status: "inProgress" } });
+          const rid = `srv-${tool}`;
+          waiting.set(rid, (result) => say(`ANS:${JSON.stringify(result)}`));
+          out({ id: rid, method: "item/tool/requestUserInput", params: { threadId, turnId: "u1", itemId: "c9", autoResolutionMs: null, questions: [{ id: "q1", header: "Approve", question: `Allow ${tool}?`, isOther: false, isSecret: false, options: [{ label: "Allow", description: "Run the tool and continue." }, { label: "Allow for this session", description: "" }, { label: "Cancel", description: "" }] }] } });
+        }, 10);
+      }
       setTimeout(() => {
         if (text === "FAIL") {
           note("error", { error: { message: "limit", codexErrorInfo: "usageLimitExceeded" }, willRetry: false });

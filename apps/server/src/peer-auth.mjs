@@ -171,7 +171,7 @@ export function createPeerAuth({ store, now = () => Date.now(), publicUrl = "" }
       const key = `pickup:${hashToken(code)}`;
       const entry = store.getKv(key);
       if (!entry) return null;
-      store.db.prepare("DELETE FROM kv WHERE key = ?").run(key);
+      store.deleteKv(key);
       if (Date.parse(entry.expiresAt) <= now() || !store.getPeerUser(entry.userId)?.enabled) return null;
       const { token } = api.issueClient(entry.userId, { label: `${entry.label} (invite)` });
       return { token, label: entry.label, userId: entry.userId };
@@ -231,16 +231,34 @@ export function createPeerAuth({ store, now = () => Date.now(), publicUrl = "" }
       app.get("/api/peers/:id/tasks", (c) => {
         const userId = c.req.param("id");
         if (!store.getPeerUser(userId)) return c.json({ error: "not found" }, 404);
-        const tasks = store.listTasks(userId, { limit: 50 }).map((t) => ({
-          id: t.id,
-          chatId: t.chat_id,
-          clientId: t.client_id,
-          state: t.state,
-          reason: t.state_reason,
-          title: store.getChat(t.chat_id)?.title || null,
-          createdAt: t.created_at,
-          updatedAt: t.updated_at,
-        }));
+        const rows = store.listTasks(userId, { limit: 50 });
+        const byChatCount = new Map();
+        for (const t of rows) byChatCount.set(t.chat_id, (byChatCount.get(t.chat_id) || 0) + 1);
+        const tasks = rows.map((t) => {
+          let title = store.getChat(t.chat_id)?.title || null;
+          // Historical merged chats hold multiple tasks: pull each task's own opening user line after start_event_id.
+          if ((byChatCount.get(t.chat_id) || 0) > 1 && t.start_event_id != null && store.eventsAfter) {
+            const firstEv = store.eventsAfter(t.chat_id, t.start_event_id, 6).find((e) => e.type === "user" && e.data?.text);
+            if (firstEv?.data?.text) {
+              const raw = String(firstEv.data.text);
+              const open = raw.lastIndexOf("<peer_request>\n");
+              const close = raw.lastIndexOf("</peer_request>");
+              const body = open >= 0 && close > open ? raw.slice(open + 15, close).trim() : raw;
+              const line = body.split("\n").map((s) => s.trim()).find(Boolean) || "";
+              if (line) title = line.length > 64 ? `${line.slice(0, 64).replace(/\s+\S*$/, "")}…` : line;
+            }
+          }
+          return {
+            id: t.id,
+            chatId: t.chat_id,
+            clientId: t.client_id,
+            state: t.state,
+            reason: t.state_reason,
+            title,
+            createdAt: t.created_at,
+            updatedAt: t.updated_at,
+          };
+        });
         return c.json({ tasks });
       });
       // One agent's limits for this peer: default/allowed models, token caps, texts. Only the

@@ -38,12 +38,16 @@ const AGY_LIMIT_TEXT = /quota|rate.?limit|RESOURCE_EXHAUSTED|\b429\b|exhaust|usa
 const AGY_AUTH = new RegExp(`authentication required|not signed in|unauthenticated|verify your account|${AGY_VERIFY_TEXT.source}|\\b401\\b|${AGY_ACCESS_BLOCKED.source}|${AGY_LICENSE_TEXT.source}`, "i");
 
 /** agy 1.5 emits account blocks (#3501, ToS disabled) as a normal agent_message_chunk and ends with end_turn. */
+const ONLY_TOS_BANNER = /^⚠?\s*This service has been disabled in this account for violation of Terms of Service\.\s*Please submit an appeal to continue using this product\.?$/i;
 export function agyReplyError(text, { sawThought = false, toolCalls = 0 } = {}) {
-  if (sawThought || toolCalls > 0) return null;
   const trimmed = String(text || "").trim();
+  // The vendor sends this exact sentence with an end_turn; a thought before it does not make it an answer
+  // (42 ops alarms ended «finished» on it). Longer text quoting it stays a legitimate explanation.
+  if (ONLY_TOS_BANNER.test(trimmed.replace(/\s+/g, " "))) return { message: trimmed, code: "auth" };
+  if (sawThought || toolCalls > 0) return null;
   if (!trimmed || trimmed.length > 500) return null;
   if (AGY_LICENSE_TEXT.test(trimmed)) return { message: trimmed, code: "license_required" };
-  if (AGY_ACCESS_BLOCKED.test(trimmed)) return { message: trimmed, code: "auth" };
+  if (AGY_ACCESS_BLOCKED.test(trimmed) && !sawThought && !toolCalls) return { message: trimmed, code: "auth" };
   if (AGY_VERIFY_TEXT.test(trimmed)) {
     const url = trimmed.match(/https?:\/\/\S+/)?.[0]?.replace(/[)\].,]+$/, "") || null;
     return { message: url && !trimmed.includes(url) ? `${trimmed}\n${url}` : trimmed, code: "auth", verifyUrl: url };
@@ -95,6 +99,11 @@ export const AGY_FLAVOR = {
   notSignedIn: "این حساب هنوز وارد نشده؛ «ورود با Google» را بزنید.",
   login: { args: ["--login"], linkRe: /https:\/\/accounts\.google\.com\/\S+/ },
   proxyMinTools: 12,
+  // A session from before its tool binding existed remembers tool names hashed from an old argv: after a
+  // restart every bridged call failed (36 errors in one chat). Such a session starts fresh, seeded.
+  restartLegacyMcp: true,
+  // Gemini rejects `enum: [""]` and union schemas in function declarations (mcp-bridge.mjs geminiSafeSchema).
+  mcpSchema: "gemini",
   // The agent appends our rules to its own system prompt when it says it can.
   sessionMeta: (rules, info) => (info ? { antigravity: { systemPrompt: { append: rules } } } : null),
 };

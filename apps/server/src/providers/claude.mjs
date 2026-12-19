@@ -1,6 +1,6 @@
 import { autoMovesOn, claudeLimitCode, ENGINE_UNAVAILABLE, isClaudePlanLimit } from "../plan-fallback.mjs";
 import { isCreditError } from "../engine-state.mjs";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { query, tool, createSdkMcpServer, forkSession as sdkForkSession } from "@anthropic-ai/claude-agent-sdk";
@@ -164,11 +164,25 @@ export const LANGUAGE_NOTE = "زبان: جواب، هر خطِ پیشرفتِ ب
 // The notes above still lose now and then: a long turn closes in English (2026-11-01: 41 of 219 final
 // answers of the owner's chats). So the turn's own end checks, and rewrites once (stop_hook_active).
 export const ENGLISH_ANSWER_NUDGE = "جواب آخرت انگلیسی بود. همان جواب را کامل به فارسی بنویس، بدون هیچ کار تازه. فقط اگر خود کاربر انگلیسی خواسته، یک خط فارسی بگو و تمام کن.";
+// Only prose counts: a Persian answer that quotes a log, a stack trace or a command outside backticks
+// was \u00ABEnglish\u00BB and got rewritten below itself (audit 2026-12: a second answer under the first). Lines
+// that look like a log or code (indented, timestamps, key=value, braces, paths, shell prompts) are left
+// out, and an answer with a real Persian part is never \u00ABmostly English\u00BB.
+const CODEISH_LINE = /^\s{2,}\S|^\s*(?:[$#>|]|at\s+\S+\s*\(|\d{4}-\d{2}-\d{2}|\[\s*\w+\s*\])|[{};=<>]|\b\d{1,2}:\d{2}(?::\d{2})?\b|(?:^|\s)[\w.-]*\/[\w./-]+|\w+\(\S*\)|^\s*(?:ERROR|WARN(?:ING)?|INFO|DEBUG|FATAL|Traceback|Caused by)\b|::|->|=>/;
 export function mostlyEnglish(text) {
-  const prose = String(text || "").replace(/```[\s\S]*?```|`[^`]*`|https?:\/\/\S+/g, "");
+  const prose = String(text || "")
+    .replace(/```[\s\S]*?(?:```|$)|`[^`\n]*`|https?:\/\/\S+/g, "")
+    .split("\n")
+    .filter((line) => !CODEISH_LINE.test(line))
+    .join("\n");
   const english = (prose.match(/[A-Za-z]/g) || []).length;
-  return english >= 40 && english > (prose.match(/[\u0600-\u06FF]/g) || []).length * 2;
+  const persian = (prose.match(/[\u0600-\u06FF]/g) || []).length;
+  return english >= 40 && persian < 40 && english > persian * 2;
 }
+// The rewrite a blocked Stop asks for streams under the English answer; a step between them makes
+// the rewrite the turn's answer (timeline finalText: the text after the last tool), so a messenger
+// or a colleague gets one answer, in Persian.
+export const LANGUAGE_REWRITE_TOOL = "language_rewrite";
 export const SILENT_TURN_REMINDER = "مدتی است کاربر از تو خبری نشنیده. در یک جملهٔ کوتاه فارسی بگو تا الان چه پیدا کرده‌ای یا چه می‌کنی، بعد ادامه بده.";
 export const subagentHook = (text) => ({ hooks: [async () => ({ hookSpecificOutput: { hookEventName: "SubagentStart", additionalContext: text } })] });
 const languageHook = { hooks: [async () => ({ hookSpecificOutput: { hookEventName: "UserPromptSubmit", additionalContext: LANGUAGE_NOTE } })] };
@@ -356,7 +370,9 @@ export function contextPressure(usage, ratio, window = 0) {
   return total / raw >= ratio || (window > 0 && total >= window);
 }
 // Updates that are bookkeeping, never something the turn showed the owner.
-const NOT_OUTPUT = new Set(["turn-ended", "request-usage", "checkpoint", "fast-mode", "api-retry", "rate-limit"]);
+// A compaction starting (summary-started) or a thinking block closing is no answer either: a turn
+// with only those and zero output tokens is the empty answer it is (audit 2026-12).
+const NOT_OUTPUT = new Set(["turn-ended", "request-usage", "checkpoint", "fast-mode", "api-retry", "rate-limit", "summary-started", "thinking-completed"]);
 export const isOutput = (update) => !NOT_OUTPUT.has(update?.type);
 
 // How a turn's `result` ended (resultOutcome): null = an answer, else the runner's error.
@@ -615,7 +631,8 @@ export function createClaudeProvider({ apiKey, defaultModel = "sonnet", queryImp
           prompt: (async function* () {
             await new Promise((resolve) => abort.signal.addEventListener("abort", resolve));
           })(),
-          options: { abortController: abort, env: claudeAuthEnv(apiKey), tools: [], settingSources: [], strictMcpConfig: true, persistSession: false, ...claudeExecutableOption() },
+          // Through the account's own exit and with telemetry off, like its runs (it went out bare before).
+          options: { abortController: abort, env: hardenedEnv(accountEgressEnv(claudeAuthEnv(apiKey), egress), claudeSafetyFlags()), tools: [], settingSources: [], strictMcpConfig: true, persistSession: false, ...claudeExecutableOption() },
         });
         if (typeof q?.usage_EXPERIMENTAL_MAY_CHANGE_DO_NOT_RELY_ON_THIS_API_YET !== "function") return fallback();
         const raw = await Promise.race([
@@ -739,10 +756,43 @@ export async function planDecision(input, ask, { emit = async () => {}, toolUseI
 
 // drv (providers/qoder.mjs): another agent SDK of the same shape (Qoder) reuses this machinery.
 // Every field defaults to the Claude behaviour, so a Claude run is unchanged.
-export function makeAgent(sessionId, options, { apiKey, defaultModel, lastLimits = {}, queryImpl = query, endpoint = null, egress = null, drv = null }) {
+// Which account a Claude session was opened on (this process's memory: a restart forgets it, and
+// a session nobody claimed resumes as before). A session of account A is never resumed under
+// account B (`--resume` with another account's session id is a cross-account fingerprint, and in
+// isolated config dirs the session is not even there): the send fails as agent_not_found without
+// starting Claude Code, and the runner starts a fresh session seeded with the chat (audit 2026-12).
+const sessionOwners = new Map();
+const MAX_SESSION_OWNERS = 20_000;
+export function sessionAccount({ apiKey = null, endpoint = null } = {}) {
+  if (endpoint) return `endpoint:${endpoint.label || endpoint.baseUrl || ""}`;
+  if (!apiKey) return null;
+  return createHash("sha256").update(String(apiKey)).digest("hex").slice(0, 24);
+}
+export function claimSession(id, account) {
+  if (!id || !account) return;
+  if (sessionOwners.get(id) === account) return;
+  sessionOwners.delete(id);
+  sessionOwners.set(id, account);
+  if (sessionOwners.size > MAX_SESSION_OWNERS) sessionOwners.delete(sessionOwners.keys().next().value);
+}
+export function foreignSession(id, account) {
+  if (!id || !account) return false;
+  const owner = sessionOwners.get(id);
+  return Boolean(owner) && owner !== account;
+}
+export const FOREIGN_SESSION = "گفتگوی Claude این چت روی حساب دیگری باز شده بود؛ روی این حساب گفتگوی تازه با همان تاریخچه شروع می‌شود";
+
+export function makeAgent(sessionId, options, { apiKey, defaultModel, lastLimits = {}, queryImpl = query, endpoint = null, egress = null, drv = null, account = drv ? null : sessionAccount({ apiKey, endpoint }) }) {
   // Stable id from the start so runner can persist agent_id before the first stream frame.
   let currentSessionId = sessionId || randomUUID();
   let started = Boolean(sessionId);
+  // Opened on another account: nothing of it is resumed here (sessionOwners above).
+  const foreign = foreignSession(sessionId, account);
+  // A session resumed by a new agent object (after a server restart, or once the runner dropped its
+  // cached agent): its first turn may come back empty — success, zero output tokens, in seconds (108
+  // runs, every one the first turn after a restart, audit 2026-12). That turn is sent once more on the
+  // same session before anyone sees an error.
+  let coldResume = Boolean(sessionId) && !foreign;
   // A fresh session for a chat that already talked (its session was lost: busy/gone, rewind, an
   // engine move) gets the conversation so far with its first message. Without it Claude started
   // blank and told the owner «no work reached me» mid-task.
@@ -824,7 +874,16 @@ export function makeAgent(sessionId, options, { apiKey, defaultModel, lastLimits
     } catch {
       /* bookkeeping only */
     }
-    if (!input?.stop_hook_active && mostlyEnglish(input?.last_assistant_message)) return { decision: "block", reason: ENGLISH_ANSWER_NUDGE };
+    if (!input?.stop_hook_active && mostlyEnglish(input?.last_assistant_message)) {
+      const route = proc?.route;
+      if (typeof route?.onDelta === "function") {
+        const callId = `${LANGUAGE_REWRITE_TOOL}-${Date.now()}`;
+        const toolCall = { type: LANGUAGE_REWRITE_TOOL, args: {} };
+        await bestEffortAsync(() => route.onDelta({ update: { type: "tool-call-started", callId, toolCall } }));
+        await bestEffortAsync(() => route.onDelta({ update: { type: "tool-call-completed", callId, toolCall: { ...toolCall, result: { content: [{ type: "text", text: "{\"rewrite\":\"fa\"}" }] } } } }));
+      }
+      return { decision: "block", reason: ENGLISH_ANSWER_NUDGE };
+    }
     return { continue: true };
   }
   const tasksChanged = (p) => tellBackground({ type: "tasks", tasks: taskList(p) });
@@ -975,7 +1034,10 @@ export function makeAgent(sessionId, options, { apiKey, defaultModel, lastLimits
         gotAny = true;
         started = true;
         p.lastMessageAt = Date.now();
-        if (msg?.session_id) currentSessionId = msg.session_id;
+        if (msg?.session_id) {
+          currentSessionId = msg.session_id;
+          claimSession(currentSessionId, account);
+        }
         const ended = trackTask(p, msg);
         let route = p.route;
         // A turn of Claude's own (it answers a background task that ended) becomes a run of the
@@ -1047,6 +1109,15 @@ export function makeAgent(sessionId, options, { apiKey, defaultModel, lastLimits
               .catch(() => {});
           }
           const failure = resultFailure(msg, { produced: Boolean(route.produced), limit: route.getLimit(), endpoint });
+          // The first turn of a cold-resumed session came back empty: the same message once more,
+          // under a new id, before anyone sees an error (makeAgent coldResume).
+          if (failure?.code === NO_ANSWER_CODE && route.emptyRetry && !route.resent && !route.cancelled && !route.adopted && !p.closing) {
+            console.error(`[claude] empty first answer on resumed session ${currentSessionId}: sending the turn once more`);
+            route.resent = true;
+            route.uuid = randomUUID();
+            p.input.push(userMessageOf(route.message, () => currentSessionId, route.uuid));
+            continue;
+          }
           route.finish({
             status: route.cancelled ? "cancelled" : failure ? "error" : "finished",
             error: route.cancelled ? null : failure,
@@ -1088,10 +1159,10 @@ export function makeAgent(sessionId, options, { apiKey, defaultModel, lastLimits
     }
   }
 
-  function sendKept({ message, sendOptions, run, finish, abort, mcp, queryOptions, checkpoint, me, closeMe, prev, bridge, getLimit, setLimit, isSettled, settings }) {
+  function sendKept({ message, sendOptions, run, finish, abort, mcp, queryOptions, checkpoint, me, closeMe, prev, bridge, getLimit, setLimit, isSettled, settings, emptyRetry = false }) {
     // Every pushed message carries its own id, so its result is told apart from Claude's own turns.
     const uuid = checkpoint || randomUUID();
-    const route = { uuid, steered: [], sendOptions, onDelta: sendOptions.onDelta, bridge, finish, getLimit, setLimit, cancelled: false, started: false };
+    const route = { uuid, message, emptyRetry, steered: [], sendOptions, onDelta: sendOptions.onDelta, bridge, finish, getLimit, setLimit, cancelled: false, started: false };
     let p0 = proc && !proc.closing && !proc.me.done ? proc : null;
     // Another model, effort, mode or fast setting: with no task running, a fresh process takes it;
     // with tasks running, the kept one is switched where Claude Code allows it (model, mode).
@@ -1268,7 +1339,8 @@ export function makeAgent(sessionId, options, { apiKey, defaultModel, lastLimits
         if (cancelled) await turn.cancel?.();
         const result = await turn.wait();
         lastContext = null;
-        return result?.status === "finished" && !result.error;
+        // A compaction shows nothing by design: its silent result is still a compaction.
+        return (result?.status === "finished" && !result.error) || result?.error?.code === NO_ANSWER_CODE;
       };
       const window = endpoint ? 0 : drv?.compactWindow ?? compactWindow();
       if (contextPressure(lastContext, ratio, window)) {
@@ -1299,6 +1371,13 @@ export function makeAgent(sessionId, options, { apiKey, defaultModel, lastLimits
     },
     async sendTurn(message, sendOptions = {}) {
       lastUsedAt = Date.now();
+      if (foreign) {
+        const error = { message: FOREIGN_SESSION, code: "agent_not_found" };
+        return { id: randomUUID(), supports: (cap) => cap === "cancel", async cancel() {}, async steer() { return "revert_to_followup"; }, wait: async () => ({ status: "error", error }) };
+      }
+      // Only the first send of a cold-resumed agent gets the one quiet resend of an empty answer.
+      const emptyRetry = coldResume;
+      coldResume = false;
       // A fresh in-process MCP server per send: the runner caches this agent, and one server
       // instance holds a single transport — a send that started while the previous query was still
       // closing its transport came up with «MCP: failed» (2026-10-08, verify correction 1s later).
@@ -1489,6 +1568,13 @@ export function makeAgent(sessionId, options, { apiKey, defaultModel, lastLimits
               ...withRtkPath(withMcpSync((drv?.runEnv || runEnv)(host && hostLogin ? hostLogin.token : apiKey, endpoint, modelId), full && !host), rtk),
               ...gitAuthorEnv(options.gitAuthor),
               CLAUDE_CODE_SILENT_TURN_REMINDER_TEXT: SILENT_TURN_REMINDER,
+              // Claude Code stops suggesting by itself once the account is past its warning line
+              // (rate limit «allowed_warning», 72% of the week on 2026-10-22) or after 20 unused ones;
+              // the owner's switch (config PROMPT_SUGGESTIONS) decides, not that.
+              // options.subagentModel (opt-in, unset = as before): the model Claude Code's own Agent
+              // subagents run on when the call names none (43 of 44 did) — a cheaper tier for gathering.
+              // Same process, same account: a subagent never moves accounts; that is delegate/run_workers.
+              ...(options.subagentModel && !endpoint ? { CLAUDE_CODE_SUBAGENT_MODEL: (drv?.resolveModel || resolveModel)(options.subagentModel) } : {}),
               ...(extras.onSuggestion ? { CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION: "true" } : {}),
             }, egress), claudeSafetyFlags()),
             ...claudeExecutableOption(),
@@ -1501,13 +1587,17 @@ export function makeAgent(sessionId, options, { apiKey, defaultModel, lastLimits
 
       // Config CLAUDE_BACKGROUND_TASKS: the owner's full Claude Code keeps its process (and the
       // background shells and agents it started) after the turn, and the next send goes into it.
-      if (keep) return sendKept({ message, sendOptions, run, finish, abort, mcp, queryOptions, checkpoint, me, closeMe, prev, bridge, getLimit: () => limit, setLimit: (value) => (limit = value), isSettled: () => settled, settings: { modelId, mode, effort: extras.effort || null, fast: Boolean(extras.fast), tools: Object.keys(options.customTools || {}).sort().join(","), ...(host && hostLogin ? { login: hostLogin.expiresAt } : {}) } });
+      if (keep) return sendKept({ message, sendOptions, run, finish, abort, mcp, queryOptions, checkpoint, me, closeMe, prev, bridge, getLimit: () => limit, setLimit: (value) => (limit = value), isSettled: () => settled, emptyRetry, settings: { modelId, mode, effort: extras.effort || null, fast: Boolean(extras.fast), tools: Object.keys(options.customTools || {}).sort().join(","), ...(host && hostLogin ? { login: hostLogin.expiresAt } : {}) } });
 
+      // The uuid this send's user message carries (its checkpoint); a quiet resend of an empty
+      // answer (emptyRetry) carries a new one, so its result is told apart from the empty one.
+      let turnUuid = checkpoint;
+      let resendEmpty = false;
       async function attempt(resume) {
         await loginGate(apiKey);
         const opts = queryOptions(resume);
         const q = queryImpl({
-          prompt: toPrompt(message, () => currentSessionId, checkpoint),
+          prompt: toPrompt(message, () => currentSessionId, turnUuid),
           options: drv?.prepareOptions ? await drv.prepareOptions(opts) : opts,
         });
         let commandsAsked = false;
@@ -1515,14 +1605,17 @@ export function makeAgent(sessionId, options, { apiKey, defaultModel, lastLimits
           // The session exists from the process's first message: a later send resumes it.
           gotAny = true;
           started = true;
-          if (msg?.session_id) currentSessionId = msg.session_id;
+          if (msg?.session_id) {
+            currentSessionId = msg.session_id;
+            claimSession(currentSessionId, account);
+          }
           // A resumed session first answers what it owes itself — a background task's
           // <task-notification> — in a turn of its own. That result names another user message; it is
           // not this turn's end (it once closed the owner's run 16 s in and the answer streamed
           // into a finished run nobody saw). Results that name no message keep the old rule.
-          if (msg?.type === "result" && checkpoint) {
+          if (msg?.type === "result" && turnUuid) {
             const answers = [msg.user_message_uuid, ...(Array.isArray(msg.user_message_uuids) ? msg.user_message_uuids : [])].filter(Boolean);
-            if (answers.length && !answers.includes(checkpoint)) continue;
+            if (answers.length && !answers.includes(turnUuid)) continue;
           }
           // The composer's «/» list: asked once the engine answers, replaced when Claude Code says it changed.
           if (sendOptions.onCommands) {
@@ -1572,6 +1665,11 @@ export function makeAgent(sessionId, options, { apiKey, defaultModel, lastLimits
             // plan_limit, or engine_unavailable (429, overload, unknown model: 8d4b48b) — the
             // runner moves on both in auto mode, as before; ask mode asks only on plan_limit.
             const failure = resultFailure(msg, { produced, limit, endpoint });
+            if (failure?.code === NO_ANSWER_CODE && emptyRetry && !resendEmpty && !abort.signal.aborted) {
+              console.error(`[claude] empty first answer on resumed session ${currentSessionId}: sending the turn once more`);
+              resendEmpty = true;
+              continue;
+            }
             finish({
               status: abort.signal.aborted ? "cancelled" : failure ? "error" : "finished",
               error: failure,
@@ -1591,6 +1689,10 @@ export function makeAgent(sessionId, options, { apiKey, defaultModel, lastLimits
             // Still held by a process that had not exited: once more, resuming it.
             console.error(`[claude] session ${currentSessionId} in use — retrying once`);
             await new Promise((resolve) => setTimeout(resolve, 2_000));
+            await attempt(true);
+          }
+          if (resendEmpty && !settled && !abort.signal.aborted && !mcpDown) {
+            if (checkpoint) turnUuid = randomUUID();
             await attempt(true);
           }
           if (mcpDown) finish({ status: "error", error: { message: mcpDown } });
@@ -1619,6 +1721,13 @@ function bestEffort(fn) {
     fn();
   } catch {
     /* the «/» list and the suggestion are best effort */
+  }
+}
+async function bestEffortAsync(fn) {
+  try {
+    await fn();
+  } catch {
+    /* a timeline marker is best effort */
   }
 }
 
@@ -1654,6 +1763,9 @@ export const ALWAYS_LOAD = [
   "telegram_read",
   "chat_send",
   "updateTodos",
+  // A spilled output (tool-spillover.mjs) is only readable with it: deferred, the model saw
+  // «spilled: true» and had to find the reader first, or called the big tool again.
+  "tool_output_read",
   // Only a colleague's chat on its light model has it (model-upgrade.mjs); deferred, the light model
   // never found it and handed real work to delegate instead (2026-10-25 test on .46).
   "upgrade_model",

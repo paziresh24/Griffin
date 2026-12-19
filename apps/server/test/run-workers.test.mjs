@@ -8,6 +8,7 @@ import { createPeers, workerMessage, RUN_WORKERS_TOOL } from "../src/peers.mjs";
 import { WORKER_NOTE_KEY } from "../src/worker-tools.mjs";
 import { RECEIPT_TOKENS } from "../src/dag-lanes.mjs";
 import { estimateTextTokens } from "../src/token-estimate.mjs";
+import { ORCHESTRATOR_NOTE } from "../src/prompt.mjs";
 
 function setup({ workerChoice } = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "griffin-workers-"));
@@ -59,7 +60,7 @@ test("a plan starts its first wave on the light model with low effort; each work
   assert.equal(out.via, "same-family-light");
   assert.equal(out.model, "claude-2:haiku");
   assert.equal(out.effort, "low");
-  assert.deepEqual(out.deferred, []);
+  assert.deepEqual(out.queued, []);
   for (const { subtask } of out.started) {
     const child = store.getChat(subtask);
     assert.equal(child.model, "claude-2:haiku");
@@ -71,20 +72,83 @@ test("a plan starts its first wave on the light model with low effort; each work
   assert.equal(peers.pendingDelegates(parent.id), 2);
 });
 
-test("only the first wave starts; the rest is returned deferred, and done unlocks it", async () => {
-  const { store, peers } = setup({ workerChoice: LIGHT });
+test("later waves start by themselves, each task gets its deps' receipts, and the parent is woken once at the end", async () => {
+  const { store, peers, sent } = setup({ workerChoice: LIGHT });
   const parent = parentOf(store);
   const tool = peers.workersTool(parent.id);
   const tasks = [{ id: "a", request: "یک" }, { id: "b", request: "دو", deps: ["a"] }, { id: "c", request: "سه", deps: ["b"] }];
   const first = json(await tool.execute({ tasks }));
   assert.deepEqual(first.started.map((s) => s.id), ["a"]);
-  assert.deepEqual(first.deferred, [["b"], ["c"]]);
-  const second = json(await tool.execute({ tasks: tasks.slice(1), done: ["a"] }));
-  assert.deepEqual(second.started.map((s) => s.id), ["b"]);
-  assert.deepEqual(second.deferred, [["c"]]);
+  assert.deepEqual(first.queued, [["b"], ["c"]]);
+  assert.ok(first.plan);
+  assert.ok(await until(() => sent.some((s) => s.chatId === parent.id)), "parent woken");
+  const workerTexts = sent.filter((s) => s.chatId !== parent.id).map((s) => s.text);
+  assert.equal(workerTexts.length, 3, "all three waves ran without the orchestrator resubmitting");
+  assert.match(workerTexts[1], /رسید کارگر a — finished/, "b got a's receipt");
+  assert.ok(workerTexts[1].endsWith("دو"));
+  const wakes = sent.filter((s) => s.chatId === parent.id);
+  assert.equal(wakes.length, 1, "one wake for the whole plan");
+  for (const id of ["a", "b", "c"]) assert.match(wakes[0].text, new RegExp(`رسید کارگر ${id} — finished`));
+  assert.equal(store.getKv(`workplan:${first.plan}`).status, "finished");
 });
 
-test("a parallel cap spills the overflow of a wave into deferred", async () => {
+test("done still resubmits the rest of an earlier plan", async () => {
+  const { store, peers } = setup({ workerChoice: LIGHT });
+  const parent = parentOf(store);
+  const tasks = [{ id: "b", request: "دو", deps: ["a"] }, { id: "c", request: "سه", deps: ["b"] }];
+  const second = json(await peers.workersTool(parent.id).execute({ tasks, done: ["a"] }));
+  assert.deepEqual(second.started.map((s) => s.id), ["b"]);
+  assert.deepEqual(second.queued, [["c"]]);
+});
+
+test("a failed task stops its plan: what depends on it never starts, and the wake names it", async () => {
+  const { store, peers, sent, scripts } = setup({ workerChoice: LIGHT });
+  const parent = parentOf(store);
+  const origCreate = store.createChat.bind(store);
+  store.createChat = (opts) => {
+    const chat = origCreate(opts);
+    if (String(opts.title).includes("a:")) scripts.set(chat.id, async () => "error");
+    return chat;
+  };
+  const out = json(await peers.workersTool(parent.id).execute({ tasks: [{ id: "a", request: "یک" }, { id: "b", request: "دو", deps: ["a"] }] }));
+  assert.ok(await until(() => sent.some((s) => s.chatId === parent.id)));
+  assert.equal(sent.filter((s) => s.chatId !== parent.id).length, 1, "b never started");
+  assert.match(sent.find((s) => s.chatId === parent.id).text, /اجرانشده: b/);
+  assert.equal(store.getKv(`workplan:${out.plan}`).status, "failed");
+});
+
+test("write lanes run one at a time beside read lanes; a write worker is marked as such", async () => {
+  const { store, peers } = setup({ workerChoice: LIGHT });
+  const parent = parentOf(store);
+  const out = json(await peers.workersTool(parent.id).execute({ tasks: [{ id: "w1", request: "x را عوض کن", writes: ["src/a.mjs"] }, { id: "w2", request: "y را عوض کن", write: true }, { id: "r", request: "بخوان" }] }));
+  assert.deepEqual(out.started.map((s) => s.id), ["w1", "r"]);
+  assert.deepEqual(out.queued, [["w2"]]);
+  const w1 = out.started.find((s) => s.id === "w1");
+  assert.equal(w1.write, true);
+  assert.equal(store.getKv(`${WORKER_NOTE_KEY}${w1.subtask}`).write, true);
+  assert.equal(store.getKv(`${WORKER_NOTE_KEY}${out.started.find((s) => s.id === "r").subtask}`).write, undefined);
+  assert.match(workerMessage("x", { write: true }), /کارگر نویسنده/);
+});
+
+test("each task asks workerChoice for its own tier/model; a model that runs nowhere refuses the task", async () => {
+  const asked = [];
+  const choice = (parent, opts) => {
+    asked.push(opts);
+    if (opts.model === "nope") return { error: "no usable engine account runs model \"nope\" now" };
+    return opts.tier === "strong" ? { provider: "claude-2", model: "sonnet", effort: "medium", via: "strong-parent" } : LIGHT();
+  };
+  const { store, peers } = setup({ workerChoice: choice });
+  const parent = parentOf(store);
+  const out = json(await peers.workersTool(parent.id).execute({ tier: "cheap", tasks: [{ id: "a", request: "x" }, { id: "b", request: "y", tier: "strong" }] }));
+  assert.deepEqual(asked, [{ tier: "cheap", model: undefined }, { tier: "strong", model: undefined }]);
+  assert.equal(store.getChat(out.started[1].subtask).model, "claude-2:sonnet");
+  assert.equal(store.getChat(out.started[1].subtask).effort, "medium");
+  const refused = await peers.workersTool(parent.id).execute({ tasks: [{ id: "z", request: "x", model: "nope" }] });
+  assert.equal(refused.isError, true);
+  assert.match(refused.content[0].text, /nope/);
+});
+
+test("a parallel cap spills the overflow of a wave into the next one", async () => {
   const prev = process.env.GRIFFIN_WORKERS_MAX;
   process.env.GRIFFIN_WORKERS_MAX = "2";
   try {
@@ -92,7 +156,7 @@ test("a parallel cap spills the overflow of a wave into deferred", async () => {
     const parent = parentOf(store);
     const out = json(await peers.workersTool(parent.id).execute({ tasks: ["a", "b", "c"].map((id) => ({ id, request: id })) }));
     assert.equal(out.started.length, 2);
-    assert.deepEqual(out.deferred, [["c"]]);
+    assert.deepEqual(out.queued, [["c"]]);
   } finally {
     if (prev === undefined) delete process.env.GRIFFIN_WORKERS_MAX;
     else process.env.GRIFFIN_WORKERS_MAX = prev;
@@ -173,7 +237,12 @@ test("run_workers is wired into the server behind GRIFFIN_ORCHESTRATOR, kept awa
   const index = fs.readFileSync(new URL("../src/index.mjs", import.meta.url), "utf8");
   assert.equal(RUN_WORKERS_TOOL, "run_workers");
   assert.match(index, /orchestratorOn\(\) && !store\.getKv\(`\$\{WORKER_NOTE_KEY\}\$\{chat\.id\}`\)/);
-  assert.match(index, /if \(workerChat\) filtered = readOnlyWorkerTools\(filtered\)/);
+  assert.match(index, /if \(workerChat\) filtered = writeLane \? .*WRITE_LANE_TOOLS.* : readOnlyWorkerTools\(filtered\)/);
+  assert.match(index, /readOnlySide = sideIsReadOnly\(store, chat\) \|\| \(workerChat && !writeLane\) \|\| consultChat/);
   assert.match(index, /RUN_WORKERS_TOOL in filtered \? ORCHESTRATOR_NOTE/);
-  assert.match(index, /workerChoice: \(parent\) =>/);
+  assert.match(index, /workerChoice: \(parent, \{ tier, model \} = \{\}\) =>/);
+  assert.match(index, /engines: workerEngineList\(\)/, "workers pick from every account that runs a chat, plan accounts included");
+  assert.match(ORCHESTRATOR_NOTE, /each wave starts by itself/);
+  assert.match(ORCHESTRATOR_NOTE, /Workers default to the cheap tier/);
+  assert.match(ORCHESTRATOR_NOTE, /write tasks run one at a time/);
 });

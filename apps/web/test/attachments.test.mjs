@@ -207,3 +207,52 @@ test("a failed upload says so and holds the message until it is removed", async 
   uploads.stop();
   assert.equal(uploads.busy(), false);
 });
+
+test("an answer without a received count is not «complete»: the piece goes again", async () => {
+  const { talk, bytes } = fakeServer();
+  const put = talk.put;
+  let empty = true;
+  talk.put = async (...args) => {
+    if (empty) {
+      empty = false;
+      return {};
+    }
+    return put(...args);
+  };
+  const id = await last((async function* () { return yield* sendPieces(new Blob([Buffer.alloc(10, 1)]), { name: "a", mimeType: "" }, talk, undefined, async () => {}); })());
+  assert.equal(bytes.length, 10, "the whole file arrived");
+  void id;
+});
+
+test("a file removed mid-upload is dropped on the server too (no orphan)", async () => {
+  const { talk, calls } = fakeServer();
+  let release;
+  const gate = new Promise((resolve) => { release = resolve; });
+  const put = talk.put;
+  talk.put = async (...args) => { await gate; return put(...args); };
+  const uploads = createUploads(talk);
+  const adapter = new FileAttachmentAdapter(uploads);
+  const steps = adapter.add({ file: new File([Buffer.alloc(PIECE_BYTES * 2, 1)], "big.zip") });
+  const first = (await steps.next()).value;
+  const next = steps.next();
+  await new Promise((r) => setTimeout(r, 0));
+  await adapter.remove(first);
+  release();
+  await next.catch(() => {});
+  assert.deepEqual(calls.removed, ["up1"]);
+  assert.equal(uploads.busy(), false);
+});
+
+test("a picture being shrunk already holds the message (busy from the first step)", async () => {
+  const { talk } = fakeServer();
+  const uploads = createUploads(talk);
+  const adapter = new ImageAttachmentAdapter(uploads);
+  const steps = adapter.add({ file: new File([Buffer.alloc(MAX_IMAGE_BYTES + 10, 1)], "big.jpg", { type: "image/jpeg" }) });
+  const first = (await steps.next()).value;
+  assert.equal(first.status.type, "running");
+  assert.equal(uploads.busy(), true);
+  let done = first;
+  for await (const step of steps) done = step;
+  assert.equal(done.status.type, "requires-action");
+  assert.equal(done.bytes, MAX_IMAGE_BYTES + 10);
+});

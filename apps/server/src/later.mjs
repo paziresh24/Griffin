@@ -22,6 +22,12 @@ function chatReminders(store, chatId) {
   return rows.filter((row) => row.chat_id === chatId && isReminder(row) && (row.status === "open" || row.status === "failed"));
 }
 
+// The member whose chat this is, or null for the owner's. Only the chat's own row: a member's
+// sub-agent has no user_id and app.mjs runNote runs a member's note only in that member's own chat.
+function memberOf(store, chatId) {
+  return store.getChat?.(chatId)?.user_id || null;
+}
+
 export function laterTool({ store, chatId, now = () => Date.now() }) {
   return {
     description:
@@ -66,7 +72,9 @@ export function laterTool({ store, chatId, now = () => Date.now() }) {
       if (!Number.isFinite(t) || t <= now() || t - now() > MAX_MS) return err("give in (30m/2h/1d, up to 30d) or a future ISO at");
       const open = chatReminders(store, chatId).filter((n) => n.status === "open").length;
       if (open >= MAX_OPEN) return err(`this chat already has ${open} pending reminders`);
-      const note = store.createNote({ text, chatId, options: { reminder: true, setAt: new Date(now()).toISOString() }, runAt: new Date(t).toISOString() });
+      // A member's chat (or its sub-agent's) keeps its reminder in that member's notes, not the owner's
+      // (2026-12 audit: it showed up in the owner's list and its failure reached him).
+      const note = store.createNote({ text, chatId, userId: memberOf(store, chatId), options: { reminder: true, setAt: new Date(now()).toISOString() }, runAt: new Date(t).toISOString() });
       return ok({ ok: true, id: note.id, runAt: note.run_at });
     },
   };

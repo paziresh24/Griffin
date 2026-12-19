@@ -9,7 +9,7 @@ import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { Worker } from "node:worker_threads";
 import { createApp } from "../src/app.mjs";
-import { openStore } from "../src/db.mjs";
+import { openStore, searchMatch, searchUnits } from "../src/db.mjs";
 
 const tempFile = () => path.join(fs.mkdtempSync(path.join(os.tmpdir(), "griffin-search-")), "db.sqlite");
 const searchable = (file = tempFile()) => {
@@ -103,7 +103,7 @@ test("an answer is one row: pieces streamed back to back join as they are, piece
     store.appendEvent(other.id, "r2", "run.finished", { status: "finished" });
     assert.deepEqual(store.searchChatIds("سامانه"), [other.id], "events of others in between do not split the word");
     const check = new DatabaseSync(file);
-    assert.equal(check.prepare("SELECT COUNT(*) AS n FROM events_fts WHERE chat_id = ?").get(chat.id).n, 1, "one row for the whole answer");
+    assert.equal(check.prepare("SELECT COUNT(*) AS n FROM events_fts WHERE chat_id = ?").get(chat.id).n, 2, "one row for the whole answer (and one for the tool call)");
     check.close();
   } finally {
     store.close();
@@ -218,9 +218,102 @@ test("GET /api/chats/search: off by default (titles only); CHAT_SEARCH_MESSAGES=
     const chat = store.createChat({ title: "x", model: "m", mode: "agent" });
     store.appendEvent(chat.id, null, "user", { text: "کلاستر نمونه" });
     const off = createApp({ store, runner: {}, asks: {} });
-    assert.deepEqual(await (await off.request("/api/chats/search?q=" + encodeURIComponent("نمونه"))).json(), { ids: [], hits: [], on: false });
+    // Off, but an index is here: the sidebar is told so it can offer the switch (never switched on by itself).
+    assert.deepEqual(await (await off.request("/api/chats/search?q=" + encodeURIComponent("نمونه"))).json(), { ids: [], hits: [], on: false, ready: true });
     const on = createApp({ store, runner: {}, asks: {}, searchMessages: () => true });
-    assert.deepEqual(await (await on.request("/api/chats/search?q=" + encodeURIComponent("نمونه"))).json(), { ids: [chat.id], hits: [{ id: chat.id, snippet: "کلاستر \u0002نمونه\u0003" }], on: true });
+    const event = store.db.prepare("SELECT id FROM events WHERE chat_id = ? AND type = 'user'").get(chat.id).id;
+    assert.deepEqual(await (await on.request("/api/chats/search?q=" + encodeURIComponent("نمونه"))).json(), { ids: [chat.id], hits: [{ id: chat.id, event, title: "x", message: `u${event}`, snippet: "کلاستر \u0002نمونه\u0003" }], on: true });
+  } finally {
+    store.close();
+  }
+});
+
+test("the half-space: «میشود» finds «می‌شود» and the other way round; «کتابها» finds «کتاب‌ها»", () => {
+  const store = searchable();
+  try {
+    const a = store.createChat({ title: "a", model: "m", mode: "agent" });
+    const b = store.createChat({ title: "b", model: "m", mode: "agent" });
+    store.appendEvent(a.id, null, "user", { text: "این کار انجام می‌شود حتما" });
+    store.appendEvent(b.id, null, "user", { text: "کتاب‌ها را بیاور" });
+    assert.deepEqual(store.searchChatIds("میشود"), [a.id]);
+    assert.deepEqual(store.searchChatIds("می‌شود"), [a.id]);
+    assert.deepEqual(store.searchChatIds("انجام میشود"), [a.id], "the phrase, joined form");
+    assert.deepEqual(store.searchChatIds("کتابها"), [b.id]);
+    const c = store.createChat({ title: "c", model: "m", mode: "agent" });
+    store.appendEvent(c.id, null, "user", { text: "نمیدانم چرا" }); // typed without the half-space
+    assert.deepEqual(store.searchChatIds("نمی‌دانم"), [c.id]);
+    assert.equal(searchMatch("م"), null);
+    assert.deepEqual(searchUnits("میشود کار"), [["میشود", "می شود"], ["کار"]]);
+  } finally {
+    store.close();
+  }
+});
+
+test("tool outputs and Telegram notes are searchable; a person's search sees only their chats", () => {
+  const store = searchable();
+  try {
+    const mine = store.createChat({ title: "mine", model: "m", mode: "agent" });
+    store.appendEvent(mine.id, "r1", "tool.done", { callId: "c", name: "kube_get", result: { content: [{ type: "text", text: "pod zeplin-7f9 CrashLoopBackOff" }] } });
+    store.appendEvent(mine.id, null, "tg.note", { kind: "proposal", name: "آیدا", title: "کلاستر یزد", text: "" });
+    assert.deepEqual(store.searchChatIds("CrashLoopBackOff"), [mine.id]);
+    assert.deepEqual(store.searchChatHits("آیدا").map((h) => h.message), [store.searchChatHits("آیدا")[0].message]);
+    assert.match(store.searchChatHits("آیدا")[0].message, /^n\d+$/);
+    const theirs = store.createChat({ title: "theirs", model: "m", mode: "agent" });
+    store.db.prepare("UPDATE chats SET user_id = 'u7' WHERE id = ?").run(theirs.id);
+    store.appendEvent(theirs.id, null, "user", { text: "CrashLoopBackOff again" });
+    assert.deepEqual(store.searchChatIds("CrashLoopBackOff"), [mine.id], "the owner's list: user_id NULL only");
+    assert.deepEqual(store.searchChatIds("CrashLoopBackOff", { userId: "u7" }), [theirs.id]);
+  } finally {
+    store.close();
+  }
+});
+
+test("GET /api/chats/:id/search: every matching message of one chat, newest first", async () => {
+  const store = searchable();
+  try {
+    const chat = store.createChat({ title: "x", model: "m", mode: "agent" });
+    const other = store.createChat({ title: "y", model: "m", mode: "agent" });
+    store.appendEvent(chat.id, null, "user", { text: "اول یزد" });
+    store.appendEvent(chat.id, null, "user", { text: "دوم یزد" });
+    store.appendEvent(other.id, null, "user", { text: "یزد" });
+    const app = createApp({ store, runner: {}, asks: {}, searchMessages: () => true });
+    const out = await (await app.request(`/api/chats/${chat.id}/search?q=` + encodeURIComponent("یزد"))).json();
+    assert.equal(out.hits.length, 2);
+    assert.ok(out.hits[0].event > out.hits[1].event);
+    assert.match(out.hits[0].snippet, /دوم/);
+    const off = createApp({ store, runner: {}, asks: {} });
+    assert.deepEqual(await (await off.request(`/api/chats/${chat.id}/search?q=x`)).json(), { hits: [], on: false });
+  } finally {
+    store.close();
+  }
+});
+
+test("an index made before tool outputs were indexed (events_fts_ai2) keeps its rows and gets the old outputs on its own cursor", () => {
+  const file = tempFile();
+  const store0 = searchable(file);
+  const chat = store0.createChat({ title: "x", model: "m", mode: "agent" });
+  store0.appendEvent(chat.id, null, "user", { text: "پیام کهنه" });
+  store0.appendEvent(chat.id, "r", "tool.done", { name: "ssh_exec", result: { content: [{ type: "text", text: "uptime خروجی‌قدیمی" }] } });
+  store0.close();
+  // Back to the earlier shape: its trigger name, no tool rows.
+  const db = new DatabaseSync(file);
+  db.exec(`DELETE FROM events_fts WHERE rowid IN (SELECT id FROM events WHERE type = 'tool.done');
+    DROP TRIGGER events_fts_ai3; DROP TRIGGER events_fts_ad;
+    CREATE TRIGGER events_fts_ai2 AFTER INSERT ON events WHEN NEW.type = 'user' BEGIN INSERT INTO events_fts (rowid, chat_id, body) VALUES (NEW.id, NEW.chat_id, json_extract(NEW.data, '$.text')); END;
+    CREATE TRIGGER events_fts_ad AFTER DELETE ON events WHEN OLD.type = 'user' BEGIN DELETE FROM events_fts WHERE rowid = OLD.id; END;`);
+  db.close();
+  const store = openStore(file);
+  try {
+    assert.ok(objects(file).includes("events_fts_ai3"));
+    assert.ok(!objects(file).includes("events_fts_ai2"));
+    assert.deepEqual(store.searchChatIds("کهنه"), [chat.id], "old rows kept");
+    assert.deepEqual(store.searchChatIds("uptime"), [], "old output not yet");
+    assert.equal(store.searchBackfillDone(), false);
+    while (store.indexSearchBatch()) {}
+    assert.deepEqual(store.searchChatIds("uptime"), [chat.id]);
+    assert.equal(store.searchBackfillDone(), true);
+    store.appendEvent(chat.id, "r", "tool.done", { name: "kube_logs", result: "تازه‌ترین لاگ" });
+    assert.deepEqual(store.searchChatIds("kube_logs"), [chat.id], "the new trigger indexes outputs");
   } finally {
     store.close();
   }

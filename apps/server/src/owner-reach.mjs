@@ -59,19 +59,45 @@ function patterns() {
       `${who}\\s(?:باید\\s)?تصمیم(?:ش)?\\s(?:را\\s)?(?:بگیر|می${ZW}گیر)`,
       `منتظر\\s(?:تأیید|تایید|جواب|نظر)\\s${who}`,
     ].join("|"),
-    "u",
+    "gu",
   );
   cached = { key: names.join("|"), re };
   return re;
 }
 
+// A sentence that says the opposite: «نیازی به تصمیم عرفان ندارد», «لازم نیست به عرفان بگویم»,
+// «بدون تأیید عرفان هم انجام شد», «به عرفان نگفتم». Such a line leaves nothing waiting on him.
+const NEGATED = /(?:^|[\s«(])(?:نیازی|لازم\s?نیست|لازم\sنبود|نیاز\sنیست|نیاز\sندار|ندارد|نداره|نمی[‌\s]?خواهد|نمی[‌\s]?خواد|بدون|نگفتم|نپرسیدم|نسپردم|no need|without)/u;
+const sentenceAround = (text, start, end) => {
+  const before = text.slice(0, start);
+  const from = Math.max(before.lastIndexOf("."), before.lastIndexOf("!"), before.lastIndexOf("؟"), before.lastIndexOf("?"), before.lastIndexOf("\n")) + 1;
+  const rest = text.slice(end);
+  const stop = rest.search(/[.!؟?\n]/);
+  return text.slice(from, stop < 0 ? text.length : end + stop);
+};
+
 /** The phrase in `text` that says the owner was told, or that a decision is his; null if none. */
 export function ownerClaim(text) {
   const re = patterns();
   if (!re) return null;
-  const m = re.exec(String(text || ""));
-  return m ? m[0].trim() : null;
+  const value = String(text || "");
+  re.lastIndex = 0;
+  for (let m = re.exec(value); m; m = re.exec(value)) {
+    if (!m[0]) {
+      re.lastIndex += 1;
+      continue;
+    }
+    if (NEGATED.test(sentenceAround(value, m.index, m.index + m[0].length))) continue;
+    re.lastIndex = 0;
+    return m[0].trim();
+  }
+  re.lastIndex = 0;
+  return null;
 }
+
+// «هنوز دست عرفان است», «منتظر تأیید عرفان»: a state that one earlier ask can still back the next day.
+// «به عرفان سپردم», «تصمیمش با عرفان است» are claims about THIS request: only a reach since it began backs them.
+export const isStandingClaim = (phrase) => /^(?:دست\s|منتظر\s)/u.test(String(phrase || ""));
 
 /** «منتظر شما» in a mother chat's report: it waits there unread, so nothing is really waiting on him. */
 export function waitingOnOwner(text) {
@@ -89,9 +115,12 @@ export function markOwnerReached(store, rootChatId, at = new Date()) {
  * handoff card it left, an approval question one of its chats raised, or (ownerWroteAt) the owner
  * writing to that colleague himself.
  */
-export function ownerReached(store, rootChatId, { now = Date.now(), ownerWroteAt = null } = {}) {
+// sinceAt (ms or ISO): only a reach after it counts — the start of the request being answered, so one
+// ask two days ago does not back «به عرفان سپردم» about every later request (48h blindness, audit 2026-12).
+export function ownerReached(store, rootChatId, { now = Date.now(), ownerWroteAt = null, sinceAt = null } = {}) {
   if (!rootChatId) return false;
-  const since = now - REACH_WINDOW_MS;
+  const floor = typeof sinceAt === "string" ? Date.parse(sinceAt) : Number(sinceAt);
+  const since = Math.max(now - REACH_WINDOW_MS, Number.isFinite(floor) ? floor : 0);
   const marked = Date.parse(store.getKv(REACH_KEY(rootChatId)) || "");
   if (marked >= since) return true;
   if (ownerWroteAt && Date.parse(ownerWroteAt) >= now - OWNER_WROTE_WINDOW_MS) return true;

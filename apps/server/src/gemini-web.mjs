@@ -9,13 +9,15 @@ import { spawn } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import crypto from "node:crypto";
+import { fileURLToPath } from "node:url";
 
 export const GEMINI_WEB_PRESET = "gemini-web";
 // The second program (github.com/Sophomoresty/gemini-web2api, MIT, one Python file): chat and tools through
 // gemini.google.com with NO cookie needed (anonymous), or with one for the account's own models. It has no
 // cookie rotation of its own, which is what ended every cookie session of the first program within the hour.
 export const GEMINI_WEB2API_PRESET = "gemini-web2api";
-export const isGeminiWebPreset = (id) => id === GEMINI_WEB_PRESET || id === GEMINI_WEB2API_PRESET;
+export const GEMINI_WEB3_PRESET = "gemini-web3";
+export const isGeminiWebPreset = (id) => id === GEMINI_WEB_PRESET || id === GEMINI_WEB2API_PRESET || id === GEMINI_WEB3_PRESET;
 export const GEMINI_WEB_FIRST_PORT = 4990;
 const PORT_RANGE = 40;
 const BIN_NAME = "gemini-web-to-api";
@@ -55,7 +57,24 @@ export function nextPort(taken) {
   return null;
 }
 
-export const geminiWebBaseUrl = (port, preset = GEMINI_WEB_PRESET) => `http://127.0.0.1:${port}${preset === GEMINI_WEB2API_PRESET ? "/v1" : "/openai/v1"}`;
+export const geminiWebBaseUrl = (port, preset = GEMINI_WEB_PRESET) => `http://127.0.0.1:${port}${preset === GEMINI_WEB2API_PRESET || preset === GEMINI_WEB3_PRESET ? "/v1" : "/openai/v1"}`;
+
+/** The system Chromium the browser engine drives: CHROMIUM_PATH, or the Debian package's name. Null when none is installed. */
+export function findChromium({ env = process.env } = {}) {
+  return (
+    [env.CHROMIUM_PATH, "/usr/bin/chromium", "/usr/bin/chromium-browser"].filter(Boolean).find((p) => {
+      try {
+        fs.accessSync(p, fs.constants.X_OK);
+        return true;
+      } catch {
+        return false;
+      }
+    }) || null
+  );
+}
+
+/** The sidecar program of the browser engine (same folder as this file). */
+export const browserSidecarScript = () => path.join(path.dirname(fileURLToPath(import.meta.url)), "gemini-browser.mjs");
 
 /** Where the Python program is: GEMINI_WEB2API_DIR, the image's /opt copy, or <data>/gemini-web2api. Null when none exists. */
 export function findWeb2apiDir({ dataDir, env = process.env } = {}) {
@@ -143,7 +162,7 @@ const fingerprint = (cookie, user, proxy = "") => crypto.createHash("sha256").up
  * accounts(): [{ id, port, cookie, authUser, proxy }] — the accounts that should have a copy running.
  * spawnImpl is for tests. The returned object's sync() is cheap and safe to call after every account change.
  */
-export function createGeminiWebSidecars({ accounts, bin, web2apiDir = null, dataDir, log = console, spawnImpl = spawn, env = process.env } = {}) {
+export function createGeminiWebSidecars({ accounts, bin, web2apiDir = null, chromium = null, dataDir, log = console, spawnImpl = spawn, env = process.env } = {}) {
   const running = new Map(); // id -> { child, port, fp, stopping }
 
   function stop(id) {
@@ -158,7 +177,7 @@ export function createGeminiWebSidecars({ accounts, bin, web2apiDir = null, data
     }
   }
 
-  function start({ id, port, cookie, authUser, proxy, impl }) {
+  function start({ id, port, cookie, authUser, proxy, impl, timezone }) {
     const home = path.join(dataDir, "gemini-web", id);
     fs.mkdirSync(path.join(home, ".cookies"), { recursive: true, mode: 0o700 });
     // The program's own log (it never prints a cookie) goes to a file next to its session so a refused rotation
@@ -192,6 +211,18 @@ export function createGeminiWebSidecars({ accounts, bin, web2apiDir = null, data
       );
       command = "python3";
       args = [path.join(web2apiDir, "gemini_web2api.py"), "--config", configPath];
+    } else if (impl === "browser") {
+      // The browser engine: a Node program driving the system Chromium (gemini-browser.mjs). Same files as the Python one.
+      const cookieFile = path.join(home, "cookie.txt");
+      fs.writeFileSync(cookieFile, `${cookie}\n`, { mode: 0o600 });
+      const configPath = path.join(home, "config.json");
+      fs.writeFileSync(
+        configPath,
+        JSON.stringify({ port, host: "127.0.0.1", cookie_file: cookieFile, profile_dir: path.join(home, "profile"), auth_user: authUser || null, proxy: proxy || "direct", timezone: timezone || null }),
+        { mode: 0o600 },
+      );
+      command = process.execPath;
+      args = [browserSidecarScript(), "--config", configPath];
     }
     const child = spawnImpl(command, args, {
       cwd: home,
@@ -200,15 +231,18 @@ export function createGeminiWebSidecars({ accounts, bin, web2apiDir = null, data
         PATH: env.PATH || "/usr/bin:/bin",
         HOME: home,
         // Only what the program needs; the rest of this process's secrets stay out.
-        ...(proxy === "direct"
+        ...(proxy === "direct" || impl === "browser"
           ? {}
           : proxy
             ? { HTTPS_PROXY: proxy, HTTP_PROXY: proxy }
             : { ...(env.HTTPS_PROXY ? { HTTPS_PROXY: env.HTTPS_PROXY } : {}), ...(env.HTTP_PROXY ? { HTTP_PROXY: env.HTTP_PROXY } : {}) }),
         NO_PROXY: "127.0.0.1,localhost",
         PORT: String(port),
+        // Loopback only (audit 2026-12): a sidecar that reads HOST must not listen on every interface.
+        HOST: "127.0.0.1",
         APP_ENV: "production",
-        ...(py
+        ...(impl === "browser" ? { CHROMIUM_PATH: chromium || "" } : {}),
+        ...(py || impl === "browser"
           ? {}
           : {
               GEMINI_COOKIES: cookie,
@@ -220,7 +254,7 @@ export function createGeminiWebSidecars({ accounts, bin, web2apiDir = null, data
             }),
       },
     });
-    const entry = { child, port, fp: fingerprint(cookie, authUser, `${proxy}\n${impl || ""}`), stopping: false };
+    const entry = { child, port, fp: fingerprint(cookie, authUser, `${proxy}\n${impl || ""}\n${timezone || ""}`), stopping: false };
     running.set(id, entry);
     const tail = [];
     const keep = (buf) => {
@@ -265,14 +299,14 @@ export function createGeminiWebSidecars({ accounts, bin, web2apiDir = null, data
       const result = { started: [], stopped: [], missingBinary: false };
       for (const id of [...running.keys()]) {
         const w = wanted.get(id);
-        if (!w || running.get(id).port !== w.port || running.get(id).fp !== fingerprint(w.cookie, w.authUser, `${w.proxy}\n${w.impl || ""}`)) {
+        if (!w || running.get(id).port !== w.port || running.get(id).fp !== fingerprint(w.cookie, w.authUser, `${w.proxy}\n${w.impl || ""}\n${w.timezone || ""}`)) {
           stop(id);
           result.stopped.push(id);
         }
       }
       for (const [id, a] of wanted) {
         if (running.has(id)) continue;
-        if (a.impl === "py" ? !web2apiDir : !bin) {
+        if (a.impl === "py" ? !web2apiDir : a.impl === "browser" ? !chromium : !bin) {
           result.missingBinary = true;
           continue;
         }

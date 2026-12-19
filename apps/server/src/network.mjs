@@ -35,6 +35,7 @@ import { currentProduct } from "./identity.mjs";
 import { isColor, sanitizeSvg } from "./brand.mjs";
 import { createHash } from "node:crypto";
 import { addOwnerTask } from "./inbox.mjs";
+import { clientAddress, DEFAULT_TRUSTED_PROXIES } from "./listen.mjs";
 
 const PENDING_MS = 10 * 60_000;
 const REFRESH_MS = 30 * 60_000;
@@ -64,6 +65,14 @@ export const UPDATE_ETA_MS = 6 * 60_000;
 const DOWN_AFTER = 3; // failed probes in a row before «unreachable» becomes «down»
 const OUTBOX_MAX_MS = 6 * 3600_000;
 const OUTBOX_MAX = 40;
+const OUTBOX_MAX_TRIES = 5;
+// A request still open is looked at less often the longer it runs (2026-12 audit: up to 509
+// griffin_wait calls on one task): the gap grows to a tenth of its age, at most 5 minutes.
+const FOLLOW_GAP_MAX_MS = 5 * 60_000;
+// The same member failing a chat's requests this often within the window: no new automatic request
+// from that chat until someone writes there (2026-12 audit: zombie chats re-asking a failing task).
+const FAIL_WINDOW_MS = 30 * 60_000;
+const FAIL_MAX = 3;
 // A request that did not reach the member because it is restarting or off the net — not a refusal.
 export const isDownError = (error) =>
   /fetch failed|ECONN|ENOTFOUND|EAI_AGAIN|ETIMEDOUT|timed? ?out|aborted|socket|http (404|408|502|503|504|52\d)\b/i.test(`${error?.name || ""} ${error?.message || ""} ${error?.cause?.code || ""}`);
@@ -110,7 +119,7 @@ export const splitAgent = (raw) => {
   return { id, member: member && /^u-[a-z0-9][a-z0-9._-]{1,39}$/.test(member) ? member : null };
 };
 
-export function createNetwork({ store, peerAuth, secrets, runner = null, env = {}, publicUrl = () => "", brandColor = () => null, skills = () => null, enabled = () => true, admit = () => "auto", presence = () => ({}), members = () => [], fetchFn = globalThis.fetch, log = console, now = () => Date.now(), pollGapMs = 5_000, retryMs = 30_000, relinkMs = 20_000, probeMs = PROBE_MS, inboxDir = null, sendRoots = [] }) {
+export function createNetwork({ store, peerAuth, secrets, runner = null, env = {}, trustedProxies = DEFAULT_TRUSTED_PROXIES, publicUrl = () => "", brandColor = () => null, skills = () => null, enabled = () => true, admit = () => "auto", presence = () => ({}), members = () => [], fetchFn = globalThis.fetch, log = console, now = () => Date.now(), pollGapMs = 5_000, retryMs = 30_000, relinkMs = 20_000, probeMs = PROBE_MS, inboxDir = null, sendRoots = [] }) {
   const domains = String(env.GRIFFIN_NETWORK_DOMAINS || "").split(",").map((d) => d.trim().toLowerCase()).filter(Boolean);
   const seeds = String(env.GRIFFIN_NETWORK_SEEDS ?? "").split(",").map((s) => s.trim()).filter(Boolean);
   // Off (config NETWORK=off, e.g. a trial install beside the live one of the same owner): no card,
@@ -469,6 +478,9 @@ export function createNetwork({ store, peerAuth, secrets, runner = null, env = {
     return { prev, next };
   }
   const usable = (st) => st.state === "ready" || st.state === "unknown";
+  // Up but with no engine to think with (every plan limit reached): a request would sit there until
+  // it expires, so it waits in the outbox until the member can think again.
+  const sendable = (st) => usable(st) && st.canThink !== false;
   const nameOf = (id) => agents()[id]?.name || id;
 
   // The member's card is public and cheap: its presence tells ready from updating, and a card that
@@ -525,7 +537,7 @@ export function createNetwork({ store, peerAuth, secrets, runner = null, env = {
   };
 
   // Follow a task until it ends, needs an answer, or maxMs passes (then the taskId comes back).
-  async function follow(id, first, maxMs, ctx = id) {
+  async function follow(id, first, maxMs) {
     let r = first;
     const end = now() + maxMs;
     while (["submitted", "working"].includes(r.state) && now() < end) {
@@ -538,7 +550,6 @@ export function createNetwork({ store, peerAuth, secrets, runner = null, env = {
         throw error;
       }
     }
-    if (r.contextId) store.setKv(ctxKey(ctx), r.contextId);
     return r;
   }
   const brief = (r) => ({
@@ -546,6 +557,9 @@ export function createNetwork({ store, peerAuth, secrets, runner = null, env = {
     taskId: r.taskId,
     ...(r.answer ? { answer: r.answer } : {}),
     ...(r.question ? { question: r.question } : {}),
+    // The member's «do it yourself» kit (peer-tasks.mjs selfServeKit) rides on its first answer: it is
+    // for this agent, so it is passed on, not dropped.
+    ...(r.selfServe ? { selfServe: String(r.selfServe).slice(0, 6000) } : {}),
     ...(r.state === "auth-required" ? { note: "waits for that agent's own owner to approve" } : {}),
     ...(["submitted", "working"].includes(r.state) ? { note: "still working; call network_reply with this taskId and an empty answer to keep waiting" } : {}),
   });
@@ -577,13 +591,39 @@ export function createNetwork({ store, peerAuth, secrets, runner = null, env = {
     const who = `${a.name || f.agent}${a.owner ? ` (${a.owner})` : ""}`;
     const queued = f.queued ? "این پیام وقتی آن ایجنت در دسترس نبود (آپدیت/قطع) در صف ماند و بعد از برگشتنش رفت؛ " : "";
     const head = `${NETWORK_REPORT_PREFIX} — پاسخ «${who}»${f.taskId ? ` به درخواست taskId ${f.taskId}` : ""}؛ ${queued}این پیام را سیستم فرستاده، نه Owner]\n\n`;
-    if (!f.taskId) return `${head}${failure}\n\nاگر کار هنوز لازم است، دوباره با network_ask بفرست یا (فقط اگر هیچ راه شبکه‌ای نماند، و با ذکر دلیل) از راه دیگر؛ و برای کسی که کار را خواسته بگو چه شد.`;
+    if (!f.taskId) return `${head}${failure}\n\nاین درخواست پس از پایان مهلت صف منقضی شد؛ خودکار دوباره نفرست مگر خود کاربر یا همکار دوباره بخواهد. به درخواست‌کننده بگو آن ایجنت در دسترس نبود.`;
     if (failure) return `${head}دنبال کردن این درخواست متوقف شد: ${failure}. اگر هنوز لازم است، با network_reply {agent: "${f.agent}", taskId: "${f.taskId}"} وضعیتش را بپرس.`;
+    const fullBody = String(r.answer || r.partialAnswer || "(بدون متن)");
+    const clippedBody = fullBody.length > 8_000
+      ? `${fullBody.slice(0, 6_000)}\n\n…[${fullBody.length - 8_000} کاراکتر از وسط بریده شد]…\n\n${fullBody.slice(-2_000)}`
+      : fullBody;
     const body =
       r.state === "input-required"
         ? `آن ایجنت سؤالی پرسیده: ${r.question?.text || "(بدون متن)"}${r.question?.options?.length ? `\nگزینه‌ها: ${r.question.options.join(" · ")}` : ""}\nجواب را با network_reply {agent: "${f.agent}", taskId: "${f.taskId}", answer} بده.`
-        : `وضعیت: ${r.state}${r.reason ? ` (${r.reason})` : ""}\n\n${String(r.answer || r.partialAnswer || "(بدون متن)").slice(-3_000)}`;
+        : `وضعیت: ${r.state}${r.reason ? ` (${r.reason})` : ""}\n\n${clippedBody}`;
     return `${head}${body}\n\nاین نتیجه را برای کسی که کار را خواسته جمع‌بندی کن (نتیجه اول).`;
+  }
+
+  // Failed requests of a chat to a member, by time; cleared by the chat's next user message that is
+  // not one of these reports (someone wrote there).
+  const failKey = (chatId, agent) => `netfail:${chatId}:${agent}`;
+  function noteFailure(chatId, agent) {
+    if (!chatId || !agent) return;
+    const at = now();
+    store.setKv(failKey(chatId, agent), [...(store.getKv(failKey(chatId, agent)) || []).filter((t) => at - t < FAIL_WINDOW_MS), at]);
+  }
+  function failedLately(chatId, agent) {
+    const at = now();
+    const times = (store.getKv(failKey(chatId, agent)) || []).filter((t) => at - t < FAIL_WINDOW_MS);
+    if (times.length < FAIL_MAX) return false;
+    // Someone wrote in the chat after the last failure: their new message is a new decision.
+    const last = new Date(Math.max(...times)).toISOString();
+    const wrote = store.db?.prepare?.("SELECT 1 FROM events WHERE chat_id = ? AND type = 'user' AND at > ? AND COALESCE(json_extract(data, '$.text'), '') NOT LIKE ? || '%' LIMIT 1").get(chatId, last, NETWORK_REPORT_PREFIX);
+    if (wrote) {
+      store.deleteKv?.(failKey(chatId, agent));
+      return false;
+    }
+    return true;
   }
 
   async function deliver(f, text) {
@@ -625,6 +665,7 @@ export function createNetwork({ store, peerAuth, secrets, runner = null, env = {
           errors += 1;
           if (errors >= FOLLOW_MAX_ERRORS || /unknown taskId|not connected/.test(String(error?.message))) {
             untrack(taskId);
+            noteFailure(f.chatId, f.agent);
             return deliver(f, reportText(f, null, String(error?.message || error).slice(0, 200)));
           }
           await sleep(retryMs);
@@ -633,10 +674,12 @@ export function createNetwork({ store, peerAuth, secrets, runner = null, env = {
         if (!follows()[taskId]) return; // answered in the foreground meanwhile (network_reply)
         if (!OPEN.has(r.state)) {
           untrack(taskId);
+          if (r.state !== "completed") noteFailure(f.chatId, f.agent);
           return deliver(f, reportText(f, r));
         }
         if (r.seq) saveFollows({ ...follows(), [taskId]: { ...f, seq: r.seq } });
-        await sleep(r.state === "auth-required" ? retryMs : pollGapMs);
+        const age = now() - Date.parse(f.since);
+        await sleep(r.state === "auth-required" ? retryMs : Math.max(pollGapMs, Math.min(FOLLOW_GAP_MAX_MS, Math.floor(age / 10))));
       }
     } finally {
       running.delete(taskId);
@@ -658,24 +701,19 @@ export function createNetwork({ store, peerAuth, secrets, runner = null, env = {
 
   // The send itself. An error with .unsent set means the message did not reach the member (so it
   // may be queued); anything later is about a task the member already has.
-  async function askNow(id, message, { fresh = false, maxMs = 4 * 60_000, chatId = null, member = null } = {}) {
-    // A member's assistant on that install has a conversation of its own (ctxKey per address).
-    const ctxId = member ? `${id}/${member}` : id;
-    const contextId = fresh ? null : store.getKv(ctxKey(ctxId));
-    const send = (withContext) => call(id, "griffin_send", { message: String(message), ...(member ? { member } : {}), ...(withContext ? { contextId } : {}), waitSec: 12 });
+  // Every network_ask opens a fresh conversation on the member (unrelated tasks never mix).
+  // messageId: the member's idempotency key (peer-tasks.mjs): a send whose answer was lost and that
+  // goes again (the outbox) returns the same task instead of a second one (2026-12 audit: one queued
+  // message re-sent 7 times over 36 hours).
+  async function askNow(id, message, { maxMs = 4 * 60_000, chatId = null, member = null, messageId = null } = {}) {
     let r;
     try {
-      r = await send(Boolean(contextId));
+      r = await call(id, "griffin_send", { message: String(message), fresh: true, ...(member ? { member } : {}), ...(messageId ? { messageId: String(messageId) } : {}), waitSec: 12 });
     } catch (error) {
-      // An old conversation that is busy or gone: start a new one.
-      if (!contextId || isDownError(error)) throw Object.assign(error, { unsent: true });
-      try {
-        r = await send(false);
-      } catch (second) {
-        throw Object.assign(second, { unsent: true });
-      }
+      throw Object.assign(error, { unsent: true });
     }
-    const out = await follow(id, r, maxMs, ctxId);
+    if (r?.duplicate && !r.taskId) throw new Error("the member returned a duplicate without a task");
+    const out = await follow(id, r, maxMs);
     return chatId ? handed(chatId, id, out) : brief(out);
   }
 
@@ -685,7 +723,7 @@ export function createNetwork({ store, peerAuth, secrets, runner = null, env = {
     agentStatus: st.state,
     ...(st.since ? { since: st.since } : {}),
     note:
-      `${nameOf(id)} is ${st.state === "updating" ? "updating (restarting)" : st.state === "down" ? "offline" : "not answering right now"}${st.since ? ` since ${st.since}` : ""}. ` +
+      `${nameOf(id)} is ${st.state === "updating" ? "updating (restarting)" : st.state === "down" ? "offline" : usable(st) && st.canThink === false ? "up but has no AI engine available right now (plan limit)" : "not answering right now"}${st.since ? ` since ${st.since}` : ""}. ` +
       "Your message is queued and goes by itself the moment it is back; its answer then wakes THIS chat as «[گزارش خودکار زیرکارها — شبکهٔ ایجنت‌ها …]». " +
       "Tell the asker it is queued (and why) and end your turn. Do NOT switch to Telegram for an agent — Telegram is for a human; an update is not a reason.",
   });
@@ -705,19 +743,20 @@ export function createNetwork({ store, peerAuth, secrets, runner = null, env = {
       await probeOne(agents()[id]); // it may have come back since the last probe
       st = statusOf(id);
     }
-    if (!usable(st)) {
-      if (!chatId) throw new Error(`${nameOf(id)} is ${st.state === "updating" ? "updating (restarting)" : st.state}; try again in a few minutes`);
+    // No engine set up at all (its owner never finished setup) is not a late answer: the message would
+    // wait there forever (four installs held colleagues' requests for days, 2026-10-21).
+    if (usable(st) && st.noEngine) throw new Error(`${nameOf(id)} has no AI engine set up yet, so it cannot answer; tell its owner, or ask another member`);
+    if (!sendable(st)) {
+      const why = !usable(st) ? (st.state === "updating" ? "updating (restarting)" : st.state) : "up but has no AI engine available right now (plan limit)";
+      if (!chatId) throw new Error(`${nameOf(id)} is ${why}; try again in a few minutes`);
       enqueue(chatId, id, message, opts.fresh, opts.member || null);
       return queuedBrief(id, st);
     }
-    // No engine set up at all (its owner never finished setup) is not a late answer: the message would
-    // wait there forever (four installs held colleagues' requests for days, 2026-10-21).
-    if (st.noEngine) throw new Error(`${nameOf(id)} has no AI engine set up yet, so it cannot answer; tell its owner, or ask another member`);
+    if (chatId && failedLately(chatId, id)) {
+      throw new Error(`the last ${FAIL_MAX} requests from this chat to ${nameOf(id)} failed within ${Math.round(FAIL_WINDOW_MS / 60_000)} minutes — do not retry automatically; tell the asker what failed. A new message here lifts this.`);
+    }
     try {
-      const res = await askNow(id, message, opts);
-      // It is up but has no engine to think with (every plan limit reached): the answer will be late.
-      if (statusOf(id).canThink === false) res.agentNote = `${nameOf(id)} is up but has no engine available right now (plan limit), so its answer may come late.`;
-      return res;
+      return await askNow(id, message, opts);
     } catch (error) {
       if (!chatId || !error?.unsent || !isDownError(error)) throw error;
       setStatus(id, { state: "unreachable", failures: (statuses()[id]?.failures || 0) + 1, lastError: String(error.message).slice(0, 80) });
@@ -746,9 +785,16 @@ export function createNetwork({ store, peerAuth, secrets, runner = null, env = {
           if (runner) await deliver(f, reportText(f, null, `پیام برای «${nameOf(e.agent)}» ${Math.round(OUTBOX_MAX_MS / 3600_000)} ساعت در صف ماند و آن ایجنت در دسترس نیامد`));
           continue;
         }
-        if (!usable(statusOf(e.agent))) continue;
+        if (!sendable(statusOf(e.agent))) continue;
+        // A guard on top of the idempotency key: a message tried this often is let go and said so.
+        if ((e.tries || 0) >= OUTBOX_MAX_TRIES) {
+          dropFromOutbox(e.id);
+          if (runner) await deliver(f, reportText(f, null, `پیام برای «${nameOf(e.agent)}» ${OUTBOX_MAX_TRIES} بار فرستاده شد و جوابش نرسید`));
+          continue;
+        }
+        store.setKv(OUTBOX, outbox().map((x) => (x.id === e.id ? { ...x, tries: (x.tries || 0) + 1 } : x)));
         try {
-          const r = await askNow(e.agent, e.message, { fresh: e.fresh, maxMs: 20_000, member: e.member || null });
+          const r = await askNow(e.agent, e.message, { maxMs: 20_000, member: e.member || null, messageId: `outbox-${e.id}` });
           dropFromOutbox(e.id);
           if (!runner) continue;
           if (OPEN.has(r.state) && r.taskId) track(e.chatId, e.agent, r, { queued: true });
@@ -767,7 +813,7 @@ export function createNetwork({ store, peerAuth, secrets, runner = null, env = {
     // A member's assistant ("install/u-name") answers on its install; its conversation is kept apart.
     const { id, member } = splitAgent(raw);
     const r = answer ? await call(id, "griffin_reply", { taskId, answer: String(answer), waitSec: 12 }) : await call(id, "griffin_wait", { taskId, waitSec: 12 });
-    const out = await follow(id, r, maxMs, member ? `${id}/${member}` : id);
+    const out = await follow(id, r, maxMs);
     return chatId ? handed(chatId, id, out) : brief(out);
   }
 
@@ -814,7 +860,7 @@ export function createNetwork({ store, peerAuth, secrets, runner = null, env = {
       return c.json({ agents: connected().map(({ url, name, latin, owner, product }) => ({ url, name, latin, owner, product })) });
     });
     app.post("/api/public/network/hello", async (c) => {
-      if (limited(c.req.header("x-forwarded-for") || "direct")) return c.json({ error: "rate limited" }, 429);
+      if (limited(clientAddress(c.env?.incoming, trustedProxies))) return c.json({ error: "rate limited" }, 429);
       const body = await c.req.json().catch(() => ({}));
       if (!allowedOrigin(body.url, domains)) return c.json({ error: "address not allowed" }, 400);
       // Answered at once; the token goes to the caller's own address (onHello).
@@ -860,7 +906,7 @@ export function createNetwork({ store, peerAuth, secrets, runner = null, env = {
       return c.json({ ok: true, path: file, bytes: buf.length });
     });
     app.post("/api/public/network/token", async (c) => {
-      if (limited(c.req.header("x-forwarded-for") || "direct")) return c.json({ error: "rate limited" }, 429);
+      if (limited(clientAddress(c.env?.incoming, trustedProxies))) return c.json({ error: "rate limited" }, 429);
       const body = await c.req.json().catch(() => ({}));
       try {
         await onToken(body);
@@ -958,12 +1004,32 @@ export function createNetwork({ store, peerAuth, secrets, runner = null, env = {
         description: "Answer a network agent's question (taskId from network_ask), or with an empty answer keep waiting for a task still working.",
         inputSchema: {
           type: "object",
-          properties: { agent: { type: "string" }, taskId: { type: "string" }, answer: { type: "string" } },
+          properties: {
+            agent: { type: "string" },
+            taskId: { type: "string" },
+            answer: { type: "string" },
+            message: { type: "string", description: "alias for answer" },
+          },
           required: ["agent", "taskId"],
           additionalProperties: false,
         },
-        async execute({ agent, taskId, answer }) {
-          return reply(String(agent), String(taskId), String(answer || ""), { chatId });
+        async execute({ agent, taskId, answer, message }) {
+          const text = String(answer ?? message ?? "");
+          return reply(String(agent), String(taskId), text, { chatId });
+        },
+      },
+      network_cancel: {
+        description: "Cancel an open network_ask task (e.g. if you already solved it locally or no longer need the remote owner's approval).",
+        inputSchema: {
+          type: "object",
+          properties: { agent: { type: "string" }, taskId: { type: "string" } },
+          required: ["agent", "taskId"],
+          additionalProperties: false,
+        },
+        async execute({ agent, taskId }) {
+          const { id } = splitAgent(agent);
+          untrack(String(taskId));
+          return call(id, "griffin_cancel", { taskId: String(taskId) });
         },
       },
       network_send_file: {

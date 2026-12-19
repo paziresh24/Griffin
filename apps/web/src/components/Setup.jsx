@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import { ArrowLeft, ArrowRight, Bot, Building2, Check, CircleAlert, Copy, Cpu, Globe, History, Loader2, Palette, Plug, RefreshCw, Send, Shuffle, SkipForward, Sparkles, Stethoscope, Trash2, User, Users, Wand2, X } from "lucide-react";
 import { toast } from "sonner";
 import { api } from "../api.js";
@@ -12,6 +13,10 @@ import { AccountLogin } from "./Settings.jsx";
 import { locale, num, t } from "../i18n.js";
 import { fill } from "../fill.js";
 import { askConfirm } from "../dialog.jsx";
+import { Switch as UiSwitch } from "./Switch.jsx";
+import { runAction, useAction } from "../action.js";
+import { copyText as copyToClipboard } from "../copy.js";
+import { SetupAwakening, QrCodeSvg } from "./SetupAwakening.jsx";
 
 // Setup wizards: first run (engine → name → look → messenger), and each piece on its own from
 // Settings or from a doctor finding. #/setup/<flow>. Every step tests what it saved for real before
@@ -67,7 +72,7 @@ const ACP_ENGINES = [
   acpEngine("gemini", "Gemini CLI", "https://github.com/google-gemini/gemini-cli", "github.com/google-gemini/gemini-cli", "geminicli"),
 ];
 
-const ENGINES = [
+export const ENGINES = [
   { id: "codex-sub", provider: "openai", plan: "codex", logo: "codex", label: t("اشتراک ChatGPT (Codex)"), blurb: t("اگر اشتراک ChatGPT (Plus/Pro/Business) داری"), what: t("با همان حساب ChatGPT وارد می‌شوی و مدل‌های Codex/GPT را با سقف اشتراکت به کار می‌گیری؛ کلید API لازم نیست."), cost: t("هزینهٔ جدا ندارد، همان اشتراک ChatGPT است؛ ولی سقف استفادهٔ چندساعته و هفتگی دارد."), link: "https://chatgpt.com/#pricing", linkLabel: "chatgpt.com", proxy: true },
   {
     id: "mimo-sub",
@@ -82,6 +87,7 @@ const ENGINES = [
     proxy: true,
   },
   { id: "antigravity-sub", provider: "openai", plan: "antigravity", logo: "antigravity", label: t("اشتراک Google Antigravity"), blurb: t("اگر Google AI Pro/Ultra داری"), what: t("با حساب Google وارد می‌شوی و مدل‌های Gemini را با سهمیهٔ Antigravity به کار می‌گیری؛ کلید API لازم نیست."), cost: t("هزینهٔ جدا ندارد، همان اشتراک Google است؛ سهمیه دارد."), link: "https://antigravity.google", linkLabel: "antigravity.google", proxy: true },
+  { id: "google-ultra-sub", provider: "openai", plan: "google-ultra", logo: "gemini", label: t("اشتراک Google AI Ultra"), blurb: t("Gemini 4 بدون Antigravity، با برنامهٔ رسمی OpenCode"), what: t("با حسابی که پلن Google AI Ultra دارد وارد می‌شوی و Gemini 4 (Hydrogen، Neon، Carbon) را از سهمیهٔ ماهانهٔ پلن به کار می‌گیری؛ کلید API لازم نیست. گوگل درخواست‌های این مسیر را نگه می‌دارد و ممکن است افراد آن‌ها را بخوانند."), cost: t("هزینهٔ جدا ندارد، همان پلن Google AI Ultra است؛ سهمیهٔ ماهانه دارد."), link: "https://ai.dev/connect", linkLabel: "ai.dev/connect", proxy: true },
   ...ACP_ENGINES,
   { id: "claude-sub", provider: "claude", logo: "claude", label: t("اشتراک Claude (Pro/Max)"), blurb: t("اگر اشتراک ماهانهٔ Claude داری"), what: t("با همان اکانت Claude وارد می‌شوی؛ کلید API لازم نیست. گریفین یک توکن بلندمدت می‌گیرد و رمزنگاری‌شده نگه می‌دارد."), cost: t("هزینهٔ جدا ندارد، همان اشتراک ماهانه است؛ ولی سقف استفادهٔ چندساعته و هفتگی دارد."), link: "https://claude.ai/upgrade", linkLabel: t("خرید اشتراک در claude.ai"), placeholder: "sk-ant-oat01-…", keyRe: /^sk-ant-oat/, keyHint: t("توکن اشتراک با sk-ant-oat شروع می‌شود"), proxy: true },
   { id: "claude-api", provider: "claude", logo: "claude", label: t("کلید API Claude"), blurb: t("پرداخت به ازای مصرف"), what: t("کلید رسمی Anthropic برای کسی که اشتراک ندارد یا مصرف زیاد دارد."), cost: t("به ازای مصرف؛ برای کار شخصی معمولاً چند تا چند ده دلار در ماه. پرداخت با کارت بین‌المللی."), link: "https://platform.claude.com/settings/keys", linkLabel: "platform.claude.com → API Keys", placeholder: "sk-ant-…", keyRe: /^sk-ant-(?!oat)/, keyHint: t("کلید API با sk-ant- شروع می‌شود (sk-ant-oat یعنی اشتراک؛ گزینهٔ اول را بزن)"), proxy: true },
@@ -295,36 +301,75 @@ const CAUSE = {
 const field = "g-input w-full rounded-lg border bg-background px-3 py-2 text-sm";
 const primary = "g-btn g-btn-primary press inline-flex items-center gap-1.5 rounded-lg bg-primary px-4 py-2 text-sm font-medium text-primary-foreground disabled:opacity-60";
 
-export function SetupPage({ flow = "first", onClose }) {
+export function SetupPage({ flow = "first", onClose, theme, onTheme }) {
+  if (flow === "first") {
+    return <SetupAwakening onClose={onClose} theme={theme} onTheme={onTheme} />;
+  }
   const steps = FLOWS[flow].steps;
   const [index, setIndex] = useState(0);
+  const [dir, setDir] = useState(1);
+  const reduced = useReducedMotion();
   const step = steps[index];
   const meta = STEPS[step];
-  const next = () => setIndex((i) => Math.min(i + 1, steps.length - 1));
+  const moveTo = (target) => {
+    const clamped = Math.max(0, Math.min(target, steps.length - 1));
+    setDir(clamped >= index ? 1 : -1);
+    setIndex(clamped);
+  };
+  const next = () => moveTo(index + 1);
   const goto = (id) => {
     const at = steps.indexOf(id);
-    if (at >= 0) setIndex(at);
+    if (at >= 0) moveTo(at);
     else window.location.hash = `/setup/${id}`;
   };
   const finish = async () => {
-    if (flow === "first") await api("/api/setup/done", { method: "POST" }).catch(() => {});
-    // A single wizard opened from Settings (or a doctor finding) goes back there.
+    if (flow === "first") {
+      const marked = await runAction(() => api("/api/setup/done", { method: "POST" }), [], { failText: t("پایان راه‌اندازی ثبت نشد") });
+      if (!marked.ok) return;
+    }
     if (flow !== "first") window.location.hash = "/settings";
     else onClose();
   };
-  // The stepper counts the real steps, not the welcome and summary pages around them.
+  // The header's ×: on the first run it leaves without marking the setup done while no engine works
+  // yet (audit 12-17: × recorded «done», and the assistant then answered nothing); it comes back next visit.
+  const [leave, leaving] = useAction(async () => {
+    if (flow !== "first") return finish();
+    const state = await api("/api/setup").catch(() => null);
+    if (state?.needsEngine) {
+      if (!(await askConfirm(t("هنوز هیچ موتوری وصل نیست و بدون آن دستیار جواب نمی‌دهد. راه‌اندازی را نیمه‌کاره ببندید؟ دفعهٔ بعد دوباره باز می‌شود."), { yes: t("فعلاً ببند") }))) return;
+      onClose();
+      return;
+    }
+    await finish();
+  });
   const real = steps.filter((s) => s !== "agent" && s !== "welcome" && s !== "done");
-  const flat = useFlag("setupFlat"); // «ویزارد راه‌اندازی ساده» (karsara.css .g-setup[data-flat])
+  const flat = useFlag("setupFlat");
+  const pct = ((index + 1) / steps.length) * 100;
 
   return (
     <div data-flat={flat || undefined} className="g-setup flex h-dvh min-w-0 flex-1 flex-col overflow-y-auto bg-background">
-      <header className="flex items-center gap-3 border-b px-4 py-3">
-        <Wand2 className="g-deco size-5 text-primary" />
-        <h1 className="text-base font-semibold">{FLOWS[flow].title}</h1>
-        <span className="text-xs text-muted-foreground">{index + 1} / {steps.length}</span>
-        <button type="button" onClick={finish} className="press ms-auto rounded-lg p-1.5 text-muted-foreground hover:bg-muted" aria-label={t("بستن")}><X className="size-5" /></button>
+      <header className="sticky top-0 z-10 flex items-center gap-3 border-b bg-background/85 px-4 py-3 backdrop-blur-md">
+        <span className="g-deco flex size-8 items-center justify-center rounded-xl bg-primary/12 text-primary">
+          <Wand2 className="size-4" />
+        </span>
+        <div className="min-w-0">
+          <h1 className="text-sm font-semibold sm:text-base">{FLOWS[flow].title}</h1>
+        </div>
+        <span className="rounded-full bg-muted px-2.5 py-0.5 text-[11px] font-medium tabular-nums text-muted-foreground">
+          {index + 1} / {steps.length}
+        </span>
+        <button type="button" onClick={leave} disabled={leaving} className="press ms-auto inline-flex size-8 items-center justify-center rounded-lg text-muted-foreground hover:bg-muted hover:text-foreground disabled:opacity-60" aria-label={t("بستن")} title={t("بستن")}>
+          <X className="size-4" />
+        </button>
       </header>
-      <div className="h-1 bg-muted"><div className="h-1 bg-primary transition-all" style={{ width: `${((index + 1) / steps.length) * 100}%` }} /></div>
+      <div className="h-1 w-full overflow-hidden bg-muted">
+        <motion.div
+          className="h-full bg-primary"
+          initial={false}
+          animate={{ width: `${pct}%` }}
+          transition={reduced ? { duration: 0.1 } : { type: "spring", stiffness: 260, damping: 30 }}
+        />
+      </div>
       {real.length > 1 ? (
         <ol className="mx-auto flex w-full max-w-xl flex-wrap gap-1.5 px-4 pt-4" aria-label={t("قدم‌ها")}>
           {real.map((s, i) => {
@@ -334,12 +379,11 @@ export function SetupPage({ flow = "first", onClose }) {
               <li key={s}>
                 <button
                   type="button"
-                  onClick={() => setIndex(at)}
+                  onClick={() => moveTo(at)}
                   aria-current={state === "now" ? "step" : undefined}
-                  className={`g-choice press inline-flex items-center gap-1 rounded-full border px-2.5 py-1 text-xs ${state === "now" ? "border-primary bg-primary/10 text-foreground g-choice-on" : state === "past" ? "text-foreground" : "text-muted-foreground"}`}
+                  className={`g-choice press inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs transition-colors ${state === "now" ? "border-primary bg-primary/12 font-medium text-foreground shadow-xs g-choice-on" : state === "past" ? "border-border/80 bg-muted/40 text-foreground" : "text-muted-foreground hover:bg-muted/40"}`}
                 >
-                  {/* A number, not a tick: a skipped step is behind you but not done (the summary says which). */}
-                  <span className="tabular-nums">{i + 1}</span>
+                  <span className={`flex size-4 items-center justify-center rounded-full text-[10px] tabular-nums ${state === "now" ? "bg-primary text-primary-foreground" : "bg-muted text-muted-foreground"}`}>{i + 1}</span>
                   {STEPS[s].label}
                   {STEPS[s].optional ? <span className="text-[10px] text-muted-foreground">{t("(اختیاری)")}</span> : null}
                 </button>
@@ -349,27 +393,37 @@ export function SetupPage({ flow = "first", onClose }) {
         </ol>
       ) : null}
       <main className="mx-auto w-full max-w-xl flex-1 px-4 py-6">
-        {meta?.why && step !== "agent" && step !== "welcome" && step !== "done" ? <p className="mb-4 rounded-xl bg-muted/60 px-3 py-2 text-xs leading-6 text-muted-foreground">{meta.why}</p> : null}
-        {AGENT_SECTIONS.includes(step) ? <AskMyAgent section={step} key={step} /> : null}
-        {step === "agent" ? <AgentStep onNext={next} /> : null}
-        {step === "welcome" ? <Welcome onNext={next} steps={real} onPick={(s) => setIndex(steps.indexOf(s))} /> : null}
-        {step === "mode" ? <ModeStep onNext={next} /> : null}
-        {step === "engine" ? <EngineStep onNext={next} moveDefault={flow === "first"} goto={goto} /> : null}
-        {step === "proxy" ? <ProxyStep onSaved={next} /> : null}
-        {step === "name" ? <NameStep onNext={next} /> : null}
-        {step === "import" ? <ImportStep onNext={next} /> : null}
-        {step === "appearance" ? <AppearanceStep onNext={next} /> : null}
-        {step === "telegram" ? <TelegramStep onNext={next} optional={flow === "first"} /> : null}
-        {step === "mcp" ? <McpStep onNext={next} /> : null}
-        {step === "done" ? <Done onClose={finish} goto={goto} first={flow === "first"} /> : null}
+        <AnimatePresence mode="wait" initial={false}>
+          <motion.div
+            key={step}
+            initial={reduced ? { opacity: 0 } : { opacity: 0, x: dir * -16 }}
+            animate={{ opacity: 1, x: 0 }}
+            exit={reduced ? { opacity: 0 } : { opacity: 0, x: dir * 16 }}
+            transition={{ duration: reduced ? 0.1 : 0.22, ease: [0.22, 1, 0.36, 1] }}
+          >
+            {meta?.why && step !== "agent" && step !== "welcome" && step !== "done" ? <p className="mb-4 rounded-xl border border-border/60 bg-muted/40 px-3.5 py-2.5 text-xs leading-6 text-muted-foreground">{meta.why}</p> : null}
+            {AGENT_SECTIONS.includes(step) ? <AskMyAgent section={step} key={step} /> : null}
+            {step === "agent" ? <AgentStep onNext={next} /> : null}
+            {step === "welcome" ? <Welcome onNext={next} steps={real} onPick={(s) => moveTo(steps.indexOf(s))} /> : null}
+            {step === "mode" ? <ModeStep onNext={next} /> : null}
+            {step === "engine" ? <EngineStep onNext={next} moveDefault={flow === "first"} goto={goto} /> : null}
+            {step === "proxy" ? <ProxyStep onSaved={next} /> : null}
+            {step === "name" ? <NameStep onNext={next} /> : null}
+            {step === "import" ? <ImportStep onNext={next} /> : null}
+            {step === "appearance" ? <AppearanceStep onNext={next} /> : null}
+            {step === "telegram" ? <TelegramStep onNext={next} optional={flow === "first"} /> : null}
+            {step === "mcp" ? <McpStep onNext={next} /> : null}
+            {step === "done" ? <Done onClose={finish} goto={goto} first={flow === "first"} /> : null}
+          </motion.div>
+        </AnimatePresence>
         {step !== "agent" && step !== "welcome" && step !== "done" ? (
           <div className="mt-8 flex items-center gap-3 border-t pt-4 text-sm">
             {index > 0 ? (
-              <button type="button" onClick={() => setIndex((i) => i - 1)} className="press inline-flex items-center gap-1 text-muted-foreground">
+              <button type="button" onClick={() => moveTo(index - 1)} className="press inline-flex h-9 items-center gap-1 rounded-lg px-2.5 text-muted-foreground hover:bg-muted hover:text-foreground">
                 <ArrowRight className="size-4 rtl:rotate-0 ltr:rotate-180" /> {t("قبلی")}
               </button>
             ) : null}
-            <button type="button" onClick={next} className="press ms-auto inline-flex items-center gap-1 text-muted-foreground">
+            <button type="button" onClick={next} className="press ms-auto inline-flex h-9 items-center gap-1 rounded-lg px-2.5 text-muted-foreground hover:bg-muted hover:text-foreground">
               {meta?.optional ? t("رد شدن") : t("بعداً، رد شدن")} <SkipForward className="size-4 ltr:rotate-180" />
             </button>
           </div>
@@ -429,7 +483,7 @@ function Question({ n, title, children }) {
   );
 }
 
-function AgentStep({ onNext }) {
+export function AgentStep({ onNext }) {
   const [agent, setAgent] = useState("claude");
   const [name, setName] = useState("");
   const [latin, setLatin] = useState("");
@@ -466,12 +520,8 @@ function AgentStep({ onNext }) {
     }
   };
   const copy = async () => {
-    try {
-      await navigator.clipboard.writeText(prompt);
-      toast.success(t("کپی شد؛ در ایجنت خودت بچسبان"));
-    } catch {
-      toast.error(t("کپی نشد؛ متن را انتخاب و کپی کن"));
-    }
+    if (await copyToClipboard(prompt)) toast.success(t("کپی شد؛ در ایجنت خودت بچسبان"));
+    else toast.error(t("کپی نشد؛ متن را انتخاب و کپی کن"));
   };
   return (
     <div className="space-y-6">
@@ -577,12 +627,8 @@ function AskMyAgent({ section }) {
     }
   };
   const copy = async () => {
-    try {
-      await navigator.clipboard.writeText(prompt);
-      toast.success(t("کپی شد؛ در ایجنت خودت بچسبان"));
-    } catch {
-      toast.error(t("کپی نشد؛ متن را انتخاب و کپی کن"));
-    }
+    if (await copyToClipboard(prompt)) toast.success(t("کپی شد؛ در ایجنت خودت بچسبان"));
+    else toast.error(t("کپی نشد؛ متن را انتخاب و کپی کن"));
   };
   if (!open) {
     return (
@@ -618,27 +664,46 @@ function AskMyAgent({ section }) {
 }
 
 function Welcome({ onNext, steps, onPick }) {
+  const reduced = useReducedMotion();
   return (
-    <div className="space-y-4">
-      <Sparkles className="g-deco size-8 text-primary" />
-      <h2 className="text-xl font-semibold">{t("خوش آمدی")}</h2>
-      <p className="text-sm leading-7 text-muted-foreground">
-        {t("چند قدم کوتاه تا دستیارت آماده شود. هر قدم همان لحظه واقعی تست می‌شود، هر کدام را می‌شود رد کرد و بعداً از تنظیمات → سلامت دوباره باز کرد. آخر کار یک خلاصه می‌بینی که چه چیزی تنظیم شد و چه چیزی مانده.")}
-      </p>
+    <div className="space-y-5">
+      <div className="relative overflow-hidden rounded-2xl border bg-gradient-to-br from-primary/10 via-card to-card p-5">
+        <motion.div
+          initial={reduced ? false : { scale: 0.88, opacity: 0 }}
+          animate={{ scale: 1, opacity: 1 }}
+          transition={{ type: "spring", stiffness: 280, damping: 24 }}
+          className="mb-3 inline-flex size-12 items-center justify-center rounded-2xl bg-primary/15 text-primary shadow-sm"
+        >
+          <Sparkles className="g-deco size-6" />
+        </motion.div>
+        <h2 className="text-xl font-semibold tracking-tight">{t("خوش آمدی")}</h2>
+        <p className="mt-1.5 text-sm leading-7 text-muted-foreground">
+          {t("چند قدم کوتاه تا دستیارت آماده شود. هر قدم همان لحظه واقعی تست می‌شود، هر کدام را می‌شود رد کرد و بعداً از تنظیمات → سلامت دوباره باز کرد. آخر کار یک خلاصه می‌بینی که چه چیزی تنظیم شد و چه چیزی مانده.")}
+        </p>
+        <div className="mt-4 flex flex-wrap items-center gap-2">
+          <button type="button" onClick={onNext} className={primary}>
+            {t("شروع")} <ArrowLeft className="size-4 ltr:rotate-180" />
+          </button>
+        </div>
+      </div>
       <ol className="space-y-2">
         {steps.map((s, i) => (
-          <li key={s}>
-            <button type="button" onClick={() => onPick(s)} className="press flex w-full gap-3 g-card rounded-xl border bg-card p-3 text-start hover:border-primary/60">
-            <span className="flex size-6 shrink-0 items-center justify-center rounded-full bg-primary/10 text-xs font-medium tabular-nums text-primary">{i + 1}</span>
-            <span className="min-w-0">
-              <span className="block text-sm font-medium">{STEPS[s].label}{STEPS[s].optional ? <span className="ms-1 text-xs font-normal text-muted-foreground">{t("(اختیاری)")}</span> : null}</span>
-              <span className="block text-xs leading-6 text-muted-foreground">{STEPS[s].why}</span>
-            </span>
+          <motion.li
+            key={s}
+            initial={reduced ? false : { opacity: 0, y: 8 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={{ delay: reduced ? 0 : i * 0.04, duration: 0.2, ease: [0.22, 1, 0.36, 1] }}
+          >
+            <button type="button" onClick={() => onPick(s)} className="press flex w-full gap-3 g-card rounded-xl border bg-card p-3.5 text-start transition-colors hover:border-primary/60 hover:bg-muted/30">
+              <span className="flex size-6 shrink-0 items-center justify-center rounded-full bg-primary/12 text-xs font-semibold tabular-nums text-primary">{i + 1}</span>
+              <span className="min-w-0">
+                <span className="block text-sm font-medium">{STEPS[s].label}{STEPS[s].optional ? <span className="ms-1 text-xs font-normal text-muted-foreground">{t("(اختیاری)")}</span> : null}</span>
+                <span className="block text-xs leading-6 text-muted-foreground">{STEPS[s].why}</span>
+              </span>
             </button>
-          </li>
+          </motion.li>
         ))}
       </ol>
-      <button type="button" onClick={onNext} className={primary}>{t("شروع")} <ArrowLeft className="size-4 ltr:rotate-180" /></button>
     </div>
   );
 }
@@ -666,7 +731,7 @@ const ROUTES = [
   { id: "other", title: t("مدل رایگان / سرور خودم یا سرویس دیگر"), blurb: t("Google AI Studio، Kilo، NVIDIA NIM، OpenCode، MiMo، Groq، OpenRouter Free، Mistral، GitHub Models یا استخر چندکلیدی."), services: ["gemini-aistudio", "gemini-web", "gemini-web2api", "kilo-free", "nvidia-nim", "groq", "openrouter-free", "mistral-free", "github-models", "free-openai-pool", "opencode", "mimo-sub", "ollama", "custom"] },
 ];
 
-function EngineStep({ onNext, moveDefault, goto }) {
+export function EngineStep({ onNext, moveDefault, goto, onConnected = null }) {
   const [stage, setStage] = useState("route"); // route → service → connect → done
   const [route, setRoute] = useState(null);
   const [choice, setChoice] = useState(null);
@@ -780,10 +845,12 @@ function EngineStep({ onNext, moveDefault, goto }) {
     const r = await api(`/api/doctor/engine/${id}`);
     setResult(r);
     if (!r.ok) return;
-    await api("/api/doctor/heal", { method: "POST" }).catch(() => {});
+    // Best effort: the doctor's repair after a new engine; the engine itself already answered.
+    await api("/api/doctor/heal", { method: "POST" }).catch((e) => console.warn("[setup] heal", e));
     const list = await api(`/api/models?provider=${encodeURIComponent(id)}`).then((d) => d.models || []).catch(() => []);
     setModels(list);
     setStage("done");
+    onConnected?.(engine);
   };
 
   const saveModel = async (value) => {
@@ -796,7 +863,8 @@ function EngineStep({ onNext, moveDefault, goto }) {
     setBusy(true);
     try {
       if (account && name.trim()) await api(`/api/providers/${account.id}`, { method: "PATCH", body: { label: name.trim() } });
-      if (account && useForMain) await api("/api/agents/griffin", { method: "PATCH", body: { provider: account.id } }).catch(() => {});
+      // The engine is added either way; that the main agent did not move to it is said (it was silent).
+      if (account && useForMain) await api("/api/agents/griffin", { method: "PATCH", body: { provider: account.id } }).catch((e) => toast.error(t("موتور اضافه شد، ولی ایجنت اصلی روی آن نرفت: {message}", { message: e.message })));
       then();
     } catch (e) {
       toast.error(e.message);
@@ -1329,9 +1397,7 @@ function VpnBox({ onConnected }) {
                     {s.checkedAt ? ` · ${clockLabel(s.checkedAt)}` : ""}
                   </span>
                 </span>
-                <button type="button" role="switch" aria-checked={s.enabled !== false} onClick={() => turn([s.id], s.enabled === false)} disabled={Boolean(busy)} dir="ltr" title={s.enabled === false ? t("فعال کن") : t("غیرفعال کن")} aria-label={s.enabled === false ? t("فعال کردن این سرور") : t("غیرفعال کردن این سرور")} className={`relative mt-0.5 h-5 w-9 shrink-0 rounded-full transition-colors disabled:opacity-60 ${s.enabled !== false ? "bg-primary" : "bg-muted"}`}>
-                  {busy === `turn:${s.id}` ? <Loader2 className="mx-auto size-3.5 animate-spin" /> : <span className={`block size-4 rounded-full bg-background shadow transition-transform ${s.enabled !== false ? "translate-x-[1.125rem]" : "translate-x-0.5"}`} />}
-                </button>
+                <UiSwitch className="mt-0.5" size="sm" checked={s.enabled !== false} onCheckedChange={() => turn([s.id], s.enabled === false)} disabled={Boolean(busy)} busy={busy === `turn:${s.id}`} title={s.enabled === false ? t("فعال کن") : t("غیرفعال کن")} label={s.enabled === false ? t("فعال کردن این سرور") : t("غیرفعال کردن این سرور")} />
                 <button type="button" onClick={() => drop(s)} disabled={Boolean(busy)} aria-label={t("حذف این سرور")} title={t("حذف این سرور")} className="press mt-0.5 shrink-0 rounded-md p-1 text-muted-foreground hover:text-bad disabled:opacity-60">
                   {busy === s.id ? <Loader2 className="size-4 animate-spin" /> : <Trash2 className="size-4" />}
                 </button>
@@ -1454,7 +1520,7 @@ const PACK_WIN = "tar -czf claude-history.tgz -C $env:USERPROFILE\\.claude proje
 
 // Brings the owner's history from the tool he used before. Claude Code sessions come in as chats that
 // resume the same Claude session (history-import.mjs, scripts/from-claude-desktop.mjs).
-function ImportStep({ onNext }) {
+export function ImportStep({ onNext }) {
   const [source, setSource] = useState(null);
   const [info, setInfo] = useState(null);
   const [where, setWhere] = useState("upload");
@@ -1515,7 +1581,10 @@ function ImportStep({ onNext }) {
     }
     setBusy(false);
   };
-  const copy = (text) => navigator.clipboard?.writeText(text).then(() => toast.success(t("کپی شد")));
+  const copy = async (text) => {
+    if (await copyToClipboard(text)) toast.success(t("کپی شد"));
+    else toast.error(t("کپی نشد"));
+  };
   return (
     <div className="space-y-4">
       <h2 className="flex items-center gap-2 text-lg font-semibold"><History className="size-5" /> {t("انتقال از ابزار قبلی")}</h2>
@@ -1599,7 +1668,7 @@ const MESSENGERS = [
 ];
 const BOT_TOKEN = /^\d{5,}:[\w-]{30,}$/;
 
-function TelegramStep({ onNext, optional }) {
+export function TelegramStep({ onNext, optional, onPaired = null }) {
   const [kind, setKind] = useState(null);
   const [token, setToken] = useState("");
   const [busy, setBusy] = useState(false);
@@ -1611,6 +1680,7 @@ function TelegramStep({ onNext, optional }) {
     try {
       const r = await api("/api/integrations", { method: "POST", body: { kind, token: token.trim(), name: kind === "bale_bot" ? "Bale" : "Telegram" } });
       setBot(r.integration);
+      if (r.integration?.paired?.length) onPaired?.();
     } catch (e) {
       toast.error(t("{message} — توکن را دوباره از BotFather کپی کن؛ اگر درست است، احتمالاً سرور به {v} نمی‌رسد (قدم پراکسی).", { message: e.message, v: kind === "bale_bot" ? t("بله") : t("تلگرام") }));
     }
@@ -1619,14 +1689,17 @@ function TelegramStep({ onNext, optional }) {
   // Waits for the Start press: the pairing link makes the owner's chat the bot's only chat.
   useEffect(() => {
     if (!bot || bot.paired?.length) return undefined;
-    const t = setInterval(() => {
+    const timer = setInterval(() => {
       api("/api/integrations").then((r) => {
         const now = (r.integrations || []).find((i) => i.id === bot.id);
-        if (now?.paired?.length) setBot(now);
+        if (now?.paired?.length) {
+          setBot(now);
+          onPaired?.();
+        }
       }).catch(() => {});
-    }, 3000);
-    return () => clearInterval(t);
-  }, [bot]);
+    }, 2500);
+    return () => clearInterval(timer);
+  }, [bot, onPaired]);
   const link = bot?.username && bot?.pairingCode ? (kind === "bale_bot" ? `https://ble.ir/${bot.username}?start=${bot.pairingCode}` : `https://t.me/${bot.username}?start=${bot.pairingCode}`) : null;
   const done = account || bot?.paired?.length;
   const tokenBad = token.trim() && !BOT_TOKEN.test(token.trim());
@@ -1644,7 +1717,7 @@ function TelegramStep({ onNext, optional }) {
             account ? (
               <p className="flex items-center gap-2 text-sm text-ok"><Check className="size-4" /> {t("اکانت تلگرام وصل شد. در Saved Messages به دستیار پیام بده.")}</p>
             ) : (
-              <AccountLogin onDone={() => setAccount(true)} />
+              <AccountLogin onDone={() => { setAccount(true); onPaired?.(); }} />
             )
           ) : bot ? (
             <ol className="space-y-3 rounded-2xl border bg-card p-4 text-sm">
@@ -1652,10 +1725,13 @@ function TelegramStep({ onNext, optional }) {
               {bot.paired?.length ? (
                 <li className="flex items-center gap-2 text-ok"><Check className="size-4" /> {t("چت تو جفت شد ({join}). یک پیام به ربات بده؛ جوابش همین‌جا هم دیده می‌شود.", { join: bot.paired.map((p) => p.name).join(t("، ")) })}</li>
               ) : (
-                <li className="space-y-1">
-                  <p>{t("این لینک را باز کن و Start را بزن تا ربات فقط مال تو شود:")}</p>
-                  {link ? <a href={link} target="_blank" rel="noreferrer" className="block break-all text-primary underline" dir="ltr">{link}</a> : null}
-                  <p className="flex items-center gap-1.5 text-xs text-muted-foreground"><Loader2 className="size-3.5 animate-spin" /> {t("منتظر زدن Start…")}</p>
+                <li className="flex flex-col gap-3 sm:flex-row sm:items-center">
+                  {link ? <QrCodeSvg value={link} size={136} /> : null}
+                  <div className="min-w-0 flex-1 space-y-2">
+                    <p>{t("با دوربین گوشی اسکن کن یا این لینک را باز کن و Start را بزن تا ربات فقط مال تو شود:")}</p>
+                    {link ? <a href={link} target="_blank" rel="noreferrer" className="block break-all font-mono text-xs text-primary underline" dir="ltr">{link}</a> : null}
+                    <p className="flex items-center gap-1.5 text-xs text-muted-foreground"><Loader2 className="size-3.5 animate-spin text-primary" /> {t("منتظر زدن Start…")}</p>
+                  </div>
                 </li>
               )}
             </ol>
@@ -1703,7 +1779,7 @@ function McpStep({ onNext }) {
         <div className="space-y-2 rounded-2xl border bg-card p-4">
           <p className="text-xs text-bad">{t("این توکن فقط همین یک بار نشان داده می‌شود.")}</p>
           <pre className="whitespace-pre-wrap break-all rounded-lg bg-muted p-3 text-xs" dir="ltr">{command}</pre>
-          <button type="button" onClick={() => navigator.clipboard?.writeText(command).then(() => toast.success(t("کپی شد")))} className="press inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-sm"><Copy className="size-4" /> {t("کپی")}</button>
+          <button type="button" onClick={async () => { if (await copyToClipboard(command)) toast.success(t("کپی شد")); else toast.error(t("کپی نشد")); }} className="press inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-sm"><Copy className="size-4" /> {t("کپی")}</button>
         </div>
       ) : (
         <div className="flex gap-2">

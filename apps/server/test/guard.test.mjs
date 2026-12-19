@@ -523,3 +523,22 @@ test("in his chat held by others' words, the first gated call offers the one rec
   assert.equal(asked, 1, "a no to the reclaim falls back to the per-call question");
   forgetDecisions();
 });
+
+// 2026-12-17: the ops room's `rabbitmqctl list_queues` was refused (nobody to ask there), and the
+// 4,094-SMS backlog alarm was dismissed as «a guess, not checked».
+test("the ops room reads inside a pod without asking: rabbitmqctl listings yes, changes no", async () => {
+  const { podReadOnly } = await import("../src/handoff.mjs");
+  for (const read of ["rabbitmqctl list_queues name messages", "rabbitmqctl -q list_queues -p sms name messages consumers", "rabbitmqctl cluster_status", "rabbitmq-diagnostics -q check_running"]) assert.equal(podReadOnly(read), true, read);
+  for (const write of ["rabbitmqctl purge_queue sms", "rabbitmqctl delete_queue x", "rabbitmqctl stop_app", "rabbitmqctl add_user a b", "rabbitmqctl list_users", "rabbitmqctl eval 'x'"]) assert.equal(podReadOnly(write), false, write);
+  const store = { ...recorder(), rootChatId: (id) => id, getChat: (id) => ({ id, caller: id === "ops-1" ? "ops" : "owner" }) };
+  const asks = createAsks({ store });
+  let ran = 0;
+  const tools = { kube_exec: { async execute() { ran += 1; return { content: [{ type: "text", text: "sms 4094" }] }; } } };
+  const guarded = guardTools(tools, { chatId: "ops-1", asks, store, caller: "ops" });
+  await guarded.kube_exec.execute({ cluster: "mobin", namespace: "rabbit", pod: "rabbit-0", command: "rabbitmqctl list_queues name messages" });
+  assert.equal(ran, 1);
+  assert.equal(store.rows.at(-1).decision, "pod-read");
+  const purge = guarded.kube_exec.execute({ cluster: "mobin", namespace: "rabbit", pod: "rabbit-0", command: "rabbitmqctl purge_queue sms" });
+  await purge;
+  assert.equal(ran, 1, "a change still goes through the gate (refused in the unattended ops room)");
+});

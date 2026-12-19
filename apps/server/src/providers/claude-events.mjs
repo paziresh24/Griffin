@@ -20,6 +20,14 @@ export function createClaudeEventBridge() {
   // A local slash command (/cost, /context…) answers without the model: its text comes as a
   // local_command_output message and/or the result's `result`. Shown once.
   let localOutputShown = false;
+  // Tool calls already announced: with includePartialMessages a tool_use comes once as a stream block
+  // and again in the completed assistant message — one tool.started per call (audit 2026-12).
+  const started = new Set();
+  // Text shown in this turn, and the API messages whose text streamed as deltas: an assistant
+  // message whose text never streamed (no partial frames for it) is shown whole instead of dropped.
+  let turnText = false;
+  let streamId = null;
+  const streamedText = new Set();
 
   function flushThinkingDone() {
     if (thinkingStartedAt == null) return [];
@@ -31,6 +39,9 @@ export function createClaudeEventBridge() {
   function onStreamEvent(event) {
     if (!event || typeof event !== "object") return [];
     switch (event.type) {
+      case "message_start":
+        streamId = event.message?.id || null;
+        return [];
       case "content_block_start":
         return onBlockStart(event.index, event.content_block);
       case "content_block_delta":
@@ -62,6 +73,8 @@ export function createClaudeEventBridge() {
       const name = shortToolName(block.name);
       blocks.set(index, { kind: "tool", callId, name, partial: "" });
       remember(callId, name, block.input && typeof block.input === "object" ? block.input : {}, block.name);
+      if (started.has(callId)) return [];
+      started.add(callId);
       return [{
         type: "tool-call-started",
         callId,
@@ -75,6 +88,8 @@ export function createClaudeEventBridge() {
     if (!delta) return [];
     const state = blocks.get(index);
     if (delta.type === "text_delta" && delta.text) {
+      turnText = true;
+      streamedText.add(streamId);
       return [{ type: "text-delta", text: delta.text }];
     }
     if ((delta.type === "thinking_delta" || delta.type === "thinking") && (delta.thinking || delta.text)) {
@@ -101,26 +116,43 @@ export function createClaudeEventBridge() {
     return [];
   }
 
-  function onAssistantMessage(message) {
+  // parent: the Agent tool_use a subagent's message belongs to (parent_tool_use_id). Its tool calls are
+  // kept, tagged with that id (parentCallId); its text is the subagent's, never the answer.
+  function onAssistantMessage(message, parent = null) {
     const out = [];
+    const id = message?.id || null;
     for (const block of message?.content || []) {
       if (block.type === "text" && block.text) {
-        // Prefer stream deltas; only use complete text when no stream ran for this turn.
+        // Prefer stream deltas; the complete text only when this message's text never streamed
+        // (22 Claude runs finished with nothing shown, audit 2026-12).
+        if (parent || streamedText.has(id) || (!id && turnText)) continue;
+        turnText = true;
+        out.push({ type: "text-delta", text: block.text });
         continue;
       }
       if (block.type === "tool_use") {
-        remember(block.id, shortToolName(block.name), block.input || {}, block.name);
+        const name = shortToolName(block.name);
+        const args = block.input || {};
+        const known = calls.get(block.id);
+        remember(block.id, name, args, block.name);
+        if (started.has(block.id)) {
+          // Already announced from the stream: only its final arguments, when they differ.
+          if (JSON.stringify(known?.args ?? null) !== JSON.stringify(args)) out.push({ type: "partial-tool-call", callId: block.id, toolCall: mcpToolCall(name, args) });
+          continue;
+        }
+        started.add(block.id);
         out.push({
           type: "tool-call-started",
           callId: block.id,
-          toolCall: mcpToolCall(shortToolName(block.name), block.input || {}),
+          toolCall: mcpToolCall(name, args),
+          ...(parent ? { parentCallId: parent } : {}),
         });
       }
     }
     return out;
   }
 
-  function onUserMessage(message) {
+  function onUserMessage(message, parent = null) {
     const out = [];
     for (const block of message?.content || []) {
       if (block.type !== "tool_result") continue;
@@ -129,6 +161,7 @@ export function createClaudeEventBridge() {
       out.push({
         type: "tool-call-completed",
         callId,
+        ...(parent ? { parentCallId: parent } : {}),
         toolCall: {
           type: "mcp",
           args: {
@@ -147,7 +180,12 @@ export function createClaudeEventBridge() {
     const out = [];
     const text = typeof message.result === "string" ? message.result : "";
     if (message.local_command && text.trim() && !localOutputShown) out.push({ type: "text-delta", text });
+    // A successful turn that showed no text at all but whose result carries one: the answer came
+    // un-streamed. Never on an error result — its text is the failure, not a reply.
+    else if (!message.local_command && !turnText && text.trim() && message.subtype === "success" && !message.is_error) out.push({ type: "text-delta", text });
     localOutputShown = false;
+    turnText = false;
+    streamedText.clear();
     if (message.usage) out.push({ type: "turn-ended", usage: message.usage });
     // «ادامه در گفتگوی تازه از اینجا» forks the session up to this entry (SDK forkSession).
     if (lastChainUuid) out.push({ type: "checkpoint", lastMessageId: lastChainUuid, sessionId: message.session_id || null });
@@ -161,10 +199,13 @@ export function createClaudeEventBridge() {
   return {
     consume(message) {
       if (!message) return [];
-      if ((message.type === "assistant" || message.type === "user") && message.uuid) lastChainUuid = message.uuid;
-      if (message.type === "stream_event") return onStreamEvent(message.event);
-      if (message.type === "assistant") return onAssistantMessage(message.message || message);
-      if (message.type === "user") return onUserMessage(message.message || message);
+      if ((message.type === "assistant" || message.type === "user") && message.uuid && !message.parent_tool_use_id) lastChainUuid = message.uuid;
+      const parent = message.parent_tool_use_id || null;
+      // A subagent's partial frames share block indexes with the main stream's: its completed
+      // assistant/user messages carry what is kept of it.
+      if (message.type === "stream_event") return parent ? [] : onStreamEvent(message.event);
+      if (message.type === "assistant") return onAssistantMessage(message.message || message, parent);
+      if (message.type === "user") return onUserMessage(message.message || message, parent);
       if (message.type === "result") return onResult(message);
       // Claude Code retries a refused or dropped API request: the run's phase says so.
       if (message.type === "system" && message.subtype === "api_retry") {
@@ -175,6 +216,7 @@ export function createClaudeEventBridge() {
       // Output of a local slash command (/usage…) on CLIs that send it this way.
       if (message.type === "system" && message.subtype === "local_command_output" && message.content) {
         localOutputShown = true;
+        turnText = true;
         return [{ type: "text-delta", text: String(message.content) }];
       }
       // A closed plan window: shown as the phase until the run ends or moves to another engine.

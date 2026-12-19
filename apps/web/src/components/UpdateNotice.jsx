@@ -5,8 +5,8 @@ import { toast } from "sonner";
 import { api } from "../api.js";
 import { BRAND } from "../brand.js";
 import { byDay, describeUpdate, formatSize, formatWhen, offerState } from "../update.js";
-import { onNewVersion, reloadNow } from "../new-version.js";
-import { t, isRtl } from "../i18n.js";
+import { onNewVersion, reloadNow, reloadWhenFree } from "../new-version.js";
+import { isRtl, locale, t } from "../i18n.js";
 import { isMember } from "../auth-me.js";
 import { useFlag } from "../ui-prefs.js";
 
@@ -50,11 +50,17 @@ export function useUpdateDot() {
   useEffect(() => {
     if (!inSettings || isMember()) return undefined;
     let live = true;
-    const ask = () => api("/api/update").then((u) => live && setWaiting(["offered", "ready", "failed", "download-failed"].includes(offerState(u))), () => {});
+    const ask = () => {
+      if (document.hidden) return;
+      api("/api/update").then((u) => live && setWaiting(["offered", "ready", "failed", "download-failed"].includes(offerState(u))), () => {});
+    };
+    const onVisible = () => { if (!document.hidden) ask(); };
     ask();
+    document.addEventListener("visibilitychange", onVisible);
     const every = setInterval(ask, 10 * 60_000);
     return () => {
       live = false;
+      document.removeEventListener("visibilitychange", onVisible);
       clearInterval(every);
     };
   }, [inSettings]);
@@ -74,20 +80,31 @@ function UpdateLine({ place }) {
 
   useEffect(() => {
     let live = true;
-    const ask = () =>
+    const ask = () => {
+      if (typeof document !== "undefined" && document.hidden && !pressedAt) return;
       api("/api/update").then((u) => {
         if (!live) return;
         // The server we talk to now runs another commit than when we pressed: the update is in.
-        if (startedOn.current && u?.current && u.current !== startedOn.current) return window.location.reload();
+        // The owner pressed «اعمال» here, but anything unsaved (a recording, an unsent message, typed
+        // text) still holds the reload: the line then says a fresh page is ready (audit 12-17).
+        if (startedOn.current && u?.current && u.current !== startedOn.current) {
+          startedOn.current = null;
+          setPressedAt(0);
+          return reloadWhenFree();
+        }
         setUpdate(u);
       }, () => {});
+    };
+    const onVisible = () => { if (!document.hidden) ask(); };
     ask();
-    // While the server is still putting the lines into Persian (update.mjs), look again soon.
-    // While the host downloads, look every half minute so «آماده» shows without a reload.
-    const busyHost = ["downloading", "installing"].includes(update?.status?.state) || update?.requested;
-    const every = setInterval(ask, pressedAt ? 5_000 : update?.translating ? 15_000 : busyHost || !update?.status ? 15_000 : 10 * 60_000);
+    document.addEventListener("visibilitychange", onVisible);
+    // Fix 15s infinite poll bug: when there is no active download/install/request, poll every 10 minutes!
+    const busyHost = ["downloading", "installing"].includes(update?.status?.state) || Boolean(update?.requested);
+    const interval = pressedAt ? 5_000 : update?.translating ? 15_000 : busyHost ? 30_000 : 10 * 60_000;
+    const every = setInterval(ask, interval);
     return () => {
       live = false;
+      document.removeEventListener("visibilitychange", onVisible);
       clearInterval(every);
     };
   }, [pressedAt, Boolean(update?.translating), update?.status?.state, Boolean(update?.requested)]);
@@ -142,45 +159,46 @@ function UpdateLine({ place }) {
 
   const { label, sub } = describeUpdate(update, state);
   const size = formatSize(update.status?.size);
-  if (place === "top") {
-    return (
+  const triggerNode = place === "top" ? (
+    <Dialog.Trigger asChild>
       <button
         type="button"
-        onClick={press}
-        disabled={busy || working}
+        disabled={busy}
         onAnimationEnd={() => setGlow(false)}
         className={`press relative flex size-8 shrink-0 items-center justify-center rounded-lg hover:bg-muted disabled:opacity-70 ${state === "failed" ? "text-warn" : "text-primary"} ${glow ? "g-update-glow" : ""}`}
-        title={`${label}${sub ? `\n${sub}` : ""}${working ? "" : t("\nبا کلیک ری‌استارت و اعمال می‌شود (جزئیات: تنظیمات ← سلامت).")}`}
-        aria-label={working ? label : t("ری‌استارت و اعمال نسخهٔ تازه")}
+        title={`${label}${sub ? `\n${sub}` : ""}${working ? "" : t("\nبرای دیدن تغییرها و اعمال کلیک کنید")}`}
+        aria-label={working ? label : t("جزئیات و اعمال نسخهٔ تازه")}
       >
         {busy || working || state === "downloading" ? <Loader2 className="size-4 animate-spin" /> : <Download className="size-4" />}
         {working ? null : <span className="absolute end-1 top-1 size-1.5 rounded-full bg-primary" aria-hidden />}
       </button>
-    );
-  }
+    </Dialog.Trigger>
+  ) : (
+    <div
+      className={`${lineClass} ${state === "failed" ? "text-warn" : "text-muted-foreground"} ${glow ? "g-update-glow" : ""}`}
+      onAnimationEnd={() => setGlow(false)}
+    >
+      <Dialog.Trigger asChild>
+        <button type="button" className="press flex h-full min-w-0 flex-1 items-center gap-2 text-start hover:text-foreground" title={sub ? t("{sub}\nجزئیات و تغییرها", { sub }) : t("جزئیات و تغییرهای نسخهٔ تازه")}>
+          {working || state === "downloading" ? <Loader2 className="size-3.5 shrink-0 animate-spin" /> : state === "ready" ? <RotateCw className="size-3.5 shrink-0" /> : <Download className="size-3.5 shrink-0" />}
+          <span className="min-w-0 flex-1 truncate">{label}{!working && changes.length ? <span className="opacity-70"> {t("· {toLocaleString} تغییر", { toLocaleString: changes.length.toLocaleString(locale) })}</span> : null}</span>
+        </button>
+      </Dialog.Trigger>
+      {working ? null : (
+        <button type="button" onClick={press} disabled={busy} className="press flex shrink-0 items-center gap-0.5 font-medium text-foreground/80 hover:text-foreground disabled:opacity-60" title={t("ری‌استارت و اعمال نسخهٔ تازه")}>
+          {busy ? <Loader2 className="size-3.5 animate-spin" /> : <>{t("اعمال")}<ChevronLeft className="rtl-mirror size-3.5" /></>}
+        </button>
+      )}
+    </div>
+  );
   return (
     <Dialog.Root open={open} onOpenChange={setOpen}>
-      <div
-        className={`${lineClass} ${state === "failed" ? "text-warn" : "text-muted-foreground"} ${glow ? "g-update-glow" : ""}`}
-        onAnimationEnd={() => setGlow(false)}
-      >
-        <Dialog.Trigger asChild>
-          <button type="button" className="press flex h-full min-w-0 flex-1 items-center gap-2 text-start hover:text-foreground" title={sub ? t("{sub}\nجزئیات و تغییرها", { sub }) : t("جزئیات و تغییرهای نسخهٔ تازه")}>
-            {working || state === "downloading" ? <Loader2 className="size-3.5 shrink-0 animate-spin" /> : state === "ready" ? <RotateCw className="size-3.5 shrink-0" /> : <Download className="size-3.5 shrink-0" />}
-            <span className="min-w-0 flex-1 truncate">{label}{!working && changes.length ? <span className="opacity-70"> {t("· {toLocaleString} تغییر", { toLocaleString: changes.length.toLocaleString("fa-IR") })}</span> : null}</span>
-          </button>
-        </Dialog.Trigger>
-        {working ? null : (
-          <button type="button" onClick={press} disabled={busy} className="press flex shrink-0 items-center gap-0.5 font-medium text-foreground/80 hover:text-foreground disabled:opacity-60" title={t("ری‌استارت و اعمال نسخهٔ تازه")}>
-            {busy ? <Loader2 className="size-3.5 animate-spin" /> : <>{update.manual ? t("دستور") : t("اعمال")}<ChevronLeft className="rtl-mirror size-3.5" /></>}
-          </button>
-        )}
-      </div>
+      {triggerNode}
       <Dialog.Portal>
         <Dialog.Overlay className="fixed inset-0 z-40 bg-black/40 backdrop-blur-[2px] overlay" />
         <Dialog.Content dir={isRtl ? "rtl" : "ltr"} className="pop fixed left-1/2 top-1/2 z-50 max-h-[85dvh] w-[calc(100%-2rem)] max-w-lg -translate-x-1/2 -translate-y-1/2 overflow-y-auto rounded-2xl border bg-card p-5 shadow-2xl">
           <div className="mb-3 flex items-center">
-            <Dialog.Title className="font-semibold">{t("نسخهٔ تازهٔ {name}", { name: BRAND.name })}{changes.length ? <span className="font-normal text-muted-foreground"> {t("· {toLocaleString} تغییر", { toLocaleString: changes.length.toLocaleString("fa-IR") })}</span> : null}</Dialog.Title>
+            <Dialog.Title className="font-semibold">{t("نسخهٔ تازهٔ {name}", { name: BRAND.name })}{changes.length ? <span className="font-normal text-muted-foreground"> {t("· {toLocaleString} تغییر", { toLocaleString: changes.length.toLocaleString(locale) })}</span> : null}</Dialog.Title>
             <Dialog.Close className="press ms-auto rounded-full p-1.5 hover:bg-muted" aria-label={t("بستن")}><X className="size-4" /></Dialog.Close>
           </div>
           {/* What changes comes first, in plain lines by day; versions and sizes are folded away at the
@@ -227,7 +245,7 @@ function UpdateLine({ place }) {
               <dd dir="ltr" className="text-end font-mono">{update.available.commit}</dd>
               {update.available.at ? (<><dt>{t("منتشر شده")}</dt><dd className="text-end">{formatWhen(update.available.at)}</dd></>) : null}
               {size ? (<><dt>{t("حجم دانلود")}</dt><dd className="text-end">{size}</dd></>) : null}
-              {update.live ? (<><dt>{t("همین الان")}</dt><dd className="text-end">{update.live.working ? t("{toLocaleString} گفتگو در حال کار", { toLocaleString: update.live.working.toLocaleString("fa-IR") }) : update.live.active ? t("{toLocaleString} گفتگو باز (منتظر پاسخ)", { toLocaleString: update.live.active.toLocaleString("fa-IR") }) : t("هیچ گفتگویی کار نمی‌کند")}</dd></>) : null}
+              {update.live ? (<><dt>{t("همین الان")}</dt><dd className="text-end">{update.live.working ? t("{toLocaleString} گفتگو در حال کار", { toLocaleString: update.live.working.toLocaleString(locale) }) : update.live.active ? t("{toLocaleString} گفتگو باز (منتظر پاسخ)", { toLocaleString: update.live.active.toLocaleString(locale) }) : t("هیچ گفتگویی کار نمی‌کند")}</dd></>) : null}
               {update.checkedAt ? (<><dt>{t("آخرین بررسی")}</dt><dd className="text-end">{formatWhen(update.checkedAt)}</dd></>) : null}
             </dl>
           </details>

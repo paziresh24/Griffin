@@ -17,11 +17,11 @@ export function usageParts(usage) {
     cacheRead = num(u.prompt_tokens_details?.cached_tokens);
     input = Math.max(0, num(u.prompt_tokens) - cacheRead);
   } else {
-    cacheRead = num(u.cache_read_input_tokens ?? u.cacheReadTokens);
-    input = num(u.input_tokens ?? u.inputTokens);
+    cacheRead = num(u.cache_read_input_tokens ?? u.cacheReadTokens ?? u.cacheRead);
+    input = num(u.input_tokens ?? u.inputTokens ?? u.input);
   }
-  const output = num(u.completion_tokens ?? u.output_tokens ?? u.outputTokens);
-  const cacheWrite = num(u.cache_creation_input_tokens ?? u.cacheWriteTokens);
+  const output = num(u.completion_tokens ?? u.output_tokens ?? u.outputTokens ?? u.output);
+  const cacheWrite = num(u.cache_creation_input_tokens ?? u.cacheWriteTokens ?? u.cacheWrite);
   return { input, output, cacheWrite, cacheRead, total: input + output + cacheWrite + cacheRead };
 }
 

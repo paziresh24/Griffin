@@ -24,6 +24,34 @@ export const spillEnabled = () => String(genv("SPILLOVER", "off") ?? "").trim().
 export const spillBytes = () => Math.max(2000, Number(genv("SPILLOVER_BYTES", 6000)) || 6000);
 
 const bytesOf = (text) => Buffer.byteLength(text, "utf8");
+// The first `max` bytes of a UTF-8 text, never ending inside a character (a Persian letter is 2 bytes).
+export function utf8Head(text, max) {
+  const buf = Buffer.from(text, "utf8");
+  if (buf.length <= max) return text;
+  let end = max;
+  while (end > 0 && (buf[end] & 0xc0) === 0x80) end -= 1; // back off continuation bytes to a char start
+  return buf.subarray(0, end).toString("utf8");
+}
+// A page never splits a surrogate pair (an emoji) at either end.
+const isHigh = (code) => code >= 0xd800 && code <= 0xdbff;
+function safeSlice(text, start, end) {
+  let s = start;
+  let e = Math.min(end, text.length);
+  if (s > 0 && s < text.length && isHigh(text.charCodeAt(s - 1))) s -= 1;
+  if (e < text.length && e > s && isHigh(text.charCodeAt(e - 1))) e -= 1;
+  return { text: text.slice(s, e), start: s, end: e };
+}
+// One-line JSON becomes indented JSON (one field per line); anything else stays as it is.
+function prettyJson(text) {
+  const trimmed = text.trim();
+  if (!/^[[{]/.test(trimmed) || trimmed.includes("\n")) return text;
+  try {
+    return JSON.stringify(JSON.parse(trimmed), null, 1);
+  } catch {
+    return text;
+  }
+}
+const GREP_CONTEXT = 140; // characters around a hit in a long line
 const clip = (text, max) => (text.length > max ? `${text.slice(0, max)}…` : text);
 const textResult = (text) => ({ content: [{ type: "text", text }] });
 
@@ -98,9 +126,11 @@ export function createSpillover({ store = null, chatId, runId = null, isolated =
     if (EXEMPT.has(name)) return result;
     const raw = textOf(result);
     if (raw == null || bytesOf(raw) <= threshold) return result;
-    let content = maskText(raw);
+    // A broker result is one line of JSON: kept that way, grep returned that one line cut to 300
+    // characters, whatever matched (audit 2026-12). Stored indented, every field is a line of its own.
+    let content = maskText(prettyJson(raw));
     const size = bytesOf(content);
-    if (size > MAX_BLOB) content = `${content.slice(0, MAX_BLOB)}\n[cut: only the first ${MAX_BLOB} bytes are kept]`;
+    if (size > MAX_BLOB) content = `${utf8Head(content, MAX_BLOB)}\n[cut: only the first ${MAX_BLOB} bytes are kept]`;
     const id = createHash("sha256").update(`${chatId}\n${name}\n${content}`).digest("hex").slice(0, 12);
     rows.put({ chatId, id, tool: name, runId, bytes: size, content });
     const out = JSON.stringify({
@@ -133,17 +163,36 @@ export function createSpillover({ store = null, chatId, runId = null, isolated =
       if (content == null) return textResult(JSON.stringify({ error: "no such spilled output in this chat", id: id ?? null }));
       const needle = String(grep || "").trim().toLowerCase();
       if (needle) {
+        // Every hit, not every line: a long line (minified JSON, a log blob) gives a window around
+        // each match with its character offset, so the model can page from exactly there.
         const hits = [];
-        content.split("\n").forEach((line, index) => {
-          if (hits.length < GREP_LINES && line.toLowerCase().includes(needle)) hits.push(`${index + 1}: ${clip(line, 300)}`);
-        });
-        return textResult(JSON.stringify({ id, grep, matches: hits.length, lines: hits }));
+        let total = 0;
+        let lineStart = 0;
+        const lines = content.split("\n");
+        for (let index = 0; index < lines.length; index += 1) {
+          const line = lines[index];
+          const lower = line.toLowerCase();
+          for (let at = lower.indexOf(needle); at >= 0; at = lower.indexOf(needle, at + needle.length)) {
+            total += 1;
+            if (hits.length < GREP_LINES) {
+              if (line.length <= 300) hits.push(`${index + 1}: ${line}`);
+              else {
+                const from = Math.max(0, at - GREP_CONTEXT);
+                const piece = safeSlice(line, from, at + needle.length + GREP_CONTEXT);
+                hits.push(`${index + 1}@${lineStart + piece.start}: ${piece.start > 0 ? "…" : ""}${piece.text}${piece.end < line.length ? "…" : ""}`);
+              }
+            }
+            if (line.length <= 300) break; // a short line is shown whole, once
+          }
+          lineStart += line.length + 1;
+        }
+        return textResult(JSON.stringify({ id, grep, matches: total, shown: hits.length, lines: hits, ...(total > hits.length ? { more: "narrow the grep, or page with offset (line@offset)" } : {}) }));
       }
-      const start = Math.max(0, Math.floor(Number(offset)) || 0);
+      const asked = Math.max(0, Math.floor(Number(offset)) || 0);
       const take = Math.min(PAGE, Math.max(1, Math.floor(Number(limit)) || PAGE));
-      const text = content.slice(start, start + take);
-      const next = start + text.length;
-      return textResult(JSON.stringify({ id, offset: start, total: content.length, ...(next < content.length ? { next } : { end: true }), text }));
+      const page = safeSlice(content, asked, asked + take);
+      const next = page.end;
+      return textResult(JSON.stringify({ id, offset: page.start, total: content.length, ...(next < content.length ? { next } : { end: true }), text: page.text }));
     },
   };
 

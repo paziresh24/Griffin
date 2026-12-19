@@ -30,3 +30,15 @@ export function chatToMarkdown(title, messages = []) {
 
 /** A file name from the title: no path characters, short. */
 export const exportName = (title) => `${String(title || "chat").replace(/[\\/:*?"<>|\s]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 60) || "chat"}.md`;
+
+/** Saves the chat as a .md file: one click, no server (the messages are already on the page or just fetched). */
+export function downloadChatMarkdown(title, messages) {
+  const text = chatToMarkdown(title, messages);
+  const url = URL.createObjectURL(new Blob([text], { type: "text/markdown;charset=utf-8" }));
+  const a = Object.assign(document.createElement("a"), { href: url, download: exportName(title) });
+  document.body.append(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 10_000);
+  return text.length;
+}

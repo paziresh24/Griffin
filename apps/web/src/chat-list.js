@@ -101,10 +101,46 @@ export function searchChats(list, query, hits = null) {
     else if (words.length > 1 && words.every((w) => title.includes(w))) rank = 2;
     else if (hit) rank = hit.loose ? 4 : 3;
     if (rank < 0) continue;
-    const item = hit?.snippet && rank >= 3 ? { ...chat, searchSnippet: hit.snippet } : chat;
+    // The words around a message hit; and the message to open at (`searchMessage`: the page that holds
+    // it is fetched when it is older than the chat's first page).
+    const item = hit && rank >= 3 && (hit.snippet || hit.message) ? { ...chat, ...(hit.snippet ? { searchSnippet: hit.snippet } : {}), ...(hit.message ? { searchMessage: hit.message } : {}) } : chat;
     ranked.push({ item, rank, at: rank >= 3 ? order.get(chat.id) : -stampOf(chat) });
   }
   return ranked.sort((a, b) => a.rank - b.rank || a.at - b.at).map((r) => r.item);
+}
+
+/**
+ * The list a search looks through: this tab's chats, plus the chats the server found by their messages
+ * anywhere else (another tab, Telegram, a colleague's, a thread) — a message hit is never dropped
+ * because the tab shown is another one. A hit no list holds comes as a small row of its own
+ * ({ id, title, searchElsewhere }). `all`: every chat the client holds (same archived state).
+ */
+export function searchPool(list, all, hits) {
+  if (!Array.isArray(hits) || !hits.length) return list;
+  const here = new Set(list.map((c) => c.id));
+  const byId = new Map((all || []).map((c) => [c.id, c]));
+  const extra = [];
+  for (const h of hits) {
+    if (!h?.id || here.has(h.id)) continue;
+    here.add(h.id);
+    const chat = byId.get(h.id);
+    extra.push(chat ? { ...chat, searchElsewhere: true } : { id: h.id, title: h.title || "", searchElsewhere: true });
+  }
+  return extra.length ? [...list, ...extra] : list;
+}
+
+/**
+ * «جستجوی توصیفی»: the model's picks in its own order (best first), each with its reason (`searchWhy`)
+ * whatever its title says — a title match does not hide the reason. Picks the client lists do not
+ * hold come as small rows from the answer's titles.
+ */
+export function describedChats(all, hits) {
+  const byId = new Map((all || []).map((c) => [c.id, c]));
+  return (hits || []).filter((h) => h?.id).map((h) => {
+    const chat = byId.get(h.id) || { id: h.id, title: h.title || "", searchElsewhere: true };
+    const why = h.why ?? h.snippet ?? "";
+    return why ? { ...chat, searchWhy: String(why) } : chat;
+  });
 }
 
 // A snippet from the server marks its match between \u0002 and \u0003: [{ text, mark }] for drawing.

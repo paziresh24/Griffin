@@ -2,35 +2,40 @@ import { useEffect, useState } from "react";
 import { ChevronDown, Loader2, Route } from "lucide-react";
 import { api } from "../api.js";
 import { formatDuration } from "./Work.jsx";
-import { changeLabel, whyRows } from "../why.js";
-import { isRtl, num, t } from "../i18n.js";
+import { changeLabel, openKnowledgeNote, whyRows } from "../why.js";
+import { locale, t, isRtl } from "../i18n.js";
 
 // "Why?": under a finished reply, how it came about — fetched when opened, never before.
 const fa = (n) => num(n);
 const DIR = isRtl ? "rtl" : "ltr";
 const seconds = (ms) => (ms == null ? null : formatDuration(Math.max(1, Math.round(ms / 1000)), { compact: true }));
 
-export function WhyButton({ open, onToggle }) {
+export function WhyButton({ open, changesCount = 0, onToggle }) {
+  const label = changesCount
+    ? `${t("چرا این جواب؟")} · ${t("قاعده‌ها از جواب قبلی عوض شده‌اند")}`
+    : t("چرا این جواب؟");
   return (
     <button
       type="button"
       onClick={onToggle}
       aria-expanded={open}
-      title={t("چرا این جواب؟")}
-      aria-label={t("چرا این جواب؟")}
-      className={`g-icon-btn rounded-full p-1.5 transition-colors hover:bg-muted hover:text-foreground ${open ? "text-foreground" : "text-muted-foreground"}`}
+      title={label}
+      aria-label={label}
+      className={`g-icon-btn relative inline-flex size-6 items-center justify-center rounded-md transition-colors hover:bg-muted hover:text-foreground ${open ? "bg-muted text-foreground" : "text-muted-foreground"}`}
     >
       <Route className="size-3.5" />
+      {changesCount > 0 && !open ? (
+        <span className="pointer-events-none absolute end-1 top-1 size-1.5 rounded-full bg-primary ring-1 ring-card" aria-hidden />
+      ) : null}
     </button>
   );
 }
 
-// Beside the footer's «چرا؟»: shows only when this reply ran with other rules than the previous one
-// (run.manifestChanges); a tap opens the panel that lists what changed.
+// Kept exported if imported elsewhere; RunFooter now folds the change indicator into WhyButton.
 export function WhyFlag({ count, onClick }) {
   if (!count) return null;
   return (
-    <button type="button" onClick={onClick} className="text-xs text-muted-foreground underline-offset-4 hover:text-foreground hover:underline">
+    <button type="button" onClick={onClick} className="inline-flex h-5 items-center rounded-md border border-border/60 bg-muted/35 px-1.5 text-[11px] text-muted-foreground transition-colors hover:bg-muted hover:text-foreground">
       {t("قاعده‌ها از جواب قبلی عوض شده‌اند")}
     </button>
   );
@@ -49,7 +54,7 @@ export function WhyPanel({ chatId, runId }) {
   }, [chatId, runId]);
   if (state.loading) {
     return (
-      <div className="mt-2 flex items-center gap-2 text-xs text-muted-foreground" dir={DIR}>
+      <div className="g-banner-in mt-2 inline-flex items-center gap-2 rounded-lg border border-border/60 bg-muted/25 px-2.5 py-1.5 text-xs text-muted-foreground" dir={DIR}>
         <Loader2 className="size-3.5 animate-spin" /> {t("در حال خواندن…")}
       </div>
     );
@@ -59,8 +64,14 @@ export function WhyPanel({ chatId, runId }) {
   const rows = whyRows(steps);
   const changes = manifest?.changes || [];
   return (
-    <div className="g-box mt-2 space-y-2 rounded-xl border bg-muted/30 px-3 py-2 text-sm" dir={DIR}>
+    <div className="g-banner-in g-box mt-2.5 space-y-2.5 rounded-xl border border-border/70 bg-card/85 p-3 text-sm shadow-2xs" dir={DIR}>
       <RunLine run={run} />
+      {changes.length ? (
+        <div className="rounded-lg border border-primary/25 bg-primary/5 px-2.5 py-1.5 text-xs text-foreground/90">
+          <span className="font-medium text-primary">{t("از جلسهٔ قبلی:")} </span>
+          {changes.map(changeLabel).join(t("، "))}
+        </div>
+      ) : null}
       {rows.length ? (
         <ol className="space-y-0.5">
           {rows.map((row, i) => <WhyRow key={i} row={row} />)}
@@ -68,12 +79,6 @@ export function WhyPanel({ chatId, runId }) {
       ) : (
         <div className="text-xs text-muted-foreground">{t("فقط فکر کرد و جواب داد؛ ابزاری در کار نبود.")}</div>
       )}
-      {changes.length ? (
-        <div className="text-xs">
-          <span className="text-muted-foreground">{t("از جلسهٔ قبلی:")} </span>
-          {changes.map(changeLabel).join(t("، "))}
-        </div>
-      ) : null}
       <Fold label={t("با چه چیزهایی اجرا شد")}>
         <ManifestView manifest={manifest} tools={tools} />
       </Fold>
@@ -166,9 +171,17 @@ function ManifestView({ manifest, tools }) {
         {manifest.seeded ? <div className="text-muted-foreground">{t("جلسه با {n} پیامِ قبلی گفتگو شروع شد", { n: fa(manifest.seeded) })}</div> : null}
       </Section>
       <Section title={t("قاعده‌ها و دانش")}>
-        <BlobRow name={t("قاعده‌های این جلسه ({n} نویسه)", { n: fa(manifest.rules?.chars || 0) })} hash={manifest.rules?.hash} />
-        {manifest.knowledge?.length ? <div className="text-muted-foreground" dir="ltr">{manifest.knowledge.join(", ")}</div> : <div className="text-muted-foreground">{t("یادداشت دانش تأییدشده‌ای نبود")}</div>}
-        {manifest.playbook ? <div className="text-muted-foreground">{t("فهرست playbook: {n} یادداشت", { n: fa(manifest.playbook) })}</div> : null}
+        <BlobRow name={t("قاعده‌های این جلسه ({n} نویسه)", { n: n(manifest.rules?.chars || 0) })} hash={manifest.rules?.hash} />
+        {manifest.knowledge?.length ? (
+          <div className="flex flex-wrap gap-x-2 gap-y-0.5 text-muted-foreground" dir="ltr">
+            {manifest.knowledge.map((file) => (
+              <button key={file} type="button" onClick={() => openKnowledgeNote(file)} title={t("باز کردن این یادداشت در «دانش»")} className="underline decoration-dotted underline-offset-2 hover:text-foreground">
+                {file}
+              </button>
+            ))}
+          </div>
+        ) : <div className="text-muted-foreground">{t("یادداشت دانش تأییدشده‌ای نبود")}</div>}
+        {manifest.playbook ? <div className="text-muted-foreground">{t("فهرست playbook: {n} یادداشت", { n: n(manifest.playbook) })}</div> : null}
       </Section>
       <Section title={t("گاردها")}>
         <div className="text-muted-foreground">

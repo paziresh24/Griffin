@@ -30,6 +30,7 @@ test("when the run is not the pinned model, the chip and the menu say which mode
   assert.match(picker, /\{route\.why \? <span[^>]*>\{route\.why\}<\/span> : null\}/, "…and the server's reason (the plan limit, the refused login)");
   assert.match(picker, /bg-amber-500\/10/, "as a warning, not a footnote");
   assert.match(picker, /otherModel \? <span[^>]*bg-amber-500/, "the chip carries a dot only for a real downgrade");
+  assert.match(picker, /const chipName = actualName && actualName !== name \? `\$\{name\} → \$\{actualName\}` : name;/, "the chip itself names the actual running/routed model when it differs from the pin");
 });
 
 test("the menu groups accounts by service behind one account button, lists every model of the service once, and routes each pick to an account that can run it", () => {
@@ -52,8 +53,9 @@ test("the Engines page has a switch per model of an account, sends the list with
   assert.match(editor, /setOff\(\(prev\) => \{ const next = new Set\(prev\); next\.delete\(e\.target\.value\.toLowerCase\(\)\); return next; \}\)/, "choosing a default model switches it back on");
   assert.match(editor, /const isDefault = Boolean\(model\) && id\.toLowerCase\(\) === model\.trim\(\)\.toLowerCase\(\);/, "the default is recognised whatever its letter case");
   assert.match(editor, /const isOff = isDefault \? false : off\.has\(id\.toLowerCase\(\)\);/, "…and is never shown off");
-  assert.match(editor, /<Switch\.Root[\s\S]{0,200}checked=\{!isOff\}/, "one switch per model");
-  assert.match(editor, /aria-label=\{t\("مدل \{name\}", \{ name: m\.name \|\| id \}\)\}/, "each switch is named after its model");
+  // The one shared Switch (components/Switch.jsx); its `label` is the aria-label.
+  assert.match(editor, /<UiSwitch[\s\S]{0,200}checked=\{!isOff\}/, "one switch per model");
+  assert.match(editor, /label=\{t\("مدل \{name\}", \{ name: m\.name \|\| id \}\)\}/, "each switch is named after its model");
   assert.match(editor, /role="switch"|\{t\("پیش‌فرض"\)\}/, "the default is labelled, not switchable");
   assert.match(providers, /p\.offModels\?\.length \? \(/, "the card shows how many are off");
   assert.match(providers, /t\("\{n\} مدل خاموش", \{ n: p\.offModels\.length\.toLocaleString\(locale\) \}\)/);
@@ -74,6 +76,10 @@ test("model names read as a person says them", async () => {
   assert.equal(humanModelName({ id: "gemini-3.8-flash", name: "Gemini 3.8 Flash" }, "antigravity"), "Gemini 3.8 Flash");
   assert.equal(humanModelName({ id: "opus", name: "opus", label: "Opus 5.5" }), "Opus 5.5");
   assert.equal(humanModelName({ id: "hf:moonshotai/Kimi-K3.1-Pro" }), "Kimi K3.1 Pro");
+  // a bare id string (runs, usage rows), with or without its account prefix
+  assert.equal(humanModelName("claude-sonnet-5-5"), "Claude Sonnet 5.5");
+  assert.equal(humanModelName("openai-antigravity2:gemini-4-neon"), "Gemini 4 Neon");
+  assert.equal(humanModelName(""), "");
 });
 
 test("every new Persian string has an English translation", () => {
@@ -91,4 +97,14 @@ test("blocked, license-refused, auth-expired and credit-empty accounts show red 
   assert.match(controls, /const usable = \(id\) => ready\(id\) && !isBroken\(id\) && !limitedNow\(infoOf\(id\)\)/);
   assert.match(controls, /const dot = \(id\) => \(isBroken\(id\) \? "bg-red-500"/);
   assert.match(controls, /accountIssueTag\(info\)/);
+});
+
+test("model picker uses OrbitGlyph, groups «همه» by capability with heavy models in deep, offers a steady 2-icon provider view switch, and renders a dark-safe effort tooltip", () => {
+  assert.match(controls, /function OrbitGlyph\(/);
+  assert.match(controls, /function ModelScoreTooltip\(/);
+  assert.match(controls, /if \(isDeepByName\(id\)\) return "deep";/, "Opus and other heavy models stay under deep work");
+  assert.match(controls, /family: "__all__"/, "«همه» tab on the rail");
+  assert.match(controls, /aria-label=\{t\("نحوهٔ نمایش"\)\}/, "steady 2-icon segmented toggle inside provider tabs");
+  assert.match(controls, /bg-card p-2\.5 text-xs text-card-foreground shadow-xl/, "hover card uses theme-native dark/light surface");
+  assert.match(controls, /EFFORT_SHORT_EN = \{ low: "Low", medium: "Medium", high: "High", xhigh: "Xhigh", max: "Max" \}/, "English effort chips separated from Persian copy");
 });

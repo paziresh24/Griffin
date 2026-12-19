@@ -36,6 +36,18 @@ export const SAFE_TOOLS = Object.freeze([
   "jobs_delete", "jobs_run", "agent_tools_list", "agent_tools_enable",
   "agent_tools_disable", "agent_settings_get", "agent_settings_set", "list_agents",
   "repo_edit", "repo_write",
+  // Diagnostic reads of system state (audit 2026-12: they tainted every chat, and 0 of 606 notes were
+  // auto-trusted). Their results are states, numbers, records and names the systems produce — not
+  // someone's prose: cluster/pod/node state, metrics and dashboards' numbers, DNS/TLS answers, CDN and
+  // router listings, secret NAMES (never values), this install's own health and settings. Left out
+  // still: logs (kube_logs: an app logs what users send), http_check (a page's body/title), anything
+  // with files, the web, messages, commits, SQL rows, shells (debug_exec, ssh_exec, kube_exec).
+  // ponytail: kube_get of a ConfigMap carries text a teammate wrote in GitOps; listed as a decision.
+  "kube_status", "kube_get", "kube_df", "metrics_query", "grafana_query", "grafana_panel_query", "grafana_search",
+  "dns_lookup", "tls_check", "nsin_domains", "nsin_dns_records", "nsin_ssl_status", "nsin_uptime_live", "nsin_cache_stats",
+  "arvan_domains", "arvan_dns_records", "arvan_ssl_status", "mikrotik_print", "mikrotik_ping", "vcenter_vms", "vcenter_inventory",
+  "s3_list", "infisical_list", "infisical_projects", "gitlab_projects", "gitlab_protected_branches", "gitlab_version",
+  "self_check", "engine_list", "connection_list", "app_settings_get", "preview_list", "later", "tool_output_read",
 ]);
 // Safe tools that still taint with some arguments: show_media {url} fetches a public URL, and
 // show_media {path} hands a workspace file's text to the model, the same as a read.
@@ -50,6 +62,12 @@ export const THIRD_PARTY_USER_PREFIXES = Object.freeze(["📥", "[همان در�
 // it, maybe from content this chat never saw, so it taints like a colleague's text (Karsara too).
 export const CHAT_SEND_PREFIX = "پیام از چت «";
 const TAINT_PREFIXES = Object.freeze([...THIRD_PARTY_USER_PREFIXES, CHAT_SEND_PREFIX]);
+// A chat_send from one of the owner's own chats that holds no one else's words (owner-chat-tools.mjs
+// sendHead clean): his own work moving between his chats, so it does not hold the receiver's shell
+// (2026-12 audit: chat 1 → chat 2 of his locked chat 2). Knowledge auto-trust still counts it, since
+// the sender's tool output never passed this chat's checks.
+export const OWN_CHAT_SEND_PREFIX = "پیام از چت خودتان «";
+const KNOWLEDGE_TAINT_PREFIXES = Object.freeze([...TAINT_PREFIXES, OWN_CHAT_SEND_PREFIX]);
 // A user event carrying `from` was written by someone else (runner.send); only owner_web is his.
 const OWNER_FROM = ["owner_web"];
 
@@ -58,7 +76,7 @@ const TAINT_SQL = `
   WHERE chat_id = ? AND id > ? AND (
     (type = 'user' AND (
       (json_extract(data, '$.from') IS NOT NULL AND COALESCE(json_extract(data, '$.from.kind'), '') NOT IN (${OWNER_FROM.map(() => "?").join(", ")}))
-      OR ${TAINT_PREFIXES.map(() => "COALESCE(json_extract(data, '$.text'), '') LIKE ? || '%'").join(" OR ")}
+      OR ${KNOWLEDGE_TAINT_PREFIXES.map(() => "COALESCE(json_extract(data, '$.text'), '') LIKE ? || '%'").join(" OR ")}
       OR instr(COALESCE(json_extract(data, '$.text'), ''), ?) > 0))
     OR (type = 'tool.started' AND COALESCE(json_extract(data, '$.name'), '') NOT IN (${SAFE_TOOLS.map(() => "?").join(", ")}))
     OR (type IN ('tool.started', 'tool.updated', 'tool.done') AND (
@@ -66,10 +84,12 @@ const TAINT_SQL = `
   )
   ORDER BY id
   LIMIT 1`;
-const TAINT_PARAMS = [...OWNER_FROM, ...TAINT_PREFIXES, THIRD_PARTY_MARK, ...SAFE_TOOLS, ...TAINTING_ARGS.flat()];
+const TAINT_PARAMS = [...OWNER_FROM, ...KNOWLEDGE_TAINT_PREFIXES, THIRD_PARTY_MARK, ...SAFE_TOOLS, ...TAINTING_ARGS.flat()];
 
 // Senders whose words count as the owner's own for «بدون پرسیدن» (index.mjs ownerBypass): his web
 // composer, a line he wrote at the desk (desk.mjs owner_line) and a reminder his own chat set (later).
+// An alert's text (incident) and a work-case wake (case_wake) are NOT his words: an alert carries
+// whatever the alerting source put in its labels/annotations, so they keep the chat held (audit R2).
 const OWNER_SAID = ["owner_web", "owner_line", "reminder"];
 // A user message someone else wrote: a group member through a paired bot, a colleague's routed
 // Telegram message, a peer's chat_send, a forward. Tool output is not looked at here.

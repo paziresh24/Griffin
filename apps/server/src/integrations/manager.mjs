@@ -28,13 +28,15 @@ import { userCaller } from "../users.mjs";
 // final text — only send_to_person reaches the colleague; ask_owner confirmations go to the Owner's
 // Telegram bot so they are unmistakable — not buried in the owner's own Saved Messages.
 const PARTS_TTL_MS = 10 * 60_000;
+// How long a colleague's agent's Telegram conversation stays one chat after its last activity.
+const PEER_AGENT_STICKY_MS = 30 * 60_000;
 // A question asked in a chat open in the browser waits this long there before it also goes to Telegram.
 const OWNER_ASK_WAIT_MS = 3 * 60_000;
 // /chats on the bot: buttons per page, and how much of the picked chat's last answer is shown.
 const CHAT_MENU_SIZE = 8;
 const CHAT_LAST_MAX = 1500;
 
-export function createIntegrations({ store, runner, timelines = null, asks, network = null, peerAuth = null, publicUrl = "", fetchImpl = fetch, telegramProxy = null, channelFactories = {}, login = null, pendingWork = () => 0, burstMs = 0, watched = isWatched, ownerAskWaitMs = OWNER_ASK_WAIT_MS, telegramApp = () => null, ownerJobApprovals = () => false, telegramBotApi: telegramBotApiRaw = "", inbox = null, sendFiles = () => true, modelChoices = null, log = console }) {
+export function createIntegrations({ store, runner, timelines = null, asks, network = null, peerAuth = null, publicUrl = "", fetchImpl = fetch, telegramProxy = null, channelFactories = {}, login = null, pendingWork = () => 0, burstMs = 0, watched = isWatched, ownerAskWaitMs = OWNER_ASK_WAIT_MS, telegramApp = () => null, ownerJobApprovals = () => false, telegramBotApi: telegramBotApiRaw = "", inbox = null, sendFiles = () => true, modelChoices = null, transcribe = null, voiceCache = null, voiceSettings = () => ({}), log = console }) {
   const channels = new Map(); // integrationId -> channel
   const partsHeld = new Map(); // `${integrationId}:${externalChat}` -> { total, parts, at, timer, args } (receivePeerAgent)
   // Each ask_owner gets a short id embedded in Telegram callback_data so buttons cannot
@@ -66,10 +68,18 @@ export function createIntegrations({ store, runner, timelines = null, asks, netw
   }
   const ownersOnly = (list) => (list || []).filter((i) => !i?.owner_user_id);
 
+  // The fallback is only for an install with nothing to prove it by, and only the first private chat
+  // paired: a colleague paired later is not the owner (2026-12 audit: /chats listed the owner's chats
+  // to any paired colleague).
   function ownBotChat(id, externalChat) {
     if (ownMessengerChat(store, id, externalChat)) return true;
     const integ = store.getIntegration(id);
-    return Boolean(BOT_KINDS[integ?.kind]) && /^\d+$/.test(String(externalChat)) && (integ.settings?.pairedChats || []).map(String).includes(String(externalChat));
+    if (!BOT_KINDS[integ?.kind]) return false;
+    // A member's own bot: its first paired private chat is that member's.
+    const proven = !integ.owner_user_id && (store.listIntegrations?.() || []).some((i) => i?.kind === "telegram_account" && !i.owner_user_id && i?.settings?.me?.id);
+    if (proven) return false;
+    const first = (integ.settings?.pairedChats || []).map(String).find((c) => /^\d+$/.test(c));
+    return /^\d+$/.test(String(externalChat)) && first === String(externalChat);
   }
 
   function newAskId() {
@@ -222,12 +232,14 @@ export function createIntegrations({ store, runner, timelines = null, asks, netw
         integration,
         api: createBotApi({ kind, token: integration.secret, fetchImpl, apiBase: telegramBotApi }),
         bridge,
+        transcribe,
+        voiceSettings,
         log,
         webhookUrl,
         webhookSecret: webhookUrl ? botWebhookSecret(integration.id) : null,
       });
     }])),
-    telegram_account: (integration, bridge) => createAccountChannel({ integration, bridge, proxy: telegramProxy, log }),
+    telegram_account: (integration, bridge) => createAccountChannel({ integration, bridge, proxy: telegramProxy, transcribe, voiceCache, voiceSettings, log }),
     ...channelFactories,
   };
 
@@ -482,6 +494,7 @@ export function createIntegrations({ store, runner, timelines = null, asks, netw
       return took;
     },
     inboxOutgoing: (key, messageId) => inbox?.onOutgoing(key, messageId),
+    inboxEnabled: () => inbox?.mode?.() === "inbox",
     // settings.teamRoster: display names of colleagues who have not written 1:1 yet (from the
     // the GitOps repo owners/ and the team group). Their first DM marks them «team», so threads
     // work from the first message instead of waiting for someone to classify them by hand.
@@ -786,7 +799,12 @@ export function createIntegrations({ store, runner, timelines = null, asks, netw
       }
       let chatId = store.linkedChat(id, externalChat);
       const existing = chatId ? store.getChat(chatId) : null;
-      if (!existing || existing.caller !== caller) {
+      // The linked chat is this agent's conversation only while it is still about the same work: open
+      // (running, a question waiting) or active within PEER_AGENT_STICKY_MS. After that a new message is
+      // a new request with a chat of its own (2026-12 audit: the link never let go, and one chat
+      // collected 23 unrelated tasks).
+      const live = (c) => runner.isActive(c.id) || Boolean(asks?.isWaiting?.(c.id)) || Date.now() - Date.parse(c.updated_at || c.created_at || 0) < PEER_AGENT_STICKY_MS;
+      if (!existing || existing.caller !== caller || existing.archived || !live(existing)) {
         // The same requester already has an open conversation in another channel (an MCP task
         // mid-run, or one waiting on a question): continue THAT instead of opening a second chat
         // (2026-10-12: a colleague's agent wrote in Telegram and a fresh chat opened). Link this Telegram
@@ -1186,6 +1204,8 @@ export function createIntegrations({ store, runner, timelines = null, asks, netw
     }
     if (!links.length) return;
 
+    // A turn the runner retries on fallback or sends on at once (follow-through: continues) is not the answer yet.
+    if (event.type === "run.finished" && (event.data?.retrying || event.data?.continues)) return;
     if (event.type === "run.finished") {
       lastStatusAt.delete(chatId);
       deliverRun(chatId, links)

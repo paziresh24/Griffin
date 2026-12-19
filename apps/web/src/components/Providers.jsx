@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
-import { Switch } from "radix-ui";
+import { Switch as UiSwitch } from "./Switch.jsx";
+import { copyText as writeClipboard } from "../copy.js";
 import { AnimatePresence, motion } from "motion/react";
 import {
   AlertCircle,
@@ -35,9 +36,12 @@ import { CustomEndpointCard, ZaiQuota } from "./PlanLimits.jsx";
 import { EngineLogo, engineLogoId, engineIconSrc } from "./EngineLogo.jsx";
 import { DEFAULT_ENGINE_EVENT } from "../engine-events.js";
 import { AddEngineDrawer } from "./AddEngineDrawer.jsx";
+import { askConfirm } from "../dialog.jsx";
 
 const DEFAULT_ENGINE_LABELS = new Set([
   "google antigravity",
+  "google ai ultra",
+  "google ai ultra (opencode)",
   "antigravity",
   "chatgpt (codex)",
   "chatgpt",
@@ -70,6 +74,7 @@ export const PLAN_LABEL = {
   antigravity: "Antigravity",
   "antigravity-oauth": "Antigravity (OAuth)",
   "gemini-cli": "Gemini CLI",
+  "google-ultra": "Google AI Ultra",
   copilot: "GitHub Copilot",
   kimi: "Kimi Coding",
   "kimi-ai": "Kimi Global",
@@ -233,6 +238,7 @@ export function ProvidersSection() {
   const [showOff, setShowOff] = useState(false);
   const [addingOpen, setAddingOpen] = useState(false);
 
+  const [reloading, setReloading] = useState(false);
   const load = useCallback((silent = false) => {
     if (!silent) setFailed(null);
     else refreshPolled("/api/models?provider=all").catch(() => {});
@@ -299,12 +305,16 @@ export function ProvidersSection() {
           <div className="flex items-center gap-2">
             <button
               type="button"
-              onClick={() => load(false)}
-              className="press inline-flex items-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-medium text-muted-foreground hover:bg-muted hover:text-foreground"
+              onClick={() => {
+                setReloading(true);
+                load(false).finally(() => setReloading(false));
+              }}
+              disabled={reloading}
+              className="press inline-flex size-9 items-center justify-center rounded-xl border text-muted-foreground hover:bg-muted hover:text-foreground disabled:opacity-60"
               title={t("به‌روزرسانی فهرست")}
+              aria-label={t("به‌روزرسانی فهرست")}
             >
-              <RefreshCw className="size-3.5" />
-              {t("به‌روزرسانی")}
+              <RefreshCw className={`size-4 ${reloading ? "animate-spin" : ""}`} />
             </button>
             <button
               type="button"
@@ -321,14 +331,12 @@ export function ProvidersSection() {
             <ArrowLeftRight className="mt-0.5 size-3.5 shrink-0" />
             <span>{t("جابه‌جایی خودکار فقط بین حساب‌های همان نوع (مثلاً کلاد به کلاد) انجام شود")}</span>
           </div>
-          <Switch.Root
+          <UiSwitch
             checked={Boolean(data.switchSameKind)}
             onCheckedChange={toggleSameKind}
-            aria-label={t("فقط حساب‌های همان نوع")}
-            className="h-5 w-9 shrink-0 rounded-full bg-muted p-0.5 transition-colors data-[state=checked]:bg-primary"
-          >
-            <Switch.Thumb className="block size-4 rounded-full bg-background shadow transition-transform data-[state=checked]:-translate-x-4" />
-          </Switch.Root>
+            label={t("فقط حساب‌های همان نوع")}
+            size="sm"
+          />
         </div>
       </div>
 
@@ -577,7 +585,8 @@ function EngineCard({ p, groupSiblings = 0, presets, claudeEndpoints, editing, o
   const toggle = (enabled) => run(() => api(`/api/providers/${p.id}`, { method: "PATCH", body: { enabled } }))();
   const clearLimit = run(() => api(`/api/providers/${p.id}`, { method: "PATCH", body: { clearLimit: true } }));
   const remove = run(async () => {
-    if (!window.confirm(t("حساب «{name}» و کلیدش حذف شود؟", { name: accountLabel(p) }))) return;
+    const ok = await askConfirm(t("حساب «{name}» و کلیدش حذف شود؟", { name: accountLabel(p) }), { yes: t("حذف"), danger: true });
+    if (!ok) return;
     await api(`/api/providers/${p.id}`, { method: "DELETE" });
   });
 
@@ -717,15 +726,13 @@ function EngineCard({ p, groupSiblings = 0, presets, claudeEndpoints, editing, o
             )}
             {status.text}
           </span>
-          <Switch.Root
+          <UiSwitch
             checked={p.enabled}
             onCheckedChange={toggle}
             disabled={busy}
-            aria-label={t("روشن کردن {name}", { name: accountLabel(p) })}
-            className="h-5 w-9 rounded-full bg-muted p-0.5 transition-colors data-[state=checked]:bg-primary"
-          >
-            <Switch.Thumb className="block size-4 rounded-full bg-background shadow transition-transform data-[state=checked]:-translate-x-4" />
-          </Switch.Root>
+            label={t("روشن کردن {name}", { name: accountLabel(p) })}
+            size="sm"
+          />
         </div>
       </div>
 
@@ -801,10 +808,11 @@ function EngineCard({ p, groupSiblings = 0, presets, claudeEndpoints, editing, o
                       type="button"
                       onClick={refreshUsage}
                       disabled={loadingUsage}
-                      className="press inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[11px] text-muted-foreground hover:bg-muted hover:text-foreground disabled:opacity-50"
+                      title={t("به‌روزرسانی سهمیه")}
+                      aria-label={t("به‌روزرسانی سهمیه")}
+                      className="press inline-flex size-7 items-center justify-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground disabled:opacity-50"
                     >
-                      <RefreshCw className={`size-3 ${loadingUsage ? "animate-spin" : ""}`} />
-                      {t("به‌روزرسانی")}
+                      <RefreshCw className={`size-3.5 ${loadingUsage ? "animate-spin" : ""}`} />
                     </button>
                   </div>
                   <div className="grid gap-2.5 sm:grid-cols-2">
@@ -1195,15 +1203,13 @@ function ProviderEditor({ provider, groupSiblings = 0, presets, claudeEndpoints,
                     {isDefault ? (
                       <span className="shrink-0 rounded-full bg-muted px-2 py-0.5 text-[10px] text-muted-foreground">{t("پیش‌فرض")}</span>
                     ) : (
-                      <Switch.Root
+                      <UiSwitch
                         checked={!isOff}
                         onCheckedChange={() => setOff((prev) => { const next = new Set(prev); if (next.has(id.toLowerCase())) next.delete(id.toLowerCase()); else next.add(id.toLowerCase()); return next; })}
                         disabled={saving}
-                        aria-label={t("مدل {name}", { name: m.name || id })}
-                        className="h-5 w-9 shrink-0 rounded-full bg-muted p-0.5 transition-colors data-[state=checked]:bg-primary"
-                      >
-                        <Switch.Thumb className="block size-4 rounded-full bg-background shadow transition-transform data-[state=checked]:-translate-x-4" />
-                      </Switch.Root>
+                        label={t("مدل {name}", { name: m.name || id })}
+                        size="sm"
+                      />
                     )}
                   </li>
                 );
@@ -1267,7 +1273,7 @@ function ProviderEditor({ provider, groupSiblings = 0, presets, claudeEndpoints,
 
         <div className="sm:col-span-2">
           <details
-            open={Boolean(proxyUrl || timezone || provider.kind === "claude" || provider.preset === "gemini-web" || provider.preset === "gemini-web2api" || isPlan || provider.kind === "qoder")}
+            open={Boolean(proxyUrl || timezone || provider.kind === "claude" || provider.preset === "gemini-web" || provider.preset === "gemini-web2api" || provider.preset === "gemini-web3" || isPlan || provider.kind === "qoder")}
             className="rounded-xl border bg-background px-3 py-2.5"
           >
             <summary className="cursor-pointer text-xs font-medium text-foreground/90">
@@ -1284,7 +1290,7 @@ function ProviderEditor({ provider, groupSiblings = 0, presets, claudeEndpoints,
                   placeholder="socks5://user:pass@127.0.0.1:1080"
                 />
                 <span className="mt-1 block text-[11px] text-muted-foreground">
-                  {provider.preset === "gemini-web" || provider.preset === "gemini-web2api"
+                  {provider.preset === "gemini-web" || provider.preset === "gemini-web2api" || provider.preset === "gemini-web3"
                     ? t("فقط برنامهٔ Gemini Web همین حساب از این خروجی می‌رود؛ با عوض‌کردن خروجی، کوکی تازه از همان آی‌پی بگیرید.")
                     : t("خالی = مسیر مشترک سرور. در صورت تنظیم، ورود OAuth، تمدید توکن و همهٔ درخواست‌های این حساب فقط از این پروکسی عبور می‌کنند و هرگز به آی‌پی اصلی سرور نشت نمی‌کنند.")}
                 </span>
@@ -1539,13 +1545,11 @@ function ProviderEditor({ provider, groupSiblings = 0, presets, claudeEndpoints,
 
       <label className="flex items-center justify-between gap-3 rounded-xl border bg-background px-3 py-2.5 text-xs">
         <span className="text-muted-foreground">{t("شرکت در جابه‌جایی خودکار وقتی موتور اصلی به محدودیت می‌خورد")}</span>
-        <Switch.Root
+        <UiSwitch
           checked={auto}
           onCheckedChange={setAuto}
-          className="h-5 w-9 shrink-0 rounded-full bg-muted p-0.5 transition-colors data-[state=checked]:bg-primary"
-        >
-          <Switch.Thumb className="block size-4 rounded-full bg-background shadow transition-transform data-[state=checked]:-translate-x-4" />
-        </Switch.Root>
+          size="sm"
+        />
       </label>
 
       {provider.kind === "claude" && !isCustomClaude ? <ClaudeSignin id={provider.id} onDone={onDone} /> : null}
@@ -1637,7 +1641,10 @@ export function ClaudeSignin({ id, onDone }) {
     }
     setBusy(false);
   };
-  const copyLink = () => navigator.clipboard?.writeText(url).then(() => toast.success(t("لینک کپی شد")), () => toast.error(t("کپی نشد؛ لینک را با دست انتخاب کنید")));
+  const copyLink = async () => {
+    if (await writeClipboard(url)) toast.success(t("لینک کپی شد"));
+    else toast.error(t("کپی نشد؛ لینک را با دست انتخاب کنید"));
+  };
   const field = "w-full rounded-xl border bg-background px-3 py-2 text-sm";
   const small = "press inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs hover:bg-muted";
   return (
@@ -1692,6 +1699,12 @@ const PLAN_COPY = {
     open: t("صفحهٔ ورود Google را باز کنید"),
     enter: t("وارد حساب Google شوید؛ در انتها آدرس کامل نوار مرورگر (localhost) یا کد را کپی کنید"),
     hint: t("هشدار: اتصال مستقیم OAuth بدون باینری رسمی agy ریسک مسدودی اکانت گوگل دارد؛ حتماً از پروکسی ثابت اختصاصی استفاده کنید."),
+  },
+  "google-ultra": {
+    button: t("ورود با حساب Google (AI Ultra)"),
+    open: t("صفحهٔ ورود Google را باز کنید"),
+    enter: t("با حسابی که پلن Google AI Ultra دارد وارد شوید و دسترسی را تأیید کنید"),
+    hint: t("درخواست‌های این پلن طبق شرایط سرویس‌های رایگان گوگل ثبت می‌شوند و ممکن است افراد آن‌ها را بخوانند؛ برای کد یا دادهٔ محرمانه به کار نبرید."),
   },
   "gemini-cli": {
     button: t("ورود مستقیم Google Gemini CLI"),
@@ -1794,19 +1807,17 @@ function TransportToggle({ provider, onDone }) {
   return (
     <label className="flex items-center justify-between gap-3 rounded-xl border bg-background px-3 py-2.5 text-xs">
       <span className="text-muted-foreground">{t("اجرا با برنامهٔ رسمی")} ({program}) {t("— ورود و درخواست‌ها را خود برنامه انجام می‌دهد")}</span>
-      <Switch.Root
+      <UiSwitch
         checked={cli}
         disabled={busy}
         onCheckedChange={flip}
-        className="h-5 w-9 shrink-0 rounded-full bg-muted p-0.5 transition-colors data-[state=checked]:bg-primary"
-      >
-        <Switch.Thumb className="block size-4 rounded-full bg-background shadow transition-transform data-[state=checked]:-translate-x-4" />
-      </Switch.Root>
+        size="sm"
+      />
     </label>
   );
 }
 
-const PASTE_PLANS = new Set(["antigravity", "antigravity-oauth", "gemini-cli", "trae", "trae-cn"]);
+const PASTE_PLANS = new Set(["antigravity", "antigravity-oauth", "gemini-cli", "google-ultra", "trae", "trae-cn"]);
 
 export function PlanSignin({ id, plan, signedIn = false, onDone }) {
   const copy = PLAN_COPY[plan] || PLAN_COPY.codex;
@@ -1882,7 +1893,10 @@ export function PlanSignin({ id, plan, signedIn = false, onDone }) {
     setCode("");
     setProblem("");
   };
-  const copyText = (text, done) => navigator.clipboard?.writeText(text).then(() => toast.success(done), () => toast.error(t("کپی نشد؛ با دست انتخاب کنید")));
+  const copyText = async (text, done) => {
+    if (await writeClipboard(text)) toast.success(done);
+    else toast.error(t("کپی نشد؛ با دست انتخاب کنید"));
+  };
   const started = Boolean(flow && flow.status !== "idle");
   const link = flow?.verificationUrl || flow?.url || null;
   const needsPaste = Boolean(flow?.needsCodePaste || PASTE_PLANS.has(plan));
@@ -2114,7 +2128,10 @@ export function OAuthMintSignin({ id, method: initialMethod = "zcode-zai", allow
     setProblem("");
   };
 
-  const copyText = (text, done) => navigator.clipboard?.writeText(text).then(() => toast.success(done), () => toast.error(t("کپی نشد؛ با دست انتخاب کنید")));
+  const copyText = async (text, done) => {
+    if (await writeClipboard(text)) toast.success(done);
+    else toast.error(t("کپی نشد؛ با دست انتخاب کنید"));
+  };
   const started = Boolean(flow && flow.status !== "idle");
   const link = flow?.url || null;
   const field = "w-full rounded-xl border bg-background px-3 py-2 text-sm";

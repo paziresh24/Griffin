@@ -17,7 +17,7 @@ export function buildSkills({ store, owner, reposRoot, knowledgeRoot, agentId, c
   const memory = [];
   for (const repo of repos) {
     const dir = path.join(configDir || "", "projects", projectSlug(path.join(reposRoot, repo)), "memory");
-    for (const name of safe(() => fs.readdirSync(dir)) || []) if (name.endsWith(".md") && name !== "MEMORY.md") memory.push(name.replace(/\.md$/, ""));
+    memory.push(...liveMemory(dir));
   }
   const summary = clean(store?.getKv?.("network:skills")?.text || "");
   return {
@@ -26,6 +26,16 @@ export function buildSkills({ store, owner, reposRoot, knowledgeRoot, agentId, c
     repos: repos.slice(0, MAX),
     knows: [...new Set([...notes, ...memory])].slice(0, MAX * 2),
   };
+}
+
+// The memory notes still in use: the ones MEMORY.md (the index Claude Code keeps) links to. A file the
+// index dropped is obsolete and was advertised to the network as a skill (2026-12 audit).
+function liveMemory(dir) {
+  const index = safe(() => fs.readFileSync(path.join(dir, "MEMORY.md"), "utf8"));
+  if (!index) return [];
+  const files = new Set(safe(() => fs.readdirSync(dir)) || []);
+  const linked = [...index.matchAll(/\]\(([^)\s]+\.md)\)/g)].map((m) => path.basename(m[1])).filter((name) => name !== "MEMORY.md" && files.has(name));
+  return [...new Set(linked)].map((name) => name.replace(/\.md$/, ""));
 }
 
 function safe(fn) {

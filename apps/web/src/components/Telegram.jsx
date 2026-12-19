@@ -1,6 +1,7 @@
 import { useEffect, useState, useSyncExternalStore } from "react";
-import { Popover, Switch } from "radix-ui";
-import { ChevronDown, Network, Pencil, Square, X } from "lucide-react";
+import { Popover } from "radix-ui";
+import { Switch as UiSwitch } from "./Switch.jsx";
+import { ChevronDown, Loader2, Network, Pencil, Square, X } from "lucide-react";
 import { toast } from "sonner";
 import { api, navigate } from "../api.js";
 import { BRAND, readSetting, writeSetting } from "../brand.js";
@@ -9,11 +10,12 @@ import { TelegramFolders } from "./TelegramChat.jsx";
 import { ago } from "../chat-list.js";
 import { isRtlText } from "../dir.js";
 import { exactTime } from "../elapsed.js";
-import { isRtl, num, t } from "../i18n.js";
+import { isRtl, locale, num, t } from "../i18n.js";
 import {
   PICKUPS, clock, connectionLine, initialOf, legacyThreads, messageAuthor, motherName, noteLine, othersThreads, peopleSections, personChip, pollStore, stateChip, threadState,
   waitingKind, waitingSend, watchHint,
 } from "../telegram.js";
+import { useAction, useKeyedAction } from "../action.js";
 
 // Telegram v2: the assistant answers colleagues in the owner's Telegram on his behalf. Each watched person (or group) has one mother chat: their
 // messages land there and every real piece of work becomes a thread beside it. The "🌐 … — all" chat is the
@@ -139,19 +141,17 @@ export function Chip({ chip, className = "" }) {
 
 export const Dots = () => <span className="agent-dots shrink-0 text-signal" aria-hidden><i /><i /><i /></span>;
 
-export function Toggle({ checked, onChange, label, disabled = false, title }) {
+export function Toggle({ checked, onChange, label, disabled = false, busy = false, title }) {
   return (
-    <Switch.Root
+    <UiSwitch
       checked={checked}
       disabled={disabled}
+      busy={busy}
       onCheckedChange={onChange}
-      dir="ltr"
       title={title}
-      aria-label={label}
-      className="relative h-6 w-11 shrink-0 rounded-full bg-muted transition-colors disabled:opacity-50 data-[state=checked]:bg-primary"
-    >
-      <Switch.Thumb className="block size-5 translate-x-0.5 rounded-full bg-background shadow transition-transform duration-200 data-[state=checked]:translate-x-[1.375rem]" />
-    </Switch.Root>
+      label={label}
+      size="md"
+    />
   );
 }
 
@@ -385,19 +385,22 @@ export function GlobalPanel({ chat, sheet, onCloseSheet }) {
     setHelp(open);
     writeSetting(HELP_KEY, open ? "open" : "closed");
   };
+  // Each switch and button shows it is working until the server answers, and a refusal says so with
+  // «دوباره» (useAction; audit 12-17: these had no busy state).
+  const [pause, pausing] = useAction(async (paused) => {
+    await api("/api/telegram/pause", { method: "POST", body: { paused } });
+    refreshTelegram();
+    toast.success(paused ? t("{name} در تلگرام متوقف شد", { name: BRAND.name }) : t("{name} در تلگرام دوباره روشن شد", { name: BRAND.name }));
+  });
+  const [runAct, acting] = useKeyedAction(async (key, item, action) => {
+    await api(`/api/telegram/waiting/${item.id}`, { method: "POST", body: { action } });
+    refreshTelegram();
+    if (action === "send") toast.success(waitingSend(item.kind, item.op)?.done || t("انجام شد"));
+  });
+  const act = (item, action) => runAct(`${item.id}:${action}`, item, action);
   if (!chat) return null;
   const waiting = feed?.waiting || [];
   const threads = feed?.threads || [];
-  const pause = (paused) =>
-    api("/api/telegram/pause", { method: "POST", body: { paused } }).then(() => {
-      refreshTelegram();
-      toast.success(paused ? t("{name} در تلگرام متوقف شد", { name: BRAND.name }) : t("{name} در تلگرام دوباره روشن شد", { name: BRAND.name }));
-    }, failed);
-  const act = (item, action) =>
-    api(`/api/telegram/waiting/${item.id}`, { method: "POST", body: { action } }).then(() => {
-      refreshTelegram();
-      if (action === "send") toast.success(waitingSend(item.kind, item.op)?.done || t("انجام شد"));
-    }, failed);
   return (
     <PanelShell sheet={sheet} onCloseSheet={onCloseSheet}>
       <details open={help} onToggle={(e) => toggleHelp(e.currentTarget.open)} className="g-box rounded-xl border bg-card px-3 py-2 text-xs leading-6">
@@ -411,7 +414,7 @@ export function GlobalPanel({ chat, sheet, onCloseSheet }) {
         <span className="text-xs">
           {t("{name} در تلگرام:", { name: BRAND.name })} <b className={feed?.paused ? "text-muted-foreground" : "text-ok"}>{feed?.paused ? t("متوقف") : t("روشن")}</b>
         </span>
-        <Toggle checked={Boolean(feed) && !feed.paused} disabled={!feed} onChange={(on) => pause(!on)} label={t("{name} در تلگرام", { name: BRAND.name })} title={t("متوقف: به هیچ پیامی جواب نمی‌دهد؛ پیام‌ها فقط ثبت می‌شوند")} />
+        <Toggle checked={Boolean(feed) && !feed.paused} disabled={!feed} busy={pausing} onChange={(on) => pause(!on)} label={t("{name} در تلگرام", { name: BRAND.name })} title={t("متوقف: به هیچ پیامی جواب نمی‌دهد؛ پیام‌ها فقط ثبت می‌شوند")} />
       </label>
 
       <Heading>{t("منتظر شما ({n})", { n: num(waiting.length) })}</Heading>
@@ -424,14 +427,22 @@ export function GlobalPanel({ chat, sheet, onCloseSheet }) {
                 <span className="min-w-0 flex-1 truncate font-medium" dir="auto"><PersonName personId={item.personId} fallback={item.name} /></span>
                 <span className="shrink-0 tabular-nums text-muted-foreground">{clock(item.at)}</span>
               </p>
-              {waitingKind(item.kind, item.reason, item.op) ? <p className="mt-0.5 text-muted-foreground">{waitingKind(item.kind, item.reason, item.op)}</p> : null}
+              {waitingKind(item.kind, item.reason, item.op) ? (
+                // A model limit is what stops most of these (owner 2026-12-16): amber, so it is the first thing seen.
+                /limit|quota|rate|429|\u0633\u0642\u0641/i.test(String(item.reason || "")) ? (
+                  <p className="mt-1 rounded-md bg-amber-500/10 px-2 py-1 font-medium text-amber-700 dark:text-amber-400" role="status">
+                    ⚠️ {waitingKind(item.kind, item.reason, item.op)}
+                    <span className="block text-[11px] font-normal opacity-80">{t("سقف مدل پر شده؛ سوییچ خودکار به مدل هم‌امتیاز فقط وقتی حسابی آزاد باشد کار می‌کند. «دوباره» را بزنید.")}</span>
+                  </p>
+                ) : <p className="mt-0.5 text-muted-foreground">{waitingKind(item.kind, item.reason, item.op)}</p>
+              ) : null}
               {item.text ? <p className="mt-1 line-clamp-4 whitespace-pre-wrap break-words leading-5" dir="auto">{item.text}</p> : null}
               <div className="mt-2 flex flex-wrap gap-1.5">
                 {waitingSend(item.kind, item.op) ? (
-                  <button type="button" onClick={() => act(item, "send")} className="press rounded-lg bg-primary px-2.5 py-1 text-primary-foreground">{waitingSend(item.kind, item.op).label}</button>
+                  <button type="button" onClick={() => act(item, "send")} disabled={Boolean(acting)} className="press inline-flex items-center gap-1 rounded-lg bg-primary px-2.5 py-1 text-primary-foreground disabled:opacity-60">{acting === `${item.id}:send` ? <Loader2 className="size-3 animate-spin" /> : null}{waitingSend(item.kind, item.op).label}</button>
                 ) : null}
                 {item.chatId ? <button type="button" onClick={() => navigate(item.chatId)} className="press rounded-lg border px-2.5 py-1 hover:bg-muted">{t("باز کردن")}</button> : null}
-                <button type="button" onClick={() => act(item, "dismiss")} className="press rounded-lg px-2.5 py-1 text-muted-foreground hover:bg-muted">{t("ولش کن")}</button>
+                <button type="button" onClick={() => act(item, "dismiss")} disabled={Boolean(acting)} className="press inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-muted-foreground hover:bg-muted disabled:opacity-60">{acting === `${item.id}:dismiss` ? <Loader2 className="size-3 animate-spin" /> : null}{t("ولش کن")}</button>
               </div>
             </li>
           ))}

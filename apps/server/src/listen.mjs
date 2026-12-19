@@ -88,14 +88,16 @@ export const trusts = (list, ip) => net.isIP(ip) > 0 && list.check(ip, net.isIPv
 
 const LOOPBACK = /^(127\.\d+\.\d+\.\d+|::1|::ffff:127\.\d+\.\d+\.\d+)$/;
 const PROXY_HEADERS = ["x-forwarded-for", "forwarded", "x-real-ip", "x-forwarded-host", "x-forwarded-proto", "true-client-ip", "via"];
-// A request from this machine itself: a loopback peer (or the server's own address) that did not come
+// A request from this machine itself: a loopback peer that did not come
 // through a proxy and is not addressed to the public name. Whoever can send one already holds a shell
 // here, and with it the data folder, so a credential from that folder is enough on its own.
 export function fromThisMachine(c, { publicHost = null } = {}) {
   const socket = c.env?.incoming?.socket;
   const peer = String(socket?.remoteAddress || "");
-  const sameHost = LOOPBACK.test(peer) || (peer !== "" && peer === String(socket?.localAddress || ""));
-  if (!sameHost) return false;
+  // Loopback only (audit 2026-12): «peer === the server's own address» also matched a container on a
+  // shared network namespace or a hairpinned connection to the public address, and that skipped
+  // two-step sign-in for the owner token.
+  if (!LOOPBACK.test(peer)) return false;
   if (PROXY_HEADERS.some((h) => c.req.header(h))) return false;
   return !(publicHost && c.req.header("host") === publicHost);
 }

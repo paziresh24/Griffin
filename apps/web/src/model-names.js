@@ -26,10 +26,15 @@ export function humanize(id) {
   return out.join(" ") || String(id || "");
 }
 export function humanModelName(m, family = "") {
+  // A bare id from a run or a usage row («claude-sonnet-5-5», «openai-antigravity2:gemini-4-neon»):
+  // the account part before «:» is not the model's name (audit 12-17: raw slugs in the header pill,
+  // usage pages and confirms — this took only {id,…} objects and turned a string into nothing).
+  if (typeof m === "string") m = { id: m.includes(":") ? m.slice(m.lastIndexOf(":") + 1) : m };
   const given = m?.label || m?.name || "";
   // A name that is only the id again (lower case, no space) is no name.
   const named = given && given !== m?.id && /\s|[A-Z]/.test(given) ? given : humanize(m?.id || given);
-  if (family === "antigravity") {
+  // The same Gemini 4 models on a Google AI Ultra card: «Hydrogen», not «Gemini 4 Hydrogen».
+  if (family === "antigravity" || family === "google-ultra") {
     const bare = named.match(/^Gemini\s+\d+(?:\.\d+)?\s+([A-Za-z]+)$/);
     if (bare && !PLAIN_WORDS.has(bare[1].toLowerCase())) return bare[1];
   }

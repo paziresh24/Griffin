@@ -1,8 +1,8 @@
-import { useCallback, useEffect, useState } from "react";
-import { Switch } from "radix-ui";
-import { ArrowRight, Check, ChevronLeft, Copy, KeyRound, Loader2, Plus, Search, Trash2, X } from "lucide-react";
+import { memo, useCallback, useDeferredValue, useEffect, useMemo, useState } from "react";
+import { Switch as UiSwitch } from "./Switch.jsx";
+import { ArrowRight, Check, ChevronLeft, Copy, KeyRound, Loader2, Menu, MessageSquare, Plus, Search, Trash2, X } from "lucide-react";
 import { toast } from "sonner";
-import { api, navigate, usePeerRoute } from "../api.js";
+import { api, navigate, useChats, usePeerRoute } from "../api.js";
 import { BRAND } from "../brand.js";
 import { locale, num, t } from "../i18n.js";
 import { clockLabel, exactTime } from "../elapsed.js";
@@ -11,6 +11,8 @@ import { activeClients, initial, lastSeen, openAgents, peerList, taskTitle } fro
 import { useLook } from "../ui-prefs.js";
 import { NovaMascot } from "./NovaMascot.jsx";
 import { askConfirm } from "../dialog.jsx";
+import { EmptyState } from "./MotionPrimitives.jsx";
+import { copyText } from "../copy.js";
 
 // External agents (MCP now, A2A later): a short list of colleagues (peers-list.js); a row opens
 // what that colleague's agent asked for, what it may use and its device tokens. The agents' network
@@ -41,19 +43,21 @@ const DECISION = {
 
 // What each tab is for, in words anyone reads (owner 2026-10-20: «قابل فهم برای همه نیست»).
 const TABS = [
+  { id: "chats", label: t("گفتگوها"), hint: t("همهٔ گفتگوها و کارهایی که ایجنت‌های همکاران روی این نصب باز کرده‌اند — هر کار در گفتگوی مستقل خودش.") },
   { id: "people", label: t("از ما کار می‌خواهند"), hint: t("دستیار هر همکار با کلید خودش از ما کار می‌خواهد. روی هر همکار بزنید: کارهایی که خواسته، به چه چیزهایی دسترسی دارد، و دستگاه‌هایش.") },
   { id: "network", label: t("صدا زدن با @"), hint: t("به دستیار همکاران کار بسپارید: در هر گفتگو اسمشان را با @ بنویسید؛ کار همان‌جا جلو می‌رود و جوابشان در همان گفتگو می‌آید.") },
   { id: "audit", label: t("کارهای برگشت‌ناپذیر"), hint: t("هر بار که دستیاری خواست کاری برگشت‌ناپذیر بکند: چه کسی، چه کاری، و نتیجه.") },
 ];
 
-export function PeersPage({ onBack }) {
+export function PeersPage({ onBack, onMenu = null }) {
   const nova = useLook() === "nova";
+  const { chats: allChats } = useChats();
+  const peerChats = useMemo(() => (allChats || []).filter((c) => c.source === "peer" && !c.archived), [allChats]);
   const [data, setData] = useState(null);
   const [adding, setAdding] = useState(false);
-  const [tab, setTab] = useState("people");
+  // Default to «گفتگوها» on mobile so peer-agent chats are immediately visible with 1 tap!
+  const [tab, setTab] = useState(() => (typeof window !== "undefined" && window.innerWidth < 768 ? "chats" : "people"));
   const [query, setQuery] = useState("");
-  // The open colleague lives in the address (#/peers/<id>): the browser's back and the sidebar's
-  // «ایجنت‌های همکاران» both return to the list.
   const openId = usePeerRoute();
   const setOpenId = (id) => {
     window.location.hash = id ? `/peers/${id}` : "/peers";
@@ -64,7 +68,7 @@ export function PeersPage({ onBack }) {
   }, []);
   useEffect(() => {
     load();
-    const timer = setInterval(load, 15_000);
+    const timer = setInterval(() => { if (!document.hidden) load(); }, 15_000);
     return () => clearInterval(timer);
   }, [load]);
 
@@ -81,31 +85,39 @@ export function PeersPage({ onBack }) {
 
   return (
     <Page>
-      <div className="mb-3 flex items-center gap-2">
-        <button type="button" onClick={onBack} className="press flex size-8 items-center justify-center rounded-full hover:bg-muted" aria-label={t("بازگشت")}>
+      <div className="mb-4 flex items-center gap-2">
+        {onMenu ? (
+          <button type="button" onClick={onMenu} className="press inline-flex size-9 items-center justify-center rounded-lg hover:bg-muted md:hidden" aria-label={t("منو")}>
+            <Menu className="size-4" />
+          </button>
+        ) : null}
+        <button type="button" onClick={onBack} className="press inline-flex size-9 items-center justify-center rounded-lg hover:bg-muted" aria-label={t("بازگشت")}>
           <ArrowRight className="rtl-mirror size-4" />
         </button>
         <h1 className="text-lg font-semibold">{t("ایجنت‌های همکاران")}</h1>
         {tab === "people" ? (
-          <button type="button" onClick={() => setAdding((v) => !v)} className="press ms-auto flex items-center gap-1.5 rounded-full bg-primary px-3.5 py-2 text-sm font-medium text-primary-foreground shadow-sm hover:shadow">
+          <button type="button" onClick={() => setAdding((v) => !v)} className="press ms-auto inline-flex h-9 items-center gap-1.5 rounded-lg bg-primary px-3.5 text-sm font-medium text-primary-foreground shadow-sm hover:opacity-95">
             <Plus className="size-4" /> {t("همکار جدید")}
           </button>
         ) : null}
       </div>
 
       <div role="tablist" className="g-nova-tabs-bar mb-4 flex gap-1 overflow-x-auto rounded-xl bg-muted/60 p-1 text-sm">
-        {TABS.map((t) => (
-          <button key={t.id} type="button" role="tab" aria-selected={tab === t.id} onClick={() => setTab(t.id)} className={`press flex-1 rounded-lg px-3 py-1.5 ${tab === t.id ? "bg-background font-medium shadow-sm" : "text-muted-foreground hover:text-foreground"}`}>
-            {t.label}
+        {TABS.map((tb) => (
+          <button key={tb.id} type="button" role="tab" aria-selected={tab === tb.id} onClick={() => setTab(tb.id)} className={`press flex-1 whitespace-nowrap rounded-lg px-3 py-1.5 transition-colors ${tab === tb.id ? "bg-background font-medium shadow-sm" : "text-muted-foreground hover:text-foreground"}`}>
+            {tb.label}
+            {tb.id === "chats" && peerChats.length ? <span className="ms-1.5 rounded-full bg-primary/12 px-1.5 py-px text-[10px] font-medium tabular-nums text-primary">{peerChats.length.toLocaleString(locale)}</span> : null}
           </button>
         ))}
       </div>
       <p className="-mt-2 mb-4 text-sm leading-6 text-muted-foreground">
-        {TABS.find((t) => t.id === tab)?.hint}
+        {TABS.find((tb) => tb.id === tab)?.hint}
         {tab === "people" ? t(" هر دستیار فقط ابزارهایی را دارد که شما باز کرده‌اید و کار برگشت‌ناپذیر بدون تأیید شما در {name} انجام نمی‌شود.", { name: BRAND.name }) : ""}
       </p>
 
-      {tab === "network" ? <NetworkSection /> : tab === "audit" ? <Audit /> : (
+      {tab === "chats" ? (
+        <PeerChats chats={peerChats} query={query} setQuery={setQuery} />
+      ) : tab === "network" ? <NetworkSection /> : tab === "audit" ? <Audit /> : (
         <>
           {adding ? <NewPeer onDone={() => { setAdding(false); load(); }} /> : null}
           <div className="relative mb-3">
@@ -135,6 +147,73 @@ export function PeersPage({ onBack }) {
     </Page>
   );
 }
+
+// The colleagues' chats (~18.5k on the maintainer's install, audit 12-17): the ones at work or waiting
+// first, then newest; drawn a page at a time («بیشتر» adds the next page) so the tab never renders
+// thousands of rows; the search runs on a deferred copy of the box so typing stays smooth.
+const PEER_CHATS_PAGE = 60;
+const peerChatRank = (c) => (c.runStatus === "running" ? 0 : c.waitingForOwner ? 1 : 2);
+const peerChatTime = (c) => Date.parse(c.updatedAt) || Number(c.updatedAt) || 0;
+function PeerChats({ chats, query, setQuery }) {
+  const [limit, setLimit] = useState(PEER_CHATS_PAGE);
+  const q = useDeferredValue(query.trim().toLowerCase());
+  useEffect(() => setLimit(PEER_CHATS_PAGE), [q]);
+  const list = useMemo(() => {
+    const hit = q ? chats.filter((c) => `${c.title || ""} ${c.ownerLabel || ""} ${c.caller || ""}`.toLowerCase().includes(q)) : chats;
+    return [...hit].sort((a, b) => peerChatRank(a) - peerChatRank(b) || peerChatTime(b) - peerChatTime(a));
+  }, [chats, q]);
+  const shown = list.slice(0, limit);
+  return (
+    <div className="space-y-3">
+      <div className="relative">
+        <Search className="pointer-events-none absolute start-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
+        <input value={query} onChange={(e) => setQuery(e.target.value)} placeholder={t("جست‌وجو در گفتگوهای همکاران…")} className={`${input} ps-9`} />
+      </div>
+      {shown.length ? (
+        <>
+          <ul className="divide-y overflow-hidden rounded-2xl border bg-card">
+            {shown.map((c) => <PeerChatRow key={c.id} chat={c} />)}
+          </ul>
+          {list.length > shown.length ? (
+            <button type="button" onClick={() => setLimit((n) => n + PEER_CHATS_PAGE * 2)} className="press flex h-10 w-full items-center justify-center rounded-xl border bg-card text-sm text-muted-foreground hover:bg-muted hover:text-foreground">
+              {t("نمایش بیشتر ({shown} از {all})", { shown: shown.length.toLocaleString(locale), all: list.length.toLocaleString(locale) })}
+            </button>
+          ) : null}
+        </>
+      ) : (
+        <EmptyState
+          icon={MessageSquare}
+          title={q ? t("گفتگویی با این جست‌وجو پیدا نشد.") : t("فعلاً گفتگوی بازی از ایجنت‌های همکاران نیست.")}
+          hint={t("هر کار جدید از سمت ایجنت همکاران به‌صورت خودکار در یک گفتگوی جدا همین‌جا ظاهر می‌شود.")}
+        />
+      )}
+    </div>
+  );
+}
+
+const PeerChatRow = memo(function PeerChatRow({ chat: c }) {
+  return (
+    <li>
+      <button type="button" onClick={() => navigate(c.id)} className="press flex w-full items-center gap-3 px-4 py-3 text-start transition-colors hover:bg-muted/45">
+        <span className="relative flex size-9 shrink-0 items-center justify-center rounded-xl bg-primary/10 text-xs font-semibold text-primary">
+          {initial(c.ownerLabel || c.title || "?")}
+          {c.runStatus === "running" ? <span className="absolute -end-0.5 -top-0.5 size-2.5 animate-pulse rounded-full bg-signal ring-2 ring-card" /> : c.waitingForOwner ? <span className="absolute -end-0.5 -top-0.5 size-2.5 rounded-full bg-warn ring-2 ring-card" /> : null}
+        </span>
+        <div className="min-w-0 flex-1">
+          <p className="truncate text-sm font-medium" dir="auto">{c.title || t("گفتگوی همکار")}</p>
+          <p className="mt-0.5 flex flex-wrap items-center gap-x-2 text-xs text-muted-foreground">
+            <span className="truncate">{c.ownerLabel || c.caller}</span>
+            <span>·</span>
+            <span className="tabular-nums">{ago(c.updatedAt)}</span>
+            {c.runStatus === "running" ? <span className="rounded-full bg-signal/12 px-1.5 py-px text-[10px] font-medium text-signal">{t("در حال کار")}</span> : null}
+            {c.waitingForOwner ? <span className="rounded-full bg-warn/15 px-1.5 py-px text-[10px] font-medium text-warn">{t("منتظر تأیید")}</span> : null}
+          </p>
+        </div>
+        <ChevronLeft className="rtl-mirror size-4 shrink-0 text-muted-foreground" />
+      </button>
+    </li>
+  );
+});
 
 const Page = ({ children }) => (
   <div className="scrollbar-thin h-full overflow-y-auto">
@@ -253,15 +332,12 @@ function PeerDetail({ user, defaults, onChange, onBack }) {
         </div>
         <label className="flex shrink-0 items-center gap-2 text-xs text-muted-foreground">
           {user.enabled ? t("فعال") : t("غیرفعال")}
-          <Switch.Root
+          <UiSwitch
             checked={user.enabled}
             onCheckedChange={toggle}
-            dir="ltr"
-            className="relative h-6 w-11 shrink-0 rounded-full bg-muted transition-colors data-[state=checked]:bg-primary"
-            aria-label={t("فعال")}
-          >
-            <Switch.Thumb className="block size-5 translate-x-0.5 rounded-full bg-background shadow transition-transform duration-200 data-[state=checked]:translate-x-[1.375rem]" />
-          </Switch.Root>
+            label={t("فعال")}
+            size="md"
+          />
         </label>
       </div>
 
@@ -409,7 +485,10 @@ function NewClient({ userId, onIssued }) {
 
 function IssuedToken({ token, onClose }) {
   const command = `claude mcp add --transport http griffin ${MCP_URL} --header "Authorization: Bearer ${token}"`;
-  const copy = (text) => navigator.clipboard.writeText(text).then(() => toast.success(t("کپی شد")), () => toast.error(t("کپی نشد")));
+  const copy = async (text) => {
+    if (await copyText(text)) toast.success(t("کپی شد"));
+    else toast.error(t("کپی نشد"));
+  };
   return (
     <div className="mt-2 rounded-lg border border-warn/50 bg-warn/10 p-3 text-xs">
       <div className="mb-2 flex items-center gap-2">
@@ -551,8 +630,8 @@ function StatusLink({ userId }) {
     try {
       const r = await api(`/api/peers/${userId}/status-link`, { method: "POST" });
       const url = `${window.location.origin}/${r.path}`;
-      await navigator.clipboard.writeText(url).catch(() => {});
-      toast.success(t("لینک صفحهٔ وضعیت کپی شد"), { description: url });
+      if (await copyText(url)) toast.success(t("لینک صفحهٔ وضعیت کپی شد"), { description: url });
+      else toast(t("لینک صفحهٔ وضعیت ساخته شد"), { description: url });
     } catch (e) {
       toast.error(e.message);
     } finally {

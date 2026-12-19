@@ -262,8 +262,25 @@ test("an attached file's text and name reach the engine inert even inside the ow
   assert.match(got, /^@notes\.md را ببین/, "the owner's own text stays live");
   assert.ok(got.includes("@\u200b/data/owner.token"));
   assert.ok(!/^@\/data/m.test(got));
-  assert.ok(got.includes("\u200b/compact") && !/^\/compact/m.test(got), "a leading / in the file is no command");
+  // A "/" on a later line of the message is no command (only the message start is): the file keeps its bytes there.
+  assert.ok(got.includes("\n/compact") && !/^\/compact/.test(got), "a later-line / stays as written");
   assert.ok(got.includes("@\u200b/etc/passwd.log") && !got.includes(": @/etc"), "the file name is inert too");
+  store.close();
+  fs.rmSync(dir, { recursive: true, force: true });
+});
+
+test("a non-Claude engine gets an attached source file byte for byte (no U+200B in its decorators or paths)", async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "griffin-attach-raw-"));
+  const store = openStore(path.join(dir, "db.sqlite"));
+  const { sent, sdk } = fakeSdk("openai");
+  const runner = createRunner({ store, sdk, agentOptions: async () => ({}), log: { error() {}, info() {} } });
+  const chat = store.createChat({ title: "raw" });
+  const source = "@app.route('/x')\n@Component({ templateUrl: './a.html' })\nimport x from '@/lib/x';\n";
+  await runner.send(chat.id, { text: "این را درست کن", images: [], files: [{ name: "app.py", mimeType: "text/plain", data: b64(source) }], ownerText: true });
+  await until(() => sent.length === 1 && !runner.isActive(chat.id));
+  const got = typeof sent[0] === "string" ? sent[0] : sent[0].text;
+  assert.ok(got.includes(source.trimEnd()), "the file text is as written");
+  assert.ok(!got.includes("​"));
   store.close();
   fs.rmSync(dir, { recursive: true, force: true });
 });

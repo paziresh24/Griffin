@@ -21,6 +21,10 @@ const PROPOSAL_MAX = 2000;
 export const routeKey = (peerChatId) => `peer-route:${peerChatId}`;
 // kv: a held proposal the owner may still bring into the chat.
 export const proposalKey = (id) => `proposal:${id}`;
+// kv: a chat this module made (a fork or a new chat) to hold colleagues' messages.
+export const proposalChatKey = (chatId) => `proposal-chat:${chatId}`;
+// «📥 <name>: » heads, however many a title already carries.
+const bareTitle = (title) => String(title || "").replace(/^(?:\s*📥[^:\n]{0,80}:\s*)+/u, "").trim();
 
 export const TRIAGE_PROMPT = `A colleague's agent wants to put a message into one of the owner's chats. Decide where it belongs.
 Reply with ONE line: a word, then «|», then one short Persian reason.
@@ -64,13 +68,18 @@ export async function routeProposal({ store, runner, generate, target, text, pee
   const mapped = saved?.target === target.id ? store.getChat(saved.dest || "") : null;
   if (mapped && reachable(mapped)) return { dest: mapped, routed: mapped.id === target.id ? "here" : "same" };
   const { decision, reason } = await triage({ store, generate, target, text });
+  // A chat made here for colleagues' messages is not forked again (2026-12 audit: «📥 سانیج: 📥 سانیج: …»
+  // forks of forks): what is not for it goes to a new chat; what is, joins it.
+  const madeHere = Boolean(store.getKv(proposalChatKey(target.id)));
   let out;
-  if (decision === "mine" && !ownerBusy(store, runner, target.id, now)) out = { dest: target, routed: "here", reason };
-  else if (decision === "new") {
-    const chat = store.createChat({ title: `📥 ${label}: ${autoTitle(text)}`.slice(0, 120), model: target.model || null, mode: target.mode || "auto", agent: target.agent, provider: target.provider });
+  if (decision === "mine" && (madeHere || !ownerBusy(store, runner, target.id, now))) out = { dest: target, routed: "here", reason };
+  else if (decision === "new" || madeHere) {
+    const chat = store.createChat({ title: `📥 ${label}: ${autoTitle(bareTitle(text) || text)}`.slice(0, 120), model: target.model || null, mode: target.mode || "auto", agent: target.agent, provider: target.provider });
+    store.setKv(proposalChatKey(chat.id), true);
     out = { dest: chat, routed: "new", reason };
   } else {
-    const fork = await forkChat({ store, runner, parent: target, title: `📥 ${label}: ${target.title || ""}` });
+    const fork = await forkChat({ store, runner, parent: target, title: `📥 ${label}: ${bareTitle(target.title)}` });
+    store.setKv(proposalChatKey(fork.id), true);
     out = { dest: fork, routed: "fork", reason, card: true, mine: decision === "mine" };
   }
   store.setKv(routeKey(peerChatId), { target: target.id, dest: out.dest.id });

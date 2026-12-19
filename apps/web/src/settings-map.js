@@ -22,6 +22,7 @@ export const SETTINGS_PAGES = [
     sections: [
       { id: "appearance", label: t("ظاهر و چیدمان"), description: t("روی هر قسمت پیش‌نمایش بزنید تا گزینه‌هایش بیاید؛ تغییرها همان لحظه دیده می‌شوند.") },
       { id: "chat", label: t("گفتگو و اعلان"), description: t("رفتار کادر پیام، ادامهٔ خودکار کار و اعلان روی همین دستگاه.") },
+      { id: "voice", label: t("صدا و گفتار"), description: t("میکروفون کادر پیام و تبدیل پیام‌های صوتی به متن: سرویس، کلید (اختصاصی یا کلید یکی از موتورها)، پراکسی و تست اتصال.") },
     ],
   },
   {
@@ -116,6 +117,8 @@ const ALIASES = {
   security: "account",
   notifications: "chat",
   composer: "chat",
+  stt: "voice",
+  dictation: "voice",
   doctor: "health",
   status: "health",
   system: "health",

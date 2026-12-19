@@ -163,7 +163,8 @@ export function createAgentSettingsTools({ store, catalogNames, mayRename = (cha
             type: "text",
             text: JSON.stringify({
               agent: profile.id,
-              allPlatform: Boolean(profile.meta?.allPlatform),
+              allTools: Boolean(profile.meta?.allTools || profile.meta?.allPlatform),
+              allPlatform: Boolean(profile.meta?.allTools || profile.meta?.allPlatform),
               disabled: profile.meta?.disabled || [],
               tools,
             }),

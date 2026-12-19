@@ -7,14 +7,18 @@ import {
 import { Streamdown } from "streamdown";
 import { code } from "@streamdown/code";
 import { motion } from "motion/react";
+import { Collapse } from "./MotionPrimitives.jsx";
+import { humanModelName } from "../model-names.js";
+import { useApiBase } from "../base.js";
+import { Dialog, Popover } from "radix-ui";
 import {
   AlertCircle, Archive, ArrowDown, ArrowUp, Brain, Check, ChevronDown, Clock, Copy, CornerDownLeft, FileText, ImagePlus, Info, ListTodo, Loader2, Mic, MicOff, Network, Pencil, Plus, Quote, RotateCcw, Send, SlidersHorizontal, Sparkles, Square, StickyNote, Wrench, X, Zap,
 } from "lucide-react";
 import { ToolCard } from "./Tool.jsx";
+import { ChatFind } from "./ChatFind.jsx";
 import { formatAnsweredAt, formatDuration, splitRun, toolProps, WorkLog } from "./Work.jsx";
-import { textDir } from "../dir.js";
+import { cleanMarkdownText, textDir } from "../dir.js";
 import { DirBlock } from "./DirBlock.jsx";
-import { Dialog } from "radix-ui";
 import { filesLine, rewindChoices, textBackToBox } from "../rewind.js";
 import { AgentGlyph, EffortPicker, ModeToggle, ModelPicker, loadDoctor, useRunAccount } from "./Controls.jsx";
 import { agentMeta } from "../brand.js";
@@ -50,7 +54,7 @@ import { TasksPeek } from "./TasksPeek.jsx";
 import { inPeek, queueDropped, queueLabel, queueRemoved } from "../queue-peek.js";
 import { UsageAdvice } from "./UsageAdvice.jsx";
 import { UsageRing } from "./ComposerStats.jsx";
-import { WhyButton, WhyFlag, WhyPanel } from "./Why.jsx";
+import { WhyButton, WhyPanel } from "./Why.jsx";
 import { phaseLabel } from "../run-phase.js";
 import { answerItems, chapterAnchor } from "../chat-tools.js";
 import { ChapterDivider, ChapterToc, ChatSuggestions, SuggestionCard } from "./ChatTools.jsx";
@@ -58,7 +62,8 @@ import { fill } from "../fill.js";
 import { useFlag, useLook, useUiPrefs } from "../ui-prefs.js";
 import { MessageBoundary } from "../boundary.js";
 import { useAutosize } from "../autosize.js";
-import { escCancels } from "../keys.js";
+import { createEscArm, escCancels } from "../keys.js";
+import { copyText } from "../copy.js";
 import { clockLabel, exactTime, fullAgo } from "../elapsed.js";
 import { answerTokens } from "../tokens-format.js";
 import { MentionPart } from "./Mention.jsx";
@@ -97,7 +102,10 @@ function riseFromComposer(bubble) {
 // frame. The content is put at its new place and starts from where it was: one translate, carried
 // over when more comes mid-slide. Not on a chat's first draw, not when he has scrolled up to read.
 const GLIDE_MS = 260;
-function useGlide(viewport, content, settled) {
+// `follow`: assistant-ui's Viewport keeps the thread at its end itself (autoScroll); then it is the one
+// writer of scrollTop and this only slides the content (audit 12-17: both wrote it in the same
+// ResizeObserver round — a jitter and «ResizeObserver loop» errors).
+function useGlide(viewport, content, settled, follow = true) {
   useLayoutEffect(() => {
     const view = viewport.current;
     const box = content.current;
@@ -120,7 +128,7 @@ function useGlide(viewport, content, settled) {
       height = next;
       if (grew <= 0 || !pinned || !settled.current) return;
       const from = offset() + grew;
-      view.scrollTop = view.scrollHeight;
+      if (!follow) view.scrollTop = view.scrollHeight;
       if (from > view.clientHeight) return; // a whole page arrived (older messages, a reload): no slide
       glide?.cancel();
       glide = box.animate([{ transform: `translateY(${from}px)` }, { transform: "none" }], { duration: GLIDE_MS, easing: "cubic-bezier(0.2, 0, 0, 1)" });
@@ -134,7 +142,7 @@ function useGlide(viewport, content, settled) {
       view.removeEventListener("scroll", onScroll);
       view.removeEventListener("griffin:pin", pin);
     };
-  }, [viewport, content, settled]);
+  }, [viewport, content, settled, follow]);
 }
 
 const plugins = { code };
@@ -158,6 +166,18 @@ const answerLabels = {
   downloadTableAsMarkdown: t("دانلود جدول به‌صورت Markdown"),
   viewFullscreen: t("تمام‌صفحه"),
   exitFullscreen: t("خروج از تمام‌صفحه"),
+  // The «open this link?» dialog and the image/diagram buttons were still English (audit 12-17).
+  copyLink: t("کپی پیوند"),
+  openLink: t("باز کردن پیوند"),
+  openExternalLink: t("باز کردن پیوند بیرونی؟"),
+  externalLinkWarning: t("این پیوند به سایتی بیرون از این‌جا می‌رود. مطمئن شوید نشانی‌اش درست است."),
+  downloadFile: t("دانلود فایل"),
+  downloadImage: t("دانلود تصویر"),
+  imageNotAvailable: t("تصویر در دسترس نیست"),
+  downloadDiagram: t("دانلود نمودار"),
+  resetView: t("بازگشت به اندازهٔ اول"),
+  zoomIn: t("بزرگ‌نمایی"),
+  zoomOut: t("کوچک‌نمایی"),
 };
 
 export function Thread({
@@ -189,8 +209,9 @@ export function Thread({
   const chatContext = useMemo(() => ({ chatId, readOnly, settled }), [chatId, readOnly]);
   return (
     <ChatContext.Provider value={chatContext}>
-    <ThreadPrimitive.Root data-griffin-chat="" className="flex h-full min-h-0 flex-col">
+    <ThreadPrimitive.Root data-griffin-chat="" className="relative flex h-full min-h-0 flex-col">
       {header}
+      {compact || !chatId ? null : <ChatFind chatId={chatId} />}
       {readOnly ? null : <SelectionActions canSide={canSide} />}
       <ThreadBody
         runInfo={runInfo}
@@ -239,13 +260,24 @@ function ThreadSkeleton() {
 function LoadEarlier({ earlier, onLoad }) {
   const ref = useRef(null);
   const [busy, setBusy] = useState(false);
+  // Older messages go in above what is on screen: the thread keeps its distance from the end, so what
+  // the owner was reading stays where it was (audit 12-17: the page jumped to the new top).
   const load = async () => {
     if (busy) return;
     setBusy(true);
+    const view = ref.current?.closest("[data-griffin-thread]");
+    const fromEnd = view ? view.scrollHeight - view.scrollTop : null;
     try {
       await onLoad();
+    } catch (error) {
+      toast.error(t("پیام‌های قبلی نیامد: {message}", { message: error?.message || "" }));
     } finally {
       setBusy(false);
+    }
+    if (view && fromEnd != null) {
+      const keep = () => { view.scrollTop = view.scrollHeight - fromEnd; };
+      keep();
+      requestAnimationFrame(keep);
     }
   };
   const loadRef = useRef(load);
@@ -260,7 +292,8 @@ function LoadEarlier({ earlier, onLoad }) {
   }, [earlier]);
   return (
     <div className="flex justify-center py-3">
-      <button ref={ref} type="button" onClick={load} disabled={busy} className="rounded-full border px-3 py-1 text-xs text-muted-foreground hover:bg-muted disabled:opacity-60">
+      <button ref={ref} type="button" data-load-earlier="" onClick={load} disabled={busy} className="press inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs text-muted-foreground hover:bg-muted disabled:opacity-60">
+        {busy ? <Loader2 className="size-3 animate-spin" aria-hidden /> : null}
         {busy ? t("در حال بارگذاری…") : t("پیام‌های قبلی ({toLocaleString})", { toLocaleString: earlier.toLocaleString(locale) })}
       </button>
     </div>
@@ -291,7 +324,7 @@ function ThreadBody({ runInfo, readOnly, agentLabel, agent, fresh, recentTitles,
     if (viewport.current) viewport.current.scrollTop = viewport.current.scrollHeight;
   }, [count, settled]);
   const content = useRef(null);
-  useGlide(viewport, content, settled);
+  useGlide(viewport, content, settled, !showHero);
 
   return (
     // The hero has no messages to follow; a tall home-page board would be pulled to its bottom.
@@ -567,10 +600,22 @@ function SetupCard() {
   const [later, setLater] = useState(readLater);
   useEffect(() => {
     let alive = true;
-    api("/api/setup").then((r) => alive && setSetup(r), () => {});
-    loadDoctor().then((r) => alive && setReport(r));
+    let idleId = null;
+    let timerId = null;
+    api("/api/setup").then((r) => {
+      if (!alive) return;
+      setSetup(r);
+      // Avoid a 5.7 s 21-engine probe right on home-page open when setup is already done:
+      // run immediately only when an engine is missing, otherwise wait for idle time.
+      const ask = () => loadDoctor().then((rep) => alive && setReport(rep));
+      if (r?.needsEngine) ask();
+      else if (typeof window !== "undefined" && window.requestIdleCallback) idleId = window.requestIdleCallback(ask, { timeout: 10_000 });
+      else timerId = setTimeout(ask, 8_000);
+    }, () => {});
     return () => {
       alive = false;
+      if (idleId != null && window.cancelIdleCallback) window.cancelIdleCallback(idleId);
+      if (timerId != null) clearTimeout(timerId);
     };
   }, []);
   const items = setupItems(setup, report).filter((item) => !later.has(item.id));
@@ -718,13 +763,13 @@ function subscribeClock(onChange) {
 // the message (owner 2026-12-08: «همیشه نشون بده، الان باید موس رو بیارم»); the exact date and time
 // (weekday, seconds) as its tooltip. The Karsara skin
 // keeps Karsara's elapsed time («۲ روز و ۲ ساعت پیش»), as its owner reads it today.
-const MessageTime = memo(function MessageTime({ at }) {
+const MessageTime = memo(function MessageTime({ at, className = "text-xs text-muted-foreground" }) {
   useSyncExternalStore(subscribeClock, () => tickClock.tick, () => 0);
   const exact = useMemo(() => exactTime(at), [at]);
   const text = useFlag("timeAgo") ? fullAgo(at) : clockLabel(at);
   if (!text) return null;
   return (
-    <span className="g-msg-time text-xs text-muted-foreground" title={exact}>
+    <span className={`g-msg-time ${className}`} title={exact}>
       {text}
     </span>
   );
@@ -907,21 +952,28 @@ function UserMessage() {
           <EditBox
             value={editing}
             onChange={setEditing}
-            onKeyDown={(e) => { if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) act({ text: editing }); if (e.key === "Escape") setEditing(null); }}
+            onKeyDown={(e) => {
+              if (e.key === "Enter" && (e.metaKey || e.ctrlKey) && editing.trim()) setRewindOpen({ text: editing });
+              // Esc closes only an untouched box: typed changes are never dropped by one key.
+              if (e.key === "Escape" && editing === text) setEditing(null);
+            }}
           />
           <div className="mt-1 flex items-center gap-2 px-1">
-            <button type="button" disabled={busy || !editing.trim()} onClick={() => act({ text: editing })} className="press inline-flex items-center gap-1 rounded-lg bg-primary px-3 py-1.5 text-xs font-medium text-primary-foreground disabled:opacity-60">
+            {/* Sending again rewinds the chat to here; the files the agent edited since then go back
+                only when the owner picks it in the dialog (audit 12-17: they were reverted silently). */}
+            <button type="button" disabled={busy || !editing.trim()} onClick={() => setRewindOpen({ text: editing })} className="press inline-flex items-center gap-1 rounded-lg bg-primary px-3 py-1.5 text-xs font-medium text-primary-foreground disabled:opacity-60">
               {busy ? <Loader2 className="size-3 animate-spin" /> : <ArrowUp className="size-3" />} {busy ? t("در حال ارسال…") : t("ارسال دوباره")}
             </button>
             <button type="button" onClick={() => setEditing(null)} className="press rounded-lg px-2 py-1.5 text-xs text-muted-foreground hover:bg-muted">{t("انصراف")}</button>
           </div>
         </div>
+        {rewindOpen ? <RewindDialog chatId={chatId} eventId={eventId} busy={busy} resend={editing} onRun={(body) => act({ ...body, text: editing })} onClose={() => setRewindOpen(false)} /> : null}
       </MessagePrimitive.Root>
     );
   }
 
   return (
-    <MessagePrimitive.Root ref={root} className={`${custom?.sendState ? "" : entering} group my-3 flex flex-col items-start ${busy ? "g-rewinding g-rewinding-self" : ""}`}>
+    <MessagePrimitive.Root ref={root} className={`${custom?.sendState ? "" : entering} group mb-1 mt-3 flex flex-col items-start ${busy ? "g-rewinding g-rewinding-self" : ""}`}>
       {/* Only here: the person's Persian name and photo come from the Telegram page's poller, which an
           ordinary chat must not start. The bubble keeps the stored name: the transcript was written with it. */}
       {colleague ? (
@@ -959,20 +1011,22 @@ function UserMessage() {
       {label ? <span className="mt-1 flex items-center gap-1 text-xs text-muted-foreground"><ListTodo className="size-3" /> {label}</span> : null}
       {custom?.sendState ? <SendState state={custom.sendState} clientId={custom.clientId} reason={custom.sendError} /> : null}
       {busy ? <span className="mt-1 flex items-center gap-1.5 text-xs text-muted-foreground"><Loader2 className="size-3 animate-spin" /> {t("در حال برگشت به اینجا…")}</span> : null}
-      {rewindOpen ? <RewindDialog chatId={chatId} eventId={eventId} busy={busy} onRun={act} onClose={() => setRewindOpen(false)} /> : null}
+      {rewindOpen ? <RewindDialog chatId={chatId} eventId={eventId} busy={busy} resend={typeof rewindOpen === "object" ? rewindOpen.text : null} onRun={(body) => act(typeof rewindOpen === "object" ? { ...body, text: rewindOpen.text } : body)} onClose={() => setRewindOpen(false)} /> : null}
       {/* Zero height: shown on hover under the bubble without moving the thread. items-start: it hangs
           below the line above (centred on a zero-height row it rose over the label/time above it). On a
           touch screen, where it always shows, it takes its height, so a wrapped line never overlaps. */}
-      <span className="g-msg-actions mt-1 flex h-0 flex-wrap items-start gap-x-3 gap-y-1 overflow-visible whitespace-nowrap leading-4 pointer-coarse:h-auto pointer-coarse:items-center">
+      {/* Time and the message's actions as one row of 28px icons with tooltips (588 §3: the worded
+          links hung out of a zero-height row and ran into the next turn). */}
+      <span className="g-msg-actions mt-1 flex min-h-7 flex-wrap items-center gap-0.5 whitespace-nowrap leading-4">
         <MessageTime at={createdAt} />
         {links ? <CopyMessage text={shown} labeled /> : null}
         {canEdit && links ? (
           <>
-            <button type="button" onClick={rewind} disabled={busy} title={t("گفتگو از اینجا به بعد پاک می‌شود")} className="inline-flex items-center gap-1 text-[11px] text-muted-foreground opacity-0 transition-opacity hover:text-foreground focus-visible:opacity-100 group-hover:opacity-100 pointer-coarse:opacity-100">
-              <RotateCcw className="size-3" /> {t("برگشت به اینجا")}
+            <button type="button" onClick={rewind} disabled={busy} title={t("برگشت به اینجا — گفتگو از اینجا به بعد پاک می‌شود")} aria-label={t("برگشت به اینجا")} className={MSG_ACTION}>
+              <RotateCcw className="size-3.5" />
             </button>
-            <button type="button" onClick={() => setEditing(text)} title={t("ویرایش و ارسال دوباره")} className="inline-flex items-center gap-1 text-[11px] text-muted-foreground opacity-0 transition-opacity hover:text-foreground focus-visible:opacity-100 group-hover:opacity-100 pointer-coarse:opacity-100">
-              <Pencil className="size-3" /> {t("ویرایش")}
+            <button type="button" onClick={() => setEditing(text)} title={t("ویرایش و ارسال دوباره")} aria-label={t("ویرایش و ارسال دوباره")} className={MSG_ACTION}>
+              <Pencil className="size-3.5" />
             </button>
           </>
         ) : null}
@@ -980,6 +1034,9 @@ function UserMessage() {
     </MessagePrimitive.Root>
   );
 }
+
+// One look for the small actions under a message: a 28px icon, seen on hover (always on touch).
+const MSG_ACTION = "press inline-flex size-7 items-center justify-center rounded-md text-muted-foreground opacity-0 transition-opacity hover:bg-muted hover:text-foreground focus-visible:opacity-100 disabled:opacity-40 group-hover:opacity-100 pointer-coarse:opacity-100";
 
 // «ویرایش و ارسال دوباره»: as tall as the text, up to most of the screen.
 function EditBox({ value, onChange, onKeyDown }) {
@@ -991,11 +1048,15 @@ function EditBox({ value, onChange, onKeyDown }) {
 // Copy a message the owner (or a colleague) sent, as it reads in the bubble.
 function CopyMessage({ text, labeled = false }) {
   const [copied, setCopied] = useState(false);
-  const copy = () => navigator.clipboard?.writeText(text).then(() => { setCopied(true); setTimeout(() => setCopied(false), 1500); }, () => toast.error(t("کپی نشد")));
+  const copy = async () => {
+    if (!(await copyText(text))) return toast.error(t("کپی نشد"));
+    setCopied(true);
+    setTimeout(() => setCopied(false), 1500);
+  };
   const Icon = copied ? Check : Copy;
   return labeled ? (
-    <button type="button" onClick={copy} title={t("کپی پیام")} className="inline-flex items-center gap-1 text-[11px] text-muted-foreground opacity-0 transition-opacity hover:text-foreground focus-visible:opacity-100 group-hover:opacity-100 pointer-coarse:opacity-100">
-      <Icon className="size-3" /> {copied ? t("کپی شد") : t("کپی")}
+    <button type="button" onClick={copy} title={copied ? t("کپی شد") : t("کپی پیام")} aria-label={t("کپی پیام")} className={MSG_ACTION}>
+      <Icon className={`size-3.5 ${copied ? "text-ok" : ""}`} />
     </button>
   ) : (
     <button type="button" onClick={copy} title={t("کپی پیام")} className="press rounded-md p-1 text-muted-foreground hover:bg-muted hover:text-foreground">
@@ -1013,10 +1074,14 @@ function SendState({ state, clientId, reason }) {
         <AlertCircle className="size-4 shrink-0" />
         <span className="font-medium">{FAILED_LABEL}</span>
         {reason ? <span className="min-w-0 flex-1 basis-40 text-foreground/80" dir="auto">{reason}</span> : null}
-        <button type="button" onClick={() => retrySend(clientId)} className="g-btn inline-flex min-h-9 items-center gap-1 rounded-lg border border-bad/50 bg-background px-3 py-1 text-xs text-foreground hover:bg-muted">
-          <RotateCcw className="size-3.5" /> {t("ارسال دوباره")}
-        </button>
-        <button type="button" onClick={() => editSend(clientId)} className="min-h-9 px-2 text-muted-foreground underline-offset-4 hover:text-foreground hover:underline">{t("ویرایش")}</button>
+        <span className="ms-auto flex items-center gap-1">
+          <button type="button" onClick={() => retrySend(clientId)} title={t("ارسال دوباره")} aria-label={t("ارسال دوباره")} className="g-btn press inline-flex size-9 items-center justify-center rounded-lg border border-bad/50 bg-background text-foreground hover:bg-muted">
+            <RotateCcw className="size-4" />
+          </button>
+          <button type="button" onClick={() => editSend(clientId)} title={t("ویرایش — به کادر پیام برمی‌گردد")} aria-label={t("ویرایش")} className="press inline-flex size-9 items-center justify-center rounded-lg text-muted-foreground hover:bg-background/60 hover:text-foreground">
+            <Pencil className="size-4" />
+          </button>
+        </span>
       </div>
     );
   }
@@ -1106,19 +1171,23 @@ function KeptActions() {
   if (!bar) return null;
   const { id, closable } = bar;
   const chat = record && record.id === id ? record : null;
+  // `done` is said only when the step really happened: a declined confirm returns false, and a failure
+  // throws (audit 12-17: a failed retry still showed a green «دوباره اجرا شد»).
   const act = async (fn, done) => {
     setBusy(true);
     try {
-      await fn();
-      if (done) toast.success(done);
+      const out = await fn();
+      if (done && out !== false) toast.success(done);
     } catch (error) {
       toast.error(error.status === 409 ? t("هنوز در حال کار است") : error.message || t("انجام نشد"));
     } finally {
       setBusy(false);
     }
   };
-  // custom.onRetry already reports its own error to the chat (runtime.jsx onError).
-  const retry = () => act(kept ? custom.onRetry : () => api(`/api/chats/${id}/retry`, { method: "POST" }));
+  // The same request custom.onRetry makes, asked here so its failure reaches this bar (onRetry swallows
+  // it into the chat's onError and resolved as if it had worked).
+  const retry_ = () => api(`/api/chats/${id}/retry`, { method: "POST" });
+  const retry = () => act(retry_);
   // «دوباره با…»: the engine that failed is not tried again — the chat moves to the engine picked here
   // (its session handle goes with the provider change, the next run reseeds from the text) and the
   // failed message / last turn goes on at once (owner 2026-12-12).
@@ -1126,11 +1195,10 @@ function KeptActions() {
     act(async () => {
       if (!chat || !model || model === (chat.model || "")) return retry_();
       const heavy = isHeavyModel(model);
-      if (heavy && !(await askConfirm(t("{what} از سهمیهٔ پلن بیشتر مصرف می‌کند. مطمئنی؟", { what: model }), { danger: true, yes: t("بله، اجرا شود") }))) return;
+      if (heavy && !(await askConfirm(t("{what} از سهمیهٔ پلن بیشتر مصرف می‌کند. مطمئنی؟", { what: humanModelName(model) }), { danger: true, yes: t("بله، اجرا شود") }))) return false;
       await api(`/api/chats/${id}`, { method: "PATCH", body: { model, ...(heavy ? { confirm: true } : {}) } });
       await retry_();
     }, t("روی موتور تازه دوباره اجرا شد"));
-  const retry_ = () => (kept ? custom.onRetry() : api(`/api/chats/${id}/retry`, { method: "POST" }));
   const picker = chat ? (
     <span className="inline-flex items-center gap-1">
       <span>{t("دوباره با")}</span>
@@ -1138,62 +1206,82 @@ function KeptActions() {
     </span>
   ) : null;
   const resolve = () => act(() => api(`/api/chats/${id}/resolve`, { method: "POST" }), t("حل شد"));
-  const close = () =>
+  // Archiving is its own, clearly named icon and asks first (audit 12-17: a «بستن» here archived the
+  // whole chat while it read like closing the warning; «حل شد» is the one that clears the warning).
+  const archive = () =>
     act(async () => {
+      if (!(await askConfirm(t("این گفتگو بایگانی شود؟ از فهرست کنار می‌رود و هر وقت بخواهید برمی‌گردد."), { yes: t("بایگانی") }))) return false;
       await api(`/api/chats/${id}`, { method: "PATCH", body: { archived: true } });
       navigate(null);
-    }, t("بسته شد"));
+    }, t("گفتگو بایگانی شد"));
   const line = kept ? t("ایجنت جوابی نداد؛ پیامت نگه داشته شد.") : t("این کار با خطا تمام شد.");
   if (karsara) {
     return (
-      <div className="g-box mt-2 flex flex-wrap items-center gap-3 rounded-xl border bg-card px-3 py-2 text-sm" dir={isRtl ? "rtl" : "ltr"}>
+      <div className="g-box mt-2 flex flex-wrap items-center gap-2 rounded-xl border bg-card px-3 py-2 text-sm" dir={isRtl ? "rtl" : "ltr"}>
         <span className="text-bad">{line}</span>
-        <button type="button" disabled={busy} onClick={retry} className="g-btn inline-flex min-h-11 min-w-28 items-center justify-center gap-1.5 rounded-lg border px-3 hover:bg-muted disabled:opacity-50">
-          <RotateCcw className="size-4" /> {t("دوباره")}
+        <button type="button" disabled={busy} onClick={retry} title={t("تلاش دوباره")} aria-label={t("تلاش دوباره")} className="g-btn inline-flex h-9 items-center justify-center gap-1.5 rounded-lg border px-3 hover:bg-muted disabled:opacity-50">
+          <RotateCcw className={`size-4 ${busy ? "animate-spin" : ""}`} /> {t("دوباره")}
         </button>
         {picker}
-        <button type="button" disabled={busy} onClick={resolve} className="g-btn inline-flex min-h-11 items-center justify-center gap-1.5 rounded-lg border px-3 hover:bg-muted disabled:opacity-50">
-          <Check className="size-4" /> {t("حل شد")}
+        <button type="button" disabled={busy} onClick={resolve} title={t("حل شد — بستن هشدار خطا")} aria-label={t("حل شد")} className="g-btn inline-flex size-9 items-center justify-center rounded-lg border hover:bg-muted disabled:opacity-50">
+          <Check className="size-4" />
         </button>
         {closable ? (
-          <button type="button" disabled={busy} onClick={close} className="inline-flex min-h-11 items-center gap-1.5 px-3 text-muted-foreground underline-offset-4 hover:text-foreground hover:underline disabled:opacity-60">
-            <Archive className="size-4" /> {t("بستن")}
+          <button type="button" disabled={busy} onClick={archive} title={t("بایگانی کردن این گفتگو")} aria-label={t("بایگانی کردن این گفتگو")} className="press inline-flex size-9 items-center justify-center rounded-lg text-muted-foreground hover:bg-muted hover:text-foreground disabled:opacity-60">
+            <Archive className="size-4" />
           </button>
         ) : null}
       </div>
     );
   }
   return (
-    <div className="mt-1 flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
+    <div className="mt-1.5 flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
       <span className="text-bad">{line}</span>
-      <button type="button" disabled={busy} onClick={retry} className="inline-flex items-center gap-1 rounded-md border px-2 py-0.5 hover:bg-muted disabled:opacity-50">
-        <RotateCcw className="size-3" /> {t("دوباره")}
+      <button type="button" disabled={busy} onClick={retry} title={t("تلاش دوباره")} aria-label={t("تلاش دوباره")} className="press inline-flex size-7 items-center justify-center rounded-lg border bg-card text-foreground hover:bg-muted disabled:opacity-50">
+        <RotateCcw className={`size-3.5 ${busy ? "animate-spin" : ""}`} />
       </button>
       {picker}
-      <button type="button" disabled={busy} onClick={resolve} className="inline-flex items-center gap-1 rounded-md border px-2 py-0.5 hover:bg-muted disabled:opacity-50">
-        <Check className="size-3" /> {t("حل شد")}
+      <button type="button" disabled={busy} onClick={resolve} title={t("حل شد — بستن هشدار خطا")} aria-label={t("حل شد")} className="press inline-flex size-7 items-center justify-center rounded-lg border bg-card hover:bg-muted hover:text-foreground disabled:opacity-50">
+        <Check className="size-3.5" />
       </button>
       {closable ? (
-        <button type="button" disabled={busy} onClick={close} className="inline-flex items-center gap-1 rounded-md px-2 py-0.5 hover:bg-muted disabled:opacity-50">
-          <Archive className="size-3" /> {t("بستن")}
+        <button type="button" disabled={busy} onClick={archive} title={t("بایگانی کردن این گفتگو")} aria-label={t("بایگانی کردن این گفتگو")} className="press inline-flex size-7 items-center justify-center rounded-lg hover:bg-muted hover:text-foreground disabled:opacity-50">
+          <Archive className="size-3.5" />
         </button>
       ) : null}
     </div>
   );
 }
 
-// «نوا»: the streaming answer's new words fade in quietly — Streamdown's own `animated`, only while the
-// text streams (old answers stay still). No caret: a dot after the text read as noise (owner 2026-12-05).
-const NOVA_WORDS = { animation: "fadeIn", duration: 180, easing: "ease-out", sep: "word" };
+// Smooth streaming word fade-in across ALL skins (disabled automatically when reduced-motion is set).
+const NOVA_WORDS = { animation: "fadeIn", duration: 160, easing: "ease-out", sep: "word" };
+const MARKDOWN_RENDER_CAP = 32_000;
+function sliceAtLine(text, limit) {
+  if (text.length <= limit) return text;
+  const nl = text.lastIndexOf("\n", limit);
+  return text.slice(0, nl > limit * 0.7 ? nl : limit);
+}
 // Live chunks update the current text without re-rendering earlier narration and answers.
 const MarkdownText = memo(function MarkdownText({ text, streaming, compact = false }) {
-  const dir = chatDir(text);
-  const nova = useLook() === "nova";
+  const [expanded, setExpanded] = useState(false);
+  const cleaned = useMemo(() => (streaming ? String(text || "") : cleanMarkdownText(text)), [text, streaming]);
+  const capped = !streaming && !expanded && cleaned.length > MARKDOWN_RENDER_CAP;
+  const shown = useMemo(() => (capped ? sliceAtLine(cleaned, MARKDOWN_RENDER_CAP) : cleaned), [cleaned, capped]);
+  const dir = chatDir(shown);
   return (
     <div className={`sd-block ${compact ? "leading-7" : "g-answer leading-8"} [&_pre]:my-2`} dir={dir}>
-      <Streamdown dir={dir} BlockComponent={DirBlock} plugins={plugins} controls={controls} isAnimating={streaming} animated={nova ? NOVA_WORDS : undefined} shikiTheme={shikiTheme} translations={answerLabels}>
-        {text}
+      <Streamdown dir={dir} BlockComponent={DirBlock} plugins={plugins} controls={controls} isAnimating={streaming} animated={streaming ? NOVA_WORDS : undefined} shikiTheme={shikiTheme} translations={answerLabels}>
+        {shown}
       </Streamdown>
+      {capped ? (
+        <button
+          type="button"
+          onClick={() => setExpanded(true)}
+          className="press mt-2 inline-flex items-center gap-1.5 rounded-lg border bg-muted/50 px-3 py-1.5 text-xs text-muted-foreground hover:bg-muted hover:text-foreground"
+        >
+          {t("نمایش ادامهٔ پیام ({n} نویسه)", { n: (cleaned.length - shown.length).toLocaleString(locale) })}
+        </button>
+      ) : null}
     </div>
   );
 });
@@ -1201,22 +1289,23 @@ const MarkdownText = memo(function MarkdownText({ text, streaming, compact = fal
 function Reasoning({ text, status }) {
   const [open, setOpen] = useState(false);
   const running = status?.type === "running";
-  const dir = chatDir(text);
+  const cleaned = useMemo(() => (running ? String(text || "") : cleanMarkdownText(text)), [text, running]);
+  const dir = chatDir(cleaned);
   return (
     <div className={`g-think my-1.5 ${running ? "is-running" : ""}`}>
-      <button type="button" onClick={() => setOpen(!open)} className="flex items-center gap-1.5 text-sm text-muted-foreground hover:text-foreground">
+      <button type="button" onClick={() => setOpen(!open)} aria-expanded={open || running} className="flex items-center gap-1.5 text-sm text-muted-foreground transition-colors hover:text-foreground">
         <Brain className="g-think-brain size-4" />
-        <span className={running ? "g-think-label agent-pulse" : "g-think-label"}>{running ? t("در حال فکر کردن") : t("فکر کرد")}</span>
-        <ChevronDown className={`size-3.5 transition-transform ${open ? "rotate-180" : ""}`} />
+        <span className={running ? "g-think-label agent-pulse" : "g-think-label"}>{running ? t("در حال فکر کردن") : t("فکر کردن")}</span>
+        <ChevronDown className={`size-3.5 transition-transform duration-200 ${open ? "rotate-180" : ""}`} />
       </button>
-      {open || running ? (
+      <Collapse open={open || running}>
         <div
           dir={dir}
           className={`g-think-body chat-text mt-1.5 whitespace-pre-wrap border-s-2 ps-3 text-sm leading-7 text-muted-foreground ${running && !open ? "line-clamp-3" : ""}`}
         >
-          {text}
+          {cleaned}
         </div>
-      ) : null}
+      </Collapse>
     </div>
   );
 }
@@ -1237,52 +1326,62 @@ function RunFooter({ run }) {
   // «چرا؟» once the reply is done; a shared page has no chat id (and no session to ask with).
   const explainable = Boolean(chatId && run.runId && run.status !== "running");
   const seconds = run.endedAt && run.startedAt ? Math.max(1, Math.round((new Date(run.endedAt) - new Date(run.startedAt)) / 1000)) : null;
-  const model = run.model && run.status !== "running" ? run.model : null;
+  const model = run.model && run.status !== "running" ? humanModelName(run.model) : null;
+  const rawModel = run.model && run.status !== "running" ? run.model : null;
   const done = run.status !== "running";
   const moved = fallbackLabel(run);
   const answeredAt = done && run.endedAt ? formatAnsweredAt(run.endedAt) : null;
   const actions = copyable ? (
-    <ActionBarPrimitive.Root hideWhenRunning autohide="not-last" className="flex items-center">
+    <ActionBarPrimitive.Root
+      hideWhenRunning
+      autohide="not-last"
+      className={nova ? "flex items-center gap-0.5" : "inline-flex items-center gap-0.5 rounded-lg border border-border/55 bg-muted/25 p-0.5"}
+    >
       <ActionBarPrimitive.Copy
-        className="g-icon-btn rounded-full p-1.5 text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+        className="g-icon-btn inline-flex size-6 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
         title={t("کپی پاسخ")}
       >
         <MessagePrimitive.If copied>{nova ? <NovaCheckIcon size={15} className="text-ok" /> : <Check className="size-3.5 text-ok" />}</MessagePrimitive.If>
         <MessagePrimitive.If copied={false}>{nova ? <NovaCopyIcon size={15} /> : <Copy className="size-3.5" />}</MessagePrimitive.If>
       </ActionBarPrimitive.Copy>
-      {explainable ? <WhyButton open={why} onToggle={() => setWhy(!why)} /> : null}
+      {explainable ? <WhyButton open={why} changesCount={run.manifestChanges} onToggle={() => setWhy(!why)} /> : null}
       <ForkButton run={run} />
     </ActionBarPrimitive.Root>
   ) : null;
 
-  // Karsara skin: plain muted text and a ring, no pills; Karsara's footer — the run's length, model,
-  // «۳.۶M توکن», then the elapsed time (MessageTime), no clock time in the meta.
+  // Detailed footer (default on Griffin & Karsara): single-row structured metadata strip
+  // (model chip · duration · tokens · timestamp) beside a compact segmented action cluster.
   if (karsara && !nova) {
     const kTokens = done ? answerTokens(run.usage) : null;
+    const hasTime = Boolean(done && (run.endedAt || run.startedAt));
+    const sep = <span className="select-none text-muted-foreground/40" aria-hidden>·</span>;
     return (
       <>
       {moved ? <div className="mt-2 text-xs text-muted-foreground" dir="auto">{moved}</div> : null}
-      <div className="mt-2 flex min-h-7 flex-wrap items-center gap-2">
+      <div className="mt-2.5 flex min-h-7 flex-wrap items-center gap-2">
         {run.status === "running" ? <RunPhase run={run} /> : null}
-        {run.status === "error" ? <span className="text-xs text-bad" dir="auto">{run.error || t("خطا")}</span> : null}
-        {run.status === "cancelled" ? <span className="text-xs text-muted-foreground" dir="auto">{run.error || t("متوقف شد")}</span> : null}
-        {done && (seconds || model || kTokens) ? (
-          <div className="g-run-meta flex items-center gap-1.5 text-xs text-muted-foreground">
+        {run.status === "error" ? <span className="rounded-md bg-bad/10 px-2 py-0.5 text-xs text-bad" dir="auto">{run.error || t("خطا")}</span> : null}
+        {run.status === "cancelled" ? <span className="rounded-md bg-muted px-2 py-0.5 text-xs text-muted-foreground" dir="auto">{run.error || t("متوقف شد")}</span> : null}
+        {done && (model || seconds || kTokens || hasTime) ? (
+          <div className="g-run-meta flex flex-wrap items-center gap-1.5 text-[11.5px] text-muted-foreground/85">
+            {model ? (
+              <span className="inline-flex h-5 max-w-44 items-center truncate rounded-md border border-border/60 bg-muted/40 px-1.5 font-medium text-[11px] text-foreground/80" title={rawModel || undefined} dir="ltr">
+                {model}
+              </span>
+            ) : null}
             {seconds ? (
-              <span className="inline-flex items-center gap-1" title={formatDuration(seconds)}>
-                <Clock className="size-3 opacity-70" />
+              <span className="inline-flex items-center gap-1 tabular-nums" title={formatDuration(seconds)}>
+                <Clock className="size-3 opacity-65" />
                 <span>{formatDuration(seconds, { compact: true })}</span>
               </span>
             ) : null}
-            {seconds && model ? <span className="text-border">·</span> : null}
-            {model ? <span className="max-w-40 truncate" title={model} dir="ltr">{model}</span> : null}
-            {kTokens && (seconds || model) ? <span className="text-border">·</span> : null}
-            {kTokens ? <span title={kTokens.title}>{kTokens.label}</span> : null}
+            {kTokens && seconds ? sep : null}
+            {kTokens ? <span className="tabular-nums" title={kTokens.title}>{kTokens.label}</span> : null}
+            {hasTime && (seconds || kTokens || model) ? sep : null}
+            {hasTime ? <MessageTime at={run.endedAt || run.startedAt} className="text-[11.5px] text-muted-foreground/80 tabular-nums" /> : null}
           </div>
         ) : null}
-        {done ? <MessageTime at={run.endedAt || run.startedAt} /> : null}
         {actions}
-        {explainable && !why ? <WhyFlag count={run.manifestChanges} onClick={() => setWhy(true)} /> : null}
       </div>
       {explainable && why ? <WhyPanel chatId={chatId} runId={run.runId} /> : null}
       </>
@@ -1292,7 +1391,7 @@ function RunFooter({ run }) {
   return (
     <>
     {moved ? <div className="mt-2 text-xs text-muted-foreground" dir="auto">{moved}</div> : null}
-    <div className="mt-2 flex min-h-7 flex-wrap items-center gap-2">
+    <div className="mt-2.5 flex min-h-7 flex-wrap items-center gap-2">
       {run.status === "running" ? <RunPhase run={run} /> : null}
       {run.status === "error" ? (
         <span className="g-run-error rounded-md bg-bad/10 px-2 py-0.5 text-xs text-bad" dir="auto">{run.error || t("خطا")}</span>
@@ -1317,7 +1416,6 @@ function RunFooter({ run }) {
         </span>
       ) : null}
       {nova ? null : actions}
-      {explainable && !why ? <WhyFlag count={run.manifestChanges} onClick={() => setWhy(true)} /> : null}
     </div>
     {explainable && why ? <WhyPanel chatId={chatId} runId={run.runId} /> : null}
     </>
@@ -1368,7 +1466,14 @@ function loadStt() {
   stt.asked = true;
   return api("/api/stt").then(
     (s) => {
-      stt.status = { configured: Boolean(s.configured), broken: s.broken || null };
+      stt.status = {
+        configured: Boolean(s.configured),
+        broken: s.broken || null,
+        model: s.model || "",
+        baseUrl: s.baseUrl || "",
+        language: s.language || "fa",
+        telegramVoice: s.telegramVoice || "watched",
+      };
       for (const listener of stt.listeners) listener();
     },
     () => {},
@@ -1380,17 +1485,114 @@ function subscribeStt(onChange) {
   return () => stt.listeners.delete(onChange);
 }
 if (typeof window !== "undefined") window.addEventListener(STT_EVENT, () => loadStt());
-function DictateButton({ value, setText, focus, size, className = "mb-1" }) {
+const QUICK_STT_MODELS = [
+  { id: "whisper-large-v3-turbo", label: "Whisper v3 Turbo" },
+  { id: "whisper-large-v3", label: "Whisper v3" },
+  { id: "gpt-4o-mini-transcribe", label: "GPT-4o Mini Transcribe" },
+  { id: "google/gemini-2.5-flash", label: "Gemini 2.5 Flash" },
+];
+const QUICK_STT_LANGS = [
+  { id: "fa", label: t("فارسی") },
+  { id: "en", label: "English" },
+  { id: "", label: t("خودکار") },
+];
+const QUICK_TG_VOICE = [
+  { id: "watched", label: t("همکاران فعال") },
+  { id: "dms", label: t("همهٔ پی‌وی‌ها") },
+  { id: "all", label: t("همه + ویس خودم") },
+  { id: "off", label: t("خاموش") },
+];
+
+function DictateQuickMenu({ sttStatus, savingPref, onSave, onOpenSettings }) {
+  return (
+    <Popover.Portal>
+      <Popover.Content side="top" align="end" sideOffset={8} dir={isRtl ? "rtl" : "ltr"} className="pop z-50 w-72 space-y-3 rounded-2xl border bg-card p-3.5 text-xs shadow-xl">
+        <div className="flex items-center justify-between gap-2">
+          <span className="font-semibold text-foreground">{t("تنظیم سریع صدا به متن")}</span>
+          <button type="button" onClick={onOpenSettings} className="press rounded-md px-2 py-0.5 text-[11px] font-medium text-primary hover:bg-primary/10">
+            {t("تنظیمات کامل")}
+          </button>
+        </div>
+        {!sttStatus?.configured ? (
+          <p className="rounded-xl bg-muted/50 px-2.5 py-2 leading-5 text-muted-foreground">
+            {t("هنوز کلید سرویس تبدیل صدا ثبت نشده است. از «تنظیمات کامل» کلید یا یکی از موتورهای فعلی را انتخاب کنید.")}
+          </p>
+        ) : null}
+        <div className="space-y-1.5">
+          <span className="block text-[11px] text-muted-foreground">{t("مدل تبدیل صدا")}</span>
+          <div className="grid gap-1">
+            {QUICK_STT_MODELS.map((m) => {
+              const active = sttStatus?.model === m.id;
+              return (
+                <button
+                  key={m.id}
+                  type="button"
+                  disabled={savingPref}
+                  onClick={() => onSave({ model: m.id })}
+                  className={`press flex items-center justify-between rounded-lg px-2.5 py-1.5 text-start transition-colors ${active ? "bg-primary/12 font-medium text-primary" : "hover:bg-muted"}`}
+                >
+                  <span className="truncate">{m.label}</span>
+                  {active ? <Check className="size-3.5 shrink-0" /> : null}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+        <div className="space-y-1.5">
+          <span className="block text-[11px] text-muted-foreground">{t("زبان گفتار")}</span>
+          <div className="grid grid-cols-3 gap-1">
+            {QUICK_STT_LANGS.map((l) => {
+              const active = (sttStatus?.language ?? "fa") === l.id;
+              return (
+                <button
+                  key={l.id || "auto"}
+                  type="button"
+                  disabled={savingPref}
+                  onClick={() => onSave({ language: l.id })}
+                  className={`press rounded-lg border px-2 py-1 text-center transition-colors ${active ? "border-primary bg-primary/10 font-medium text-primary" : "text-muted-foreground hover:bg-muted"}`}
+                >
+                  {l.label}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+        <div className="space-y-1.5 border-t border-border/60 pt-2.5">
+          <span className="block text-[11px] text-muted-foreground">{t("تبدیل خودکار ویس‌های تلگرام")}</span>
+          <div className="grid grid-cols-2 gap-1">
+            {QUICK_TG_VOICE.map((opt) => {
+              const active = (sttStatus?.telegramVoice || "watched") === opt.id;
+              return (
+                <button
+                  key={opt.id}
+                  type="button"
+                  disabled={savingPref}
+                  onClick={() => onSave({ telegramVoice: opt.id })}
+                  className={`press rounded-lg border px-2 py-1 text-center text-[11px] transition-colors ${active ? "border-primary bg-primary/10 font-medium text-primary" : "text-muted-foreground hover:bg-muted"}`}
+                >
+                  {opt.label}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      </Popover.Content>
+    </Popover.Portal>
+  );
+}
+
+export function DictateButton({ value, setText, focus, size, className = "mb-1" }) {
   const sttStatus = useSyncExternalStore(subscribeStt, () => stt.status, () => null);
   const [state, setState] = useState("idle"); // idle | recording | working
-  // A recording or its transcription in progress holds a new version's reload off.
+  const [menuOpen, setMenuOpen] = useState(false);
+  const [savingPref, setSavingPref] = useState(false);
   const busy = state !== "idle";
   useEffect(() => (busy ? holdReload() : undefined), [busy]);
   const [elapsed, setElapsed] = useState(0);
   const latest = useRef(value);
   latest.current = value;
-  const session = useRef(null); // { recorder, stream, timer }
-  const starting = useRef(false); // between the tap and the microphone answering
+  const session = useRef(null); // { recorder, stream, timer, cancelled }
+  const starting = useRef(false);
   const mounted = useRef(true);
   const supported = typeof navigator !== "undefined" && Boolean(navigator.mediaDevices?.getUserMedia) && typeof window.MediaRecorder === "function";
   useEffect(() => {
@@ -1401,57 +1603,99 @@ function DictateButton({ value, setText, focus, size, className = "mb-1" }) {
       if (!s) return;
       clearInterval(s.timer);
       s.recorder.onstop = null;
-      try {
-        s.recorder.stop();
-      } catch {
-        /* already stopped */
-      }
+      try { s.recorder.stop(); } catch {}
       s.stream.getTracks().forEach((track) => track.stop());
     };
   }, []);
-  if (!supported || !sttStatus?.configured) return null;
+  if (!supported) return null;
 
+  const openSttSettings = () => {
+    setMenuOpen(false);
+    window.location.hash = "/settings/voice";
+  };
+  const saveQuickStt = async (patch) => {
+    setSavingPref(true);
+    try {
+      await api("/api/stt/config", {
+        method: "PUT",
+        body: {
+          baseUrl: sttStatus?.baseUrl || "",
+          model: patch.model ?? sttStatus?.model ?? "",
+          language: patch.language !== undefined ? patch.language : (sttStatus?.language ?? "fa"),
+          ...(patch.telegramVoice ? { telegramVoice: patch.telegramVoice } : {}),
+        },
+      });
+      await loadStt();
+      toast.success(t("تنظیم صدا ذخیره شد"));
+    } catch (e) {
+      toast.error(e.message || t("ذخیره نشد"));
+    } finally {
+      setSavingPref(false);
+    }
+  };
+
+  // A clip the service failed on (a 502, the network) is kept, not thrown away: «تلاش دوباره» sends the
+  // same recording again instead of the owner saying it all a second time, until it goes or is let go.
+  const kept = useRef(null);
+  const [hasKept, setHasKept] = useState(false);
+  const keep = (blob) => {
+    kept.current = blob;
+    setHasKept(Boolean(blob));
+  };
   const finish = async (chunks, mime) => {
     if (!mounted.current) return;
     const recorded = new Blob(chunks, { type: mime || chunks[0]?.type || "audio/webm" });
     if (!recorded.size) return setState("idle");
     setState("working");
+    let blob = recorded;
     try {
-      const blob = await toWav(recorded);
+      blob = await toWav(recorded);
+    } catch {
+      /* the recording as it came: the server takes webm/ogg too */
+    }
+    await send(blob);
+  };
+  const send = async (blob) => {
+    setState("working");
+    try {
       const res = await fetch("/api/transcribe", { method: "POST", credentials: "same-origin", headers: { "content-type": blob.type }, body: blob });
       const body = await res.json().catch(() => ({}));
-      if (!res.ok) throw new Error(body.error || `http ${res.status}`);
-      if (!res.ok) loadStt(); // a refused key or model shows on the microphone from now on
+      if (!res.ok) {
+        loadStt();
+        throw new Error(body.error || `http ${res.status}`);
+      }
       if (!mounted.current) return;
+      keep(null);
       if (body.text) setText(joinDictation(latest.current, body.text));
       else toast(t("چیزی شنیده نشد."));
       focus?.();
     } catch (error) {
-      toast.error(t("تبدیل گفتار به متن انجام نشد: {message}", { message: error.message }));
+      if (mounted.current) keep(blob);
+      toast.error(t("تبدیل گفتار به متن انجام نشد: {message}", { message: error.message }), {
+        description: t("صدای ضبط‌شده نگه داشته شد."),
+        action: { label: t("تلاش دوباره"), onClick: () => kept.current && send(kept.current) },
+        cancel: { label: t("تنظیمات صدا"), onClick: openSttSettings },
+      });
     } finally {
       if (mounted.current) setState("idle");
     }
   };
-  const stop = () => {
+  const stop = (discard = false) => {
     const s = session.current;
     if (!s) return;
+    s.cancelled = Boolean(discard);
     clearInterval(s.timer);
-    try {
-      s.recorder.stop();
-    } catch {
-      /* already stopped */
-    }
-  };
-  const openSttSettings = () => {
-    window.location.hash = "/settings/chat";
+    try { s.recorder.stop(); } catch {}
   };
   const start = async () => {
-    if (sttStatus.broken) {
-      loadStt(); // fixed meanwhile in Settings: the next tap records
-      return toast.error(sttStatus.broken.error, { action: { label: t("تنظیمات"), onClick: openSttSettings } });
+    if (!sttStatus?.configured) {
+      setMenuOpen(true);
+      return;
     }
-    // One recording at a time: a second tap while the browser asks for the microphone must not
-    // open a second stream that nothing would ever close.
+    if (sttStatus.broken) {
+      loadStt();
+      return toast.error(sttStatus.broken.error, { action: { label: t("تنظیمات صدا"), onClick: openSttSettings } });
+    }
     if (starting.current || session.current) return undefined;
     starting.current = true;
     let stream;
@@ -1459,7 +1703,7 @@ function DictateButton({ value, setText, focus, size, className = "mb-1" }) {
       stream = await navigator.mediaDevices.getUserMedia({ audio: true });
     } catch {
       starting.current = false;
-      return toast.error(t("به میکروفون دسترسی داده نشد."));
+      return toast.error(t("به میکروفون دسترسی داده نشد؛ اجازهٔ میکروفون مرورگر را بررسی کنید."));
     }
     starting.current = false;
     if (!mounted.current) {
@@ -1471,43 +1715,78 @@ function DictateButton({ value, setText, focus, size, className = "mb-1" }) {
     const chunks = [];
     recorder.ondataavailable = (event) => event.data?.size && chunks.push(event.data);
     recorder.onstop = () => {
+      const wasCancelled = Boolean(session.current?.cancelled);
       stream.getTracks().forEach((track) => track.stop());
       session.current = null;
-      finish(chunks, recorder.mimeType || mime);
+      if (wasCancelled) setState("idle");
+      else finish(chunks, recorder.mimeType || mime);
     };
     const startedAt = Date.now();
     const timer = setInterval(() => {
       const ms = Date.now() - startedAt;
       setElapsed(ms);
-      if (ms >= MAX_RECORD_MS) stop();
+      if (ms >= MAX_RECORD_MS) stop(false);
     }, 500);
-    session.current = { recorder, stream, timer };
+    session.current = { recorder, stream, timer, cancelled: false };
     setElapsed(0);
     setState("recording");
     recorder.start();
   };
-  const btn = `g-icon-btn ${className} shrink-0 rounded-md p-1.5 text-muted-foreground hover:bg-muted hover:text-foreground`;
+  const btn = `g-icon-btn ${className} shrink-0 rounded-lg p-1.5 text-muted-foreground hover:bg-muted hover:text-foreground`;
   if (state === "working") {
     return <span className={btn} title={t("در حال تبدیل گفتار به متن")} aria-live="polite"><Loader2 className={`${size} animate-spin`} /></span>;
   }
   if (state === "recording") {
     return (
-      <button type="button" onClick={stop} className={`${className} g-recording flex h-7 shrink-0 items-center gap-1.5 rounded-full bg-red-500/15 px-2.5 text-xs`} title={t("پایان ضبط و نوشتن متن")} aria-label={t("پایان ضبط")}>
-        <span className="size-2 animate-pulse rounded-full bg-red-500" aria-hidden /> {recordClock(elapsed)}
-      </button>
+      <span className={`${className} g-recording inline-flex h-7 shrink-0 items-center gap-1 rounded-full bg-red-500/15 pe-1 ps-2.5 text-xs`}>
+        <button type="button" onClick={() => stop(false)} className="inline-flex items-center gap-1.5" title={t("پایان ضبط و نوشتن متن")} aria-label={t("پایان ضبط")}>
+          <span className="size-2 animate-pulse rounded-full bg-red-500" aria-hidden /> <span className="tabular-nums">{recordClock(elapsed)}</span>
+        </button>
+        <button type="button" onClick={() => stop(true)} className="press inline-flex size-5 items-center justify-center rounded-full hover:bg-red-500/20" title={t("لغو ضبط")} aria-label={t("لغو ضبط")}>
+          <X className="size-3" />
+        </button>
+      </span>
     );
   }
-  if (sttStatus.broken) {
-    return (
-      <button type="button" onClick={start} className={`${btn} text-warn`} title={sttStatus.broken.error} aria-label={t("تبدیل صدا به متن تنظیم درست ندارد")}>
-        <MicOff className={size} />
+  const onContext = (e) => {
+    e.preventDefault();
+    setMenuOpen(true);
+  };
+  const retry = hasKept ? (
+    <span className={`${className} inline-flex h-7 shrink-0 items-center gap-0.5 rounded-full bg-warn/15 pe-1 ps-1.5 text-xs text-warn`}>
+      <button type="button" onClick={() => kept.current && send(kept.current)} className="press inline-flex items-center gap-1" title={t("فرستادن دوبارهٔ همان صدای ضبط‌شده")} aria-label={t("تلاش دوباره")}>
+        <RotateCcw className="size-3.5" />
       </button>
-    );
-  }
+      <button type="button" onClick={() => keep(null)} className="press inline-flex size-5 items-center justify-center rounded-full hover:bg-warn/20" title={t("دور انداختن صدای ضبط‌شده")} aria-label={t("دور انداختن صدای ضبط‌شده")}>
+        <X className="size-3" />
+      </button>
+    </span>
+  ) : null;
   return (
-    <button type="button" onClick={start} className={btn} title={t("گفتن به‌جای نوشتن")} aria-label={t("ضبط صدا برای نوشتن پیام")}>
-      <Mic className={size} />
-    </button>
+    <>
+    {retry}
+    <Popover.Root open={menuOpen} onOpenChange={setMenuOpen}>
+      <Popover.Anchor asChild>
+        <button
+          type="button"
+          onClick={start}
+          onContextMenu={onContext}
+          className={`${btn} ${sttStatus?.broken ? "text-warn" : !sttStatus?.configured ? "opacity-60" : ""}`}
+          title={
+            sttStatus?.broken
+              ? `${sttStatus.broken.error}\n${t("راست‌کلیک: منوی سریع تنظیمات صدا")}`
+              : !sttStatus?.configured
+                ? t("تبدیل صدا به متن تنظیم نشده (کلیک یا راست‌کلیک برای تنظیم)")
+                : t("گفتن به‌جای نوشتن · راست‌کلیک: مدل و تنظیمات صدا")
+          }
+          aria-label={t("ضبط صدا برای نوشتن پیام")}
+        >
+          {sttStatus?.broken ? <MicOff className={size} /> : <Mic className={size} />}
+        </button>
+      </Popover.Anchor>
+      <DictateQuickMenu sttStatus={sttStatus} savingPref={savingPref} onSave={saveQuickStt} onOpenSettings={openSttSettings} />
+    </Popover.Root>
+    </>
   );
 }
 
@@ -1529,11 +1808,25 @@ function Composer({ agentLabel, variant = "dock", mode = "agent", model = "", ag
   const next = useNextStep();
   // What was being typed in this chat comes back after a reload or a look at another chat
   // (draft.js). The composer is mounted once per chat, so this runs once per chat.
-  const { boxId: chatId, sendQuotes, settings: runSettings } = useRuntimeChat();
-  // What the next run really uses when the chat is pinned on a model whose own account is at its
-  // plan limit (GET /api/chats/:id/route): the picker says so instead of showing the pin as current.
-  const routePath = chatId && String(model || "").includes(":") ? `/api/chats/${chatId}/route` : null;
-  const route = usePolling(routePath, 60_000);
+  const { boxId: chatId, sendQuotes, settings: runSettings, activeRun } = useRuntimeChat();
+  // What the active or next run really uses when the chat is pinned on a model whose own account is at its
+  // plan limit or busy (GET /api/chats/:id/route): re-read as soon as a run starts or ends, and overlaid with
+  // the live SSE run.started model/provider while a turn is running so the picker never lies mid-run.
+  const routePath = chatId && String(model || "").includes(":") ? `/api/chats/${chatId}/route${running ? "?running=1" : ""}` : null;
+  const polledRoute = usePolling(routePath, 60_000);
+  const route = useMemo(() => {
+    const live = activeRun?.model ? activeRun : polledRoute?.activeRun?.model ? polledRoute.activeRun : null;
+    if (!running || !live?.model || !String(model || "").includes(":")) return polledRoute;
+    const [pinProvider, pinModel] = String(model).split(/:(.*)/s);
+    if ((live.provider || pinProvider) === pinProvider && live.model === pinModel) return polledRoute;
+    if (polledRoute && !polledRoute.same && polledRoute.run?.model === live.model) return polledRoute;
+    return {
+      pinned: { provider: pinProvider, model: pinModel },
+      run: { provider: live.provider || polledRoute?.run?.provider || "", model: live.model, effort: polledRoute?.run?.effort || null },
+      same: false,
+      why: polledRoute?.why || t("این نوبت در حال اجرا روی این موتور است"),
+    };
+  }, [polledRoute, activeRun, running, model]);
   // What a note for later starts a new chat with: this composer's choices (notes.js noteBody).
   const laterOptions = { repo: runSettings?.repo ?? undefined, model: runSettings?.model, agent: runSettings?.agent, mode: runSettings?.mode, effort: runSettings?.effort, groupId: runSettings?.groupId || undefined };
   const boxText = useRef(composerText);
@@ -1629,18 +1922,21 @@ function Composer({ agentLabel, variant = "dock", mode = "agent", model = "", ag
     const onAttach = (event) => {
       const file = event.detail?.file;
       const root = rootRef.current;
-      if (!file || !root || !root.isConnected || !root.getClientRects().length) return;
+      // One box takes it: with a side chat open both boxes are on screen, and each used to upload it.
+      if (!file || event.detail.taken || !root || !root.isConnected || !root.getClientRects().length) return;
+      event.detail.taken = true;
       const replaceId = event.detail?.replaceId;
       if (replaceId) {
         try { Promise.resolve(aui.composer().attachment({ id: replaceId }).remove()).catch(() => {}); } catch { /* already gone */ }
       }
-      Promise.resolve(aui.composer().addAttachment(file)).catch(() => {});
+      Promise.resolve(aui.composer().addAttachment(file)).catch((error) => toast.error(t("تصویر به پیام اضافه نشد: {message}", { message: error?.message || "" })));
       inputRef.current?.focus();
     };
     window.addEventListener(ATTACH_EVENT, onAttach);
     return () => window.removeEventListener(ATTACH_EVENT, onAttach);
   }, [aui]);
   const draftSkip = useRef(true);
+  const draftWarned = useRef(false);
   useEffect(() => {
     const draft = loadDraft(browserStorage(), chatId);
     if (draft && !composerText) setText(draft);
@@ -1652,7 +1948,11 @@ function Composer({ agentLabel, variant = "dock", mode = "agent", model = "", ag
       draftSkip.current = false;
       return;
     }
-    saveDraft(browserStorage(), chatId, composerText);
+    const kept = saveDraft(browserStorage(), chatId, composerText);
+    if (kept === "too-big" || kept === "failed") {
+      if (!draftWarned.current) toast(t("این متن بلندتر از آن است که پیش‌نویسش در مرورگر بماند؛ تا نفرستاده‌اید صفحه را نبندید."));
+      draftWarned.current = true;
+    } else draftWarned.current = false;
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [composerText]);
   // A «#/new?ask=» link (ask-link.js): its text lands in the new chat's box, above a draft that was
@@ -1683,11 +1983,17 @@ function Composer({ agentLabel, variant = "dock", mode = "agent", model = "", ag
     return () => window.removeEventListener(ASK_EVENT, fill);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [chatId]);
-  // Esc anywhere in this thread stops the running turn, as the stop button does (from Karsara).
-  // The box itself is assistant-ui's (cancelOnEscape); an open dialog, menu or the «/» list, or a
-  // focused field, keeps its own Esc (keys.js). A side chat stops only for an Esc inside it.
+  // Esc twice anywhere in this thread (the box too) stops the running turn, as the stop button does;
+  // the first Esc only says so (audit 12-17: one stray Esc cancelled whole runs). An open dialog,
+  // menu or the «/» list, or another focused field, keeps its own Esc (keys.js). A side chat stops
+  // only for an Esc inside it.
   const escRunning = useRef(running);
   escRunning.current = running;
+  const escArm = useRef(null);
+  escArm.current ||= createEscArm();
+  useEffect(() => {
+    if (!running) escArm.current.reset();
+  }, [running]);
   useEffect(() => {
     const onKey = (event) => {
       const root = rootRef.current;
@@ -1697,14 +2003,27 @@ function Composer({ agentLabel, variant = "dock", mode = "agent", model = "", ag
       const loose = !target || target === document.body;
       if (!inside && !(loose && !root?.closest(".side-panel"))) return;
       const layerOpen = Boolean(document.querySelector('[role="dialog"], [role="menu"], [role="listbox"], [data-radix-popper-content-wrapper]'));
-      if (!escCancels(event, { running: escRunning.current, layerOpen })) return;
+      if (!escCancels(event, { running: escRunning.current, layerOpen, composer: target === inputRef.current })) return;
       event.preventDefault();
+      if (escArm.current.press() === "arm") {
+        toast(t("برای توقف کار، Esc را یک بار دیگر بزنید"), { id: "esc-stop", duration: 1_500 });
+        return;
+      }
+      toast.dismiss("esc-stop");
       aui.composer.cancel();
     };
     window.addEventListener("keydown", onKey, true);
     return () => window.removeEventListener("keydown", onKey, true);
   }, [aui]);
   const focusInput = () => inputRef.current?.focus();
+  // A click on the box's own frame or padding (not a button, chip or the text) puts the cursor in the
+  // text (audit 12-17: ~1,100 dead clicks a week around the composer's edge).
+  const focusFromFrame = (event) => {
+    const target = event.target instanceof Element ? event.target : null;
+    if (!target || target.closest("button, a, input, textarea, select, label, [role], [contenteditable='true'], [data-no-focus]")) return;
+    if (window.getSelection?.()?.toString()) return;
+    focusInput();
+  };
   // A queued message taken back with «ویرایش» (QueuePeek): above what is in the box, like a restore.
   const takeBack = (text) => {
     setText([text, boxText.current].filter((t) => t?.trim()).join("\n"));
@@ -1741,9 +2060,10 @@ function Composer({ agentLabel, variant = "dock", mode = "agent", model = "", ag
   const forceButton = running ? (
     <button
       type="button"
-      onClick={forceSend}
-      disabled={!canForce}
-      className={`g-force group/force relative flex shrink-0 items-center justify-center text-primary hover:bg-primary/10 disabled:text-muted-foreground disabled:opacity-60 disabled:hover:bg-transparent ${karsara ? "size-8 rounded-md" : "size-9 rounded-full"}`}
+      // Empty box: a tap says what it is (a phone has no hover, so the tooltip never showed there).
+      onClick={() => (canForce ? forceSend() : toast(t("ارسال فوری"), { description: t("فوری: همین حالا وسط کار به ایجنت برسد، نه بعد از آن (Ctrl+Shift+Enter)") }))}
+      aria-disabled={!canForce}
+      className={`g-force group/force relative flex shrink-0 items-center justify-center hover:bg-primary/10 ${canForce ? "text-primary" : "text-muted-foreground opacity-60 hover:bg-transparent"} ${karsara ? "size-8 rounded-md" : "size-9 rounded-full"}`}
       aria-label={t("ارسال فوری")}
     >
       <Zap className="size-4" />
@@ -1772,6 +2092,7 @@ function Composer({ agentLabel, variant = "dock", mode = "agent", model = "", ag
       autoFocus={!touch}
       dir={chatDir(composerText)}
       submitMode={submitMode(touch)}
+      cancelOnEscape={false}
       onKeyDown={onInputKey}
       aria-label={t("پیام به {agentLabel}", { agentLabel })}
       placeholder={placeholder}
@@ -1784,16 +2105,25 @@ function Composer({ agentLabel, variant = "dock", mode = "agent", model = "", ag
   );
   const runAccount = useRunAccount(model, agent);
   // «پیشنهاد پیام بعدی داخل کادر»: the suggestion as ghost text in the empty box (Tab takes it).
+  // Sits at z-[2] above {input} (z-[1]) with pointer-events-none on the wrapper so tapping the box still
+  // focuses the textarea, while tapping «پذیرفتن» on mobile reaches the button instead of the textarea.
+  const acceptNext = (event) => {
+    event?.preventDefault?.();
+    event?.stopPropagation?.();
+    setText(next);
+    focusInput();
+  };
   const ghost = flags.nextGhost && next ? (
-    <div className="pointer-events-none max-h-28 overflow-hidden px-1.5 py-2 text-start text-[15px] leading-7 text-muted-foreground [overflow-wrap:anywhere]" dir={chatDir(next)}>
-      <span>{next}</span>
+    <div className="pointer-events-none relative z-[2] max-h-28 overflow-hidden px-1.5 py-2 text-start text-[15px] leading-7 text-muted-foreground [overflow-wrap:anywhere]" dir={chatDir(next)}>
+      <span className="pointer-coarse:line-clamp-2">{next}</span>
       <button
         type="button"
-        onClick={() => {
-          setText(next);
-          focusInput();
+        onPointerDown={(e) => {
+          e.preventDefault();
+          e.stopPropagation();
         }}
-        className="pointer-events-auto ms-2 whitespace-nowrap rounded-md border px-1.5 align-middle text-[11px] leading-5 hover:border-primary hover:text-foreground pointer-coarse:px-2.5 pointer-coarse:text-xs pointer-coarse:leading-6"
+        onClick={acceptNext}
+        className="pointer-events-auto relative z-[3] ms-2 inline-flex items-center whitespace-nowrap rounded-md border bg-card/85 px-1.5 align-middle text-[11px] leading-5 text-foreground/85 shadow-2xs transition-colors hover:border-primary hover:text-foreground active:bg-muted pointer-coarse:min-h-7 pointer-coarse:px-2.5 pointer-coarse:text-xs pointer-coarse:font-medium pointer-coarse:leading-6"
         aria-label={t("نوشتن پیشنهاد در کادر: {next}", { next })}
         title={t("پیشنهاد را در کادر می‌نویسد؛ فرستاده نمی‌شود")}
       >
@@ -1831,7 +2161,7 @@ function Composer({ agentLabel, variant = "dock", mode = "agent", model = "", ag
   const barEnd = (
     <>
       {flags.fastChip ? <FastToggle /> : null}
-      {flags.composerStats ? <UsageRing chatId={chatId} running={running} /> : null}
+      {flags.composerStats ? <UsageRing chatId={chatId} running={running} provider={runAccount || null} /> : null}
     </>
   );
   const fastInMenu = flags.fastChip ? null : <FastSwitch />;
@@ -1870,7 +2200,7 @@ function Composer({ agentLabel, variant = "dock", mode = "agent", model = "", ag
         <QueuePeek chatId={chatId} onEdit={takeBack} />
         <TasksPeek chatId={chatId} />
         {advice}
-        <ComposerPrimitive.Root className={`composer-box g-composer g-nova-box relative z-[1] ${hero ? "is-hero" : ""}`}>
+        <ComposerPrimitive.Root className={`composer-box g-composer g-nova-box relative z-[1] ${hero ? "is-hero" : ""}`} onClick={focusFromFrame}>
           {hero ? null : <NovaDoneBuddy title={agentLabel} />}
           <QuoteList chatId={chatId} quotes={quotes} onDone={focusInput} />
           <ComposerAssist inputRef={inputRef} next={next} />
@@ -1921,6 +2251,8 @@ function Composer({ agentLabel, variant = "dock", mode = "agent", model = "", ag
                       onChange={onModelChange}
                       compact
                       route={route}
+                      effort={effort}
+                      onEffortChange={onEffortChange}
                       footer={fastInMenu}
                       mobileFooter={onEffortChange ? <EffortPicker inline effort={effort} model={model} agent={agent} onChange={onEffortChange} /> : null}
                     />
@@ -1979,7 +2311,7 @@ function Composer({ agentLabel, variant = "dock", mode = "agent", model = "", ag
         <QueuePeek chatId={chatId} onEdit={takeBack} />
         <TasksPeek chatId={chatId} />
         {advice}
-        <ComposerPrimitive.Root className="composer-box g-composer relative z-[1] rounded-xl border bg-card focus-within:border-primary/60">
+        <ComposerPrimitive.Root className="composer-box g-composer relative z-[1] rounded-xl border bg-card focus-within:border-primary/60" onClick={focusFromFrame}>
           <QuoteList chatId={chatId} quotes={quotes} onDone={focusInput} />
           <ComposerAssist inputRef={inputRef} next={next} />
       <MentionBackdrop inputRef={inputRef} />
@@ -2021,7 +2353,7 @@ function Composer({ agentLabel, variant = "dock", mode = "agent", model = "", ag
           </ComposerPrimitive.AddAttachment>
           {onModeChange ? <ModeToggle mode={mode} chatId={chatId} onChange={onModeChange} /> : null}
           <span className="flex-1" />
-          {onModelChange ? <ModelPicker model={model} agent={agent} onChange={onModelChange} compact footer={fastInMenu} route={route} /> : null}
+          {onModelChange ? <ModelPicker model={model} agent={agent} onChange={onModelChange} compact footer={fastInMenu} route={route} effort={effort} onEffortChange={onEffortChange} /> : null}
           {onEffortChange ? <EffortPicker effort={effort} model={model} agent={agent} onChange={onEffortChange} /> : null}
           {barEnd}
         </div>}
@@ -2036,7 +2368,7 @@ function Composer({ agentLabel, variant = "dock", mode = "agent", model = "", ag
     <QueuePeek chatId={chatId} onEdit={takeBack} />
     <TasksPeek chatId={chatId} />
     {advice}
-    <ComposerPrimitive.Root ref={rootRef} className="composer-box g-composer relative z-[1] rounded-2xl border bg-card shadow-sm focus-within:border-primary/60">
+    <ComposerPrimitive.Root ref={rootRef} className="composer-box g-composer relative z-[1] rounded-2xl border bg-card shadow-sm focus-within:border-primary/60" onClick={focusFromFrame}>
       <QuoteList chatId={chatId} quotes={quotes} onDone={focusInput} />
       <ComposerAssist inputRef={inputRef} next={next} />
           <MentionBackdrop inputRef={inputRef} />
@@ -2090,7 +2422,7 @@ function Composer({ agentLabel, variant = "dock", mode = "agent", model = "", ag
       <DictateButton value={composerText} setText={setText} focus={focusInput} size="size-4" className="" />
       {onModeChange ? <ModeToggle mode={mode} chatId={chatId} onChange={onModeChange} named={hero} /> : null}
       <span className="flex-1" />
-      {onModelChange ? <ModelPicker model={model} agent={agent} onChange={onModelChange} compact footer={fastInMenu} route={route} /> : null}
+      {onModelChange ? <ModelPicker model={model} agent={agent} onChange={onModelChange} compact footer={fastInMenu} route={route} effort={effort} onEffortChange={onEffortChange} /> : null}
       {onEffortChange ? <EffortPicker effort={effort} model={model} agent={agent} onChange={onEffortChange} /> : null}
       {barEnd}
     </div>
@@ -2153,7 +2485,8 @@ function UploadBar() {
 
 // Under a message: the pictures it carried, as thumbnails that open full size in the in-app lightbox.
 function SentImages({ ids }) {
-  const items = ids.map((id) => ({ src: `/api/media/${id}`, alt: t("تصویر پیوست"), name: `image-${id}.png` }));
+  const base = useApiBase();
+  const items = ids.map((id) => ({ src: `${base}/media/${id}`, alt: t("تصویر پیوست"), name: `image-${id}.png` }));
   return (
     <span className="mt-1.5 flex max-w-[88%] flex-wrap gap-1.5">
       {ids.map((id, idx) => (
@@ -2164,7 +2497,7 @@ function SentImages({ ids }) {
           className="block cursor-zoom-in overflow-hidden rounded-xl border bg-muted/40"
           aria-label={t("تصویر پیوست")}
         >
-          <img src={`/api/media/${id}`} alt={t("تصویر پیوست")} loading="lazy" className="max-h-56 max-w-full object-contain" />
+          <img src={`${base}/media/${id}`} alt={t("تصویر پیوست")} loading="lazy" className="max-h-56 max-w-full object-contain" />
         </button>
       ))}
     </span>
@@ -2173,6 +2506,7 @@ function SentImages({ ids }) {
 
 // Under a message: the files it carried, by name and size; a stored one opens (or downloads) on click.
 function SentFiles({ files }) {
+  const base = useApiBase();
   return (
     <span className="mt-1 flex max-w-full flex-wrap items-center gap-x-3 gap-y-0.5 text-xs text-muted-foreground">
       {files.map((file, i) => {
@@ -2184,7 +2518,7 @@ function SentFiles({ files }) {
           </>
         );
         return file.mediaId ? (
-          <a key={`${file.name}-${i}`} href={`/api/media/${file.mediaId}`} target="_blank" rel="noreferrer" className="flex min-w-0 items-center gap-1 underline-offset-2 hover:text-foreground hover:underline" title={file.name}>{body}</a>
+          <a key={`${file.name}-${i}`} href={`${base}/media/${file.mediaId}`} target="_blank" rel="noreferrer" className="flex min-w-0 items-center gap-1 underline-offset-2 hover:text-foreground hover:underline" title={file.name}>{body}</a>
         ) : (
           <span key={`${file.name}-${i}`} className="flex min-w-0 items-center gap-1" title={file.name}>{body}</span>
         );
@@ -2215,7 +2549,7 @@ function AttachmentThumb({ onOpen } = {}) {
 
 // «برگشت به اینجا» (from Karsara): the conversation, the files Claude Code's editing tools changed
 // since that message, or both. The dialog first asks the server what would change (dryRun).
-function RewindDialog({ chatId, eventId, busy, onRun, onClose }) {
+function RewindDialog({ chatId, eventId, busy, resend = null, onRun, onClose }) {
   const [preview, setPreview] = useState(null);
   useEffect(() => {
     let alive = true;
@@ -2234,7 +2568,7 @@ function RewindDialog({ chatId, eventId, busy, onRun, onClose }) {
         <Dialog.Overlay className="fixed inset-0 z-40 bg-black/40 backdrop-blur-[2px] overlay" />
         <Dialog.Content className="pop fixed left-1/2 top-1/2 z-50 max-h-[90dvh] w-[calc(100%-2rem)] max-w-md -translate-x-1/2 -translate-y-1/2 overflow-y-auto rounded-2xl border bg-card p-5 text-sm shadow-2xl">
           <div className="mb-3 flex items-center">
-            <Dialog.Title className="font-semibold">{t("برگشت به پیش از این پیام")}</Dialog.Title>
+            <Dialog.Title className="font-semibold">{resend != null ? t("ارسال دوباره از این پیام") : t("برگشت به پیش از این پیام")}</Dialog.Title>
             <Dialog.Close className="press ms-auto rounded-full p-1.5 hover:bg-muted" aria-label={t("بستن")}><X className="size-4" /></Dialog.Close>
           </div>
           {preview?.error ? (
@@ -2242,7 +2576,7 @@ function RewindDialog({ chatId, eventId, busy, onRun, onClose }) {
           ) : (
             <Dialog.Description asChild>
               <div className="space-y-2 leading-6 text-muted-foreground">
-                <p>{t("این پیام و هرچه بعد از آن آمده از گفتگو پاک می‌شود.")}</p>
+                <p>{resend != null ? t("این پیام و هرچه بعد از آن آمده از گفتگو پاک می‌شود و متن ویرایش‌شده به جایش فرستاده می‌شود.") : t("این پیام و هرچه بعد از آن آمده از گفتگو پاک می‌شود.")}</p>
                 <p>{filesLine(preview?.files)}</p>
                 <p className="text-xs">{t("فقط تغییرهایی که با ابزار ویرایش فایل انجام شده برمی‌گردد. کاری که با دستور ترمینال، git یا روی سرورها شده سر جایش می‌ماند.")}</p>
               </div>
@@ -2251,7 +2585,7 @@ function RewindDialog({ chatId, eventId, busy, onRun, onClose }) {
           <div className="mt-4 flex flex-wrap justify-end gap-2">
             {choices.both ? <button type="button" disabled={busy} onClick={() => onRun({})} className={`${choice} border-transparent bg-primary text-primary-foreground hover:bg-primary`}>{t("گفتگو و فایل‌ها")}</button> : null}
             {choices.conversation ? <button type="button" disabled={busy} onClick={() => onRun({ files: false })} className={choices.both ? choice : `${choice} border-transparent bg-primary text-primary-foreground hover:bg-primary`}>{choices.both ? t("فقط گفتگو") : t("برگشت گفتگو")}</button> : null}
-            {choices.files ? <button type="button" disabled={busy} onClick={() => onRun({ conversation: false })} className={choice}>{t("فقط فایل‌ها")}</button> : null}
+            {choices.files && resend == null ? <button type="button" disabled={busy} onClick={() => onRun({ conversation: false })} className={choice}>{t("فقط فایل‌ها")}</button> : null}
             <Dialog.Close className={choice}>{t("انصراف")}</Dialog.Close>
           </div>
         </Dialog.Content>

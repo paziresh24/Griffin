@@ -24,3 +24,12 @@ test("«به چت جدید»: the origin line becomes a link to that chat", () =
     { type: "origin", chatId: "ab12-cd", title: "تست" },
   ]);
 });
+
+test("a «>» inside a code block is code, not a quote", () => {
+  assert.equal(parseQuoted("ببین:\n```\n$ cat a\n> b\n> c\n```\nچی شد؟"), null);
+  const mixed = parseQuoted("> نقل\n```diff\n> not a quote\n```");
+  assert.deepEqual(mixed, [
+    { type: "quote", text: "نقل" },
+    { type: "text", text: "```diff\n> not a quote\n```" },
+  ]);
+});
