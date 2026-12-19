@@ -49,7 +49,7 @@ import { fitPdfBudget, MAX_FILES, notePdfs, parseFiles, pdfKey, unnotePdfs } fro
 import { noteOwnerOrder, ownerLabel } from "./guard.mjs";
 import { isReminder, reminderMessage } from "./later.mjs";
 import { runsFree } from "./providers/claude.mjs";
-import { buildPrompt, parseAnswer, wordFallback, DIGEST_CHATS } from "./describe-search.mjs";
+import { buildPrompt, parseAnswer, wordFallback, DIGEST_CHATS, MAX_PICKS } from "./describe-search.mjs";
 
 // A chat's mode: «agent» and «plan», and for Claude the permission modes of providers/claude.mjs.
 const CHAT_MODES = new Set(["agent", "plan", "auto", "ask", "edits"]);
@@ -406,10 +406,22 @@ export function createApp({ store, runner, heldToDefaults = () => false, modelUn
     const body = await readJson(c);
     const description = String(body?.q || "").trim().slice(0, 300);
     if ([...description].length < 3) return c.json({ error: "describe the chat in a few words" }, 400);
-    const rows = store
+    const allRows = store
       .listChatsBySource({ archived: body?.archived === true, userId: authUser?.id || null })
-      .sort((a, b) => String(b.updated_at || "").localeCompare(String(a.updated_at || "")))
-      .slice(0, DIGEST_CHATS);
+      .sort((a, b) => String(b.updated_at || "").localeCompare(String(a.updated_at || "")));
+    const ftsHits = store.searchReady?.()
+      ? store.searchChatHits(description, { userId: authUser?.id || null, limit: 24, snippets: 12 })
+      : [];
+    const byId = new Map(allRows.map((r) => [r.id, r]));
+    const rows = allRows.slice(0, DIGEST_CHATS);
+    const inRows = new Set(rows.map((r) => r.id));
+    for (const h of ftsHits) {
+      const found = byId.get(h.id);
+      if (found && !inRows.has(found.id)) {
+        inRows.add(found.id);
+        rows.push(found);
+      }
+    }
     // Title, first message, latest messages and the end of the latest answer: one query (chatDigests).
     const digests = store.chatDigests(rows.map((r) => r.id));
     const chats = rows.map((r) => ({ id: r.id, title: r.title, updated_at: r.updated_at, ...(digests.get(r.id) || { first: "" }) }));
@@ -421,10 +433,25 @@ export function createApp({ store, runner, heldToDefaults = () => false, modelUn
       const picks = parseAnswer(answer, chats);
       return c.json({ hits: shape(picks), on: true });
     } catch (error) {
-      // No engine answered: the chats that share the most words, so the button still gives something.
+      // No engine answered: combine FTS message matches + chats sharing the most words, so the button still gives accurate hits.
       const why = String(error?.message || error).slice(0, 200);
       console.error(`[describe-search] ${why}`);
-      return c.json({ hits: shape(wordFallback(description, chats)), on: true, degraded: why });
+      const merged = [];
+      const seen = new Set();
+      for (const h of ftsHits) {
+        if (!byId.has(h.id) || seen.has(h.id)) continue;
+        seen.add(h.id);
+        const cleanSnip = String(h.snippet || "").replace(/[\u0002\u0003]/g, "").trim();
+        merged.push({ id: h.id, reason: cleanSnip || "تطابق در متن پیام‌ها" });
+        if (merged.length >= MAX_PICKS) break;
+      }
+      for (const w of wordFallback(description, chats)) {
+        if (merged.length >= MAX_PICKS) break;
+        if (seen.has(w.id)) continue;
+        seen.add(w.id);
+        merged.push(w);
+      }
+      return c.json({ hits: shape(merged), on: true, degraded: why });
     }
   });
 

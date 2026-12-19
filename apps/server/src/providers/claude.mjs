@@ -2041,22 +2041,32 @@ export function toPrompt(message, sessionId = () => "", uuid = null) {
 
 // One question, one answer, no tools — for the change reviewers (review.mjs). The prompt quotes a
 // requester's words and an agent's tool arguments, so it goes inert (no live "@path" or "/").
-export async function claudeOneShot({ apiKey, model = "sonnet", prompt, cwd = "/tmp", effort = "" }) {
+export async function claudeOneShot({ apiKey, model = "sonnet", prompt, cwd = "/tmp", effort = "", egress = null, timeoutMs = 25_000 }) {
   if (!apiKey) throw new Error("Anthropic API key missing");
+  const abort = new AbortController();
+  const timer = timeoutMs > 0 ? setTimeout(() => abort.abort(), timeoutMs) : null;
+  timer?.unref?.();
   let text = "";
-  await loginGate(apiKey);
   try {
-    text = await oneShotText(apiKey, model, prompt, cwd, effort);
+    await loginGate(apiKey);
+    if (abort.signal.aborted) throw new Error("timeout");
+    text = await oneShotText(apiKey, model, prompt, cwd, effort, abort, egress);
   } catch (error) {
+    if (abort.signal.aborted) throw new Error("timeout");
     throw error?.code ? error : oneShotError(String(error?.message || error));
+  } finally {
+    if (timer) clearTimeout(timer);
   }
   return text;
 }
-async function oneShotText(apiKey, model, prompt, cwd, effort = "") {
+async function oneShotText(apiKey, model, prompt, cwd, effort = "", abort = null, egress = null) {
   let text = "";
+  const baseEnv = claudeAuthEnv(apiKey);
+  const env = hardenedEnv(egress ? accountEgressEnv(baseEnv, egress) : baseEnv, claudeSafetyFlags());
   for await (const msg of query({
     prompt: inertText(prompt),
     options: {
+      ...(abort ? { abortController: abort } : {}),
       cwd,
       model: resolveModel(model),
       // A helper's effort (the auxiliary lane, work-lanes.mjs): sent only when one was given, so every
@@ -2066,8 +2076,10 @@ async function oneShotText(apiKey, model, prompt, cwd, effort = "") {
       tools: [],
       allowedTools: [],
       settingSources: [],
+      strictMcpConfig: true,
+      persistSession: false,
       systemPrompt: "Answer exactly as instructed in the user message.",
-      env: claudeAuthEnv(apiKey),
+      env,
       ...claudeExecutableOption(),
     },
   })) {

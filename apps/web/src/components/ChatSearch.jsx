@@ -53,7 +53,14 @@ export function useChatSearch(query, { archived = false, delay = 300 } = {}) {
       if (out?.degraded) toast(t("مدل جواب نداد؛ نتیجه فقط از روی کلمه‌های مشترک است"), { description: String(out.degraded).slice(0, 120) });
       else if (!hits.length) toast(t("چتی با این توصیف پیدا نشد"));
     } catch (error) {
-      toast.error(t("جستجوی توصیفی انجام نشد"), { description: String(error?.message || error) });
+      const fallback = await api(`/api/chats/search?q=${encodeURIComponent(q)}`).catch(() => null);
+      const fbHits = fallback?.hits || (fallback?.ids || []).map((id) => ({ id }));
+      if (fbHits.length) {
+        setState({ q, hits: fbHits, described: true });
+        toast(t("مدل جواب نداد؛ نتیجه فقط از روی کلمه‌های مشترک است"));
+      } else {
+        toast.error(t("جستجوی توصیفی انجام نشد"), { description: String(error?.message || error) });
+      }
     } finally {
       setDescribing(false);
     }
