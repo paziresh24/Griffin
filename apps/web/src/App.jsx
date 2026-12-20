@@ -4,7 +4,7 @@ import { Archive, ArrowUpLeft, ChevronDown, ChevronLeft, ChevronRight, Coins, Gi
 import { AnimatePresence, motion } from "motion/react";
 import { Dialog, Popover } from "radix-ui";
 import { humanModelName } from "./model-names.js";
-import { api, navigate, preloadPolls, usePolling, useBrowserRoute, useChats, usePageRoute, useRoute, useServerLink, useTelegramPerson, useTimelineSource } from "./api.js";
+import { api, navigate, preloadPolls, usePolling, useBrowserRoute, useChats, usePageRoute, useRoute, useServerLink, useTelegramPerson, useTimelineSource, readSetup } from "./api.js";
 import { connectionNotice } from "./timeline-memo.js";
 import { lastRun } from "@griffin/timeline";
 import { tabTitle } from "./tab-title.js";
@@ -486,7 +486,7 @@ export default function App() {
   const [setupKnown, setSetupKnown] = useState(() => member || readSetting(SETUP_KNOWN, "") === "1");
   useEffect(() => {
     if (member) { setSetupKnown(true); return; }
-    api("/api/setup")
+    readSetup()
       .then((r) => {
         if (!r.done && r.needsEngine && !window.location.hash.startsWith("#/setup")) window.location.hash = "/setup/first";
         else writeSetting(SETUP_KNOWN, "1");

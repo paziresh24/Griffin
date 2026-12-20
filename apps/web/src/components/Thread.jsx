@@ -23,7 +23,7 @@ import { agentMeta } from "../brand.js";
 import { pickSuggestions } from "../suggestions.js";
 import { toast } from "sonner";
 import { countProblem, dragHasFiles, formatBytes, isImageAttachment, overLimit } from "../attachments.js";
-import { api, navigate, reloadTimeline, usePolling } from "../api.js";
+import { api, navigate, readSetup, reloadTimeline, usePolling } from "../api.js";
 import { RESTORE_EVENT, editSend, retrySend, returnToBox, useRuntimeChat } from "../runtime.jsx";
 import { FAILED_LABEL, SENDING_LABEL } from "../outbox.js";
 import { parseQuoted, quoteStore } from "../quotes.js";
@@ -639,7 +639,7 @@ function SetupCard() {
     let alive = true;
     let idleId = null;
     let timerId = null;
-    api("/api/setup").then((r) => {
+    readSetup().then((r) => {
       if (!alive) return;
       setSetup(r);
       // Avoid a 5.7 s 21-engine probe right on home-page open when setup is already done:

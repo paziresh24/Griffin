@@ -421,6 +421,9 @@ export function readPolled(path, maxAgeMs = POLL_FRESH_MS) {
   const entry = polledEntry(path);
   return entry.data && Date.now() - entry.at < maxAgeMs ? Promise.resolve(entry.data) : askPolled(path);
 }
+// /api/setup at page start: App (first-run check), the sidebar's «connect» dot and the home page's setup
+// card read one answer instead of asking one after another. Seconds only: finishing a wizard changes it.
+export const readSetup = () => readPolled("/api/setup", 5_000);
 /** Ask now (shared with any request already in flight) and remember the answer for the next page. */
 export function refreshPolled(path) {
   return askPolled(path);
