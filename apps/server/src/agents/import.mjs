@@ -1,4 +1,6 @@
-import { AGENT_ID, CORE_TOOLS, MAX_INSTRUCTIONS } from "./registry.mjs";
+import { existsSync, readFileSync } from "node:fs";
+import path from "node:path";
+import { AGENT_ID, CORE_TOOLS, MAX_INSTRUCTIONS, specialistsOff } from "./registry.mjs";
 import { SELF_MGMT_TOOLS, unique } from "./profiles.mjs";
 import { normalizeProvider } from "../providers/ids.mjs";
 
@@ -50,4 +52,28 @@ export function normalizeCallers(raw) {
 
 export function importAgent(store, raw, options) {
   return store.upsertAgentProfile(agentPayload(raw, options));
+}
+
+// Ready-made specialists that join by themselves once their broker tool pack is on (site config
+// "tools": {"arvan": true} …): the CDN agents from examples/agents/. Each is imported once; one the
+// owner deletes stays deleted (kv pack-agent:<id>). GRIFFIN_SPECIALISTS=off (a colleague's install) adds none.
+export const PACK_AGENTS = [
+  { id: "arvan-ban", prefix: "arvan_", file: "cdn-arvan.json" },
+  { id: "nsin-ban", prefix: "nsin_", file: "cdn-nsin.json" },
+];
+const EXAMPLES_DIR = path.resolve(import.meta.dirname, "../../../../examples/agents");
+
+export function seedPackAgents(store, toolNames, { dir = EXAMPLES_DIR, off = specialistsOff() } = {}) {
+  if (off || !Array.isArray(toolNames)) return [];
+  const added = [];
+  for (const pack of PACK_AGENTS) {
+    if (store.getKv(`pack-agent:${pack.id}`) || store.getAgentProfile(pack.id)) continue;
+    if (!toolNames.some((name) => String(name).startsWith(pack.prefix))) continue;
+    const file = path.join(dir, pack.file);
+    if (!existsSync(file)) continue;
+    importAgent(store, JSON.parse(readFileSync(file, "utf8")));
+    store.setKv(`pack-agent:${pack.id}`, "1");
+    added.push(pack.id);
+  }
+  return added;
 }

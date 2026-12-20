@@ -125,6 +125,7 @@ import { createPeerTasks } from "./peer-tasks.mjs";
 import { createMcpHandler } from "./mcp.mjs";
 import { brokerRequest, createToolSource } from "./tools.mjs";
 import { DEFAULT_AGENT } from "./agents/registry.mjs";
+import { seedPackAgents } from "./agents/import.mjs";
 import { griffinStatePaths } from "./providers/state-guard.mjs";
 import { hostTarget, runsOnHost } from "./providers/host-spawn.mjs";
 import { instructionPathsFor } from "./chat-origin.mjs";
@@ -2989,6 +2990,7 @@ const runner = createRunner({
     if (!profile) throw new Error(`unknown agent profile: ${agent}`);
 
     const brokerNames = await toolSource.listNames();
+    seedPackAgents(store, brokerNames);
     const jobToolNames = Object.keys(createJobTools({ jobs, targets: () => integrations.targets() }));
     const catalogForSettings = uniqueTools([
       ...(brokerNames || []),
@@ -6718,6 +6720,8 @@ setTimeout(() => {
 // on 21 of 30 runs). A failed read logs and leaves the cache empty — the route then drops nothing.
 for (const a of accounts()) if (!a.removed && planAccount(a.id)) syncConnectedLabel(a.id);
 warmModels(15_000);
+// The CDN agents join once their broker tool pack is on (agents/import.mjs); every run checks again.
+if (genv("DEMO") !== "1") setTimeout(() => toolSource.listNames().then((names) => seedPackAgents(store, names)).catch(() => {}), 10_000).unref?.();
 
 // Errors go to Sentry only where GRIFFIN_SENTRY_DSN is set.
 installSentryHandlers(initSentry({ dsn: genv("SENTRY_DSN", ""), release: BUILD_COMMIT || undefined, install: (() => { try { return new URL(String(genv("PUBLIC_URL", ""))).host || undefined; } catch { return undefined; } })() }));
