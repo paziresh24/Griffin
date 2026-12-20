@@ -1,10 +1,10 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { layoutChats, splitPeerChats } from "../src/karsara-chat-list.js";
+import { layoutChats, splitPeerChats } from "../src/one-list.js";
 
-// The Karsara skin's list: «سنجاق‌شده», the owner's groups, then «اخیر» — with a "custom" grouping.
-test("Karsara list: pinned, the owner's groups (empty ones too), then «اخیر»", () => {
+// The one list: «سنجاق‌شده», the owner's groups, then «اخیر» — with a "custom" grouping.
+test("one list: pinned, the owner's groups (empty ones too), then «اخیر»", () => {
   const chats = [
     { id: "a", title: "a", pinned: true },
     { id: "b", title: "b", groupId: "g1" },
@@ -24,7 +24,7 @@ test("Karsara list: pinned, the owner's groups (empty ones too), then «اخیر
 
 test("one Sidebar: the one list is a flag inside it, not a second sidebar", () => {
   const app = readFileSync(new URL("../src/App.jsx", import.meta.url), "utf8");
-  assert.doesNotMatch(app, /KarsaraSidebar/);
+  assert.doesNotMatch(app, /OneListSidebar/);
   const side = readFileSync(new URL("../src/components/Sidebar.jsx", import.meta.url), "utf8");
   assert.match(side, /\{oneList \? \(\s*<OneList /);
   const one = readFileSync(new URL("../src/components/SidebarOneList.jsx", import.meta.url), "utf8");

@@ -1,6 +1,6 @@
 import { t } from "./i18n.js";
-// The Karsara skin's shell, as pure functions (owner, 2026-10-15: on Griffin his install must look
-// and behave like Karsara). Griffin's own skin keeps chat-list.js / elapsed.js as they are.
+// Shell parts for the compact layout flags, as pure functions (relative time, inbox row, connection
+// status). The default sidebar keeps chat-list.js / elapsed.js.
 
 const fa = (n) => n.toLocaleString("fa-IR");
 
@@ -11,7 +11,7 @@ const stampMs = (stamp) => {
   return Date.parse(/^\d{4}-\d\d-\d\d \d/.test(s) ? `${s.replace(" ", "T")}Z` : s);
 };
 
-/** Karsara's short relative time for a sidebar row: «الان», «۵ دقیقه», «۲ ساعت», «۳ روز», «۲ ماه». */
+/** A short relative time for a sidebar row: «الان», «۵ دقیقه», «۲ ساعت», «۳ روز», «۲ ماه». */
 export function shortAgo(stamp, now = Date.now()) {
   const ms = stamp ? stampMs(stamp) : NaN;
   if (!Number.isFinite(ms)) return "";
@@ -32,7 +32,7 @@ export function agoPhrase(stamp, now = Date.now()) {
 }
 
 /**
- * The «Telegram inbox» row above the list (Karsara's InboxRow), from GET /api/telegram-inbox/status:
+ * The «Telegram inbox» row above the list (InboxRow), from GET /api/telegram-inbox/status:
  * only while the install's DM mode is "inbox" and its chat exists.
  */
 export function inboxRow(status) {
@@ -45,7 +45,7 @@ const KIND_LABEL = { telegram_bot: t("ربات تلگرام"), bale_bot: t("رب
 const DOWN = new Set(["error", "unavailable", "stopped"]);
 
 /**
- * Settings → «وضعیت» (Karsara's «وضعیت اتصال‌ها»): one row per connection, each ok / warn / off.
+ * Settings → «وضعیت» («وضعیت اتصال‌ها»): one row per connection, each ok / warn / off.
  * From fast reads only (GET /api/setup, /api/integrations, /api/telegram-inbox/status,
  * /api/mcp-servers): the live engine calls stay in «چک زنده» below it.
  */

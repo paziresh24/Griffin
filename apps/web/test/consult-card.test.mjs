@@ -26,8 +26,8 @@ test("the consult body shows the answer, who answered, the failure, and links to
   assert.match(body, /result\.error/);
   assert.match(body, /result\.from/);
   assert.match(body, /navigate\(result\.consultId\)/);
-  // Shared by both skins: no skin branch inside the body.
-  assert.doesNotMatch(body, /useSkin|karsara/);
+  // Shared by every skin: no skin branch inside the body.
+  assert.doesNotMatch(body, /useSkin|useLook/);
 });
 
 test("a consult that ran but failed is an error on the row and keeps its own body", () => {

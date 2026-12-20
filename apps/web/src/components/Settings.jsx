@@ -28,11 +28,11 @@ import { AgentsPage } from "./Agents.jsx";
 import { AppearanceSection } from "./Appearance.jsx";
 import { ModulesSection } from "./Modules.jsx";
 import { enablePush, pushSupportIssue } from "../push.js";
-import { setUiPrefs, useFlag, useLook, useUiPrefs } from "../ui-prefs.js";
+import { setUiPrefs, useFlag, useUiPrefs } from "../ui-prefs.js";
 import { DEFAULT_SECTION, FIRST_SECTION, SETTINGS_GROUPS, linkedRow, linkedSection, pageOf, pagesFor, searchSettings, sectionId, settingsIndex } from "../settings-map.js";
 import { blockedBy, featureDepth, featureOf, featureOn, featureValue } from "../settings-features.js";
 import { Compare } from "./SettingsPreview.jsx";
-import { agoPhrase, connectionRows } from "../karsara-shell.js";
+import { agoPhrase, connectionRows } from "../shell-parts.js";
 import { exactTime } from "../elapsed.js";
 import { foldText } from "../chat-list.js";
 import { knowledgeLinkQuery } from "../why.js";
@@ -78,7 +78,6 @@ export function SettingsPage({ onBack, onSection, theme, onTheme, modal = false 
   const me = useAuthMe();
   const member = me?.role === "member";
   const fromStatus = useFlag("settingsList"); // «تنظیمات همیشه از «وضعیت» باز شود» (ui-prefs.js)
-  const flat = useLook() === "karsara";
   const hash = useHash();
   const linked = linkedSection(hash);
   const section = linked || restingSection(fromStatus);
@@ -346,7 +345,7 @@ export function SettingsPage({ onBack, onSection, theme, onTheme, modal = false 
           )}
           {current.id === "connections" ? null : <SectionHeader title={page.label} description={current.description} />}
           {page.sections.length > 1 && current.id !== "connections" ? <Tabs label={page.label} tabs={page.sections} value={current.id} onChange={setSection} /> : null}
-          <motion.div key={current.id} initial={flat ? false : { opacity: 0, y: 6 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.15 }}>
+          <motion.div key={current.id} initial={{ opacity: 0, y: 6 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.15 }}>
             {current.id === "connections" ? (
               <ConnectionsSection page={page} meta={current} onTab={setSection} />
             ) : current.id === "health" ? (
@@ -498,7 +497,7 @@ function SettingsSearch({ pages, onOpen, children, compact = false }) {
   );
 }
 
-// «وضعیت»: the connection checklist (karsara-shell.js connectionRows) from fast reads, above the live check.
+// «وضعیت»: the connection checklist (shell-parts.js connectionRows) from fast reads, above the live check.
 const STATUS_ICON = { ok: Check, warn: KeyRound, off: X };
 const STATUS_TINT = { ok: "bg-ok/12 text-ok", warn: "bg-warn/12 text-warn", off: "bg-muted text-muted-foreground" };
 function ConnectionsCheck({ onSection }) {
@@ -547,7 +546,7 @@ function ConnectionsCheck({ onSection }) {
   );
 }
 
-// Web Push on this device (from Karsara). The permission prompt fires only from this tap, never on
+// Web Push on this device. The permission prompt fires only from this tap, never on
 // page load. The lock screen shows the chat title and one short, redacted line.
 function PushSection() {
   const [status, setStatus] = useState("checking"); // checking | unsupported | off | on | busy
@@ -1219,7 +1218,7 @@ const KNOWLEDGE_AUTO_FILTERS = [
 ];
 
 function KnowledgeSection() {
-  const karsara = useFlag("timeAgo"); // «زمان به‌صورت «… پیش»»
+  const timeAgo = useFlag("timeAgo"); // «زمان به‌صورت «… پیش»»
   const [data, setData] = useState(null);
   const [filter, setFilter] = useState("pending");
   const [open, setOpen] = useState(null);
@@ -1369,7 +1368,7 @@ function KnowledgeSection() {
                   title={note.title}
                   subtitle={
                     <>
-                      {karsara && note.at ? <span title={exactTime(note.at)}>{agoPhrase(note.at)}</span> : <bdi dir="ltr">{note.at || note.file}</bdi>}
+                      {timeAgo && note.at ? <span title={exactTime(note.at)}>{agoPhrase(note.at)}</span> : <bdi dir="ltr">{note.at || note.file}</bdi>}
                       {note.expires ? <> {t("· انقضا")} <bdi dir="ltr">{note.expires}</bdi></> : null}
                       {note.autoTrusted ? <span title={t("از چتِ خودتان بدون محتوای شخص ثالث؛ بدون تأیید به چت‌های بعدی می‌رسد")}> {t("· خودکار")}</span> : null}
                     </>

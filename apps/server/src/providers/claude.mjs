@@ -64,7 +64,7 @@ const DEFAULT_EFFORT = {
 export const defaultEffortOf = (id) => DEFAULT_EFFORT[resolveModel(id)] || "high";
 
 // The model and version an alias runs today, as Claude Code's own menu writes it: "Opus 5.5"
-// (from MODEL_ALIAS, so it moves with the SDK bump). The Karsara skin shows it; the Griffin skin keeps `name`.
+// (from MODEL_ALIAS, so it moves with the SDK bump). The flag modelLabels shows it; otherwise the UI keeps `name`.
 export const versionLabel = (id) => {
   const m = /^claude-([a-z]+)-(\d+)(?:-(\d+))?$/.exec(resolveModel(id));
   return m ? `${m[1][0].toUpperCase()}${m[1].slice(1)} ${m[2]}${m[3] ? `.${m[3]}` : ""}` : null;
@@ -332,7 +332,7 @@ function resultError(message, limit, endpoint) {
   return code ? { message, code, autoFallback: autoMovesOn(message, limit), resetsAt: limit?.resetsAt ? limit.resetsAt * 1000 : resetFromText(message) } : sessionGone(message);
 }
 
-// A login or key the endpoint refused, as Claude Code words it in a `result` (Karsara 2026-10-03: an
+// A login or key the endpoint refused, as Claude Code words it in a `result` (an
 // expired OAuth login came back as subtype "success" + is_error true + zero tokens).
 // Z.ai words a refused key «Authentication Failed» / «Authentication parameter not received in
 // Header» / «Authentication Token expired» / «Need Two-Factor Authentication» (1000-1005), and the
@@ -852,7 +852,7 @@ export function makeAgent(sessionId, options, { apiKey, defaultModel, lastLimits
   // Wake-ups the session holds (ScheduleWakeup, CronCreate, /loop), as its Stop hook said at the end
   // of the last turn. They live in the Claude Code process: closing it as idle killed every one —
   // 2026-10-19 a «check CI in 4 minutes» wake-up never fired and the owner had to ask. The process
-  // is kept for them, at most WAKEUP_KEEP_MS after the chat was last used (Karsara's rule).
+  // is kept for them, at most WAKEUP_KEEP_MS after the chat was last used.
   let sessionCrons = [];
   let lastUsedAt = Date.now();
   const WAKEUP_KEEP_MS = options.wakeupKeepMs ?? Math.max(0, Number(process.env.GRIFFIN_WAKEUP_KEEP_HOURS ?? 24)) * 3_600_000;
@@ -1767,7 +1767,7 @@ export const ALWAYS_LOAD = [
   // «spilled: true» and had to find the reader first, or called the big tool again.
   "tool_output_read",
   // Only a colleague's chat on its light model has it (model-upgrade.mjs); deferred, the light model
-  // never found it and handed real work to delegate instead (2026-10-25 test on .46).
+  // never found it and handed real work to delegate instead (2026-10-25 test on a busy install).
   "upgrade_model",
 ];
 export function alwaysLoaded(env = process.env) {

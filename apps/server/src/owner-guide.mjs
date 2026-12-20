@@ -2,8 +2,7 @@
 // the built-in one. Meant for the owner's CLAUDE.md, so it follows Claude Code's memory imports:
 // a line that is only `@path` pulls that file in (`~/` is the home folder, a relative path is relative
 // to the file that names it), up to five levels deep, and a fenced code block is left alone. That is
-// how Karsara gets the brain's core.md into every session: ~/.claude/CLAUDE.md says
-// `@/…/brain/core.md`. Read on every rules build, so an edit to the brain reaches the next run.
+// how a shared guide reaches every session: ~/.claude/CLAUDE.md says `@/…/brain/core.md`. Read on every rules build, so an edit to the brain reaches the next run.
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";

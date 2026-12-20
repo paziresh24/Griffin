@@ -1,8 +1,8 @@
-// One UI, personalised per user (owner, 2026-10-17): the look is appearance only (palette, font,
+// One UI, personalised per user: the look is appearance only (palette, font,
 // radii, flat or framed — <html data-look>, styles.css), and every structural or behavioural choice is
 // a flag. Both live on the server (GET/PUT/DELETE /api/ui-prefs) so every device shows the same.
 // Precedence: the user's own choice > the snapshot taken on first load after the update > the
-// install's preset (GRIFFIN_PRODUCT). «گریفین» and «کارسرا» are two presets of the same flags.
+// install's preset (GRIFFIN_PRODUCT).
 import { useSyncExternalStore } from "react";
 import { api } from "./api.js";
 import { LOOK_IDS, PREFS_REV, migrationSnapshot, presetOf, resolvePrefs } from "./ui-flags.js";

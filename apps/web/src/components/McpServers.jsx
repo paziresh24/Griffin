@@ -179,7 +179,7 @@ function McpCheckLine({ result }) {
 
 const TONE = { ok: "text-ok", bad: "text-bad", warn: "text-warn", muted: "text-muted-foreground" };
 
-// What the open Claude Code process actually has (from Karsara): each server's state, its tool
+// What the open Claude Code process actually has: each server's state, its tool
 // count, an on/off and «اتصال دوباره». A server's live state exists only inside a running process.
 function McpLive() {
   const [view, setView] = useState(null);

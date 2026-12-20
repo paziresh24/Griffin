@@ -1,4 +1,4 @@
-// Routes and store behaviour the Karsara skin's web and colleagues' scripts rely on:
+// Routes and store behaviour older clients and colleagues' scripts rely on:
 // list prefs on the server, «undelivered», live MCP status, a task's output tail, one suggestion,
 // per-run counters, the rewind preview and choices, a read-only side chat, the inbox by sender.
 import test from "node:test";
@@ -23,7 +23,7 @@ function setup(extra = {}) {
   return { store, runner, app: createApp({ store, runner }) };
 }
 
-test("list prefs: one grouping per sidebar section, kept on the server; Karsara's plain body sets the main list", async () => {
+test("list prefs: one grouping per sidebar section, kept on the server; a plain body sets the main list", async () => {
   const store = openStore(path.join(tmp(), "db.sqlite"));
   const app = new Hono();
   listPrefsRoutes(app, { store });
@@ -33,7 +33,7 @@ test("list prefs: one grouping per sidebar section, kept on the server; Karsara'
   assert.deepEqual(await (await app.request("/api/list-prefs")).json(), { groupBy: "date", sections: { manual: "date", telegram: "owner" }, sectionOrder: {} });
   assert.equal((await json(app, "/api/list-prefs", { groupBy: "nope" }, "PUT")).status, 400);
   assert.equal((await json(app, "/api/list-prefs", { groupBy: "date", section: "../x" }, "PUT")).status, 400);
-  store.setKv("list-prefs", { groupBy: "repo" }); // a Karsara install's stored value
+  store.setKv("list-prefs", { groupBy: "repo" }); // an older client's stored value
   assert.equal((await (await app.request("/api/list-prefs")).json()).groupBy, "repo");
 });
 
@@ -41,7 +41,7 @@ test("list prefs: the sort, its direction and the filter are kept on the server 
   const store = openStore(path.join(tmp(), "db.sqlite"));
   const app = new Hono();
   listPrefsRoutes(app, { store });
-  assert.equal((await json(app, "/api/list-prefs", { groupBy: "origin" }, "PUT")).status, 200); // Karsara's own grouping
+  assert.equal((await json(app, "/api/list-prefs", { groupBy: "origin" }, "PUT")).status, 200); // the one-list grouping
   assert.equal((await json(app, "/api/list-prefs", { sort: "title", reverse: "yes", filter: "unread" }, "PUT")).status, 200);
   assert.deepEqual(await (await app.request("/api/list-prefs")).json(), { groupBy: "origin", sections: { manual: "origin" }, sort: "title", reverse: "yes", filter: "unread", sectionOrder: {} });
   assert.equal((await json(app, "/api/list-prefs", { filter: "all" }, "PUT")).status, 200); // one field leaves the rest alone
@@ -51,7 +51,7 @@ test("list prefs: the sort, its direction and the filter are kept on the server 
   assert.equal((await json(app, "/api/list-prefs", {}, "PUT")).status, 400);
 });
 
-test("undelivered is Karsara's name for a kept message: owner only, a sane id, not while running", async () => {
+test("undelivered is the older name for a kept message: owner only, a sane id, not while running", async () => {
   const dropped = [];
   let active = false;
   const { store, app } = setup({ isActive: () => active, dropKept: (chatId, id) => (dropped.push(id), id === "k1") });
@@ -182,7 +182,7 @@ test("a side chat started with edits off only reads and asks", async () => {
   assert.deepEqual(Object.keys(restrictForReadOnlySide({ repo_write: {}, repo_read: {}, ask_owner: {}, telegram_send: {} })).sort(), ["ask_owner", "repo_read"]);
 });
 
-test("the Telegram inbox by sender, and Karsara's on / off as the TELEGRAM_DM_MODE switch", async () => {
+test("the Telegram inbox by sender, and the inbox's on / off as the TELEGRAM_DM_MODE switch", async () => {
   const store = openStore(path.join(tmp(), "db.sqlite"));
   const inboxChat = store.createChat({ title: "inbox" });
   const a = store.addInboxItem({ peerId: "7", text: "سلام\nمتن", meta: { name: "علی" } });

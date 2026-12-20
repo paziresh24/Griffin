@@ -4,7 +4,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { DRAG_CHAT, DRAG_GROUP, LOOSE, chatDropPatch, dragKind, groupOrder, moveItem, orderNav } from "../src/drag.js";
 import { groupSections } from "../src/chat-groups.js";
-import { layoutChats } from "../src/karsara-chat-list.js";
+import { layoutChats } from "../src/one-list.js";
 
 test("moveItem: before or after the target; a missing id or itself changes nothing", () => {
   assert.deepEqual(moveItem(["a", "b", "c"], "c", "a"), ["c", "a", "b"]);
@@ -64,7 +64,7 @@ test("«بدون گروه» sits where it was dragged, in both lists", () => {
 
 test("«جای بخش‌ها»: every choice round-trips, the presets stay the rows they were", async () => {
   const { NAV_STYLES, cleanPrefs, navStyleChoice, navStyleFlags, presetOf } = await import("../src/ui-prefs.js");
-  for (const look of ["griffin", "karsara"]) {
+  for (const look of ["griffin", "nova"]) {
     const flags = presetOf(look).flags;
     assert.equal(flags.navStyle, undefined, `${look}: no new default`);
     assert.equal(flags.railPinned, undefined);

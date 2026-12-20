@@ -1,4 +1,4 @@
-// Exact plan limits (GET /api/usage/limits), ported from Karsara usage.mjs: asked of Claude Code
+// Exact plan limits (GET /api/usage/limits): asked of Claude Code
 // itself (SDK Query.usage_EXPERIMENTAL..., the data behind `/usage`); Griffin never reads the login.
 // A setup-token login has no profile scope and gets no rate_limits back; then the windows the
 // account's last run reported (rate_limit_event, utilization 0-1) stand in (fromRunWindows).

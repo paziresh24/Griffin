@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
-import { ArrowUp, CornerDownLeft, History, PanelLeft, PanelRight, X } from "lucide-react";
+import { ArrowUp, History, PanelLeft, PanelRight, X } from "lucide-react";
 import { api, useTimeline } from "../api.js";
 import { textDir } from "../dir.js";
 import { sideQuoteKey, sidePaths } from "../side.js";
@@ -9,7 +9,7 @@ import { GriffinRuntime } from "../runtime.jsx";
 import { isRtl, num, t } from "../i18n.js";
 import { Thread } from "./Thread.jsx";
 import { shiftEnterSends, submitMode, useTouchPrimary } from "../touch.js";
-import { useFlag, useLook } from "../ui-prefs.js";
+import { useFlag } from "../ui-prefs.js";
 
 // The side panel sits on the reading end's far side: left in RTL, right in LTR.
 const SideIcon = isRtl ? PanelLeft : PanelRight;
@@ -20,9 +20,9 @@ const SideIcon = isRtl ? PanelLeft : PanelRight;
 
 /** Header button that opens the side chat of the current chat; count = this chat's side chats. */
 export function SideChatButton({ open, onClick, count = 0 }) {
-  // The "headerCounts" flag (ui-prefs.js): the karsara look's own chip.
-  const karsara = useFlag("headerCounts");
-  if (karsara) {
+  // The "headerCounts" flag (ui-prefs.js): the compact chip.
+  const compact = useFlag("headerCounts");
+  if (compact) {
     return (
       <button type="button" onClick={onClick} className="kc-chip" data-state={open ? "open" : undefined} aria-pressed={open} aria-label={t("چت کناری")} title={t("چت کناری: یک سؤال جدا، بدون به‌هم‌زدن این گفتگو")}>
         <SideIcon />
@@ -97,11 +97,11 @@ export function SidePanel({ parentId, state, dispatch, settings, agentLabel, onE
 // The same thread as the main chat, bound to the side chat: it streams, steers and queues alike.
 function SideThread({ chat, chatId, settings, agentLabel, onError }) {
   const { timeline, loadOlder } = useTimeline(chatId);
-  const karsara = useFlag("sideChatSimple"); // the simple side chat
+  const simple = useFlag("sideChatSimple"); // the simple side chat
   return (
     <div className="min-h-0 flex-1">
       <GriffinRuntime chatId={chatId} timeline={timeline} settings={settings} kept={chat?.kept || []} onError={onError}>
-        <Thread chatId={chatId} agentLabel={agentLabel} agent={settings.agent} mode={settings.mode} model={settings.model} compact={karsara} earlier={timeline.earlier || 0} onLoadEarlier={loadOlder} />
+        <Thread chatId={chatId} agentLabel={agentLabel} agent={settings.agent} mode={settings.mode} model={settings.model} compact={simple} earlier={timeline.earlier || 0} onLoadEarlier={loadOlder} />
       </GriffinRuntime>
     </div>
   );
@@ -112,7 +112,6 @@ function SideStart({ parentId, sides, dispatch, onError, seed, onSeedConsumed })
   const [text, setText] = useState("");
   const [sending, setSending] = useState(false);
   const touch = useTouchPrimary();
-  const karsara = useLook() === "karsara";
   const simple = useFlag("sideChatSimple");
   const inputRef = useRef(null);
   // «به چت کناری» puts the selection here as a quote card above the box (quotes.js), like the main
@@ -131,7 +130,7 @@ function SideStart({ parentId, sides, dispatch, onError, seed, onSeedConsumed })
     el.style.height = "auto";
     el.style.height = `${el.scrollHeight}px`;
   }, [text]);
-  // «اجازهٔ تغییر فایل» (from Karsara): off, the side chat only reads the main chat's folder and asks.
+  // «اجازهٔ تغییر فایل»: off, the side chat only reads the main chat's folder and asks.
   const [allowEdits, setAllowEdits] = useState(true);
   const send = async () => {
     const value = text.trim();
@@ -158,7 +157,7 @@ function SideStart({ parentId, sides, dispatch, onError, seed, onSeedConsumed })
             <ul>
               {sides.map((chat) => (
                 <li key={chat.id}>
-                  <button type="button" className={`g-nav-row flex w-full items-center gap-2 text-start text-sm hover:bg-muted ${karsara ? "min-h-9 rounded-md px-2" : "rounded-lg px-2.5 py-2"}`} onClick={() => dispatch({ type: "select", id: chat.id })}>
+                  <button type="button" className={`g-nav-row flex w-full items-center gap-2 text-start text-sm hover:bg-muted rounded-lg px-2.5 py-2`} onClick={() => dispatch({ type: "select", id: chat.id })}>
                     {chat.runStatus === "running" ? <span className="size-1.5 shrink-0 rounded-full bg-signal" title={t("در حال اجرا")} /> : null}
                     <span className="min-w-0 flex-1 truncate" dir="auto">{chat.title || t("چت کناری")}</span>
                   </button>
@@ -195,8 +194,8 @@ function SideStart({ parentId, sides, dispatch, onError, seed, onSeedConsumed })
             placeholder={quotes.length ? t("دربارهٔ این بخش بپرس") : t("سؤال کناری‌ات را بنویس")}
             className="scrollbar-thin max-h-[45dvh] min-h-10 min-w-0 flex-1 resize-none bg-transparent px-1.5 py-2 leading-7 outline-none placeholder:text-muted-foreground"
           />
-          <button type="button" className={`g-send mb-0.5 flex shrink-0 items-center justify-center bg-primary text-primary-foreground disabled:opacity-30 ${karsara ? "size-8 rounded-lg" : "size-9 rounded-full"}`} onClick={send} disabled={sending || (!text.trim() && !quotes.length)} title={t("ارسال")}>
-            {karsara ? <CornerDownLeft className="size-4" /> : <ArrowUp className="size-5" />}
+          <button type="button" className={`g-send mb-0.5 flex shrink-0 items-center justify-center bg-primary text-primary-foreground disabled:opacity-30 size-9 rounded-full`} onClick={send} disabled={sending || (!text.trim() && !quotes.length)} title={t("ارسال")}>
+            <ArrowUp className="size-5" />
           </button>
           </div>
         </div>

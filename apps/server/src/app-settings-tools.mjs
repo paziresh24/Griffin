@@ -158,7 +158,7 @@ export function createAppSettingsTools({
       inputSchema: {
         type: "object",
         properties: {
-          look: { type: "string", enum: LOOK_IDS, description: "Theme/look: griffin, karsara or nova" },
+          look: { type: "string", enum: LOOK_IDS, description: "Theme/look: griffin or nova" },
           navStyle: { type: "string", enum: NAV_STYLES.map((s) => s.id), description: "Sidebar section layout: list, icons, launcher, rail, menu" },
           flags: { type: "object", description: "UI flags to set (boolean flags, navHidden array, railPinned boolean, navOrder array)" },
           resetAppearance: { type: "boolean", description: "Reset look and all UI flags back to the install preset" },

@@ -1,6 +1,6 @@
-// The sidebar's chat list as pure functions (from Karsara): what state a chat is in, and how a tab's
+// The sidebar's chat list as pure functions: what state a chat is in, and how a tab's
 // list is filtered, sorted and grouped. The component only draws the result. Griffin keeps its own
-// tabs per source, so Karsara's «origin» grouping and job/mine filters are left out; «owner» (whose
+// tabs per source, so an «origin» grouping and job/mine filters are left out; «owner» (whose
 // threads, for Telegram and peer tabs) and the owner's own groups stay.
 import { clockLabel } from "./elapsed.js";
 import { groupSections } from "./chat-groups.js";
@@ -66,7 +66,7 @@ export function chatState(chat, isUnread) {
 // `keepId`: the chat on screen stays listed whatever the filter — opening an unread chat marks it
 // read, and it must not vanish from under the pointer.
 // The sidebar's search text and a title, compared the same way: Arabic yeh/kaf as Persian, the
-// half-space, «؛»، «-» and other marks as spaces, so «ساجدی؛ افت» finds «ساجدی - افت‌ها».
+// half-space, «؛»، «-» and other marks as spaces, so «رضایی؛ افت» finds «رضایی - افت‌ها».
 export const foldText = (text) =>
   String(text ?? "")
     .toLowerCase()

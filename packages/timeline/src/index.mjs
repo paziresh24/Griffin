@@ -482,7 +482,7 @@ function setSuggestionStatus(messages, id, status) {
 // Tokens a chat used, by model: each run counted once (a run split by a steered message repeats its
 // usage on every piece; the last piece holds the whole run's). tokens = input + output.
 // billed: everything the requests billed (usage.total: input, cache writes and reads, output), as
-// the Karsara skin's header counts it; otherwise input + output.
+// the chat header's full count shows it; otherwise input + output.
 export function usageByModel(messages, { billed = false } = {}) {
   const runs = new Map();
   for (const m of messages || []) {
@@ -521,7 +521,7 @@ function addUsage(prev, data) {
   const input = n(data?.prompt_tokens ?? data?.inputTokens ?? data?.input_tokens);
   const output = n(data?.completion_tokens ?? data?.outputTokens ?? data?.output_tokens);
   const cached = n(data?.prompt_tokens_details?.cached_tokens ?? data?.cacheReadTokens ?? data?.cache_read_input_tokens);
-  // total: everything the request billed, as token-usage.mjs counts it (and the Karsara skin's footer shows):
+  // total: everything the request billed, as token-usage.mjs counts it (and the run footer shows):
   // input + output + cache writes + cache reads. OpenAI-style prompt_tokens already hold the cached
   // part, Anthropic-style input_tokens do not; cache writes used to be dropped.
   const cacheWrite = n(data?.cache_creation_input_tokens ?? data?.cacheWriteTokens);

@@ -1,12 +1,12 @@
-// A model's row in the model menu (Controls.jsx ModelPicker). The Karsara skin writes the version
-// Claude Code's own menu shows («Opus 5.5», the server's `label`); Griffin's skin keeps `name`.
-export const modelName = (m, karsara) => (karsara && m?.label) || m?.name || m?.id || "";
+// A model's row in the model menu (Controls.jsx ModelPicker). With flag modelLabels it writes the version
+// Claude Code's own menu shows («Opus 5.5», the server's `label`); otherwise `name`.
+export const modelName = (m, labels) => (labels && m?.label) || m?.name || m?.id || "";
 
-// The menu's search: what the row shows and the id — under the Karsara skin the version label too, so
-// «5.5» finds «Sonnet 5.5»; Griffin's skin searches as before.
-export const modelMatches = (m, needle, karsara = false) => !needle || `${m?.name || ""} ${karsara ? m?.label || "" : ""} ${m?.id || ""}`.toLowerCase().includes(needle);
+// The menu's search: what the row shows and the id — with modelLabels the version label too, so
+// «5.5» finds «Sonnet 5.5».
+export const modelMatches = (m, needle, labels = false) => !needle || `${m?.name || ""} ${labels ? m?.label || "" : ""} ${m?.id || ""}`.toLowerCase().includes(needle);
 
-// A model's name as a person says it (owner 2026-12-03: «اسم مدل‌ها رو آدمیزادی بنویس و نه کدشون رو»):
+// A model's name as a person says it:
 // the server's version label or display name when it has one, else the id made readable —
 // «glm-5.4» → «GLM 5.4», «claude-sonnet-5-5» → «Claude Sonnet 5.5», «kimi-k3.1-pro» → «Kimi K3.1 Pro».
 // Under Antigravity the Gemini 4 codenames go bare: «Gemini 4 Neon» → «Neon».

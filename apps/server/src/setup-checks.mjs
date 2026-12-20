@@ -19,7 +19,7 @@ import { VpnError, reasonOf as vpnReason } from "./vpn.mjs";
 //   token for manual paste when no CLI listens). Kept in Griffin's secret store (setup/*); only `vault-run`
 //   on this machine, with the owner token, gets it back (localVaultRoute).
 // No response or log line here carries a token, a link or a secret value.
-// Ported from Karsara (2026-10-17). The VPN step is the self-install's (deploy/self): once Telegram opens
+// The VPN step is the self-install's (deploy/self): once Telegram opens
 // through the link, the running server takes the same proxy as Settings' /api/setup/proxy would.
 
 export const GITLAB_HOST = process.env.GRIFFIN_SETUP_GITLAB_HOST || "gitlab.example.com";

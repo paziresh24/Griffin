@@ -216,7 +216,7 @@ export function MentionList({ picker, floating = false }) {
 }
 
 // The suggested next message shown for the open chat (null when none). The composer asks once and
-// hands it to ComposerAssist (Tab, the row) and, under the Karsara skin, to its ghost text.
+// hands it to ComposerAssist (Tab, the row) and, with flag nextGhost, to its ghost text.
 export function useNextStep() {
   const chat = useContext(ChatRecord);
   const { value: text } = unstable_useComposerInput();
@@ -228,8 +228,8 @@ export function useNextStep() {
 
 // Above the composer's input: the «/» list, the suggested next message (Tab), the auto-continue
 // row with its cancel, and Claude's fast-mode switch. Keys are caught on the input itself, before
-// the composer's own Enter. Under the Karsara skin the next step is ghost text in the box, fast
-// sits in the toolbar under it and the auto-continue notice in the header, so none show here.
+// the composer's own Enter. With flags nextGhost / fastChip / headerCounts the next step is ghost text
+// in the box, fast sits in the toolbar under it and the auto-continue notice in the header, so none show here.
 export function ComposerAssist({ inputRef, next = null }) {
   const chat = useContext(ChatRecord);
   const nova = useLook() === "nova";
@@ -243,7 +243,7 @@ export function ComposerAssist({ inputRef, next = null }) {
   const info = useCommandInfo(chatId, chat?.model);
   const query = slashQuery(text);
   const list = query == null ? [] : filterCommands(info?.commands || [], query);
-  // «@» tags our own agents, the colleagues' agents and the owner's recent chats (owner 2026-10-20): the
+  // «@» tags our own agents, the colleagues' agents and the owner's recent chats: the
   // server tells the chat's agent to work with them here (mention-pick.js, mentions.mjs).
   const picker = useMentionPicker({ inputRef, text, setText, chatId, chatAgent: chat?.agent, off: list.length > 0 });
 
@@ -437,7 +437,7 @@ function useFast(chat) {
 // Claude's fast mode applies to the owner's own top-level chat only.
 const fastAllowed = (chat, info) => info?.engine === "claude" && !chat.sideOf && !chat.parentChatId && (chat.caller || "owner") === "owner";
 
-// Karsara skin: «⚡ سریع ▾» in the toolbar under the box, a switch in its popover.
+// Flag fastChip: «⚡ سریع ▾» in the toolbar under the box, a switch in its popover.
 export function FastToggle() {
   const chat = useContext(ChatRecord);
   const info = useCommandInfo(chat?.id || null, chat?.model);

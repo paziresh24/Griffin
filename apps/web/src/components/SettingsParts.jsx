@@ -6,8 +6,8 @@ import { motion } from "motion/react";
 import { CircleHelp, Loader2 } from "lucide-react";
 import { isRtl, t } from "../i18n.js";
 
-// `joined`: the Karsara skin draws this group as one divided card (its status and live-check lists)
-// instead of a card per row; the Griffin skin always draws one card.
+// `joined`: marks a group that reads as one divided card (status and live-check lists); the default
+// skin always draws one card.
 export function Group({ title, action, children, joined = false }) {
   return (
     <section>

@@ -1,7 +1,6 @@
 import { useAuthMe } from "./auth-me.js";
 import { Suspense, lazy, memo, startTransition, useCallback, useEffect, useMemo, useReducer, useRef, useState } from "react";
-import { Archive, ArrowUpLeft, ChevronDown, ChevronLeft, ChevronRight, Coins, GitCompare, Globe, ListChecks, ListTodo, Loader2, Menu, MessagesSquare, Network, PanelRightOpen, Pencil, Pin, PinOff, RotateCw, Share2, Square, SquareTerminal, Trash2, Wifi, WifiOff, Zap } from "lucide-react";
-import { HeaderFanoosChip } from "./components/BacklogPane.jsx";
+import { Archive, ArrowUpLeft, ChevronDown, ChevronLeft, ChevronRight, Coins, GitCompare, Globe, ListChecks, Loader2, Menu, MessagesSquare, Network, PanelRightOpen, Pencil, Pin, PinOff, RotateCw, Share2, Square, SquareTerminal, Trash2, Wifi, WifiOff, Zap } from "lucide-react";
 import { AnimatePresence, motion } from "motion/react";
 import { Dialog, Popover } from "radix-ui";
 import { humanModelName } from "./model-names.js";
@@ -267,7 +266,7 @@ export default function App() {
   const member = me?.role === "member";
   const chatId = useRoute();
   // Clicking an existing chat paints its selected sidebar row and header frame on frame 1 (< 8 ms),
-  // then mounts SokanRuntime + Thread on the next animation frame inside startTransition so heavy
+  // then mounts GriffinRuntime + Thread on the next animation frame inside startTransition so heavy
   // markdown/tool trees never freeze the click itself inside onhashchange.
   const [mountedChatId, setMountedChatId] = useState(chatId);
   const switchingChat = Boolean(chatId && mountedChatId !== chatId && !createdHere.has(chatId));
@@ -322,7 +321,7 @@ export default function App() {
       alive = false;
     };
   }, [chatId, chat?.runStatus]);
-  // «سرصفحهٔ گفتگو مثل کارسرا»: the header counts everything billed, as Karsara's does (usageBilled).
+  // «شمارش کامل در سرصفحهٔ گفتگو»: the header counts everything billed (usageBilled).
   const headerCounts = useFlag("headerCounts");
   const billedHeader = headerCounts;
 
@@ -368,8 +367,7 @@ export default function App() {
     document.addEventListener("visibilitychange", see);
     return () => document.removeEventListener("visibilitychange", see);
   }, [chatId, seenTarget]);
-  // The look (appearance only): the header's icon buttons, the drawer and the list's starting width.
-  const karsara = useLook() === "karsara";
+  // The look (appearance only): the header's icon buttons and the drawer.
   const nova = useLook() === "nova"; // «نوا»: notices sit as Claude's banners on top of the page, not under the sidebar
   const SidebarView = MemoSidebar;
   // The owner's look and flags from the server; the first load after the update saves this browser's.
@@ -406,7 +404,7 @@ export default function App() {
     return parent?.source || null;
   }, [chat, chats, archived]);
   const [drawer, setDrawer] = useState(false);
-  // The desktop list can be hidden for a wide chat (button or Ctrl/⌘+B, from Karsara); on a phone the
+  // The desktop list can be hidden for a wide chat (button or Ctrl/⌘+B); on a phone the
   // same keys open and close the drawer. Only in a chat: the other pages have no header to bring it back.
   const [sidebarHidden, setSidebarHidden] = useState(() => loadSidebarHidden(browserStorage()));
   useEffect(() => saveSidebarHidden(browserStorage(), sidebarHidden), [sidebarHidden]);
@@ -695,10 +693,7 @@ export default function App() {
   }, [sideParent]);
   const clearSideSeed = useCallback(() => setSideSeed(null), []);
   useSideChats(sideParent, sideDispatch, pane.tab);
-  const hasFanoos = Array.isArray(moduleList)
-    ? moduleList.some((m) => m.id === "fanoos" && m.enabled !== false)
-    : pane.tabs.includes("backlog") || pane.pinned === "backlog";
-  const paneAvailable = paneViews(Boolean(sideParent), hasFanoos).filter((id) => !member || (id !== "terminal" && id !== "changes"));
+  const paneAvailable = paneViews(Boolean(sideParent)).filter((id) => !member || (id !== "terminal" && id !== "changes"));
   const sendToChat = useCallback((text) => api(`/api/chats/${chatId}/messages`, { method: "POST", body: { text, intent: chat?.runStatus === "running" ? "queue" : "send" } }).catch((e) => toast.error(e.message)), [chatId, chat?.runStatus]);
   // «ادامهٔ برنامه‌ریزی»: what he wants changed goes in the chat box; a phone's pane sits over that box.
   const refinePlan = useCallback(() => {
@@ -787,7 +782,7 @@ export default function App() {
         <RouteBoundary resetKey="settings"><Suspense fallback={<PageLoading />}><SettingsPage onBack={() => navigate(null)} onSection={setSettingsSection} theme={theme} onTheme={setTheme} /></Suspense></RouteBoundary>
       ) : (
         <>
-          <ResizableSidebar initial={karsara ? SIDEBAR_WIDTH.karsara : SIDEBAR_WIDTH.initial} hidden={listHidden}>
+          <ResizableSidebar initial={SIDEBAR_WIDTH.initial} hidden={listHidden}>
             <SidebarView
               chats={chats}
               archived={archived}
@@ -809,13 +804,13 @@ export default function App() {
           <AnimatePresence>
           {drawer ? (
             <motion.div key="drawer" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} transition={{ duration: 0.16 }} className="fixed inset-0 z-40 md:hidden">
-              <div className={`absolute inset-0 backdrop-blur-[1px] ${karsara ? "bg-black/40" : "bg-black/50"}`} onClick={() => setDrawer(false)} />
+              <div className="absolute inset-0 bg-black/50 backdrop-blur-[1px]" onClick={() => setDrawer(false)} />
               <motion.div
                 initial={{ x: isRtl ? "100%" : "-100%" }}
                 animate={{ x: 0 }}
                 exit={{ x: isRtl ? "100%" : "-100%" }}
                 transition={{ type: "spring", stiffness: 420, damping: 38, mass: 0.85 }}
-                className={`g-nova-drawer-wrap absolute inset-y-0 start-0 ${nova ? "w-[min(86vw,320px)] max-w-[320px] shadow-2xl" : karsara ? "w-[86%] max-w-80 border-e" : "w-[90%] max-w-96 shadow-xl"}`}
+                className={`g-nova-drawer-wrap absolute inset-y-0 start-0 ${nova ? "w-[min(86vw,320px)] max-w-[320px] shadow-2xl" : "w-[90%] max-w-96 shadow-xl"}`}
               >
                 <SidebarView
                   chats={chats}
@@ -867,16 +862,16 @@ export default function App() {
                   <>
                   <header className="g-thread-head border-b px-2 pb-2 pt-[max(env(safe-area-inset-top),0.5rem)] sm:px-4" data-fresh={!chatId ? "true" : undefined}>
                     <div className="flex items-center gap-2">
-                    <button type="button" onClick={() => setDrawer(true)} className={nova ? "g-nova-mob-btn relative inline-flex size-10 shrink-0 items-center justify-center rounded-xl text-foreground hover:bg-muted md:hidden" : karsara ? "kc-icon-btn relative md:hidden" : "relative rounded-lg p-2 hover:bg-muted md:hidden"} aria-label={t("منو")}>
-                      {nova ? <NovaSidebarIcon className="size-5" /> : <Menu className={karsara ? undefined : "size-5"} />}
+                    <button type="button" onClick={() => setDrawer(true)} className={nova ? "g-nova-mob-btn relative inline-flex size-10 shrink-0 items-center justify-center rounded-xl text-foreground hover:bg-muted md:hidden" : "relative rounded-lg p-2 hover:bg-muted md:hidden"} aria-label={t("منو")}>
+                      {nova ? <NovaSidebarIcon className="size-5" /> : <Menu className="size-5" />}
                       {badgeText(menuBadge) ? (
                         <span className="g-badge absolute end-0.5 top-0.5 rounded-full bg-signal px-1 text-[10px] leading-4 text-signal-foreground" aria-label={t("{menuBadge} مورد منتظر شما", { menuBadge })}>{badgeText(menuBadge)}</span>
                       ) : null}
                     </button>
                     {listHidden ? (
                       <>
-                        <button type="button" onClick={() => setSidebarHidden(false)} className={karsara ? "kc-icon-btn hidden md:inline-flex" : "hidden shrink-0 rounded-lg p-2 text-muted-foreground hover:bg-muted hover:text-foreground md:inline-flex"} aria-label={t("نمایش فهرست گفتگوها")} title={t("نمایش فهرست گفتگوها (Ctrl+B یا ⌘B)")}>
-                        <PanelRightOpen className={karsara ? "rtl-mirror" : "rtl-mirror size-4"} />
+                        <button type="button" onClick={() => setSidebarHidden(false)} className="hidden shrink-0 rounded-lg p-2 text-muted-foreground hover:bg-muted hover:text-foreground md:inline-flex" aria-label={t("نمایش فهرست گفتگوها")} title={t("نمایش فهرست گفتگوها (Ctrl+B یا ⌘B)")}>
+                        <PanelRightOpen className="rtl-mirror size-4" />
                       </button>
                         {nova && chatId ? (
                           <button type="button" onClick={() => newChatIn()} className="g-nova-icon hidden shrink-0 md:inline-flex" aria-label={t("گفتگوی جدید")} title={t("گفتگوی جدید")}>
@@ -907,12 +902,10 @@ export default function App() {
                     {nova && chatId && chat ? (
                       <div className="flex min-w-0 flex-1 items-center gap-1.5 overflow-hidden">
                         <NovaTitleMenu chat={chat} privateShare={privateShare} onDeleted={() => navigate(null)} paneViews={paneChat ? paneAvailable : []} onOpenPane={paneChat ? (id) => paneDispatch({ type: "togglePanel", id }) : null} />
-                        {paneChat ? <HeaderFanoosChip chatId={chatId} compact={pane.open} onOpenBacklog={() => paneDispatch({ type: "tab", id: "backlog" })} /> : null}
                       </div>
                     ) : (
                       <div className="flex min-w-0 flex-1 items-center gap-2 overflow-hidden">
                         <h1 className="min-w-0 truncate text-sm font-medium" dir={textDir(chat?.title || t("گفتگوی جدید"))}>{chat?.title || t("گفتگوی جدید")}</h1>
-                        {paneChat ? <HeaderFanoosChip chatId={chatId} compact={pane.open} onOpenBacklog={() => paneDispatch({ type: "tab", id: "backlog" })} /> : null}
                       </div>
                     )}
                     {chat?.mother && chat.personId && telegramView ? (
@@ -1114,7 +1107,6 @@ export default function App() {
 // «نوا»: Claude desktop's clickable header title menu — inline rename, pin, archive or delete the open chat.
 const MOB_PANE_META = {
   plan: { Icon: ListChecks, label: () => t("پلن") },
-  backlog: { Icon: ListTodo, label: () => t("بک‌لاگ") },
   changes: { Icon: GitCompare, label: () => t("تغییرات") },
   terminal: { Icon: SquareTerminal, label: () => t("ترمینال") },
   browser: { Icon: Globe, label: () => t("مرورگر") },
@@ -1414,7 +1406,7 @@ function LimitResumeChip({ chat, className = "" }) {
   );
 }
 
-// The desktop sidebar with a draggable edge (from Karsara). The width is written straight to the
+// The desktop sidebar with a draggable edge. The width is written straight to the
 // element while dragging (the app does not re-render per pixel) and kept in the browser on release.
 // The sidebar sits at the start of the RTL row, so its free edge is the inline end.
 function browserStorage() {

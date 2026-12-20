@@ -1,4 +1,4 @@
-// Files in the message box (from Karsara): PDFs and text files reach the agent, the thread shows
+// Files in the message box: PDFs and text files reach the agent, the thread shows
 // their names, and anything else is refused before it reaches an engine.
 import test from "node:test";
 import assert from "node:assert/strict";

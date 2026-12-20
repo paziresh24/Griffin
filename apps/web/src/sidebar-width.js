@@ -1,6 +1,6 @@
-// The desktop sidebar's width: dragged on its edge, kept across reloads. The
-// Karsara skin starts narrower (288px) than Griffin's (320px); a saved width wins over both.
-export const SIDEBAR_WIDTH = { key: "griffin.sidebarWidth", min: 220, max: 560, initial: 320, karsara: 288 };
+// The desktop sidebar's width: dragged on its edge, kept across reloads; a saved width wins over the
+// starting 320px.
+export const SIDEBAR_WIDTH = { key: "griffin.sidebarWidth", min: 220, max: 560, initial: 320 };
 
 /** Keeps a width usable: inside the limits and never more than half the window. */
 export function clampSidebarWidth(width, viewport = Infinity, initial = SIDEBAR_WIDTH.initial) {
@@ -27,7 +27,7 @@ export function saveSidebarWidth(storage, width) {
   }
 }
 
-// The desktop sidebar can be hidden (button or Ctrl/⌘+B, from Karsara); kept across reloads.
+// The desktop sidebar can be hidden (button or Ctrl/⌘+B); kept across reloads.
 const SIDEBAR_HIDDEN_KEY = "griffin.sidebarHidden";
 
 export function loadSidebarHidden(storage) {

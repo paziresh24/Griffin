@@ -303,9 +303,8 @@ export function currentWorktree(reposRoot, chatId, { existsSync = fs.existsSync,
     const stored = chatSlots(reposRoot, chatId).find((s) => samePath(s.dir, currentDir));
     if (stored) return stored;
     // The stored tree's own name wins over the assistant's current one when its folder is gone: a
-    // chat moved from Karsara (karsara-<id8>, under /srv/karsara-<who>/repos) on an install whose
-    // assistant was renamed afterwards looked for kaveh/<id8>, found no such branch and could not
-    // start at all (2026-10-27, a colleague), though karsara/<id8> was there to come back on.
+    // chat on an install whose assistant was renamed afterwards would look for <new-name>/<id8>,
+    // find no such branch and not start at all, though <old-name>/<id8> was there to come back on.
     const named = TREE_NAME.exec(path.basename(String(currentDir)));
     if (named && named[2] === shortId(chatId)) {
       const n = /-2$/.test(String(currentDir)) ? 2 : 1;
@@ -413,7 +412,7 @@ export async function ensureChatWorktree({
   // (fetchRepo(repo)); without it, a plain `git fetch origin`.
   fetchRepo = null,
   // Gitignored files of the main checkout (.env, a local database) that every new worktree gets
-  // as a symlink, as Karsara carried them: comma list or array, plus the repo's .worktreeinclude.
+  // as a symlink: comma list or array, plus the repo's .worktreeinclude.
   linkIgnored = null,
 } = {}) {
   const settle = (resolved) => {
@@ -912,7 +911,7 @@ export async function sweepChatWorktrees({
     results.push(result);
     try {
       // Check the chat row before spawning git: the sweep ran on the server's own event loop and
-      // two git commands for every live chat's tree (350 dirs = ~700 spawns on .46) froze requests
+      // two git commands for every live chat's tree (350 dirs = ~700 spawns on a busy install) froze requests
       // for minutes after a restart (2026-12-17). Live trees are never touched, so skip them here.
       const state = chatState(id8, match[1]);
       if (state !== "archived" && state !== "deleted") {

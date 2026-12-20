@@ -4,11 +4,9 @@
 import { genv } from "./env.mjs";
 import { nameOf } from "./profile.mjs";
 
-// Per install (Settings → Configuration, PRODUCT): which product this install presents itself as.
-// Both markers are recognised everywhere, so a Griffin and a Karsara know each other's messages.
+// Which product this install presents itself as (env PRODUCT; Griffin is the only one).
 export const PRODUCTS = {
   griffin: { id: "griffin", name: "گریفین", latin: "Griffin", skin: "griffin" },
-  karsara: { id: "karsara", name: "کارسرا", latin: "Karsara", skin: "karsara" },
 };
 export const PRODUCT_MARKS = Object.values(PRODUCTS).map((p) => p.name);
 
@@ -33,15 +31,15 @@ export function agentNameError(label) {
   return null;
 }
 
-// «کارسرا», «Karsara», «گریفین», «Griffin» (Arabic kaf/yeh too, «ایجنت …» too) are products, not names.
+// «گریفین», «Griffin» (Arabic kaf/yeh too, «ایجنت …» too) are products, not names.
 export function isProductName(name) {
   const flat = String(name ?? "").toLowerCase().replace(/ك/g, "ک").replace(/ي/g, "ی").replace(/^ایجنت\s*/, "").replace(/[\s\u200c\u200d]+/g, "");
   return Object.values(PRODUCTS).some((p) => flat === p.name || flat === p.latin.toLowerCase());
 }
 
 // Only what an install writes: the last line is an em dash, then a product name, «ایجنت <product>»
-// or «… · <product>», on that one line. A list item «- کارسرا» or a sentence naming it is not.
-// Arabic kaf/yeh spellings too («كارسرا»).
+// or «… · <product>», on that one line. A list item «- گریفین» or a sentence naming it is not.
+// Arabic kaf/yeh spellings too («گريفين»).
 const MARKS = PRODUCT_MARKS.map((m) => m.replace(/ک/g, "[کك]").replace(/ی/g, "[یي]")).join("|");
 const BIDI_TAIL = /[\s\u200e\u200f\u2066-\u2069]+$/u;
 const SIGNED_LINE = new RegExp(`(?:^|\\n)[^\\S\\n]*—[^\\S\\n]*(?:ایجنت[^\\S\\n]*|[^\\n]*?[^\\S\\n]·[^\\S\\n]*)?(?:${MARKS})[^\\S\\n]*$`, "u");
@@ -52,14 +50,14 @@ export function isProductSigned(text) {
 }
 
 // The full assistant shape only: «— <name>، دستیارِ <owner> · <product>» or «— دستیارِ <owner> ·
-// <product>» on the last line. A person's «سلام\n— کارسرا» (iOS turns -- into —) does not match;
+// <product>» on the last line. A person's «سلام\n— گریفین» (iOS turns -- into —) does not match;
 // this one decides whether someone is answered automatically as an agent.
 const ASSISTANT_LINE = new RegExp(`(?:^|\\n)[^\\S\\n]*—[^\\n]*دستیار[^\\n]*[^\\S\\n]·[^\\S\\n]*(?:${MARKS})[^\\S\\n]*$`, "u");
 export function isAssistantSignature(text) {
   return ASSISTANT_LINE.test(String(text ?? "").replace(BIDI_TAIL, ""));
 }
 
-// The model copying a Karsara-shaped signature: the last line «— …، دستیارِ …» or «— … · <product>», with
+// The model copying an assistant-shaped signature: the last line «— …، دستیارِ …» or «— … · <product>», with
 // a note to itself after it on that line. Returns the text before that line. Only the last line, and
 // only «دستیارِ» with its kasre: a list line «— سارا، دستیار دکتر» in the body stays.
 const COPIED_LINE = new RegExp(`(?:^|\\n)[^\\S\\n]*—[^\\n]*(?:،[^\\S\\n]*دستیارِ|[^\\S\\n]·[^\\S\\n]*(?:${MARKS}))[^\\n]*\\s*$`, "u");

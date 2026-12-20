@@ -5,6 +5,6 @@
   "category": "ops",
   "description": "کارهای زمان‌بندی‌شده و اجراهای آن‌ها",
   "builtin": true,
-  "presets": ["griffin", "karsara"],
+  "presets": ["griffin"],
   "pages": [{ "id": "main", "title": "جاب", "icon": "alarm-clock", "kind": "builtin", "route": "/jobs" }]
 }

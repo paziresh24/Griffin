@@ -4,8 +4,7 @@ import { BROWSER_WRITE_TOOLS, MY_BROWSER_WRITE_TOOLS } from "../browser-names.mj
 
 // Plan mode means «make no changes». Claude Code applies allow rules (Griffin's allowedTools, and with
 // full Claude Code the owner's own settings.json) before canUseTool, so an allowed Write, Edit or Bash
-// ran in plan mode without ever reaching the plan gate (a colleague's review of Karsara e11b087,
-// 2026-10-20). A PreToolUse hook runs before any of those rules: this decides what it lets through.
+// ran in plan mode without ever reaching the plan gate (found in review). A PreToolUse hook runs before any of those rules: this decides what it lets through.
 
 // Built-ins that only read or plan. A subagent (Task/Agent) runs its own tools through the same hook.
 const READ_BUILTINS = new Set(["Read", "Glob", "Grep", "LS", "WebSearch", "WebFetch", "TodoWrite", "ToolSearch", "ExitPlanMode", "BashOutput", "ListMcpResourcesTool", "ReadMcpResourceTool", "Task", "Agent"]);

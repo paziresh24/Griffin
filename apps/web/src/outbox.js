@@ -2,7 +2,7 @@ import { t } from "./i18n.js";
 // The owner's messages on their way to the server, shown in the thread at once with their state:
 // «در حال ارسال…», then «ارسال شد», or on a failure a red mark with «ارسال دوباره». Before this
 // the bubble appeared only when the live stream echoed the message back, so a message sent while
-// the stream was dead left the box and showed nowhere (from Karsara, 2026-10-11). Each message
+// the stream was dead left the box and showed nowhere. Each message
 // carries a client id; the server stores a resend with the same id only once (app.mjs), and the
 // bubble gives way to the server's copy as soon as the timeline holds that id.
 export const SENDING_LABEL = t("در حال ارسال…");

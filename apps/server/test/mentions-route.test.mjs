@@ -10,7 +10,7 @@ import { createApp } from "../src/app.mjs";
 import { openStore } from "../src/db.mjs";
 
 const agents = [
-  { id: "karsara-kazemi-example-org", name: "یارا", owner: "کاربر یک کاظمی", connected: true },
+  { id: "griffin-kazemi-example-org", name: "یارا", owner: "کاربر یک کاظمی", connected: true },
   { id: "griffin-hosseini-example-org", name: "نوا", owner: "ابوالفضل حسینی", connected: true },
 ];
 
@@ -30,7 +30,7 @@ test("a new chat and a message: the tagged agents go to the agent as a note, unt
   assert.equal(created.status, 201);
   const { chat } = await created.json();
   assert.equal(calls[0].text, "@یارا وضعیت دیتابیس کلینیک را بپرس", "the thread keeps the owner's words");
-  assert.match(calls[0].note, /network_ask \{agent: "karsara-kazemi-example-org"\}/);
+  assert.match(calls[0].note, /network_ask \{agent: "griffin-kazemi-example-org"\}/);
   assert.doesNotMatch(calls[0].note, /griffin-hosseini/);
 
   assert.equal((await app.request(`/api/chats/${chat.id}/messages`, json({ text: "ممنون، ادامه بده" }))).status, 202);

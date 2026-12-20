@@ -1,6 +1,5 @@
-/* Karsara's own component styles, copied from Karsara (karsara-live apps/web/src/styles.css, release
-   a9c3e3ee51bc), kc-* classes only. Only the Karsara skin's components use these classes, so
-   Griffin's skin is untouched. Re-copy when Karsara changes them. */
+/* Compact component styles (kc-* classes only), drawn by the components behind the compact layout
+   flags (one list, inbox row, header counts, …). Skins are untouched: these classes read the skin's tokens. */
 /* Small circular status: idle ring, spinning ring while running. */
 .kc-status {
   display: inline-block;
@@ -624,7 +623,7 @@ button.kc-chip:hover, .kc-chip[data-state="open"] { color: var(--kc-text); backg
 .kc-note-when { color: var(--kc-warn, #b45309); }
 @media (pointer: coarse) { .kc-note-item .kc-btn, .kc-note-item .kc-text-btn { min-height: 44px; } }
 
-/* The setup wizards in Karsara's look (owner 2026-10-17: «ویزاردها تو تم کارسرا نیستن»): flat cards,
+/* The setup wizards with flag setupFlat: flat cards,
    the text colour as the one filled button, choices marked by their border, no decorative icons. */
 .g-setup[data-flat] .g-deco { display: none; }
 .g-setup[data-flat] .g-card { border-radius: 0.75rem; background: var(--card); box-shadow: 0 1px 2px rgb(0 0 0 / 0.05); }

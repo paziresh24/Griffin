@@ -15,7 +15,7 @@ test("the menu keeps the aliases first and adds every other model Claude Code li
     { value: "claude-sonnet-5", displayName: "dup" },
   ];
   const menu = withCliModels(base, [...list, { value: "claude-fable-5-1[1m]", displayName: "Fable" }]);
-  assert.deepEqual(menu.map((m) => m.id), ["opus", "fable", "sonnet", "haiku", "claude-opus-4-1", "claude-sonnet-5"], "Fable joins as its alias, in Karsara's order");
+  assert.deepEqual(menu.map((m) => m.id), ["opus", "fable", "sonnet", "haiku", "claude-opus-4-1", "claude-sonnet-5"], "Fable joins as its alias, in the menu's order");
   assert.equal(menu[1].more, undefined);
   assert.equal(menu[4].more, true);
   assert.equal(menu[4].name, "Opus 4.1");

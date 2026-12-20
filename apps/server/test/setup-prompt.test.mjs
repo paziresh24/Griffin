@@ -11,9 +11,9 @@ test("setup prompt names the install, its gaps and where the token is, but carri
   assert.doesNotMatch(text, /grf_|sk-ant-oat01-[A-Za-z0-9]{10}/);
 });
 
-test("setup prompt names the install's product (a Karsara-look install says Karsara)", () => {
-  const text = setupPrompt({ origin: "https://k.example", dataDir: "/data", product: "Karsara" });
-  assert.match(text, /^Finish setting up Karsara/);
+test("setup prompt names the install's product", () => {
+  const text = setupPrompt({ origin: "https://k.example", dataDir: "/data", product: "Acme" });
+  assert.match(text, /^Finish setting up Acme/);
   assert.doesNotMatch(text, /Griffin/);
 });
 
@@ -53,8 +53,8 @@ test("a section prompt holds only that step; ZCode can bring Claude chats over",
 });
 
 test("the install's access note leads the prompt, so the agent looks there first", () => {
-  const text = setupPrompt({ origin: "https://k.example", dataDir: "/data", access: "Infisical project alice, prod, /capsule-karsara: CAPSULE_KARSARA_HOST/USER/PASSWORD, KARSARA_OWNER_TOKEN" });
-  assert.match(text, /Where my access is .*\/capsule-karsara/);
+  const text = setupPrompt({ origin: "https://k.example", dataDir: "/data", access: "Infisical project alice, prod, /capsule-app: CAPSULE_APP_HOST/USER/PASSWORD, APP_OWNER_TOKEN" });
+  assert.match(text, /Where my access is .*\/capsule-app/);
   assert.ok(text.indexOf("Where my access is") < text.indexOf("Auth: every"));
   assert.doesNotMatch(setupPrompt({ origin: "https://k.example", dataDir: "/data" }), /Where my access is/);
 });

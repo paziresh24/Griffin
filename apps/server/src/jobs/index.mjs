@@ -28,7 +28,7 @@ export function createJobs({
   deliver = async () => [],
   // canRun(job) false = the engine this job's agent would run on is unreachable (egress/Xray down):
   // the due job keeps its overdue nextAt and fires once as catch-up when the engine answers again,
-  // instead of failing (from Karsara). Default true so tests and proxy-less setups stay unchanged.
+  // instead of failing. Default true so tests and proxy-less setups stay unchanged.
   canRun = async () => true,
   log = console,
   tickMs = 30_000,

@@ -48,8 +48,8 @@ const MARK = "🤖 ";
 
 // In Saved Messages, only act on a message that calls the product/agent by name, so the owner's own notes,
 // passwords and forwards are left untouched. The call word is stripped before the request goes to the agent.
-// Matches: "گریفین"/"گریف", "سکان‌بان"/"سکان", "@…", or a leading "/" or "." — optionally followed by : or ،.
-const TRIGGER = new RegExp(`^\\s*(?:@?\\s*(?:${CALL_WORD}|سکان(?:[‌\\s]*بان)?)|\\/(?:ask|سکان|${CALL_WORD})?|\\.)\\s*[:：،,-]?\\s*`, "iu");
+// Matches: the assistant's names and "گریفین"/"گریف" (CALL_WORD), "@…", or a leading "/" or "." — optionally followed by : or ،.
+const TRIGGER = new RegExp(`^\\s*(?:@?\\s*(?:${CALL_WORD})|\\/(?:ask|${CALL_WORD})?|\\.)\\s*[:：،,-]?\\s*`, "iu");
 
 export function callToGriffin(text) {
   const s = String(text || "");
@@ -250,7 +250,7 @@ export function createAccountLogin({ proxy, load = gram, now = Date.now }) {
         await login.client.invoke(new Api.auth.SignIn({ phoneNumber: login.phone, phoneCodeHash: login.phoneCodeHash, phoneCode: String(code).trim() }));
       } catch (error) {
         if (String(error.errorMessage || error.message).includes("SESSION_PASSWORD_NEEDED")) {
-          // The hint the owner set in Telegram, shown above the password field (Karsara). Capped at a
+          // The hint the owner set in Telegram, shown above the password field. Capped at a
           // few seconds; none is never a failure.
           const ask = login.client.invoke(new Api.account.GetPassword()).then((p) => p?.hint || null, () => null);
           const hint = await Promise.race([ask, new Promise((resolve) => setTimeout(resolve, 5_000, null).unref?.())]);
@@ -411,7 +411,7 @@ export function createAccountChannel({ integration, bridge, proxy, transcribe = 
     }
   }
 
-  // A send Telegram never answers must not hang the delivery forever (Karsara, as the bot's 40 s).
+  // A send Telegram never answers must not hang the delivery forever (as the bot's 40 s).
   function withTimeout(promise, ms, what) {
     let timer;
     const timeout = new Promise((_, reject) => {
@@ -691,7 +691,7 @@ export function createAccountChannel({ integration, bridge, proxy, transcribe = 
         const tgVoiceMode = String(voiceSettings()?.telegramVoice || "watched").trim().toLowerCase();
         const wantOutVoice = Boolean(message.out && voice && !inSaved && tgVoiceMode === "all");
         // The owner's own photo, voice or file to someone is his line in that conversation (2026-12 audit:
-        // it was dropped, so Iris kept answering over him). Our own file sends are marked when Telegram
+        // it was dropped, so the assistant kept answering over him). Our own file sends are marked when Telegram
         // answers the upload, which can be after its echo: a caption-less outgoing media waits a moment.
         const ownMedia = Boolean(message.out && !inSaved && !rawText && message.media);
         if (ownMedia && !caughtUp) {
@@ -807,8 +807,8 @@ export function createAccountChannel({ integration, bridge, proxy, transcribe = 
             if (cmd === "start") return await agentOn(key, person, await focusFromReply(message), message.id ?? null);
             if (cmd === "end") return await agentOff(key, person, message.id ?? null);
             if (!person || message.isChannel) return;
-            // His own line means he is in the conversation: Iris holds back (desk.mjs R2/R3), unless the
-            // line hands the work to her now («آیریس کمکتون می‌کنه»).
+            // His own line means he is in the conversation: the assistant holds back (desk.mjs R2/R3), unless the
+            // line hands the work to it now («<name> کمکتون می‌کنه»).
             if (handsToGriffin(text) && watching(person)) await desk.handOff(integration.id, key, { person, text });
             else desk.ownerLine(integration.id, key, { text, by: "owner", person });
             return;
@@ -830,8 +830,8 @@ export function createAccountChannel({ integration, bridge, proxy, transcribe = 
           // A watched person's 1:1 message (or their assistant's): their mother chat, through the desk.
           const dm = Boolean(key && person && !message.isGroup && !message.isChannel && !entity?.bot);
           // TELEGRAM_DM_MODE=inbox (telegram-inbox.mjs, read now — a switch needs no restart): the DM
-          // goes to the dispatcher chat only. Iris, the mother chat's run and the per-colleague
-          // auto-reply below never see it. In iris mode this only moves the peer's seen mark.
+          // goes to the dispatcher chat only. The assistant, the mother chat's run and the per-colleague
+          // auto-reply below never see it. In assistant mode this only moves the peer's seen mark.
           if (dm && bridge.inboxIncoming?.(integration.id, key, { person, text, message: { id: message.id ?? null }, entityKnown: Boolean(entity) })) return;
           // One of the owner's own chats wrote to them (desk.mjs askedBy): the mother hears it to assign
           // it, even with the watcher off.
@@ -1002,7 +1002,7 @@ export function createAccountChannel({ integration, bridge, proxy, transcribe = 
         const body = target === "me" ? `✅ ${PERSONA.name}:\n\n${markdownToPlain(message.text)}` : markdownToPlain(message.text);
         const replyTo = message.replyTo || pendingReplyTo.get(String(target)) || null;
         pendingReplyTo.delete(String(target));
-        // The id goes back to the desk: Iris may edit or delete what she sent (desk.mjs editSent).
+        // The id goes back to the desk: the assistant may edit or delete what it sent (desk.mjs editSent).
         // ponytail: a message over one Telegram chunk keeps only its last chunk's id.
         sentId = await send(body, { replyTo });
         // A holding line while subtasks still run is not «done» (the /agent run ends in a minute,
@@ -1023,7 +1023,7 @@ export function createAccountChannel({ integration, bridge, proxy, transcribe = 
       return sentId;
     },
 
-    // Iris's own earlier message to this chat, changed (edit) or taken back for both sides (remove).
+    // The assistant's own earlier message to this chat, changed (edit) or taken back for both sides (remove).
     async edit(externalChat, messageId, text) {
       if (!client) throw new Error("Telegram account is not connected");
       const dest = await resolveTarget(externalChat);
@@ -1035,7 +1035,7 @@ export function createAccountChannel({ integration, bridge, proxy, transcribe = 
       await client.deleteMessages(dest, [Number(messageId)], { revoke: true });
     },
 
-    // Iris's own reaction on a message of this chat ("" takes it back). Her choice stays: the
+    // The assistant's own reaction on a message of this chat ("" takes it back). Its choice stays: the
     // turn's 👍 (markDone) does not replace it.
     async react(externalChat, messageId, emoji) {
       if (!client) throw new Error("Telegram account is not connected");

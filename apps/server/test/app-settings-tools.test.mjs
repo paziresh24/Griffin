@@ -7,7 +7,7 @@ import { createAgentSettingsTools } from "../src/agents/settings-tools.mjs";
 function makeStore() {
   const kv = new Map();
   const profiles = new Map([
-    ["griffin", { id: "griffin", label: "آیریس", domain: "مادر", blurb: "", provider: "claude", model: null, tools: ["list_agents"], meta: { allPlatform: true } }],
+    ["griffin", { id: "griffin", label: "نیلا", domain: "مادر", blurb: "", provider: "claude", model: null, tools: ["list_agents"], meta: { allPlatform: true } }],
     ["custom-1", { id: "custom-1", label: "نویسنده", domain: "گزارش", blurb: "", provider: "claude", model: null, tools: ["list_agents"], meta: { custom: true, instructions: "قدیمی" } }],
   ]);
   const chats = new Map([["chat-1", { id: "chat-1", agent: "griffin" }]]);
@@ -64,20 +64,20 @@ test("app_settings_get and app_settings_set update look, flags, ownerName, assis
 
   const before = JSON.parse((await tools.app_settings_get.execute({})).content[0].text);
   assert.equal(before.appearance.look, "griffin");
-  assert.equal(before.profile.assistantName, "آیریس");
+  assert.equal(before.profile.assistantName, "نیلا");
 
   const setRes = await tools.app_settings_set.execute({
-    look: "karsara",
+    look: "nova",
     navStyle: "rail",
-    ownerName: "عرفان",
+    ownerName: "سارا",
     config: { ENTER_KEY: "newline" },
   });
   assert.ok(!setRes.isError);
   const parsed = JSON.parse(setRes.content[0].text);
   assert.equal(parsed.ok, true);
-  assert.equal(parsed.current.look, "karsara");
+  assert.equal(parsed.current.look, "nova");
   assert.equal(parsed.current.navStyle, "rail");
-  assert.equal(parsed.current.ownerName, "عرفان");
+  assert.equal(parsed.current.ownerName, "سارا");
   assert.equal(cfgState.ENTER_KEY, "newline");
   assert.ok(emitted.length >= 1);
 

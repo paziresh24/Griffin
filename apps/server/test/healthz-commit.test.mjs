@@ -87,7 +87,7 @@ test("readBuildCommit: an app copied inside another repo does not answer with th
     fs.writeFileSync(path.join(outer, "f"), "x");
     git("add", "f");
     git("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "x");
-    const root = path.join(outer, "karsara", "app");
+    const root = path.join(outer, "otherapp", "app");
     fs.mkdirSync(path.join(root, "apps/server"), { recursive: true });
     assert.equal(readBuildCommit({ root, env: gitEnv }), null);
   } finally { fs.rmSync(outer, { recursive: true, force: true }); }

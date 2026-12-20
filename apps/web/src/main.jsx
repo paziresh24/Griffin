@@ -7,7 +7,7 @@ import { PeerStatus, peerStatusToken } from "./PeerStatus.jsx";
 import { GuestChat } from "./Guest.jsx";
 import { guestToken } from "./guest.js";
 import "./styles.css";
-import "./karsara.css";
+import "./compact.css";
 import { BRAND, applyCachedBrand, loadBrand } from "./brand.js";
 import { startVersionWatch } from "./new-version.js";
 import { watchErrors } from "./feedback.js";
@@ -26,7 +26,7 @@ watchStaleChunks();
 applyDocumentLang();
 
 try {
-  document.documentElement.classList.toggle("dark", (localStorage.getItem("griffin.theme") || localStorage.getItem("sokan.theme") || "dark") === "dark");
+  document.documentElement.classList.toggle("dark", (localStorage.getItem("griffin.theme") || "dark") === "dark");
 } catch {
   // storage unavailable: keep the default dark theme
 }
@@ -119,7 +119,7 @@ class RootErrorBoundary extends Component {
 }
 
 const start = () => {
-  // Before sign-in the tab names the install: «کارسرا» on a Karsara-look install, else the assistant.
+  // Before sign-in the tab names the assistant.
   document.title = BRAND.title;
   createRoot(document.getElementById("root"), {
     onCaughtError(error) {

@@ -39,8 +39,8 @@ test("by default the signature is the install's own name: its messages are «—
   // The prompt promises the signature that actually goes out.
   assert.ok(identity().includes("«— نیلو»"));
   assert.ok(!identity().includes("دستیارِ سارا"));
-  // Choosing the Karsara product does not change the signature by itself.
-  config = { PRODUCT: "karsara" };
+  // An unknown product does not change the signature by itself.
+  config = { PRODUCT: "other" };
   assert.equal(agentFooter(), "— نیلو");
 });
 
@@ -52,11 +52,11 @@ test("SIGNATURE in Configuration replaces the signature, free-form or with {name
   assert.ok(signedByAgent("سلام\n\n🤖 پیام خودکارِ سپیده"));
   assert.ok(teamContext().includes("🤖 پیام خودکارِ سپیده"));
 
-  config = { SIGNATURE: "— {name}، دستیارِ {owner} · {product}", PRODUCT: "karsara" };
-  assert.equal(agentFooter(), "— نیلو، دستیارِ سارا · کارسرا");
+  config = { SIGNATURE: "— {name}، دستیارِ {owner} · {product}", PRODUCT: "other" };
+  assert.equal(agentFooter(), "— نیلو، دستیارِ سارا · گریفین");
   // The name is read live: a rename shows on the next message.
   store.setKv("persona", { name: "سپیده" });
-  assert.equal(withAgentFooter("باشه"), "باشه\n\n— سپیده، دستیارِ سارا · کارسرا");
+  assert.equal(withAgentFooter("باشه"), "باشه\n\n— سپیده، دستیارِ سارا · گریفین");
   config = {};
   assert.equal(agentFooter(), "— سپیده");
 });
@@ -67,7 +67,7 @@ test("the detector knows this install's own signature, known peers' names and th
   // This install's own configured signature (another install configured the same way).
   assert.ok(looksAssistantSigned("گزارش آماده است\n\n🤖 پیام خودکارِ نیلو"));
   // The «name، دستیارِ owner · product» shape, whatever the agent is called.
-  assert.ok(looksAssistantSigned("باشه\n\n— سپیده، دستیارِ کاظمی · کارسرا"));
+  assert.ok(looksAssistantSigned("باشه\n\n— سپیده، دستیارِ کاظمی · گریفین"));
 
   // A peer whose MCP token is labelled with its assistant's name signs with just that name.
   assert.ok(!looksAssistantSigned("سلام\n\n— نسیم"), "an unknown name is a person's");
@@ -81,7 +81,7 @@ test("the detector knows this install's own signature, known peers' names and th
 
   // A person's message that merely ends in a name (or names the peer mid-text) is never an agent's.
   store.addPeerClient({ id: "c2", userId: "bob", label: "نسیم", tokenHash: "h2" });
-  for (const text of ["سلام\n— علی", "ممنون\n— رضا کاظمی", "سلام\n— کارسرا", "به نسیم بگو\n— رضا", "— نسیم گفت انجام شد", "سلام\n— نسیم جان"]) {
+  for (const text of ["سلام\n— علی", "ممنون\n— رضا کاظمی", "سلام\n— گریفین", "به نسیم بگو\n— رضا", "— نسیم گفت انجام شد", "سلام\n— نسیم جان"]) {
     assert.ok(!looksAssistantSigned(text), text);
   }
 });

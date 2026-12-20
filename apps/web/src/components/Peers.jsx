@@ -525,7 +525,7 @@ const compact = (n) => {
 };
 const WINDOW_NAME = { hourly: t("یک ساعت"), daily: t("۲۴ ساعت") };
 
-// One token window as a bar (from Karsara): ok, warn from 80%, bad at the cap; grey without a cap.
+// One token window as a bar: ok, warn from 80%, bad at the cap; grey without a cap.
 function UsageMeter({ window, used, limit }) {
   const pct = limit ? Math.min(100, Math.round((used / limit) * 100)) : 0;
   const tone = !limit ? "bg-muted-foreground/40" : pct >= 100 ? "bg-bad" : pct >= 80 ? "bg-warn" : "bg-ok";

@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import { buildEditDiff } from "../src/edit-diff.js";
 
-// diff §7.2: a Write showed «جزئیات ▾» with raw JSON; Karsara shows the file as a green diff.
+// diff §7.2: a Write showed «جزئیات ▾» with raw JSON; it now shows the file as a green diff.
 test("Write: every line of the new file is an added line", () => {
   assert.equal(buildEditDiff({ file_path: "/a.txt", content: "one\ntwo" }), "+one\n+two");
 });

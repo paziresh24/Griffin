@@ -3,7 +3,7 @@ import { AnimatePresence, motion } from "motion/react";
 import { Brain, ChevronDown, Wrench } from "lucide-react";
 import { unwrapResult } from "../result.js";
 import { ToolCard, stepLine, stepTitle, toolIcon } from "./Tool.jsx";
-import { useFlag, useLook } from "../ui-prefs.js";
+import { useFlag } from "../ui-prefs.js";
 import { groupLabel, groupNow, groupWork } from "../work-groups.js";
 import { locale, t } from "../i18n.js";
 import { parseStamp } from "../elapsed.js";
@@ -36,7 +36,7 @@ const isResult = (part) =>
 
 // The built-in AskUserQuestion, when the host routed it through ask_owner, lands twice: as the native
 // call (raw JSON, no card) and as the ask_owner card, whose callId is `<native callId>:ask:<n>`
-// (Karsara's canUseAskUserQuestion; migrated chats carry both). The native twin is dropped once every
+// (the host's canUseAskUserQuestion; migrated chats carry both). The native twin is dropped once every
 // one of its questions has its card: asked one at a time, a stopped run leaves the later ones only there.
 // ExitPlanMode too: with PLAN_APPROVAL its plan is the ask_owner card `<native callId>:ask:plan`.
 const TWINNED = new Set(["AskUserQuestion", "ExitPlanMode"]);
@@ -93,8 +93,7 @@ export function toolProps(part) {
 export function WorkLog({ run, parts, renderText, renderReasoning }) {
   const running = run.status === "running";
   const [open, setOpen] = useState(null);
-  const karsara = useLook() === "karsara";
-  // Folded by default, also while running (owner 2026-10-17, «مثل کلاد»): the head says in one line
+  // Folded by default, also while running (like Claude): the head says in one line
   // what the agent is doing right now. «مراحل کار باز، هنگام اجرا» (ui-prefs.js) keeps it open instead.
   const openWhileRunning = useFlag("workLogOpen");
   // «روایت بین مراحل» (like Claude Desktop): the agent's narration stays on the page and only the
@@ -127,8 +126,8 @@ export function WorkLog({ run, parts, renderText, renderReasoning }) {
       transition={{ duration: 0.16, ease: [0.22, 1, 0.36, 1] }}
       className="relative"
     >
-      {karsara ? null : part.type === "tool" ? (
-        // A tool wears its own icon on the timeline, where the dot was (Erfan 2026-12-08).
+      {part.type === "tool" ? (
+        // A tool wears its own icon on the timeline, where the dot was.
         <span className="g-step-icon absolute -start-[1.5rem] top-[0.4rem] flex size-5 items-center justify-center rounded-full bg-background text-muted-foreground" aria-hidden>
           {(() => { const Icon = toolIcon(part.name); return <Icon className="size-3.5" />; })()}
         </span>
@@ -145,34 +144,7 @@ export function WorkLog({ run, parts, renderText, renderReasoning }) {
     </motion.div>
   );
 
-  if (inline) return <InlineWork run={run} parts={parts} body={body} renderText={renderText} running={running} karsara={karsara} />;
-
-  // The Karsara look: a flat row (a ring while running, no icon box) with smooth collapse.
-  if (karsara) {
-    return (
-      <div className="my-2">
-        <button type="button" onClick={() => setOpen(!expanded)} aria-expanded={expanded} className="g-worklog-head flex items-center gap-2 rounded-md py-1 pe-2 text-sm text-muted-foreground hover:text-foreground">
-          {hasError ? <span className="size-2 shrink-0 rounded-full bg-bad" title={t("خطا در ابزار")} /> : <Brain className="size-3.5" />}
-          {now ? (
-            <span dir="auto" className="min-w-0 flex-1 truncate">{now}</span>
-          ) : (
-            <>
-              <span>{summary}</span>
-              {currentTitle}
-            </>
-          )}
-          <ChevronDown className={`size-3.5 transition-transform duration-200 ${expanded ? "rotate-180" : ""}`} />
-        </button>
-        <AnimatePresence initial={false}>
-          {expanded ? (
-            <motion.div key="klog" initial={{ height: 0, opacity: 0 }} animate={{ height: "auto", opacity: 1 }} exit={{ height: 0, opacity: 0 }} transition={{ duration: 0.2, ease: [0.22, 1, 0.36, 1] }} className="overflow-hidden">
-              <div className="ms-2 mt-0.5 border-s ps-2">{parts.map(body)}</div>
-            </motion.div>
-          ) : null}
-        </AnimatePresence>
-      </div>
-    );
-  }
+  if (inline) return <InlineWork run={run} parts={parts} body={body} renderText={renderText} running={running} />;
 
   return (
     <div className="my-2">
@@ -220,7 +192,7 @@ export function WorkLog({ run, parts, renderText, renderReasoning }) {
 
 // The work as narration plus folded step groups (flag workInline): «الان چک می‌کنم» stays as text,
 // the commands that follow fold into «۳ دستور اجرا شد ⌄»; the group still running shows its newest step.
-function InlineWork({ run, parts, body, renderText, running, karsara }) {
+function InlineWork({ run, parts, body, renderText, running }) {
   const segments = groupWork(parts);
   return (
     <div className="my-2 flex flex-col gap-1">
@@ -228,14 +200,14 @@ function InlineWork({ run, parts, body, renderText, running, karsara }) {
         seg.kind === "text" ? (
           <div key={`t${i}`} className="py-1 text-[15px] leading-7">{renderText(seg.part, run)}</div>
         ) : (
-          <StepGroup key={`s${i}`} parts={seg.parts} body={body} active={running && i === segments.length - 1} karsara={karsara} />
+          <StepGroup key={`s${i}`} parts={seg.parts} body={body} active={running && i === segments.length - 1} />
         ),
       )}
     </div>
   );
 }
 
-function StepGroup({ parts, body, active, karsara }) {
+function StepGroup({ parts, body, active }) {
   const [open, setOpen] = useState(null);
   const expanded = open ?? false;
   const failed = !active && parts.some((p) => p.type === "tool" && toolProps(p).isError);
@@ -254,7 +226,7 @@ function StepGroup({ parts, body, active, karsara }) {
       <AnimatePresence initial={false}>
         {expanded ? (
           <motion.div key="log" initial={{ height: 0, opacity: 0 }} animate={{ height: "auto", opacity: 1 }} exit={{ height: 0, opacity: 0 }} transition={{ duration: 0.22, ease: [0.2, 0, 0, 1] }} className="overflow-hidden">
-            <div className={`ms-3 mt-1 border-s ps-4 ${karsara ? "ms-2 ps-2" : ""}`}>{parts.map(body)}</div>
+            <div className="ms-3 mt-1 border-s ps-4">{parts.map(body)}</div>
           </motion.div>
         ) : null}
       </AnimatePresence>

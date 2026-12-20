@@ -227,13 +227,13 @@ test("a moved chat whose tree is gone comes back on its stored name's branch aft
   const { root, reposRoot, repoDir } = setupRepo();
   const before = process.env.GRIFFIN_GIT_BRANCH_PREFIX;
   try {
-    // Made by Karsara under another root (/srv/karsara-<who>/repos), then the folder was removed.
-    git(["branch", "karsara/movedc01", "main"], repoDir);
-    const stored = "/srv/karsara-someone/repos/_wt/karsara-movedc01";
+    // Made under another root and another prefix (/srv/oldapp-<who>/repos), then the folder was removed.
+    git(["branch", "oldname/movedc01", "main"], repoDir);
+    const stored = "/srv/oldapp-someone/repos/_wt/oldname-movedc01";
     process.env.GRIFFIN_GIT_BRANCH_PREFIX = "kaveh";
     const dir = await ensureChatWorktree({ ...opts(reposRoot, "movedc01"), currentDir: stored });
-    assert.equal(dir, path.join(reposRoot, "_wt", "karsara-movedc01"));
-    assert.equal(git(["rev-parse", "--abbrev-ref", "HEAD"], dir), "karsara/movedc01");
+    assert.equal(dir, path.join(reposRoot, "_wt", "oldname-movedc01"));
+    assert.equal(git(["rev-parse", "--abbrev-ref", "HEAD"], dir), "oldname/movedc01");
     assert.ok(fs.existsSync(path.join(dir, "a.txt")));
   } finally {
     if (before === undefined) delete process.env.GRIFFIN_GIT_BRANCH_PREFIX;

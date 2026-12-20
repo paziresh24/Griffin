@@ -184,7 +184,7 @@ export function chunk(text, limit = 3900) {
   return out;
 }
 
-// Ported from Karsara (format.mjs): code-fence-aware, grapheme-safe splitting.
+// Code-fence-aware, grapheme-safe splitting.
 // The longest prefix of `text` that is at most `max` UTF-16 units and ends on a grapheme boundary
 // (never inside a surrogate pair, a ZWJ emoji or a flag, and not right after a ZWJ/ZWNJ joiner).
 // Intl.Segmenter when available, else code points. Always at least one grapheme so callers advance.
@@ -335,13 +335,13 @@ export function withAgentFooter(text, footerOverride = null) {
     if (!oldNameTail.test(body)) return body;
     body = body.replace(oldNameTail, "").replace(/\s+$/u, "");
   }
-  // An unclosed ``` block would swallow the footer (Karsara format.mjs appendFooter).
+  // An unclosed ``` block would swallow the footer.
   if (((body.match(/^\s*```/gmu) || []).length) % 2 === 1) body += "\n```";
   return body ? `${body}\n\n${footer}` : footer;
 }
 
 // A long signed message (over one Telegram message) goes out in parts, each numbered «(بخش ۱ از ۳)»
-// and each signed, as Karsara does (format.mjs signedParts): the other assistant then sees every part
+// and each signed (signedParts): the other assistant then sees every part
 // as an agent's and joins them into one request before answering (partOf, manager.receivePeerAgent).
 // Short enough for one message, it is returned as it is; long but not ending in this install's
 // footer (a specialist's own hand-signed line), it is cut as before (chunk), unnumbered.

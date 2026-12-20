@@ -400,8 +400,8 @@ test("a yes is learned for that person and scope; another person still asks", as
 test("a network peer's own namespace (kv peer-owner) runs without asking; a typed question is not a no", async () => {
   const { guardTools, forgetDecisions } = await import("../src/guard.mjs");
   forgetDecisions();
-  const kv = new Map([["peer-owner", { "net-karsara-sharifi-example-org": ["sara-sharifi"] }]]);
-  const chats = { a: { id: "a", caller: "peer:net-karsara-sharifi-example-org" } };
+  const kv = new Map([["peer-owner", { "net-griffin-sharifi-example-org": ["sara-sharifi"] }]]);
+  const chats = { a: { id: "a", caller: "peer:net-griffin-sharifi-example-org" } };
   const store = { getChat: (id) => chats[id], rootChatId: (id) => id, getKv: (k) => kv.get(k), setKv: (k, v) => kv.set(k, v), recordApproval() {}, appendEvent() {} };
   const replies = ["کجا در جریانه که من نمیبینم؟", "بله"];
   let asked = 0;
@@ -470,7 +470,7 @@ test("security audit 2026-10-29: a Secret's value and a shell on Griffin's own s
   assert.equal(classify("ssh_exec", { host: "10.9.9.9", command: "docker ps" }), null);
 });
 
-// 2026-12-01, chat 5d3afd99: 61 separate cards for read-only ssh_exec on .46 — nearly every command
+// 2026-12-01, chat 5d3afd99: 61 separate cards for read-only ssh_exec on the app host — nearly every command
 // had `2>/dev/null` or `2>&1`, and that `>` counted as a change, so the per-host yes was never learned.
 test("a read with a /dev/null or fd redirect still learns the per-host yes; a real write does not", async () => {
   const { guardTools, forgetDecisions, quietRedirects } = await import("../src/guard.mjs");
@@ -535,10 +535,10 @@ test("the ops room reads inside a pod without asking: rabbitmqctl listings yes, 
   let ran = 0;
   const tools = { kube_exec: { async execute() { ran += 1; return { content: [{ type: "text", text: "sms 4094" }] }; } } };
   const guarded = guardTools(tools, { chatId: "ops-1", asks, store, caller: "ops" });
-  await guarded.kube_exec.execute({ cluster: "mobin", namespace: "rabbit", pod: "rabbit-0", command: "rabbitmqctl list_queues name messages" });
+  await guarded.kube_exec.execute({ cluster: "prod-1", namespace: "rabbit", pod: "rabbit-0", command: "rabbitmqctl list_queues name messages" });
   assert.equal(ran, 1);
   assert.equal(store.rows.at(-1).decision, "pod-read");
-  const purge = guarded.kube_exec.execute({ cluster: "mobin", namespace: "rabbit", pod: "rabbit-0", command: "rabbitmqctl purge_queue sms" });
+  const purge = guarded.kube_exec.execute({ cluster: "prod-1", namespace: "rabbit", pod: "rabbit-0", command: "rabbitmqctl purge_queue sms" });
   await purge;
   assert.equal(ran, 1, "a change still goes through the gate (refused in the unattended ops room)");
 });

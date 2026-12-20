@@ -1,4 +1,4 @@
-// The sidebar's list rules (from Karsara, merged with Griffin's owner grouping and tabs), the
+// The sidebar's list rules (with Griffin's owner grouping and tabs), the
 // resizable width and the clipboard fallback.
 import test from "node:test";
 import assert from "node:assert/strict";
@@ -79,8 +79,8 @@ test("groups: state, date, repo, owner and the owner's own groups", () => {
   ]);
   assert.deepEqual(shape(groupChats(list, "date", opts)), [["امروز", ["read", "unread", "ask", "run"]], ["دیروز", ["yesterday"]], ["قدیمی‌تر", ["old"]]]);
   assert.deepEqual(groupChats(list, "repo", opts).map((s) => s.title), ["griffin", "بدون مخزن"]);
-  const owned = groupChats([chat("x", { ownerKey: "k", ownerLabel: "آقای قانع" }), chat("y")], "owner", { scope: "telegram" });
-  assert.deepEqual(owned.map((s) => [s.key, s.title, s.collapsible]), [["telegram:k", "آقای قانع", true], ["telegram:none", "بدون صاحب", true]]);
+  const owned = groupChats([chat("x", { ownerKey: "k", ownerLabel: "آقای رضایی" }), chat("y")], "owner", { scope: "telegram" });
+  assert.deepEqual(owned.map((s) => [s.key, s.title, s.collapsible]), [["telegram:k", "آقای رضایی", true], ["telegram:none", "بدون صاحب", true]]);
   const custom = groupChats([chat("g", { groupId: "g1" }), chat("n")], "custom", { groups: [{ id: "g1", name: "سرچ" }] });
   assert.deepEqual(shape(custom), [["سرچ", ["g"]], ["بدون گروه", ["n"]]]);
   for (const id of ["none", "custom", "owner", "state", "read", "date", "agent", "repo", "model"]) assert.ok(GROUPS.some((g) => g.id === id), id);
@@ -175,7 +175,7 @@ test("sidebar width: clamped, half the window at most, the skin's start width wh
   assert.equal(clampSidebarWidth(900), SIDEBAR_WIDTH.max);
   assert.equal(clampSidebarWidth(500, 800), 400);
   assert.equal(clampSidebarWidth("x", 800, 288), 288);
-  assert.equal(loadSidebarWidth(null, 1600, SIDEBAR_WIDTH.karsara), 288);
+  assert.equal(loadSidebarWidth(null, 1600, 288), 288);
   assert.equal(loadSidebarWidth({ getItem: () => "333" }, 1600), 333);
   assert.equal(isPlainClick({ button: 0 }), true);
   assert.equal(isPlainClick({ button: 1 }), false);
@@ -218,7 +218,7 @@ test("sidebar search: a chat matches by title or by the server's message hits", 
   const { searchChats } = await import("../src/chat-list.js");
   const list = [{ id: "a", title: "کلاستر" }, { id: "b", title: "بی‌عنوان" }, { id: "c", title: "دیگر" }];
   assert.deepEqual(searchChats(list, "کلاس").map((c) => c.id), ["a"]);
-  assert.deepEqual(searchChats(list, "مبین", new Set(["b"])).map((c) => c.id), ["b"]);
+  assert.deepEqual(searchChats(list, "سارا", new Set(["b"])).map((c) => c.id), ["b"]);
   assert.deepEqual(searchChats(list, "  ").map((c) => c.id), ["a", "b", "c"]);
 });
 
@@ -227,21 +227,21 @@ test("sidebar search ranks: exact title, title holds it, title holds every word,
   const { searchChats, snippetParts } = await import("../src/chat-list.js");
   const list = [
     { id: "body", title: "بی‌ربط", updatedAt: "2026-11-11T10:00:00Z" },
-    { id: "words", title: "آنلاین: افت فروش ویزیت ساجدی", updatedAt: "2026-11-11T09:00:00Z" },
-    { id: "holds", title: "گزارش ساجدی؛ افت ویزیت آنلاین دیروز", updatedAt: "2026-11-10T09:00:00Z" },
-    { id: "exact", title: "ساجدي - افت ويزيت آنلاين", updatedAt: "2026-11-01T09:00:00Z" },
+    { id: "words", title: "آنلاین: افت فروش ویزیت کریمی", updatedAt: "2026-11-11T09:00:00Z" },
+    { id: "holds", title: "گزارش کریمی؛ افت ویزیت آنلاین دیروز", updatedAt: "2026-11-10T09:00:00Z" },
+    { id: "exact", title: "كريمي - افت ويزيت آنلاين", updatedAt: "2026-11-01T09:00:00Z" },
     { id: "loose", title: "دیگر", updatedAt: "2026-11-11T11:00:00Z" },
     { id: "none", title: "هیچ", updatedAt: "2026-11-11T12:00:00Z" },
   ];
   const hits = [
     { id: "loose", loose: true, snippet: "x" },
-    { id: "body", snippet: "پیام \u0002ساجدی افت\u0003 بود" },
+    { id: "body", snippet: "پیام \u0002کریمی افت\u0003 بود" },
   ];
-  const out = searchChats(list, "ساجدی؛ افت ویزیت آنلاین", hits);
+  const out = searchChats(list, "کریمی؛ افت ویزیت آنلاین", hits);
   assert.deepEqual(out.map((c) => c.id), ["exact", "holds", "words", "body", "loose"]);
-  assert.equal(out[3].searchSnippet, "پیام \u0002ساجدی افت\u0003 بود");
+  assert.equal(out[3].searchSnippet, "پیام \u0002کریمی افت\u0003 بود");
   assert.equal(out[0].searchSnippet, undefined, "a title hit needs no snippet");
-  assert.deepEqual(snippetParts("پیام \u0002ساجدی\u0003 بود"), [{ text: "پیام ", mark: false }, { text: "ساجدی", mark: true }, { text: " بود", mark: false }]);
+  assert.deepEqual(snippetParts("پیام \u0002کریمی\u0003 بود"), [{ text: "پیام ", mark: false }, { text: "کریمی", mark: true }, { text: " بود", mark: false }]);
 });
 
 test("by repo (like Claude Desktop's folders), pinned chats stay on top", () => {
@@ -255,14 +255,14 @@ test("by owner: each colleague's agent gets its own section, named by the server
     { id: "a", caller: "peer:alex-carter", peerLabel: "آلکس کارتر", updatedAt: "2026-10-20T10:00:00Z" },
     { id: "b", caller: "peer:net-sara-example-com", peerLabel: "سارا (همکار)", updatedAt: "2026-10-20T09:00:00Z" },
     { id: "c", caller: "peer:alex-carter", peerLabel: "آلکس کارتر", updatedAt: "2026-10-20T08:00:00Z" },
-    { id: "d", caller: "team", ownerKey: "person:7", ownerLabel: "آقای ساجدی" },
+    { id: "d", caller: "team", ownerKey: "person:7", ownerLabel: "آقای کریمی" },
     { id: "e", caller: "owner" },
   ];
   const sections = groupChats(chats, "owner", { scope: "peer" });
   assert.deepEqual(sections.map((s) => [s.title, s.chats.map((c) => c.id)]), [
     ["آلکس کارتر", ["a", "c"]],
     ["سارا (همکار)", ["b"]],
-    ["آقای ساجدی", ["d"]],
+    ["آقای کریمی", ["d"]],
     ["بدون صاحب", ["e"]],
   ]);
 });
@@ -280,11 +280,11 @@ test("search: a message hit from another tab is listed, not dropped; one no list
   const { searchChats, searchPool } = await import("../src/chat-list.js");
   const tab = [{ id: "a", title: "کلاستر" }];
   const all = [...tab, { id: "tg", title: "تلگرام آیدا", source: "telegram" }];
-  const hits = [{ id: "tg", snippet: "\u0002مبین\u0003" , message: "u9" }, { id: "gone", title: "رشتهٔ فرعی", snippet: "مبین" }];
+  const hits = [{ id: "tg", snippet: "\u0002سارا\u0003" , message: "u9" }, { id: "gone", title: "رشتهٔ فرعی", snippet: "سارا" }];
   const pool = searchPool(tab, all, hits);
   assert.deepEqual(pool.map((c) => c.id), ["a", "tg", "gone"]);
   assert.equal(pool[1].searchElsewhere, true);
-  const found = searchChats(pool, "مبین", hits);
+  const found = searchChats(pool, "سارا", hits);
   assert.deepEqual(found.map((c) => c.id), ["tg", "gone"]);
   assert.equal(found[0].searchMessage, "u9", "the message to open at");
   assert.equal(searchPool(tab, all, null), tab);

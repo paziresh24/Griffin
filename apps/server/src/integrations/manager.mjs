@@ -719,7 +719,7 @@ export function createIntegrations({ store, runner, timelines = null, asks, netw
       }
       const ownerText = !forwarded && ownerWroteIt(store.getIntegration(id), externalChat, senderId);
       // The owner himself typed an exact approval word while this chat's plan card is open (config
-      // PLAN_APPROVAL): it approves the plan instead of waiting in the queue behind it, as in Karsara.
+      // PLAN_APPROVAL): it approves the plan instead of waiting in the queue behind it.
       if (ownerText && existing && (existing.caller || "owner") === "owner" && !images.length && asks?.approvePlanByText?.(chatId, text)) return { delivered: "tool" };
       try {
         // Someone else's words (a forward, a group member) carry who wrote them on the event, so the
@@ -764,8 +764,8 @@ export function createIntegrations({ store, runner, timelines = null, asks, netw
       const caller = `peer:${userId}`;
       label = store.getPeerUser?.(userId)?.label || label;
       // A long message from another assistant arrives as «(بخش i از n)» parts, each signed: held until
-      // all are in, then answered once as one request, on one rate token (format.mjs signedParts;
-      // Karsara's manager.receivePeerAgent). Each part but the last loses its signature line, so the
+      // all are in, then answered once as one request, on one rate token (format.mjs
+      // signedParts). Each part but the last loses its signature line, so the
       // request reads as one message. Part 1 starts a message (Telegram delivers a chat in order); a
       // part whose place is taken, or a different count, starts one too. Whatever was held then — or
       // ten minutes after its last part — is answered as it is, each missing part said, so a lost part
@@ -965,8 +965,8 @@ export function createIntegrations({ store, runner, timelines = null, asks, netw
     // The model sometimes wraps its whole reply in [ … ] (mimicking the [NO_REPLY] sentinel);
     // 2026-10-06 one reached a colleague that way.
     out.text = unwrapBrackets(out.text);
-    // Per install (TELEGRAM_FILES, config.mjs): off = messengers get the answer's text only, as in
-    // Karsara (a job's screenshot or an internal file must not land in a group unannounced). On (default) keeps Griffin's behaviour: files and charts are sent too.
+    // Per install (TELEGRAM_FILES, config.mjs): off = messengers get the answer's text only
+    // (a job's screenshot or an internal file must not land in a group unannounced). On (default) keeps Griffin's behaviour: files and charts are sent too.
     if (!sendFiles()) {
       // An answer that was only a file or a chart says so, instead of «(جوابی نیامد)».
       const kept = out.files.length + out.charts.length;
@@ -1341,7 +1341,7 @@ export function createIntegrations({ store, runner, timelines = null, asks, netw
       store.listIntegrations().filter((i) => i.kind === "telegram_account" && String(i.settings?.me?.id || "") === String(meId)).at(-1) || null,
 
     // A fresh session for an existing Telegram account integration; links and settings stay
-    // (Karsara). Two integrations of one user would run one account twice (AUTH_KEY_DUPLICATED).
+    //. Two integrations of one user would run one account twice (AUTH_KEY_DUPLICATED).
     relogin(id, { secret, me }) {
       const next = store.updateIntegration(id, { secret, enabled: true, settings: { me, username: me.username } });
       startChannel(next);

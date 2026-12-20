@@ -58,7 +58,7 @@ test("the core sections are modules: off when the module list lacks them, on whi
 test("the menu preset: «ایجنت‌های همکاران» shows by default, and a module page can be hidden", async () => {
   const ui = await import("../src/ui-prefs.js");
   assert.ok(!ui.presetOf("griffin").flags.navHidden.includes("peers"));
-  assert.ok(!ui.presetOf("karsara").flags.navHidden.includes("peers"));
+  assert.ok(!ui.presetOf("nova").flags.navHidden.includes("peers"));
   assert.deepEqual(ui.cleanPrefs({ flags: { navHidden: ["m:mr-explainer:mrs", "m:BAD:x", "jobs"] } }).flags.navHidden, ["m:mr-explainer:mrs", "jobs"]);
 });
 

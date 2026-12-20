@@ -1,5 +1,5 @@
 import { t } from "./i18n.js";
-// Settings → MCP (from Karsara): the live servers of the most recently used open Claude Code
+// Settings → MCP: the live servers of the most recently used open Claude Code
 // process (GET /api/mcp).
 const STATUS = {
   connected: { label: t("وصل"), tone: "ok" },

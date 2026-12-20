@@ -1,7 +1,6 @@
-// Owner jobs with the owner's tools (from Karsara, where a job the owner made runs with the full
-// toolset). Each job has a mode: the chat's mode list plus «محدود» (owner 2026-10-19: one picker for
-// chats and jobs, and a «بدون پرسیدن» job must not answer «I have no access»; this replaces the
-// install switch OWNER_JOBS_FULL_TOOLS). For a job whose prompt the owner wrote himself:
+// Owner jobs with the owner's tools: a job the owner made can run with the full toolset. Each job
+// has a mode: the chat's mode list plus «محدود» (one picker for chats and jobs, and a «بدون پرسیدن»
+// job must not answer «I have no access»; this replaces the install switch OWNER_JOBS_FULL_TOOLS). For a job whose prompt the owner wrote himself:
 //   agent («بدون پرسیدن»): the tools of his attended chats, and nothing asks, as in his own chat.
 //   auto / ask / edits / plan: the same tools, but a gated call asks him (the guard's approval
 //     question, closed unanswered after OWNER_JOB_ASK_MS, or earlier when the job's own timeout ends
@@ -21,7 +20,7 @@
 // The verdict is taken twice: when the job is written (jobWriterOf records "unknown" for a chat
 // that is not the owner's at that moment) and again when it runs (fullTools).
 //
-// Hook point (Karsara !79, Telegram origin): `writerVerdict(rootChatId, writerChatId)` may only VETO
+// Hook point (Telegram origin): `writerVerdict(rootChatId, writerChatId)` may only VETO
 // a writer chat that already passed the structural checks — false for, e.g., a chain made out of
 // someone else's Telegram message. Any other answer changes nothing; it can never make a chat the
 // owner's.
@@ -130,7 +129,7 @@ export function createOwnerJobs({ store, ownerRooted = () => false, writerVerdic
 /**
  * What Claude Code is started with (index.mjs). fileAccess comes from runAccess: an owner job has
  * it like his attended chats, so with CLAUDE_CODE=on it gets full Claude Code — Bash included,
- * which no approval gates (parity with Karsara) — and the same state guard (STATE_GUARD, on by
+ * which no approval gates — and the same state guard (STATE_GUARD, on by
  * default). ownerJob tells the provider to say "the owner's scheduled job, unattended" instead of
  * "the owner's own chat".
  */
@@ -166,7 +165,7 @@ export function claudeCodeOptions({ fileAccess, claudeCodeOn, stateGuardOn, stat
  */
 // bypass: an owner job in «بدون پرسیدن» — no guard question, as in his own chat.
 // opsAsks: the ops room in critical mode reaches the owner on Telegram (ask_owner since 10-07), so a
-// gated step there asks him instead of being refused and handed back («عرفان باید خودش در پنل
+// gated step there asks him instead of being refused and handed back («سارا باید خودش در پنل
 // آروان بسازد» after he had approved, 2026-10-21).
 /**
  * «بدون پرسیدن» is a full shell in every attended chat across all engines (owner 2026-11-07;

@@ -72,7 +72,7 @@ export function listModuleDirs(dir) {
  * @param dir where the modules are (the repo's modules/)
  * @param store the app's store (kv, db, agent profiles)
  * @param enabled the MODULES config key (see enabledSet)
- * @param product "griffin" or "karsara": which preset an empty MODULES means
+ * @param product "griffin": which preset an empty MODULES means
  * @param callTool (name, args) => result: a broker or core tool, which a module may call only if it
  *   listed it in requires.tools
  * @param env (name, fallback) => string: how a module reads its own config (MOD_<ID>_<KEY>)

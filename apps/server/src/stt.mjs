@@ -68,12 +68,12 @@ export function serviceFailure(status, model, text = "") {
 }
 
 // Gemini models read the clip on /chat/completions as input_audio; every other model id goes to
-// the OpenAI-style /audio/transcriptions (whisper, *-transcribe…), as in Karsara stt.mjs.
+// the OpenAI-style /audio/transcriptions (whisper, *-transcribe…).
 export const isChatAudioModel = (model) => /(^|\/)gemini-/i.test(String(model || ""));
 
 // Chrome records opus in a streamed webm with no duration, which some /audio/transcriptions
-// services refuse; the same packets repacked as ogg are accepted (Karsara, measured on GapGPT
-// 2026-10-07). ffmpeg copies the stream (no re-encode), stdin -> stdout, nothing on disk.
+// services refuse; the same packets repacked as ogg are accepted (measured on
+// one such service). ffmpeg copies the stream (no re-encode), stdin -> stdout, nothing on disk.
 export function remuxWebmWithFfmpeg(bytes, { command = process.env.GRIFFIN_FFMPEG || "ffmpeg", timeoutMs = 20_000 } = {}) {
   return new Promise((resolve, reject) => {
     const child = spawn(command, ["-loglevel", "error", "-f", "webm", "-i", "pipe:0", "-vn", "-c:a", "copy", "-f", "ogg", "pipe:1"], { stdio: ["pipe", "pipe", "ignore"] });
@@ -127,7 +127,7 @@ export function checkSttConfig(body) {
   };
 }
 
-// A chat model's answer as plain text (Karsara 79be00d + 57bf7a7): string or array-of-parts
+// A chat model's answer as plain text : string or array-of-parts
 // content, without a lead-in line ("Here is the transcription:") or one pair of wrapping quotes.
 // The lead-in goes only when it is a line of its own, and the quotes only when no quote of that
 // kind is inside, so dictated text that starts or ends with a quote is kept. A no-speech marker

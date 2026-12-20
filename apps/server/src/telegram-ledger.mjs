@@ -1,4 +1,4 @@
-// Telegram send ledger (from Karsara, owner install). Every telegram_send from the owner's account
+// Telegram send ledger. Every telegram_send from the owner's account
 // is written down with the chat that sent it, the peer and the Telegram message id; telegram_ledger
 // reads it back, so an answer that arrives later can be traced to the chat that asked instead of
 // guessed from its text. Per-install switch TELEGRAM_LEDGER (on by default, index.mjs): off, nothing

@@ -1,4 +1,4 @@
-// The Z.ai coding-plan quota behind the usage popover (ported from Karsara zai-usage.mjs). Z.ai exposes no documented
+// The Z.ai coding-plan quota behind the usage popover. Z.ai exposes no documented
 // usage API; its own plugin (zai-org/zai-coding-plugins, query-usage.mjs) reads
 // GET {base}/api/monitor/usage/quota/limit with the SAME key the Anthropic-compatible endpoint
 // uses, as the raw Authorization header. Live shape (probed 2026-10-04, level "lite"):

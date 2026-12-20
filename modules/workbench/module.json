@@ -5,6 +5,6 @@
   "category": "tools",
   "description": "ترمینال و فایل‌ها روی سندباکس",
   "builtin": true,
-  "presets": ["griffin", "karsara"],
+  "presets": ["griffin"],
   "pages": [{ "id": "main", "title": "میز کار", "icon": "terminal-square", "kind": "builtin", "route": "/workbench" }]
 }

@@ -6,7 +6,7 @@ import { publicProfile, resolveEnabledTools, SELF_MGMT_TOOLS, unique } from "./p
 import { normalizeProvider, PROVIDERS } from "../providers/index.mjs";
 
 // mayRename(chatId): may this chat rename its agent? A name reaches every prompt and signature, so a
-// chat that read someone else's content (a colleague, Telegram, the web) cannot set it (Karsara !72).
+// chat that read someone else's content (a colleague, Telegram, the web) cannot set it.
 // index.mjs passes the full check (knowledge-trust.mjs); the default knows only the third-party mark.
 // ownerChat(chatId): is this the owner's own chat (his web composer or a chat it started), whatever it
 // has read since? agent_create in such a chat that read files or other text is not refused: the owner

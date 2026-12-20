@@ -7,8 +7,7 @@ import { agentSlug } from "../persona.mjs";
 // data folder (the owner token, secrets.key, the database, engine keys) and the knowledge store.
 // providers/file-scope.mjs fences the file tools; Bash was left open. A chat that had read
 // third-party text could then write a note marked «reviewed: true» that every later prompt carries
-// as trusted, or rewrite the owner token. Port of Karsara's state guard (Karsara !77, 2026-10-13,
-// with both review rounds: a4f3684, d084925), on by default wherever CLAUDE_CODE is on (config STATE_GUARD=off turns it off): the owner's
+// as trusted, or rewrite the owner token. The state guard is on by default wherever CLAUDE_CODE is on (config STATE_GUARD=off turns it off): the owner's
 // chats keep the full toolset and every folder they work in; only the knowledge store and Griffin's
 // data folder refuse changes. The owner's home folder, when it lies inside the data folder
 // (HOME=/data/home in the image), stays his: it is excepted.
@@ -636,7 +635,7 @@ export const griffinStatePaths = ({ knowledgeRoot, data, home = os.homedir() }) 
 export const denyOutput = (why) => ({ hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "deny", permissionDecisionReason: why } });
 
 // --- The owner's instruction files, closed to a chat born from someone else's messenger message ---
-// Port of Karsara !79 (chat-origin.mjs; config TELEGRAM_INSTRUCTION_GUARD, on by default). These files feed every
+// (chat-origin.mjs; config TELEGRAM_INSTRUCTION_GUARD, on by default). These files feed every
 // later session's instructions: the Claude config folder's CLAUDE.md, settings.json,
 // settings.local.json, memory/, skills/, hooks/, agents/, commands/, plugins/, rules/, output-styles/,
 // agent-memory/, projects/ (per-project auto-memory) and .claude.json (MCP servers), the brain's

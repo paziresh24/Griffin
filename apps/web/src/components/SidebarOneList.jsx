@@ -17,7 +17,7 @@ import { textDir } from "../dir.js";
 import { SidebarSuggestions } from "./ChatTools.jsx";
 import { ListStatus } from "./ListStatus.jsx";
 import { isPlainClick } from "../sidebar-width.js";
-import { FILTERS, GROUPS, SORTS, chatState, filterChats, isPeerChat, layoutChats, sortChats, splitPeerChats } from "../karsara-chat-list.js";
+import { FILTERS, GROUPS, SORTS, chatState, filterChats, isPeerChat, layoutChats, sortChats, splitPeerChats } from "../one-list.js";
 import { PROFILE_EVENT, ownerView } from "../profile.js";
 import { clockLabel, parseStamp } from "../elapsed.js";
 import { describedChats, reminderLabel, searchChats, searchPool, snippetParts } from "../chat-list.js";
@@ -33,19 +33,17 @@ import { locale, t } from "../i18n.js";
 import { askAlert, askConfirm, askPrompt } from "../dialog.jsx";
 import { runAction } from "../action.js";
 
-// The sidebar's one list (flag «یک فهرست برای همه», ui-prefs.js): Karsara's own list (karsara-live
-// Sidebar.jsx, release a9c3e3ee51bc), kept as close to it as Griffin's data allows, drawn inside the one
-// Sidebar (Sidebar.jsx gives the header, the sections and the footer).
-// Differences from Karsara: the list holds the owner's own chats, the job runs and the peers' chats
-// (Telegram, ops-room and workbench threads stay on their own pages); the Telegram inbox status comes
-// from /api/telegram-inbox/status; «اتصالی ناقص است» is /api/setup's needsEngine.
+// The sidebar's one list (flag «یک فهرست برای همه», ui-prefs.js), drawn inside the one Sidebar
+// (Sidebar.jsx gives the header, the sections and the footer). The list holds the owner's own chats,
+// the job runs and the peers' chats (Telegram, ops-room and workbench threads stay on their own pages);
+// the Telegram inbox status comes from /api/telegram-inbox/status; «اتصالی ناقص است» is /api/setup's needsEngine.
 
-// Which tab a chat belongs to in Griffin; Karsara's one list takes the owner's, the jobs' and the peers'.
+// Which tab a chat belongs to; the one list takes the owner's, the jobs' and the peers'.
 const sourceOf = (chat) => (chat.global ? "telegram" : chat.source || "manual");
-const KARSARA_SOURCES = new Set(["manual", "job", "peer"]);
+const ONE_LIST_SOURCES = new Set(["manual", "job", "peer"]);
 const withoutSideChats = (list) => (list || []).filter((c) => !c.sideOf);
 
-// GET /api/telegram-inbox/status: a pinned row while the install's DM mode is "inbox" (Karsara's inbox.js).
+// GET /api/telegram-inbox/status: a pinned row while the install's DM mode is "inbox".
 function inboxRow(status) {
   if (status?.mode !== "inbox" || !status.chatId) return null;
   const pending = Number(status.pending) || 0;
@@ -56,7 +54,7 @@ function withoutInboxChat(chats, status) {
   return row ? (chats || []).filter((chat) => chat.id !== row.chatId) : chats || [];
 }
 
-// Karsara's useSetup().pending, as far as Griffin's /api/setup tells: an engine still needs a key.
+// Whether setup is pending, as far as /api/setup tells: an engine still needs a key.
 function useSetupMissing() {
   const member = isMember();
   const [missing, setMissing] = useState(false);
@@ -121,7 +119,7 @@ function useServerGroupBy(initial) {
   return [value, set];
 }
 
-export function OneList({ chats, archived, groups = [], looseAt = null, loading = false, failed = false, onRetry = null, onNewChat = null, activeId, onClose, nav = null, karsara = true, nova = false }) {
+export function OneList({ chats, archived, groups = [], looseAt = null, loading = false, failed = false, onRetry = null, onNewChat = null, activeId, onClose, nav = null, nova = false }) {
   const inboxOn = useFlag("inboxRow");
   const [query, setQuery] = useState("");
   const [searchOpen, setSearchOpen] = useState(true);
@@ -139,7 +137,7 @@ export function OneList({ chats, archived, groups = [], looseAt = null, loading 
   const inboxStatus = usePolling(inboxOn ? "/api/telegram-inbox/status" : null, 15_000);
   const inbox = inboxOn ? inboxRow(inboxStatus) : null;
   const list = useMemo(() => {
-    const own = withoutSideChats(showArchived ? archived : chats).filter((c) => KARSARA_SOURCES.has(sourceOf(c)));
+    const own = withoutSideChats(showArchived ? archived : chats).filter((c) => ONE_LIST_SOURCES.has(sourceOf(c)));
     return inboxOn ? withoutInboxChat(own, inboxStatus) : own;
   }, [showArchived, archived, chats, inboxStatus, inboxOn]);
 
@@ -239,7 +237,7 @@ export function OneList({ chats, archived, groups = [], looseAt = null, loading 
       <nav className="scrollbar-thin mt-1 min-h-0 flex-1 overflow-y-auto px-2 pb-2">
         {query.trim() ? null : nav?.sections}
         <PeerChats chats={prepared.peers} activeId={activeId} onOpen={open} filtered={filter !== "all"} />
-        <SidebarSuggestions refreshKey={chats} onNavigate={onClose} karsara={karsara} />
+        <SidebarSuggestions refreshKey={chats} onNavigate={onClose} />
         {nova ? (
           <div className="g-nova-list-head mt-2 flex items-center gap-1">
             <h2 className="min-w-0 flex-1 truncate px-1 text-start text-xs font-medium text-muted-foreground">
@@ -274,7 +272,7 @@ export function OneList({ chats, archived, groups = [], looseAt = null, loading 
             {t("گروه جدید")}
           </button>
         ) : null}
-        <ListStatus loading={loading && !chats.length} failed={failed} onRetry={onRetry} empty={!prepared.own.length} k>
+        <ListStatus loading={loading && !chats.length} failed={failed} onRetry={onRetry} empty={!prepared.own.length} compact>
           <p className="px-3 py-6 text-center text-sm text-muted-foreground">{t("گفتگویی نیست.")}</p>
         </ListStatus>
         {showArchived && list.length > 0 ? (

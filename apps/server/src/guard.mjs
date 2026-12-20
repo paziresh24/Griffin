@@ -232,8 +232,8 @@ export function classify(name, args = {}) {
     if (isDestructiveShell(command)) return { block: "دستور مخرب (rm ریشه، mkfs، reboot …) اجازه ندارد" };
     if (isCredentialHunt(command)) return { block: "اسکن شبکه / امتحان کلید SSH / گشتن دنبال کریدنشیال اجازه ندارد" };
     if (OWNER_ROOT_TOKEN.test(command)) return { block: ROOT_TOKEN_REASON };
-    // Griffin's own servers (the app host .46, the debug node, the old capsule): the same question as
-    // debug_exec there, whoever the user (security audit 2026-10-29: ssh_exec to .46 was free while
+    // Griffin's own servers (the app host, the debug node, the old capsule): the same question as
+    // debug_exec there, whoever the user (security audit 2026-10-29: ssh_exec to the app host was free while
     // debug_exec host "griffin" asked).
     if (OWNER_KUBECONFIG.test(command)) return { approve: "خواندن/استفاده از kubeconfig مالک (griffin-owner) روی bastion" };
     const host = sshHostKey(args?.host);
@@ -544,7 +544,7 @@ const SHELL_CHANGE = /\b(rm|mv|cp|dd|tee|chmod|chown|kill|pkill|reboot|shutdown|
 
 // `2>&1`, `2>/dev/null`, `&>/dev/null` write nothing; counting their `>` as a change kept every
 // read-only step on one host out of the per-host yes (2026-12-01, chat 5d3afd99: 61 separate cards
-// for ssh_exec reads on .46, almost all `… 2>/dev/null | head`).
+// for ssh_exec reads on the app host, almost all `… 2>/dev/null | head`).
 export function quietRedirects(cmd) {
   return String(cmd || "").replace(/\d*>&\d+/g, " ").replace(/(?:&|\d)?>>?\s*\/dev\/null\b/g, " ");
 }
@@ -703,10 +703,10 @@ export function ownerLabel(store, id) {
 }
 
 // Who a peer caller is in namespaces and Infisical projects. A network peer's id is its install
-// (net-karsara-sara-example-org), not the person (sara-sharifi), so her own namespace looked
+// (net-griffin-sara-example-org), not the person (sara-sharifi), so her own namespace looked
 // like someone else's: every exec in her own pods and every read of her own secrets asked the owner,
 // with a warning that it belonged to someone else (2026-10-21). kv `peer-owner` maps a peer id
-// to that person's slug(s): {"net-karsara-sara-example-org": ["sara-sharifi"]}.
+// to that person's slug(s): {"net-griffin-sara-example-org": ["sara-sharifi"]}.
 export function selfIds(store, caller) {
   const peer = String(caller || "").replace(/^peer:/, "");
   let mapped = [];

@@ -211,7 +211,7 @@ export const MARKET_SHELVES = [
   { key: "other", label: t("بقیه"), hint: "" },
 ];
 
-/** «تلگرام (صندوق، مثل کارسرا)» -> { group: t("تلگرام"), option: t("صندوق، مثل کارسرا") }; a plain title is its own option. */
+/** «تلگرام (صندوق)» -> { group: t("تلگرام"), option: t("صندوق") }; a plain title is its own option. */
 export function titleParts(title) {
   const m = /^(.+?)\s*\((.+)\)\s*$/.exec(String(title || ""));
   return m ? { group: m[1], option: m[2] } : { group: String(title || ""), option: String(title || "") };

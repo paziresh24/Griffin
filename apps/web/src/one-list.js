@@ -1,6 +1,6 @@
 import { t } from "./i18n.js";
-// Karsara's sidebar list as pure functions, copied verbatim from Karsara (karsara-live apps/web/src/
-// chat-list.js): the Karsara skin draws its list with these, Griffin's skin keeps chat-list.js.
+// The one sidebar list (flag oneList) as pure functions: states, filters, sorts and grouping.
+// The default per-section lists keep chat-list.js.
 import { orderSections } from "./drag.js";
 
 export const SORTS = [
@@ -66,10 +66,10 @@ export function chatState(chat, isUnread) {
   return { id, label, unread, background };
 }
 
-// A chat another agent (a colleague's Karsara) opened here: caller `peer:<user>` (server peer-auth.mjs).
+// A chat another agent (a colleague's assistant) opened here: caller `peer:<user>` (server peer-auth.mjs).
 export const isPeerChat = (chat) => typeof chat?.caller === "string" && chat.caller.startsWith("peer:");
 
-// Peer chats leave the main list and sit, collapsed, under the sidebar's «ایجنت‌های همکاران» row (owner, 2026-10-10).
+// Peer chats leave the main list and sit, collapsed, under the sidebar's «ایجنت‌های همکاران» row.
 export function splitPeerChats(list) {
   const own = [];
   const peers = [];

@@ -55,8 +55,8 @@ test("which modules are on: the preset when empty, all, an exact list, or the pr
 
 test("builtin modules: a core section that can be switched off, with the product presets", async () => {
   const dir = tmp();
-  put(dir, "telegram", { builtin: true, presets: ["griffin", "karsara"], pages: [{ id: "main", title: "تلگرام", icon: "message-circle", kind: "builtin", route: "/telegram" }] });
-  put(dir, "helpdesk", { presets: ["karsara"] }, "export default () => {}");
+  put(dir, "telegram", { builtin: true, presets: ["griffin"], pages: [{ id: "main", title: "تلگرام", icon: "message-circle", kind: "builtin", route: "/telegram" }] });
+  put(dir, "helpdesk", { presets: [] }, "export default () => {}");
   assert.throws(() => parseManifest({ id: "xx", title: "xx", builtin: true, tools: [{ name: "t" }] }, "xx"), /no agents or tools/);
   assert.throws(() => parseManifest({ id: "xx", title: "xx", pages: [{ id: "mm", title: "mm", kind: "builtin", route: "telegram" }] }, "xx"), /route/);
   assert.throws(() => parseManifest({ id: "xx", title: "xx", presets: ["nope"] }, "xx"), /preset/);
@@ -64,9 +64,7 @@ test("builtin modules: a core section that can be switched off, with the product
   assert.deepEqual(griffin.ids(), ["telegram"]);
   assert.equal(griffin.list()[0].builtin, true);
   assert.equal(griffin.list()[0].pages[0].route, "/telegram");
-  const karsara = await createModuleHost({ dir, store: store(), enabled: "", product: "karsara", log: quiet });
-  assert.deepEqual(karsara.ids().sort(), ["helpdesk", "telegram"]);
-  const edited = await createModuleHost({ dir, store: store(), enabled: "default,-telegram", product: "karsara", log: quiet });
+  const edited = await createModuleHost({ dir, store: store(), enabled: "default,-telegram,+helpdesk", product: "griffin", log: quiet });
   assert.deepEqual(edited.ids(), ["helpdesk"]);
 });
 
@@ -74,8 +72,6 @@ test("the real builtin sections and the first module parse, and Griffin's preset
   const host = await createModuleHost({ dir: REAL, store: store(), enabled: "", product: "griffin", log: quiet });
   assert.deepEqual(host.ids().sort(), ["incidents", "jobs", "peers", "telegram", "workbench"]);
   assert.ok(host.status().every((s) => s.ok));
-  const karsara = await createModuleHost({ dir: REAL, store: store(), enabled: "", product: "karsara", log: quiet });
-  assert.deepEqual(karsara.ids().sort(), ["incidents", "jobs", "peers", "telegram", "workbench"]);
 });
 
 test("a module that is not switched on is listed but never run", async () => {

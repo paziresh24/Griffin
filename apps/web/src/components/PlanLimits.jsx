@@ -3,7 +3,7 @@ import { Loader2, LogIn, LogOut, RotateCcw, Server } from "lucide-react";
 import { toast } from "sonner";
 import { api } from "../api.js";
 import { locale, num, t } from "../i18n.js";
-import { useFlag, useLook } from "../ui-prefs.js";
+import { useFlag } from "../ui-prefs.js";
 import { formatReset, formatTokens, limitLabel, limitsProblem, planName } from "../tokens-format.js";
 
 // Account and plan pieces: exact Claude plan limits (GET /api/usage/limits), the Z.ai coding-plan
@@ -38,7 +38,7 @@ function Row({ label, value, percent, resetsAt, warnAt }) {
 /** Exact Claude plan limits, as the Claude app's /usage shows them, with its free limit resets. */
 export function ClaudeLimits() {
   const [limits, setLimits] = useState(null);
-  const warnAt = useLook() === "karsara" ? 75 : 70;
+  const warnAt = 70;
   const load = useCallback(() => api("/api/usage/limits").then(setLimits, () => setLimits({ available: false })), []);
   useEffect(() => {
     load();
@@ -169,7 +169,7 @@ export function ZaiQuota({ title = null, hideWhenUnused = false } = {}) {
   const [zai, setZai] = useState(null);
   const [busy, setBusy] = useState(null); // "FIVE_HOUR" | "WEEK" | "signin" | null
   const poll = useRef(null);
-  const warnAt = useLook() === "karsara" ? 75 : 70;
+  const warnAt = 70;
   const load = useCallback(() => api("/api/usage/zai").then(setZai, () => setZai({ available: false, resets: { connected: false } })), []);
   const stop = useCallback(() => {
     clearInterval(poll.current);

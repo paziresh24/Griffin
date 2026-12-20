@@ -1512,7 +1512,6 @@ function NameStep({ onNext }) {
 
 const SOURCES = [
   { id: "claude", label: t("Claude Code / Claude دسکتاپ"), blurb: t("گفتگوهای Claude Code (ترمینال، VS Code، تب Code دسکتاپ)") },
-  { id: "karsara", label: t("کارسرا"), blurb: t("کل یک نصب کارسرا") },
   { id: "cursor", label: "Cursor", blurb: t("گفتگوهای ایجنت Cursor") },
 ];
 const PACK = "tar -czf claude-history.tgz -C ~/.claude projects";
@@ -1588,7 +1587,7 @@ export function ImportStep({ onNext }) {
   return (
     <div className="space-y-4">
       <h2 className="flex items-center gap-2 text-lg font-semibold"><History className="size-5" /> {t("انتقال از ابزار قبلی")}</h2>
-      <div className="grid gap-2 sm:grid-cols-3">
+      <div className="grid gap-2 sm:grid-cols-2">
         {SOURCES.map((s) => (
           <button key={s.id} type="button" onClick={() => setSource(s.id)} aria-pressed={source === s.id} className={`press g-card rounded-xl border p-3 text-start ${source === s.id ? "border-primary bg-primary/10 g-choice-on" : "hover:bg-muted/50"}`}>
             <span className="block text-sm font-medium">{s.label}</span>
@@ -1600,12 +1599,6 @@ export function ImportStep({ onNext }) {
         <p className="rounded-xl bg-muted/60 p-3 text-xs leading-6 text-muted-foreground">
           {t("فعلاً نمی‌شود. Cursor گفتگوهایش را در پایگاه‌دادهٔ داخلی خودش با قالب بسته نگه می‌دارد و جلسه‌هایش بیرون از خود Cursor ادامه پیدا نمی‌کنند؛ هر انتقالی فقط متن خام بدون حافظه می‌شد. قواعد پروژه‌ات (پوشهٔ ‎.cursor/rules‎) داخل ریپو است و با خود ریپو می‌آید.")}
         </p>
-      ) : null}
-      {source === "karsara" ? (
-        <div className="space-y-2 rounded-xl bg-muted/60 p-3 text-xs leading-6 text-muted-foreground">
-          <p>{t("کارسرا کل نصب را (گفتگوها، جاب‌ها، دانش، تنظیمات) جابه‌جا می‌کند و از مرورگر نمی‌شود: یک دیتابیس تازه می‌سازد، پس باید پیش از شروع کار با این نصب و با هر دو برنامهٔ خاموش، روی سرور اجرا شود. اول با ‎--dry-run‎ ببین چه منتقل می‌شود؛ راهنمای کامل در README، بخش «Moving from Karsara».")}</p>
-          <pre className="whitespace-pre-wrap break-all rounded-lg bg-background p-2" dir="ltr">node apps/server/scripts/from-karsara.mjs karsara.sqlite griffin.sqlite --dry-run</pre>
-        </div>
       ) : null}
       {source === "claude" ? (
         <div className="space-y-3 rounded-2xl border bg-card p-4">

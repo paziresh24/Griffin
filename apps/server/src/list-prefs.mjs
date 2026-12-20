@@ -1,13 +1,13 @@
 // How the owner's chat list is grouped, sorted and filtered, kept on the server so every device shows
-// the same list (from Karsara; before, each browser's localStorage held it, so a new phone started
+// the same list (before, each browser's localStorage held it, so a new phone started
 // ungrouped). Griffin groups each sidebar section on its own: { groupBy: { [section]: grouping } }. A
-// body without a section (Karsara's web) sets the main list ("manual"). The sort, its direction and the
+// body without a section (an older client) sets the main list ("manual"). The sort, its direction and the
 // filter are one choice for the whole list: { sort, reverse, filter }.
 import { uiPrefsRoutes } from "./ui-prefs.mjs";
 import { seenRoutes } from "./seen.mjs";
 
 export const GROUPINGS = ["none", "custom", "owner", "state", "read", "date", "agent", "repo", "model", "origin"];
-// The ids both skins offer (apps/web chat-list.js and karsara-chat-list.js); a skin ignores one it lacks.
+// The ids the web's lists offer (apps/web chat-list.js and one-list.js); a list ignores one it lacks.
 export const SORTS = ["updated", "created", "state", "unread", "running", "title"];
 export const FILTERS = ["all", "unread", "ask", "running", "background", "error", "pinned", "mine", "jobs"];
 export const REVERSES = ["yes", "no"];
@@ -20,7 +20,7 @@ export function listPrefsRoutes(app, { store }) {
   const keyOf = (c) => (c?.get?.("authUser") ? `list-prefs:user:${c.get("authUser").id}` : "list-prefs");
   const sections = (c) => {
     const saved = store.getKv(keyOf(c))?.groupBy;
-    // Karsara stored one string for its single list.
+    // An older client stored one string for its single list.
     const all = typeof saved === "string" ? { manual: saved } : saved && typeof saved === "object" ? saved : {};
     return Object.fromEntries(Object.entries(all).filter(([section, value]) => SECTION.test(section) && GROUPINGS.includes(value)));
   };

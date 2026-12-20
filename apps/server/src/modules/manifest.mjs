@@ -7,7 +7,7 @@ const NAME = /^[a-z][a-z0-9_]{0,40}$/;
 // list: drawn by the generic ModulePage from the module's source. builtin: a section whose screen is
 // code in the core web app (telegram, jobs, …); the module only says it exists and may be switched off.
 const PAGE_KINDS = new Set(["list", "builtin"]);
-const PRODUCTS = new Set(["griffin", "karsara"]);
+const PRODUCTS = new Set(["griffin"]);
 const FIELD_TYPES = new Set(["text", "badge", "time", "link"]);
 const RISKS = new Set(["read", "write"]);
 const SLOT = /^[a-z][a-z0-9-]{1,40}$/;

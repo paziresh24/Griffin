@@ -1,4 +1,4 @@
-// Where a chat was born. Port of Karsara !79 (owner decision 2026-10-13): a chat CREATED FROM A
+// Where a chat was born: a chat CREATED FROM A
 // TELEGRAM MESSAGE may not write the files that feed every later session's instructions
 // (providers/state-guard.mjs instructionFilePaths) — on by default (config TELEGRAM_INSTRUCTION_GUARD=off turns it off), and only
 // where such a chat has Bash at all (full Claude Code, CLAUDE_CODE=on). The boundary is the chat's

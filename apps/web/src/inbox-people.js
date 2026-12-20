@@ -1,5 +1,5 @@
 import { t } from "./i18n.js";
-// The Telegram inbox by sender (from Karsara; config TELEGRAM_DM_MODE=inbox): #/inbox lists one row
+// The Telegram inbox by sender (config TELEGRAM_DM_MODE=inbox): #/inbox lists one row
 // per person as in Telegram, #/inbox/<peerId> that person's messages with what the inbox did with each.
 
 export const peoplePath = (peerId) => (peerId ? `#/inbox/${peerId}` : "#/inbox");

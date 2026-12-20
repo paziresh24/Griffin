@@ -31,8 +31,7 @@ export function saveDraft(storage, chatId, text) {
   }
 }
 
-// A message on its way to the server is held here until the server answers (from Karsara
-// f25bb16). A page closed or reloaded mid-send loses the outbox (it lives in the page): the next
+// A message on its way to the server is held here until the server answers. A page closed or reloaded mid-send loses the outbox (it lives in the page): the next
 // page finds the held text and puts it back in the box. A held message with a client id that the
 // chat's timeline already holds did reach the server and is dropped, so nothing is doubled.
 const sendingKey = (chatId) => `griffin:sending:${chatId || "new"}`;
