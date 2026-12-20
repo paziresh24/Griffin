@@ -397,6 +397,20 @@ test("a yes is learned for that person and scope; another person still asks", as
   assert.equal(asked, 2);
 });
 
+test("learned grants are capped: the oldest goes when a new yes is learned", async () => {
+  const { guardTools, forgetDecisions, GRANTS_CAP } = await import("../src/guard.mjs");
+  forgetDecisions();
+  const old = Object.fromEntries(Array.from({ length: GRANTS_CAP }, (_, i) => [`peer:x\u0000kube_exec\u0000${i}`, { at: new Date(Date.UTC(2026, 0, 1, 0, 0, i)).toISOString(), question: "" }]));
+  const kv = new Map([["grants", old]]);
+  const store = { getChat: (id) => ({ id, caller: "peer:ali" }), rootChatId: (id) => id, getKv: (k) => kv.get(k), setKv: (k, v) => kv.set(k, v), recordApproval() {}, appendEvent() {} };
+  const asks = { confirm: async () => ({ answered: true, answer: "بله" }) };
+  await guardTools({ kube_exec: { execute: async () => "ran" } }, { chatId: "a", asks, store }).kube_exec.execute({ cluster: "east", namespace: "ns", pod: "p", command: "ls" });
+  const grants = kv.get("grants");
+  assert.equal(Object.keys(grants).length, GRANTS_CAP);
+  assert.equal(grants["peer:x\u0000kube_exec\u00000"], undefined, "the oldest went");
+  assert.ok(Object.keys(grants).some((k) => k.startsWith("peer:ali\u0000kube_exec")), "the new one is in");
+});
+
 test("a network peer's own namespace (kv peer-owner) runs without asking; a typed question is not a no", async () => {
   const { guardTools, forgetDecisions } = await import("../src/guard.mjs");
   forgetDecisions();

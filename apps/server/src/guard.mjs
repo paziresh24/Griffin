@@ -370,7 +370,19 @@ export function isYes(answer) {
 // must not also become a «blessing» for the chain's next gated call, which a parallel call of
 // another scope then spent (2026-10-21: a yes for one cluster's gitlab-runner ran another cluster's monitoring,
 // and that cluster's question was asked twice).
-const guardAsked = new Map(); // masked question -> askedAt
+// The guard's memory below lives as long as the process: each map keeps at most GUARD_STATE_CAP
+// entries, the one written longest ago dropped first. Every entry's own TTL is still checked where
+// it is read, so a dropped one only means one more question to the owner.
+const GUARD_STATE_CAP = 5000;
+class Bounded extends Map {
+  set(key, value) {
+    super.delete(key);
+    super.set(key, value);
+    if (this.size > GUARD_STATE_CAP) this.delete(this.keys().next().value);
+    return this;
+  }
+}
+const guardAsked = new Bounded(); // masked question -> askedAt
 
 // detail: the literal call (a shell command), shown folded under the question on the card.
 export async function confirmWithOwner(store, asks, chatId, question, { detail = null } = {}) {
@@ -391,7 +403,7 @@ export async function confirmWithOwner(store, asks, chatId, question, { detail =
 // agent re-asked the very same command seconds after a "no" (seen 2026-09-23: three identical
 // router questions denied within 13 s) and parallel identical calls each sent their own question.
 const DECISION_TTL_MS = 6 * 60 * 60 * 1000;
-const decisions = new Map(); // `${root}\0${tool}\0${args}` -> { yes, conf, at }
+const decisions = new Bounded(); // `${root}\0${tool}\0${args}` -> { yes, conf, at }
 const inflight = new Map(); // same key -> Promise<conf> while the owner is being asked
 // A gated call whose question died with its run (stale kill, cancel) was NOT re-askable from
 // cache — so every task retry minted the same question again (2026-09-27: "git push بزنم؟" five
@@ -399,7 +411,7 @@ const inflight = new Map(); // same key -> Promise<conf> while the owner is bein
 // itself: within the window, a repeat is refused with a report-back instruction instead of
 // buzzing the owner again.
 const UNANSWERED_TTL_MS = 45 * 60 * 1000;
-const unanswered = new Map(); // key -> askedAt
+const unanswered = new Bounded(); // key -> askedAt
 
 // Bridge from a model-level ask_owner to the code-level guard (2026-09-28: an Arvan DNS create
 // was approved through ask_owner, then the guard asked the owner the same thing again). When the
@@ -407,8 +419,8 @@ const unanswered = new Map(); // key -> askedAt
 // covered — one use, short window, audited as "blessed". A "no" vetoes the next ask the same way
 // instead of buzzing the owner twice for one refusal.
 const BLESSING_MS = Math.max(0, Number(process.env.GRIFFIN_GUARD_BLESSING_MS) || 10 * 60 * 1000);
-const blessings = new Map(); // rootChatId -> { until, question, answer }
-const vetoes = new Map(); // rootChatId -> { until, question }
+const blessings = new Bounded(); // rootChatId -> { until, question, answer }
+const vetoes = new Bounded(); // rootChatId -> { until, question }
 
 // Owner's standing rule (2026-09-29, live case: a peer request's secret rewrite the agent wanted
 // to run itself): work the requester's side could do itself gets a method card, not our execution.
@@ -416,12 +428,12 @@ const vetoes = new Map(); // rootChatId -> { until, question }
 // so the FIRST gated attempt in a peer-rooted chain is refused with that instruction, and only the
 // retry (the model insisting) reaches the owner. GRIFFIN_GUARD_PEER_CARD=off disables.
 const PEER_CARD = process.env.GRIFFIN_GUARD_PEER_CARD !== "off";
-const peerCards = new Map(); // decisionKey -> firstAttemptAt
+const peerCards = new Bounded(); // decisionKey -> firstAttemptAt
 
 // The agent tends to write `intent` once and drop it on the next calls (e.g. the same secrets moved
 // to a new folder = a new scope = a new question). The chain's last plain sentence carries over.
 const INTENT_MS = 60 * 60 * 1000;
-const intents = new Map(); // rootChatId -> { text, at }
+const intents = new Bounded(); // rootChatId -> { text, at }
 
 // A chain is peer-rooted when the ROOT chat's caller is a peer agent (a delegated subtask carries
 // its own caller, so only the root answers "whose request is this?"). Test stores without getChat
@@ -472,7 +484,7 @@ function approvalShaped(options) {
 // counts only as a polite request («میشه … بدی؟», "can you merge it?"), never «بله؟» or «مرجش کردی؟»;
 // a bare «بله» inside a longer message is not one.
 const ORDER_MS = 30 * 60 * 1000;
-const orders = new Map(); // rootChatId -> { until, text, tool }
+const orders = new Bounded(); // rootChatId -> { until, text, tool }
 const ORDER_RE = /(?<![\p{L}])(بده|بدی|بدید|بکن|بکنی|بکنید|بزن|بزنی|بزنید|بساز|بسازی|بسازید|انجام|اعمال|مرج|مرجش|مرج کن|ادامه بده|حلش کن|درستش کن|ببرش|برو جلو)(?![\p{L}])/u;
 const EN_ORDER_RE = /^(?:(?:can|could|would|will) you\s+)?(?:please\s+)?(?:go ahead|do it|give|grant|merge|deploy|apply|run|fix|build|create|add|push|proceed|continue|approve|restart|install|enable|set up)\b/;
 const POLITE_RE = /^(?:می\s*شه|می\s*تونی|می\s*تونید|لطفا|(?:can|could|would|will) you\b)/u;
@@ -633,11 +645,15 @@ export function learnedGrant(store, chatId, name, args) {
   return key ? store?.getKv?.("grants")?.[key] || null : null;
 }
 
+export const GRANTS_CAP = 1000;
 function learnGrant(store, chatId, name, args, question) {
   const key = grantKey(store, chatId, name, args);
   if (!key || !store?.setKv) return;
   const all = store.getKv?.("grants") || {};
   all[key] = { at: new Date().toISOString(), question: maskText(String(question || "")).slice(0, 300) };
+  // One JSON value rewritten on every yes: the newest GRANTS_CAP stay, the oldest learned goes first.
+  const keys = Object.keys(all);
+  if (keys.length > GRANTS_CAP) for (const k of keys.sort((a, b) => String(all[a].at).localeCompare(String(all[b].at))).slice(0, keys.length - GRANTS_CAP)) delete all[k];
   store.setKv("grants", all);
 }
 
