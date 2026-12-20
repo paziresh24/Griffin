@@ -13,10 +13,22 @@ export function AuthGate({ children }) {
   const [round, setRound] = useState(0);
 
   const [offline, setOffline] = useState(false);
+  const [linkError, setLinkError] = useState(null);
 
   useEffect(() => {
     let alive = true;
     let timer = null;
+    // A one-time sign-in link (https://host/#login=<code>, from the installer or `griffin login-link`):
+    // the code leaves the address bar at once and is spent once; then the normal check runs.
+    const linkCode = loginLinkCode(window.location.hash);
+    if (linkCode) {
+      window.history.replaceState(null, "", window.location.pathname + window.location.search);
+      post("/api/auth/login-link/use", { code: linkCode })
+        .then(async (r) => { if (!r.ok && alive) setLinkError(r.status === 429 ? loginError(429, await r.json().catch(() => ({}))) : t("این لینک ورود قبلاً استفاده شده یا منقضی شده است. روی سرور یک لینک تازه بسازید: docker exec griffin griffin login-link")); })
+        .catch(() => {})
+        .finally(() => { if (alive) setRound((n) => n + 1); });
+      return () => { alive = false; };
+    }
     // Only a real "not signed in" answer shows the login page. A server that is restarting or
     // unreachable is retried quietly, so a signed-in owner never meets a surprise login screen.
     const check = () =>
@@ -52,7 +64,13 @@ export function AuthGate({ children }) {
     );
   }
   if (state === "setup") return <RequiredTwoStep onDone={recheck} />;
-  return state === "in" ? children : <Login onDone={recheck} />;
+  return state === "in" ? children : <Login onDone={recheck} notice={linkError} />;
+}
+
+/** The code of a one-time sign-in link (#login=<code>), or null. */
+export function loginLinkCode(hash) {
+  const m = /^#login=([A-Za-z0-9_-]{16,128})$/.exec(String(hash || ""));
+  return m ? m[1] : null;
 }
 
 // api.js raises it when the server answers 403 { setupRequired }.
@@ -88,12 +106,12 @@ function RequiredTwoStep({ onDone }) {
 const post = (url, body) =>
   fetch(url, { method: "POST", credentials: "same-origin", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
 
-function Login({ onDone }) {
+function Login({ onDone, notice = null }) {
   const [token, setToken] = useState("");
   // Two-step sign-in is on: after a right token the server asks for the authenticator code.
   const [needCode, setNeedCode] = useState(false);
   const [code, setCode] = useState("");
-  const [error, setError] = useState(null);
+  const [error, setError] = useState(notice);
   const [busy, setBusy] = useState(false);
   // A passkey for this name (Windows Hello, Touch ID, a phone) signs in alone — no token, no code.
   const [passkey, setPasskey] = useState(false);

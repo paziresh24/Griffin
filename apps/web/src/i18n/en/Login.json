@@ -5,5 +5,6 @@
   "گریفین": "Griffin",
   "ورود با توکن Owner": "Sign in with the owner token from data/owner.token on the server",
   "ورود": "Sign in",
-  "ورود با توکن": "Sign in with your access token"
+  "ورود با توکن": "Sign in with your access token",
+  "این لینک ورود قبلاً استفاده شده یا منقضی شده است. روی سرور یک لینک تازه بسازید: docker exec griffin griffin login-link": "This sign-in link was already used or has expired. Make a new one on the server: docker exec griffin griffin login-link"
 }

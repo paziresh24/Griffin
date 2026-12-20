@@ -165,6 +165,9 @@ COPY apps/web/src/settings-catalog.js apps/web/src/settings-catalog.js
 COPY apps/web/src/settings-features.js apps/web/src/settings-features.js
 COPY apps/web/src/settings-map.js apps/web/src/settings-map.js
 COPY --from=web /src/apps/web/dist apps/web/dist
+# The terminal CLI (bin/griffin.mjs) as `griffin`: `docker exec griffin griffin login-link` mints a sign-in link.
+COPY bin/griffin.mjs bin/griffin.mjs
+RUN ln -s /app/bin/griffin.mjs /usr/local/bin/griffin
 ENV NODE_ENV=production \
     HOST=0.0.0.0 \
     PORT=3100 \
