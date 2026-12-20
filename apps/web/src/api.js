@@ -177,13 +177,13 @@ export function useChats() {
         return source;
       },
       // A reconnect reads the list again (what changed while it was down). The first open does not
-      // when the first read is still on its way: that read already answers for this moment, and a
-      // second one doubled /api/chats, /api/groups and the inbox on every page load. ponytail: a change
-      // the server made between answering that read and opening the stream waits for the next event.
+      // when the page's first read started moments ago: that read answers for this moment, and a second
+      // one doubled /api/chats, /api/groups and the inbox on every page load. ponytail: a change the
+      // server made between answering that read and opening the stream waits for the next event.
       onOpen: () => {
         const first = !streamOpened;
         streamOpened = true;
-        if (!first || !inFlight) load();
+        if (!first || Date.now() - lastLoad > 5_000) load();
       },
       onState: (state) => setServerLink(state, () => keeper.retryNow()),
     });
