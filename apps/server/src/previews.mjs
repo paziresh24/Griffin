@@ -685,5 +685,3 @@ exit 0
     stopAll: async (reason = "shutdown") => { for (const rec of live()) await stop(rec.id, reason); },
   };
 }
-
-export const PREVIEW_TOOL_NAMES = ["preview_start", "preview_restart", "preview_stop", "preview_list", "preview_logs"];

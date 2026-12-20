@@ -31,16 +31,6 @@ export function WhyButton({ open, changesCount = 0, onToggle }) {
   );
 }
 
-// Kept exported if imported elsewhere; RunFooter now folds the change indicator into WhyButton.
-export function WhyFlag({ count, onClick }) {
-  if (!count) return null;
-  return (
-    <button type="button" onClick={onClick} className="inline-flex h-5 items-center rounded-md border border-border/60 bg-muted/35 px-1.5 text-[11px] text-muted-foreground transition-colors hover:bg-muted hover:text-foreground">
-      {t("قاعده‌ها از جواب قبلی عوض شده‌اند")}
-    </button>
-  );
-}
-
 export function WhyPanel({ chatId, runId }) {
   const [state, setState] = useState({ loading: true, data: null, error: null });
   useEffect(() => {

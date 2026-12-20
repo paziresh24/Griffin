@@ -13,7 +13,7 @@ import { fileURLToPath } from "node:url";
 import { getRequestListener } from "@hono/node-server";
 import { serveStatic } from "@hono/node-server/serve-static";
 import { createApp } from "./app.mjs";
-import { createDualServer, loadTls, parseTrustedProxies } from "./listen.mjs";
+import { authOffRefusal, createDualServer, directLocalRequest, isLoopbackHost, loadTls, parseTrustedProxies } from "./listen.mjs";
 import { ASK_REQUESTER_TOOL, ASK_TOOL, createAsks } from "./asks.mjs";
 import { isStandingClaim, ownerClaim, ownerReached, trackOwnerReach, unaskedWaitNudge, unbackedAnswerNudge, waitingOnOwner } from "./owner-reach.mjs";
 import { ASK_AGENT_TOOL, CONSULT_TOOL, DELEGATE_TOOL, RUN_WORKERS_TOOL, SUBTASKS_TOOL, CONSULT_MAX_TURNS, CONSULT_WITHHELD, SELF_HOP_KEY, consultCandidates, consultOf, createPeers, resolveConsultAccounts } from "./peers.mjs";
@@ -4918,6 +4918,18 @@ function trustedProxies() {
 }
 const updates = createUpdates({ dir: path.join(DATA, "update"), current: BUILD_COMMIT, translate: (prompt) => titleText(prompt) });
 if (genv("DEMO") !== "1") createUpdateCheck({ dir: path.join(DATA, "update"), current: readBuildCommit() }).start();
+// GRIFFIN_AUTH=off is for this machine only (listen.mjs authOffRefusal): on another HOST it is
+// ignored, and behind a public name or a proxy it refuses to start rather than serve everyone as
+// the owner.
+const AUTH_OFF = genv("AUTH") === "off" && isLoopbackHost(HOST);
+if (genv("AUTH") === "off" && !AUTH_OFF) console.warn(`[griffin] GRIFFIN_AUTH=off ignored on HOST=${HOST}: sign-in stays on`);
+if (AUTH_OFF) {
+  const why = authOffRefusal({ publicUrl: genv("PUBLIC_URL", ""), trustedProxies: genv("TRUSTED_PROXIES", "") });
+  if (why) {
+    console.error(`[griffin] GRIFFIN_AUTH=off refused: ${why}. Remove GRIFFIN_AUTH=off to sign in with the owner token.`);
+    process.exit(1);
+  }
+}
 const app = createApp({
   // Advisory suggestion only when > 5 chats are simultaneously active on Claude (never an automatic switch).
   concurrentAdvice: (chat) => {
@@ -5022,7 +5034,7 @@ const app = createApp({
   asks,
   models,
   usage,
-  auth: genv("AUTH") === "off" && HOST === "127.0.0.1"
+  auth: AUTH_OFF
     ? undefined
     : createAuth({ dataDir: DATA, store, secrets, requireTwoStep: () => genv("REQUIRE_2FA", "off"), secureCookie: genv("SECURE_COOKIE") === "1", publicUrl: genv("PUBLIC_URL", ""), trustedProxies: trustedProxies(), onEvent: (event) => integrations.notifyOwner(authNotice(event)).catch(() => false) }),
   version: genv("VERSION", "dev"),
@@ -6679,7 +6691,10 @@ const notesTimer = setInterval(() => app.notes.runDue().catch((error) => console
 notesTimer.unref();
 
 const tls = loadTls(genv("TLS_DIR", path.join(DATA, "tls")));
-const server = createDualServer(getRequestListener(app.fetch), { tls, onUpgrade: (req, socket, head) => phone.handleUpgrade(req, socket, head) || myBrowser.handleUpgrade(req, socket, head) || browserView.handleUpgrade(req, socket, head) || liveBrowser.handleUpgrade(req, socket, head) || previews.handleUpgrade(req, socket, head) });
+const listener = getRequestListener(app.fetch);
+// Auth off: a request that came through a proxy or from another machine is refused (authOffRefusal).
+const localOnly = (req) => !AUTH_OFF || directLocalRequest(req);
+const server = createDualServer((req, res) => (localOnly(req) ? listener(req, res) : res.writeHead(403, { "content-type": "text/plain" }).end("GRIFFIN_AUTH=off: local requests only\n")), { tls, onUpgrade: (req, socket, head) => localOnly(req) && (phone.handleUpgrade(req, socket, head) || myBrowser.handleUpgrade(req, socket, head) || browserView.handleUpgrade(req, socket, head) || liveBrowser.handleUpgrade(req, socket, head) || previews.handleUpgrade(req, socket, head)) });
 server.listen(PORT, HOST, () =>
   console.log(`[griffin] listening on ${HOST}:${PORT} (http${server.tls ? " + https" : ""})`),
 );

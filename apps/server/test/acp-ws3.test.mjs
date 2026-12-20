@@ -13,8 +13,10 @@ import { AGY_FLAVOR } from "../src/providers/agy-acp.mjs";
 
 const fake = fileURLToPath(new URL("./fixtures/fake-agy-acp.js", import.meta.url));
 const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), "acp-ws3-test-"));
-const spawnImpl = (_bin, args, opts) => spawn(process.execPath, [fake, ...args], opts);
-const env = { ...process.env, GRIFFIN_DATA: dataDir, FAKE_SIGNED_IN: "1" };
+// The fake's switches ride on the spawn: the engine env keeps only the machine's part (isolation.mjs engineEnv).
+const spawnWith = (knobs) => (_bin, args, opts) => spawn(process.execPath, [fake, ...args], { ...opts, env: { ...opts.env, ...knobs } });
+const spawnImpl = spawnWith({ FAKE_SIGNED_IN: "1" });
+const env = { ...process.env, GRIFFIN_DATA: dataDir };
 const flavor = (over = {}) => ({ key: "fakews3", label: "Fake", plan: "fake", mode: "fake-acp", stateDir: "acp-state", binary: { name: "fake", fallbacks: [] }, args: () => [], models: [], defaultModel: "", settle: false, ...over });
 const ids = [];
 after(() => {

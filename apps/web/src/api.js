@@ -542,15 +542,3 @@ export function useRoute() {
 export function navigate(chatId) {
   goHash(chatId ? `/c/${chatId}` : "/");
 }
-
-export function fileToImage(file) {
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onload = () => {
-      const [, data] = String(reader.result).split(",", 2);
-      resolve({ mimeType: file.type, data });
-    };
-    reader.onerror = reject;
-    reader.readAsDataURL(file);
-  });
-}

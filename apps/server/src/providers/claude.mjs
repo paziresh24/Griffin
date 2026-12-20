@@ -19,6 +19,7 @@ import { isLoginDirKey, loginDirOf, loginDirToken, mainConfigDir, relativizeShar
 import { loginGate, noteLogin } from "../claude-login-guard.mjs";
 import { genv } from "../env.mjs";
 import { claudeSafety, hardenedEnv, sendSettings } from "../claude-safety.mjs";
+import { engineEnv } from "./isolation.mjs";
 import { accountEgressEnv, assertEgress } from "../account-egress.mjs";
 import { syncMcpServers } from "../mcp-servers.mjs";
 import { agentSlug } from "../persona.mjs";
@@ -218,9 +219,9 @@ const isOAuth = (key) => String(key || "").startsWith("sk-ant-oat");
 export const CLAUDE_CODE_LOGIN = "claude-code-login";
 export const claudeCodeLoginKey = (env = process.env) => (genv("CLAUDE_LOGIN", "", env) === "claude-code" ? CLAUDE_CODE_LOGIN : "");
 export function claudeAuthEnv(key) {
-  const env = { ...process.env };
-  delete env.ANTHROPIC_API_KEY;
-  delete env.CLAUDE_CODE_OAUTH_TOKEN;
+  // The machine and Claude Code's own switches only (isolation.mjs engineEnv): no server secret, no
+  // inherited Anthropic login.
+  const env = engineEnv(process.env);
   if (key === CLAUDE_CODE_LOGIN) return env;
   // A full `claude auth login` of its own folder: Claude Code reads the login there, nothing in env.
   if (isLoginDirKey(key)) {

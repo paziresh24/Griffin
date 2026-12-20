@@ -51,7 +51,6 @@ const FOLLOW_MAX_ERRORS = 20;
 export const NETWORK_REPORT_PREFIX = "[گزارش خودکار زیرکارها — شبکهٔ ایجنت‌ها";
 const secretName = (id) => `network/${id}`;
 
-export const NETWORK_TOOLS = ["network_agents", "network_ask", "network_reply", "network_connect", "network_send_file"];
 export const MAX_NETWORK_FILE_BYTES = 25 * 1024 * 1024;
 
 const STATUS = "network:status";

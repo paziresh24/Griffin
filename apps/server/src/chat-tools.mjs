@@ -4,8 +4,6 @@
 import crypto from "node:crypto";
 import { splitModel } from "./providers/ids.mjs";
 
-export const CHAT_TOOL_NAMES = ["chat_suggest", "chat_dismiss_suggestion", "chat_chapter"];
-
 // A suggestion's prompt is capped (opening it before «شروع چت» is optional): a longer one is
 // refused, never cut — the owner may start it without reading it, so what runs is what was stored.
 export const PROMPT_MAX = 4000;

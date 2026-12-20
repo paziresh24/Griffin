@@ -13,8 +13,6 @@ export const INCIDENT_SOURCES = "incident_sources";
 export const INCIDENT_SOURCE_SET = "incident_source_set";
 export const INCIDENT_ASSIGN = "incident_assign";
 export const INCIDENT_SUGGEST = "incident_suggest";
-export const SOURCE_TOOL_NAMES = [INCIDENT_SOURCES, INCIDENT_SOURCE_SET, INCIDENT_ASSIGN, INCIDENT_SUGGEST];
-export const SOURCE_WRITE_TOOLS = [INCIDENT_SOURCE_SET, INCIDENT_ASSIGN, INCIDENT_SUGGEST];
 
 // The unattended ops room may put at most this many incident cards on the workspace per day.
 export const OPS_SUGGEST_PER_DAY = 6;

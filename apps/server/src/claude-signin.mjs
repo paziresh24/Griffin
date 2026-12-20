@@ -3,6 +3,7 @@ import { createRequire } from "node:module";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { engineEnv } from "./providers/isolation.mjs";
 
 // Adding a Claude subscription account (a second one too) from the browser. Griffin runs the bundled Claude binary's
 // `setup-token` under a pseudo-terminal (it prints nothing without one), hands the owner its sign-in
@@ -118,7 +119,7 @@ export function createClaudeSignin({ onToken, onLogin = null, loginDir = null, e
       const dir = own || fs.mkdtempSync(path.join(os.tmpdir(), "griffin-claude-signin-"));
       // `script` gives it a terminal; a wide one keeps the token on one line.
       const child = spawn("script", ["-qfc", `stty cols 4000 2>/dev/null; exec ${JSON.stringify(bin)} ${own ? "auth login --claudeai" : "setup-token"}`, "/dev/null"], {
-        env: { ...env, CLAUDE_CONFIG_DIR: dir, BROWSER: "true", COLUMNS: "4000" },
+        env: { ...engineEnv(env), CLAUDE_CONFIG_DIR: dir, BROWSER: "true", COLUMNS: "4000" },
         stdio: ["pipe", "pipe", "pipe"],
       });
       const current = { accountId, child, dir, out: "", url: null, done: null, keepDir: Boolean(own), full: Boolean(own), credsBefore: own ? credentialsAt(dir) : 0 };

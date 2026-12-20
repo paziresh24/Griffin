@@ -8,7 +8,7 @@ import os from "node:os";
 import path from "node:path";
 import { getRequestListener } from "@hono/node-server";
 import { Hono } from "hono";
-import { clientAddress, createDualServer, loadTls, parseTrustedProxies } from "../src/listen.mjs";
+import { authOffRefusal, clientAddress, createDualServer, directLocalRequest, isLoopbackHost, loadTls, parseTrustedProxies } from "../src/listen.mjs";
 
 function selfSigned() {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "griffin-tls-"));
@@ -87,4 +87,18 @@ test("close() does not wait on idle raw sockets or upgraded WebSockets", async (
   idle.destroy();
   ws.destroy();
   assert.equal(closed, true);
+});
+
+test("GRIFFIN_AUTH=off: only on a loopback host, never behind a public name or proxy, never a proxied request", () => {
+  for (const h of ["127.0.0.1", "::1", "localhost"]) assert.equal(isLoopbackHost(h), true, h);
+  for (const h of ["0.0.0.0", "::", "192.168.1.5", ""]) assert.equal(isLoopbackHost(h), false, h);
+  assert.equal(authOffRefusal({ publicUrl: "", trustedProxies: "" }), null, "the CI quick start");
+  assert.match(authOffRefusal({ publicUrl: "https://g.example.com", trustedProxies: "" }), /PUBLIC_URL/);
+  assert.match(authOffRefusal({ publicUrl: "", trustedProxies: "10.0.0.0/8" }), /TRUSTED_PROXIES/);
+  assert.equal(directLocalRequest({ headers: {}, socket: { remoteAddress: "127.0.0.1" } }), true);
+  assert.equal(directLocalRequest({ headers: {}, socket: { remoteAddress: "::ffff:127.0.0.1" } }), true);
+  assert.equal(directLocalRequest({ headers: {}, socket: { remoteAddress: "192.168.1.9" } }), false);
+  // A reverse proxy on the same box: loopback peer, but it says it forwarded someone.
+  assert.equal(directLocalRequest({ headers: { "x-forwarded-for": "203.0.113.4" }, socket: { remoteAddress: "127.0.0.1" } }), false);
+  assert.equal(directLocalRequest({ headers: { "x-real-ip": "203.0.113.4" }, socket: { remoteAddress: "127.0.0.1" } }), false);
 });

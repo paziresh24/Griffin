@@ -10,8 +10,6 @@ import { callbackUrl } from "./mcp-oauth.mjs";
 import { createMcpServers, MCP_NAME } from "./mcp-servers.mjs";
 import { isOwnerChat } from "./owner-chat-tools.mjs";
 
-export const MCP_SERVER_TOOL_NAMES = ["mcp_server_list", "mcp_server_add", "mcp_server_login", "mcp_server_remove"];
-
 const ok = (value) => ({ content: [{ type: "text", text: JSON.stringify(value) }] });
 const fail = (error) => ({ isError: true, content: [{ type: "text", text: JSON.stringify({ error: String(error?.message || error) }) }] });
 

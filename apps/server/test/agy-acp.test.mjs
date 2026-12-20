@@ -12,8 +12,10 @@ import { createProviders, PROVIDER_OPENAI, SECURITY_TRUSTED, setAccounts } from 
 
 const fake = fileURLToPath(new URL("./fixtures/fake-agy-acp.js", import.meta.url));
 const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), "agy-acp-test-"));
-const spawnImpl = (_bin, args, opts) => spawn(process.execPath, [fake, ...args], opts);
-const env = { ...process.env, GRIFFIN_DATA: dataDir, FAKE_SIGNED_IN: "1" };
+// The fake's switches ride on the spawn: the engine env keeps only the machine's part (isolation.mjs engineEnv).
+const spawnWith = (knobs) => (_bin, args, opts) => spawn(process.execPath, [fake, ...args], { ...opts, env: { ...opts.env, ...knobs } });
+const spawnImpl = spawnWith({ FAKE_SIGNED_IN: "1" });
+const env = { ...process.env, GRIFFIN_DATA: dataDir };
 const ids = [];
 const idOf = (n) => (ids.push(n), n);
 after(() => {
@@ -58,7 +60,7 @@ describe("agy-acp provider", () => {
 
   it("a turn that goes silent is cut, the agent restarted, the session resumed and told to carry on", async () => {
     const mark = path.join(dataDir, `stall-${process.pid}-${Date.now()}`);
-    const p = createAgyAcpProvider({ id: idOf("openai-stall1"), dataDir, spawnImpl, env: { ...env, FAKE_STALL_FILE: mark }, settle: { stallMs: 400, stallCheckMs: 40 } });
+    const p = createAgyAcpProvider({ id: idOf("openai-stall1"), dataDir, spawnImpl: spawnWith({ FAKE_SIGNED_IN: "1", FAKE_STALL_FILE: mark }), env, settle: { stallMs: 400, stallCheckMs: 40 } });
     const events = [];
     const run = await p.create({ cwd: dataDir }).send("do the work", { onDelta: (d) => events.push(d.update) });
     assert.deepEqual(await run.wait(), { status: "finished" });
@@ -86,7 +88,7 @@ describe("agy-acp provider", () => {
   });
 
   it("an account that is not signed in fails with code auth, not a hang", async () => {
-    const p = createAgyAcpProvider({ id: idOf("openai-a2"), dataDir, spawnImpl, env: { ...env, FAKE_SIGNED_IN: "0" } });
+    const p = createAgyAcpProvider({ id: idOf("openai-a2"), dataDir, spawnImpl: spawnWith({ FAKE_SIGNED_IN: "0" }), env });
     assert.equal((await p.health()).ok, false);
     const res = await (await p.create({ cwd: dataDir }).send("hi")).wait();
     assert.equal(res.status, "error");
@@ -95,8 +97,8 @@ describe("agy-acp provider", () => {
 
   it("reports a missing resumed session to the runner even if load is unsupported", async () => {
     const p = createAgyAcpProvider({
-      id: idOf("openai-stale-session"), dataDir, spawnImpl,
-      env: { ...env, FAKE_MISSING_SESSION: "1" },
+      id: idOf("openai-stale-session"), dataDir, spawnImpl: spawnWith({ FAKE_SIGNED_IN: "1", FAKE_MISSING_SESSION: "1" }),
+      env,
       settle: { unlearnedLimitMs: 20, pollMs: 5 },
     });
     const stale = await (await p.resume("stale-session").send("hello")).wait();
@@ -114,7 +116,7 @@ describe("agy-acp provider", () => {
   });
 
   it("lists models from agy and selects a new model through its config option", async () => {
-    const p = createAgyAcpProvider({ id: idOf("openai-models"), dataDir, spawnImpl, env: { ...env, FAKE_LIVE_MODELS: "1" }, settle: { unlearnedLimitMs: 20, pollMs: 5 } });
+    const p = createAgyAcpProvider({ id: idOf("openai-models"), dataDir, spawnImpl: spawnWith({ FAKE_SIGNED_IN: "1", FAKE_LIVE_MODELS: "1" }), env, settle: { unlearnedLimitMs: 20, pollMs: 5 } });
     assert.deepEqual((await p.listModels()).map((m) => m.id), ["new-flash", "new-pro"]);
     assert.deepEqual(await (await p.create({ model: "new-pro" }).send("hello")).wait(), { status: "finished" });
     const invalid = await (await p.create({ model: "missing" }).send("hello")).wait();
@@ -127,7 +129,7 @@ describe("agy-acp provider", () => {
     const quota = await working.usage({ fresh: true });
     assert.ok(quota.quotaUnavailable || Array.isArray(quota.windows));
 
-    const blocked = createAgyAcpProvider({ id: idOf("openai-blocked"), dataDir, spawnImpl, env: { ...env, FAKE_BLOCKED: "1" } });
+    const blocked = createAgyAcpProvider({ id: idOf("openai-blocked"), dataDir, spawnImpl: spawnWith({ FAKE_SIGNED_IN: "1", FAKE_BLOCKED: "1" }), env });
     assert.equal((await blocked.health()).ok, true);
     const check = await blocked.probe();
     assert.equal(check.ok, false);
@@ -138,7 +140,7 @@ describe("agy-acp provider", () => {
   });
 
   it("detects ToS-disabled and #3501 license banners emitted as normal text with end_turn, without leaking text-delta", async () => {
-    const blockedText = createAgyAcpProvider({ id: idOf("openai-blocked-text"), dataDir, spawnImpl, env: { ...env, FAKE_BLOCKED_TEXT: "1" } });
+    const blockedText = createAgyAcpProvider({ id: idOf("openai-blocked-text"), dataDir, spawnImpl: spawnWith({ FAKE_SIGNED_IN: "1", FAKE_BLOCKED_TEXT: "1" }), env });
     const check = await blockedText.probe();
     assert.equal(check.ok, false);
     assert.equal(check.status, 401);
@@ -154,7 +156,7 @@ describe("agy-acp provider", () => {
     assert.match(res.error.message, /violation of Terms of Service/);
     assert.equal(deltas.some((d) => d.type === "text-delta"), false);
 
-    const licenseText = createAgyAcpProvider({ id: idOf("openai-license-text"), dataDir, spawnImpl, env: { ...env, FAKE_LICENSE_TEXT: "1" } });
+    const licenseText = createAgyAcpProvider({ id: idOf("openai-license-text"), dataDir, spawnImpl: spawnWith({ FAKE_SIGNED_IN: "1", FAKE_LICENSE_TEXT: "1" }), env });
     const licCheck = await licenseText.probe();
     assert.equal(licCheck.ok, false);
     assert.equal(licCheck.status, 401);
@@ -183,7 +185,7 @@ describe("agy-acp provider", () => {
 
   it("keeps a license refusal distinct from a quota error, including at sign-in", async () => {
     for (const step of ["prompt", "authenticate"]) {
-      const p = createAgyAcpProvider({ id: idOf(`openai-license-${step}`), dataDir, spawnImpl, env: { ...env, FAKE_LICENSE_AT: step } });
+      const p = createAgyAcpProvider({ id: idOf(`openai-license-${step}`), dataDir, spawnImpl: spawnWith({ FAKE_SIGNED_IN: "1", FAKE_LICENSE_AT: step }), env });
       const run = await p.create().send("hello");
       const result = await run.wait();
       assert.equal(result.status, "error");
@@ -197,7 +199,7 @@ describe("agy-acp provider", () => {
   });
 
   it("refuses a runtime older than 1.5.1", async () => {
-    const p = createAgyAcpProvider({ id: idOf("openai-a4"), dataDir, spawnImpl, env: { ...env, FAKE_VERSION: "1.4.9" } });
+    const p = createAgyAcpProvider({ id: idOf("openai-a4"), dataDir, spawnImpl: spawnWith({ FAKE_SIGNED_IN: "1", FAKE_VERSION: "1.4.9" }), env });
     const res = await (await p.create({ cwd: dataDir }).send("hi")).wait();
     assert.equal(res.status, "error");
     assert.equal(res.error.code, "engine_unavailable");

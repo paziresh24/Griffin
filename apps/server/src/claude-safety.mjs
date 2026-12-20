@@ -130,15 +130,3 @@ export function admission(flags, { concurrent = 0, load = null, ageDays = null }
   }
   return { ok: true };
 }
-
-/**
- * The load above which an account takes no NEW work (never a run already on it). A plan pushed to its
- * last breath is the «burn the week to the end» pattern: a run that starts at 95% hits the wall halfway
- * through anyway, and a subscription that is always at 99% does not look like a person's.
- */
-/**
- * The load above which an account takes no NEW work (never a run already on it): a plan pushed to its
- * last breath is the «burn the week to the end» pattern — a run starting at 95% hits the wall halfway
- * through anyway, and a subscription always at 99% does not look like a person's.
- */
-export const SOFT_CAP = 92;

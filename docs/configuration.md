@@ -232,7 +232,7 @@ policy brings it back. Paths, ports, the broker socket, `OWNER_NAME` and `TZ` st
 | `GRIFFIN_CHAT_IDLE_DAYS` | owner chats on a repo worktree that sat idle this many days go to the archive (default `3`, `0` = off) |
 | `GRIFFIN_PUSH_SUBJECT` | contact for Web Push (`mailto:` or URL); defaults to `GRIFFIN_PUBLIC_URL`. Push notifications need HTTPS |
 | `GRIFFIN_REVIEW` | `on` sends every change-making tool call to two independent reviewer models before it runs |
-| `GRIFFIN_AUTH=off`, `GRIFFIN_DEMO=1` | local development only — never in production |
+| `GRIFFIN_AUTH=off`, `GRIFFIN_DEMO=1` | local development only — never in production. `AUTH=off` counts only with a loopback `HOST`, answers only direct requests from this machine (no proxy headers), and refuses to start when `GRIFFIN_PUBLIC_URL` or `GRIFFIN_TRUSTED_PROXIES` is set |
 
 Model provider keys belong in Settings → Engines (secret store). Older installs keep working with
 files on the data volume (`cursor.api-key`, `anthropic.api-key`, `openai.api-key`, mode 0600) or

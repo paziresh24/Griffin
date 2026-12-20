@@ -4,7 +4,7 @@ import { toast } from "sonner";
 import { api } from "../api.js";
 import { locale, num, t } from "../i18n.js";
 import { useFlag } from "../ui-prefs.js";
-import { formatReset, formatTokens, limitLabel, limitsProblem, planName } from "../tokens-format.js";
+import { formatReset, formatTokens } from "../tokens-format.js";
 
 // Account and plan pieces: exact Claude plan limits (GET /api/usage/limits), the Z.ai coding-plan
 // quota with its reset cards and the one-time "sign in with Z.ai" (GET /api/usage/zai, /api/auth/zai), a custom
@@ -35,26 +35,6 @@ function Row({ label, value, percent, resetsAt, warnAt }) {
   );
 }
 
-/** Exact Claude plan limits, as the Claude app's /usage shows them, with its free limit resets. */
-export function ClaudeLimits() {
-  const [limits, setLimits] = useState(null);
-  const warnAt = 70;
-  const load = useCallback(() => api("/api/usage/limits").then(setLimits, () => setLimits({ available: false })), []);
-  useEffect(() => {
-    load();
-  }, [load]);
-  if (!limits) return <div className="text-muted-foreground">{t("در حال خواندن…")}</div>;
-  if (!limits.available) return <div className="text-muted-foreground">{limitsProblem(limits.reason)}</div>;
-  return (
-    <div>
-      {limits.plan ? <div className="mb-1 text-muted-foreground">{t("اشتراک {plan}", { plan: planName(limits.plan) })}</div> : null}
-      {limits.stale ? <div className="mb-1 text-muted-foreground">{t("خواندن تازه نشد؛ این عددها مال ساعت {time} است.", { time: new Date(limits.fetchedAt).toLocaleTimeString(locale, { hour: "2-digit", minute: "2-digit" }) })}</div> : null}
-      {limits.rows.map((row) => <Row key={row.id} label={limitLabel(row)} value={`${row.percent}%`} percent={row.percent} resetsAt={row.resetsAt} warnAt={warnAt} />)}
-      <ClaudeResets onReset={load} />
-    </div>
-  );
-}
-
 const CLAUDE_RESET_ERRORS = {
   not_limited: t("این ریست فقط وقتی به سقف رسیده‌ای کار می‌کند؛ چیزی خرج نشد."),
   already_used: t("این ریست قبلاً استفاده شده."),
@@ -62,45 +42,7 @@ const CLAUDE_RESET_ERRORS = {
   rate_limited: t("کمی بعد دوباره امتحان کن."),
   auth_error: t("ورود Claude این حساب تازه نیست؛ یک پیام در چت بفرست تا Claude Code آن را تازه کند، بعد دوباره بزن."),
 };
-const resetName = (g) => (/fable/i.test(g.label) ? t("ریست Fable") : g.clears.includes("seven_day") ? t("ریست کامل سقف") : t("ریست سقف ۵ ساعته"));
 const shortDate = (iso) => (iso ? new Date(iso).toLocaleDateString(locale, { month: "long", day: "numeric" }) : "");
-
-/** Claude's free limit resets (claude.ai Settings → Usage «Reset for free», Claude Code /limit-reset). */
-function ClaudeResets({ onReset }) {
-  const [resets, setResets] = useState(null);
-  const [busy, setBusy] = useState(null);
-  const load = useCallback(() => api("/api/usage/resets").then(setResets, () => setResets(null)), []);
-  useEffect(() => {
-    load();
-  }, [load]);
-  if (!resets?.available || !resets.grants.length) return null;
-  const fire = async (grantId) => {
-    setBusy(grantId);
-    try {
-      await api("/api/usage/resets/claim", { method: "POST", body: { grantId } });
-      toast.success(t("سقف Claude ریست شد؛ چت‌هایی که منتظر بودند ادامه می‌دهند."));
-      await Promise.all([load(), onReset?.()]);
-    } catch (e) {
-      const code = e.body?.result || e.body?.error;
-      toast.error(CLAUDE_RESET_ERRORS[code] || t("ریست انجام نشد ({reason})؛ کمی بعد دوباره امتحان کن.", { reason: e.body?.reason || e.message }));
-      load();
-    }
-    setBusy(null);
-  };
-  return (
-    <div className="mt-2">
-      <div className="flex flex-wrap items-center gap-2">
-        {resets.grants.map((g) => (
-          <span key={g.id} className="inline-flex items-center gap-1.5" title={g.label}>
-            <ResetButton label={resetName(g)} count={g.usableNow ? g.left : 0} resetType={g.id} onFire={fire} busy={busy === g.id} />
-            {g.endsAt ? <span className="text-muted-foreground">{t("تا {date}", { date: shortDate(g.endsAt) })}</span> : null}
-          </span>
-        ))}
-      </div>
-      {resets.grants.filter((g) => !g.usableNow && g.blocking.includes("seven_day")).map((g) => <div key={g.id} className="mt-1 text-muted-foreground">{t("{name} تا وقتی سقف هفتگی پر است کار نمی‌کند.", { name: resetName(g) })}</div>)}
-    </div>
-  );
-}
 
 // Spending a reset card is deliberate: the first click arms it, a second within 4 s fires.
 function ResetButton({ label, count, resetType, onFire, busy }) {

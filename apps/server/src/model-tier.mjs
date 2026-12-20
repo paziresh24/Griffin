@@ -51,7 +51,6 @@ export function setScoreTable(rows) {
   table = (rows || []).map((r) => ({ ...r, key: alnum(r.slug), nameKey: alnum(String(r.name).replace(/\(.*?\)/g, "")) }));
   latestCache.clear();
 }
-export const scoreTableSize = () => table.length;
 // The table as the public API serves it (rows without the lookup keys).
 export const scoreRows = () => table.map(({ slug, name, creator, score, released }) => ({ slug, name, creator, score, released }));
 

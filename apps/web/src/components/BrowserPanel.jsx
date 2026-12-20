@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { ArrowLeft, ArrowRight, ExternalLink, Globe, Loader2, MonitorPlay, Plus, RotateCw, X } from "lucide-react";
+import { ArrowLeft, ArrowRight, ExternalLink, Globe, Loader2, Plus, RotateCw, X } from "lucide-react";
 import { api } from "../api.js";
 import { isRtl, t } from "../i18n.js";
 import { useLook } from "../ui-prefs.js";
@@ -29,22 +29,6 @@ export function useChatBrowser(chatId) {
   }, [chatId]);
   const setOpen = (value) => { setOpenState(value); write(OPEN_KEY, value); };
   return { open, exists, toggle: () => setOpen(!open), close: () => setOpen(false) };
-}
-
-export function BrowserButton({ open, exists, onClick }) {
-  return (
-    <button
-      type="button"
-      onClick={onClick}
-      aria-pressed={open}
-      className={`g-chip relative flex items-center gap-1 rounded-lg px-2 py-1 text-xs hover:bg-muted ${open ? "bg-muted text-foreground" : "text-muted-foreground"}`}
-      title={exists ? t("مرورگر این چت: ببینید و کنترل کنید") : t("مرورگر این چت (هنوز ندارد؛ با باز کردن ساخته می‌شود)")}
-    >
-      <MonitorPlay className="size-4" />
-      <span className="hidden sm:inline">{t("مرورگر")}</span>
-      {exists && !open ? <span className="absolute -top-0.5 end-0.5 size-1.5 rounded-full bg-primary" /> : null}
-    </button>
-  );
 }
 
 const MOD = (e) => (e.altKey ? 1 : 0) | (e.ctrlKey ? 2 : 0) | (e.metaKey ? 4 : 0) | (e.shiftKey ? 8 : 0);

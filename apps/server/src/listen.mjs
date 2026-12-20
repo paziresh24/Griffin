@@ -102,6 +102,20 @@ export function fromThisMachine(c, { publicHost = null } = {}) {
   return !(publicHost && c.req.header("host") === publicHost);
 }
 
+// GRIFFIN_AUTH=off (local development, CI): every request is the owner, so it may only ever come
+// from this machine itself. It counts only on a loopback HOST (elsewhere sign-in stays on, as
+// before). A reverse proxy on the same box makes every public request arrive from 127.0.0.1, so a
+// public name or a trusted proxy refuses the start, and each request must still be a direct
+// loopback one (no proxy headers).
+export const isLoopbackHost = (host) => /^(127\.\d+\.\d+\.\d+|::1|localhost)$/i.test(String(host || ""));
+export function authOffRefusal({ publicUrl, trustedProxies }) {
+  if (publicUrl) return "GRIFFIN_PUBLIC_URL is set: this install is served to others";
+  if (trustedProxies) return "GRIFFIN_TRUSTED_PROXIES is set: a proxy forwards requests from others";
+  return null;
+}
+export const directLocalRequest = (incoming) =>
+  LOOPBACK.test(String(incoming?.socket?.remoteAddress || "")) && !PROXY_HEADERS.some((h) => incoming?.headers?.[h]);
+
 // Behind a CDN every request arrives from the edge's own IP and X-Forwarded-For carries the real
 // client. Anyone who reaches the port directly can send that header too, so it is believed only
 // when the TCP peer is a trusted proxy, and then read from the right: the first hop that is not a

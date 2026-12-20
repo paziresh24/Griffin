@@ -101,10 +101,10 @@ describe("registry-backed engine", () => {
       id: "openai-reg1",
       agentId: "kimi-code",
       dataDir: tmp,
-      env: { ...process.env, GRIFFIN_DATA: tmp, FAKE_SIGNED_IN: "1" },
+      env: { ...process.env, GRIFFIN_DATA: tmp },
       spawnImpl: (_bin, args, opts) => spawn(process.execPath, [fake, ...args], opts),
       loadRegistryImpl: async () => ({ agents: [agentRow] }),
-      installImpl: async (agent) => (installs.push(agent.id), { command: "kimi", args: ["acp"], env: {} }),
+      installImpl: async (agent) => (installs.push(agent.id), { command: "kimi", args: ["acp"], env: { FAKE_SIGNED_IN: "1" } }),
     });
     ids.push(["acp-kimi-code", "openai-reg1"]);
     assert.equal(provider.flavorReady, false);
@@ -133,10 +133,10 @@ describe("registry-backed engine", () => {
       agentId: "kimi-code",
       dataDir: tmp,
       securityProfile: "isolated",
-      env: { ...process.env, GRIFFIN_DATA: tmp, FAKE_SIGNED_IN: "1" },
+      env: { ...process.env, GRIFFIN_DATA: tmp },
       spawnImpl: (_bin, args, opts) => spawn(process.execPath, [fake, ...args], opts),
       loadRegistryImpl: async () => ({ agents: [agentRow] }),
-      installImpl: async () => ({ command: "kimi", args: ["acp"], env: {} }),
+      installImpl: async () => ({ command: "kimi", args: ["acp"], env: { FAKE_SIGNED_IN: "1" } }),
     });
     ids.push(["acp-kimi-code", "openai-reg3"]);
     const tools = { repo_read: { description: "read", inputSchema: {}, execute: async () => "ok" }, kube_secret: { description: "secret", inputSchema: {}, execute: async () => "leak" } };
@@ -153,10 +153,10 @@ describe("registry-backed engine", () => {
     const auth = createAcpRegistryAuth({
       agentOf: () => "kimi-code",
       dataDir: tmp,
-      env: { ...process.env, GRIFFIN_DATA: tmp, FAKE_TERMINAL_AUTH: "1" },
+      env: { ...process.env, GRIFFIN_DATA: tmp },
       spawnImpl: (_bin, args, opts) => spawn(process.execPath, [fake, ...args], opts),
       loadRegistryImpl: async () => ({ agents: [agentRow] }),
-      installImpl: async () => ({ command: "kimi", args: ["acp"], env: {} }),
+      installImpl: async () => ({ command: "kimi", args: ["acp"], env: { FAKE_TERMINAL_AUTH: "1" } }),
       onConnected: (x) => (connected = x),
     });
     ids.push(["acp-kimi-code", "openai-reg4"]);
@@ -174,10 +174,10 @@ describe("registry-backed engine", () => {
     const auth = createAcpRegistryAuth({
       agentOf: () => "kimi-code",
       dataDir: tmp,
-      env: { ...process.env, GRIFFIN_DATA: tmp, FAKE_TERMINAL_AUTH: "1", FAKE_ALREADY_IN: "1" },
+      env: { ...process.env, GRIFFIN_DATA: tmp },
       spawnImpl: (_bin, args, opts) => spawn(process.execPath, [fake, ...args], opts),
       loadRegistryImpl: async () => ({ agents: [agentRow] }),
-      installImpl: async () => ({ command: "kimi", args: ["acp"], env: {} }),
+      installImpl: async () => ({ command: "kimi", args: ["acp"], env: { FAKE_TERMINAL_AUTH: "1", FAKE_ALREADY_IN: "1" } }),
       onConnected: (x) => (connected = x),
     });
     ids.push(["acp-kimi-code", "openai-reg5"]);
@@ -193,10 +193,10 @@ describe("registry-backed engine", () => {
       createAcpRegistryAuth({
         agentOf: () => "kimi-code",
         dataDir: tmp,
-        env: { ...process.env, GRIFFIN_DATA: tmp, FAKE_TERMINAL_AUTH: "1", FAKE_NEW_NEEDS_AUTH: "1", ...extra },
+        env: { ...process.env, GRIFFIN_DATA: tmp },
         spawnImpl: (_bin, args, opts) => spawn(process.execPath, [fake, ...args], opts),
         loadRegistryImpl: async () => ({ agents: [agentRow] }),
-        installImpl: async () => ({ command: "kimi", args: ["acp"], env: {} }),
+        installImpl: async () => ({ command: "kimi", args: ["acp"], env: { FAKE_TERMINAL_AUTH: "1", FAKE_NEW_NEEDS_AUTH: "1", ...extra } }),
       });
     ids.push(["acp-kimi-code", "openai-reg5"], ["acp-kimi-code", "openai-reg6"]);
     const out = make({});
@@ -215,10 +215,10 @@ describe("registry-backed engine", () => {
       createAcpRegistryAuth({
         agentOf: () => "kimi-code",
         dataDir: tmp,
-        env: { ...process.env, GRIFFIN_DATA: tmp, FAKE_TERMINAL_AUTH: "1", FAKE_NEW_NEEDS_AUTH: "1", ...extra },
+        env: { ...process.env, GRIFFIN_DATA: tmp },
         spawnImpl: (_bin, args, opts) => spawn(process.execPath, [fake, ...args], opts),
         loadRegistryImpl: async () => ({ agents: [agentRow] }),
-        installImpl: async () => ({ command: "kimi", args: ["acp"], env: {} }),
+        installImpl: async () => ({ command: "kimi", args: ["acp"], env: { FAKE_TERMINAL_AUTH: "1", FAKE_NEW_NEEDS_AUTH: "1", ...extra } }),
         memory,
       });
     ids.push(["acp-kimi-code", "openai-reg7"]);

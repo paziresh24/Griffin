@@ -8,10 +8,6 @@ export function setAuthMe(next) {
   for (const fn of listeners) fn();
 }
 
-export function getAuthMe() {
-  return current;
-}
-
 // Any app user of the install (admin, member or viewer): the owner has no role here.
 export const isMember = () => Boolean(current?.role);
 export const isViewer = () => current?.role === "viewer";

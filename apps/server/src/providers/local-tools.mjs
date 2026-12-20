@@ -7,16 +7,12 @@ import { fileGuard } from "./file-scope.mjs";
 import { gitIdentityRefusal } from "./git-identity-guard.mjs";
 import { planModeRefusal } from "./plan-mode-guard.mjs";
 import { instructionGuardOptions, stateGuard } from "./state-guard.mjs";
+import { engineEnv } from "./isolation.mjs";
 
 // The app's own environment carries engine keys, bot tokens and broker/infisical credentials. A
-// non-Claude engine's Bash gets it without those (audit 2026-12, Medium: process.env leak): a name
-// that looks like a credential is dropped, the rest (PATH, HOME, LANG, proxies…) stays.
-const SECRET_ENV = /(TOKEN|SECRET|PASSW(OR)?D|PASS$|_PASS_|API_?KEY|PRIVATE|CREDENTIAL|COOKIE|SESSION|_KEY$|^KEY$|AUTH)/i;
-export function shellEnv(env = process.env) {
-  const out = {};
-  for (const [name, value] of Object.entries(env || {})) if (!SECRET_ENV.test(name)) out[name] = value;
-  return out;
-}
+// non-Claude engine's Bash gets only the machine's part of it (audit 2026-12, Medium: process.env
+// leak): the allowlist every engine process shares (isolation.mjs engineEnv).
+export const shellEnv = (env = process.env) => engineEnv(env);
 
 function gitAuthorEnv(author) {
   if (!author?.name || !author?.email) return {};
@@ -227,7 +223,8 @@ export function createLocalTools({
   readOnly = false,
 } = {}) {
   const workCwd = fs.existsSync(cwd) ? cwd : process.cwd();
-  const baseEnv = { ...process.env, ...gitAuthorEnv(gitAuthor) };
+  // The guards expand $VARS as the Bash below will (shellEnv).
+  const baseEnv = { ...shellEnv(process.env), ...gitAuthorEnv(gitAuthor) };
 
   const fGuard = fileAccess && !fileAccess.unrestricted ? fileGuard({ cwd: workCwd, ...fileAccess }) : null;
   const sGuard = stateGuardOpts?.protect?.length ? stateGuard({ ...stateGuardOpts, cwd: workCwd, env: baseEnv }) : null;
