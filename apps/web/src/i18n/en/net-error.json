@@ -1,0 +1,7 @@
+{
+  "افزونهٔ ابزارها (کارگزار) روی این سرور اجرا نمی‌شود": "The tools add-on (broker) is not running on this server",
+  "سرویس بالا نیست (اتصال رد شد)": "The service is not running (connection refused)",
+  "جواب نداد (زمانش تمام شد)": "No answer (timed out)",
+  "اتصال وسط کار قطع شد": "The connection dropped",
+  "شبکه در دسترس نیست": "The network is unreachable"
+}

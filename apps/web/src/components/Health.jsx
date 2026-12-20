@@ -5,12 +5,14 @@ import { BRAND } from "../brand.js";
 import { locale, num, t } from "../i18n.js";
 import { Group, Item } from "./SettingsParts.jsx";
 import { clockLabel } from "../elapsed.js";
+import { netError } from "../net-error.js";
 
 const CLUSTER_NAMES = {}; // optional display names per cluster id
 const OPS_MODES = { record: t("فقط ثبت"), shadow: t("سایه (بدون ارسال)"), live: t("فعال", { ctx: "status" }), off: t("خاموش") };
 
 // A provider with no key/URL is a choice, not an outage: shown muted and not counted as a problem.
-const notConfigured = (check) => /^no .*(api key|base url)/i.test(String(check?.error || ""));
+// No key yet, or the optional tools add-on (broker) not installed: a setup step, not «down».
+const notConfigured = (check) => /^no .*(api key|base url)/i.test(String(check?.error || "")) || netError(check?.error).missing;
 
 function stateOf(check) {
   if (!check) return "none";
@@ -41,7 +43,7 @@ export function StatusSection() {
   const opsBad = Boolean(ops && ops.mode !== "off" && (ops.error || (ops.lastPollAt && !ops.lastOkAt)));
   const problems = [
     ...(engines.length ? engines.map((p) => engineState(p) === "bad") : providers.map(([, c]) => stateOf(c) === "bad")),
-    !health.broker?.ok,
+    stateOf(health.broker) === "bad",
     ...clusters.map(([, c]) => !c.api?.ok),
     opsBad,
   ].filter(Boolean).length;
@@ -199,7 +201,7 @@ export function Dot({ state, large = false }) {
 
 function tip(check) {
   if (!check) return "";
-  return check.ok ? `OK ${check.status ?? ""} ${check.ms ?? ""}ms` : String(check.error || "down");
+  return check.ok ? `OK ${check.status ?? ""} ${check.ms ?? ""}ms` : netError(check.error || "down").text;
 }
 
 const ago = (at) => clockLabel(at);

@@ -3,6 +3,7 @@ import { ArrowRight, ChevronLeft, File, Folder, Loader2, RefreshCw, TerminalSqua
 import { toast } from "sonner";
 import { api } from "../api.js";
 import { t } from "../i18n.js";
+import { netError } from "../net-error.js";
 
 const TABS = [
   { id: "terminal", label: t("ترمینال"), icon: TerminalSquare },
@@ -13,13 +14,15 @@ export function WorkbenchPage({ onBack }) {
   const [tab, setTab] = useState("terminal");
   // The workbench runs on the broker's sandbox host; without it, say so instead of failing per command.
   const [probe, setProbe] = useState({ state: "checking" });
+  const [tries, setTries] = useState(0);
   useEffect(() => {
     let alive = true;
     api("/api/sandbox/exec", { method: "POST", body: { command: "true" } })
       .then((r) => alive && setProbe(r?.error ? { state: "off", error: r.error } : { state: "ok" }))
       .catch((e) => alive && setProbe({ state: "off", error: e.message }));
     return () => { alive = false; };
-  }, []);
+  }, [tries]);
+  const why = probe.state === "off" ? netError(probe.error) : null;
   return (
     <div className="flex h-full min-h-0 min-w-0 flex-1 flex-col">
       <header className="g-nova-wb-head flex items-center gap-2 border-b px-3 pb-2 pt-[max(env(safe-area-inset-top),0.6rem)] sm:px-4">
@@ -38,10 +41,20 @@ export function WorkbenchPage({ onBack }) {
         {probe.state === "checking" ? (
           <div className="flex h-full items-center justify-center"><Loader2 className="size-5 animate-spin text-muted-foreground" /></div>
         ) : probe.state === "off" ? (
-          <div className="mx-auto max-w-md space-y-2 p-8 text-center text-sm text-muted-foreground">
-            <p className="font-medium text-foreground">{t("sandbox پیکربندی نشده است")}</p>
-            <p>{t("میز کار روی میزبان sandbox کارگزار ابزارها اجرا می‌شود. کارگزار و سرویس sandbox را راه بینداز (راهنمای استقرار) و دوباره باز کن.")}</p>
-            {probe.error ? <p className="ltr break-words font-mono text-xs" dir="ltr">{probe.error}</p> : null}
+          // A guided empty state, not «connect ENOENT /run/griffin/broker.sock» (UX review 12-20).
+          <div className="mx-auto max-w-md space-y-3 p-8 text-center text-sm text-muted-foreground">
+            <TerminalSquare className="mx-auto size-8 text-muted-foreground/70" aria-hidden />
+            <p className="text-base font-medium text-foreground">{why.missing ? t("میز کار به افزونهٔ ابزارها نیاز دارد") : t("میز کار در دسترس نیست")}</p>
+            <p className="leading-6">{why.missing ? t("ترمینال و فایل‌ها در یک sandbox پشت کارگزار ابزارها اجرا می‌شوند و کارگزار روی این سرور روشن نیست.") : why.text}</p>
+            {why.missing ? (
+              <div className="space-y-2 rounded-xl border bg-card p-3 text-start text-xs leading-6">
+                <p>{t("برای روشن کردن، دستور نصب را دوباره اجرا کنید (کارگزار کنار گریفین بالا می‌آید)، یا از روی سورس:")}</p>
+                <pre className="ltr overflow-x-auto whitespace-pre-wrap break-all rounded-lg bg-muted p-2 font-mono text-[11px] text-foreground" dir="ltr">COMPOSE_PROFILES=tools docker compose -f deploy/compose.yaml up -d --build</pre>
+              </div>
+            ) : null}
+            <button type="button" onClick={() => { setProbe({ state: "checking" }); setTries((n) => n + 1); }} className="press inline-flex min-h-11 items-center gap-1.5 rounded-xl border px-4 text-sm text-foreground hover:bg-muted">
+              <RefreshCw className="size-4" /> {t("دوباره بررسی کن")}
+            </button>
           </div>
         ) : tab === "terminal" ? <Terminal /> : <Files />}
       </div>
@@ -127,7 +140,7 @@ export function Terminal({ path = "/api/sandbox/exec", startCwd = "/root", intro
       if (r.stderr) setLines((l) => [...l, { kind: "err", text: r.stderr }]);
       if (next && next !== cwd) setCwd(next);
     } catch (e) {
-      setLines((l) => [...l, { kind: "err", text: e.message || t("خطا") }]);
+      setLines((l) => [...l, { kind: "err", text: netError(e.message).text || t("خطا") }]);
     } finally {
       setBusy(false);
     }
@@ -170,12 +183,12 @@ function Files() {
       const d = await api(`/api/sandbox/fs?path=${encodeURIComponent(p)}`);
       if (d.error) throw new Error(d.error);
       setData(d); setPath(d.path);
-    } catch (e) { toast.error(e.message); } finally { setLoading(false); }
+    } catch (e) { toast.error(netError(e.message).text); } finally { setLoading(false); }
   };
   const open = async (p) => {
     setLoading(true);
     try { const d = await api(`/api/sandbox/file?path=${encodeURIComponent(p)}`); setFile({ path: p, content: d.content }); }
-    catch (e) { toast.error(e.message); } finally { setLoading(false); }
+    catch (e) { toast.error(netError(e.message).text); } finally { setLoading(false); }
   };
   useEffect(() => { list("/root"); }, []);
   const parent = path.replace(/\/[^/]+\/?$/, "") || "/";
