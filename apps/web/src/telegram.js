@@ -148,6 +148,10 @@ export function connectionLine(feed) {
   return { text: t("قطع است"), tone: "bad", title: feed.account?.lastError || "" };
 }
 
+// A Telegram account to answer from (not "none", not missing). Without one the Telegram page offers
+// the ways to connect instead of a desk and an «on» switch that can do nothing.
+export const accountConnected = (feed) => Boolean(feed?.account?.state && feed.account.state !== "none");
+
 // Open threads of other people, for "the same issue as…" in a mother chat.
 export const othersThreads = (threads, motherChatId) => (threads || []).filter((th) => th.motherChat !== motherChatId);
 

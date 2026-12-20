@@ -174,7 +174,7 @@ export function NovaOnboarding({ disabled = false }) {
     toast.success(t("پوستهٔ نُوا فعال شد"), {
       description: t("هر زمان می‌توانید از تنظیمات ظاهر را عوض کنید."),
       action: {
-        label: t("بازگشت"),
+        label: t("بازگشت", { ctx: "undo" }),
         onClick: () => setUiPrefs({ look: prevLook }),
       },
     });

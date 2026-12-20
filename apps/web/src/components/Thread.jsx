@@ -354,7 +354,7 @@ function ThreadBody({ runInfo, readOnly, agentLabel, agent, fresh, recentTitles,
         <ThreadPrimitive.ViewportFooter className={`g-thread-footer sticky bottom-0 mx-auto w-full max-w-5xl bg-gradient-to-t from-background via-background to-transparent px-3 pb-[max(env(safe-area-inset-bottom),0.75rem)] pt-2 sm:px-6`}>
           {showHero ? null : (
             <>
-              <ThreadPrimitive.ScrollToBottom className="g-scroll-bottom absolute -top-10 left-1/2 flex size-8 -translate-x-1/2 items-center justify-center rounded-full border bg-card shadow disabled:invisible">
+              <ThreadPrimitive.ScrollToBottom aria-label={t("رفتن به آخر گفتگو")} title={t("رفتن به آخر گفتگو")} className="g-scroll-bottom absolute -top-10 left-1/2 flex size-8 -translate-x-1/2 items-center justify-center rounded-full border bg-card shadow disabled:invisible">
                 <ArrowDown className="size-4" />
               </ThreadPrimitive.ScrollToBottom>
               <ThreadTools />
@@ -648,7 +648,7 @@ function SetupCard() {
           <li key={item.id} className="flex flex-wrap items-center gap-2 py-2 text-sm">
             <span className="min-w-0 flex-1" dir="auto">{item.text}</span>
             <a href={`#/setup/${item.flow}`} className="g-btn inline-flex min-h-9 items-center rounded-lg border px-3 text-xs hover:bg-muted">{t("وصل کن")}</a>
-            <button type="button" onClick={() => putOff(item.id)} className="inline-flex min-h-9 items-center px-2 text-xs text-muted-foreground hover:text-foreground">{t("بعداً")}</button>
+            <button type="button" onClick={() => putOff(item.id)} className="g-hit relative inline-flex min-h-9 items-center px-2 text-xs text-muted-foreground hover:text-foreground">{t("بعداً")}</button>
           </li>
         ))}
       </ul>
@@ -2243,7 +2243,8 @@ function Composer({ agentLabel, variant = "dock", mode = "agent", model = "", ag
   }
   return (
     <>
-    {top ? <div className={chatId && !hero && !flags.repoChipsAlways ? "g-repo-top" : undefined}>{top}</div> : null}
+    {/* Solid: the footer's gradient is transparent up here, so the chips printed over the rows behind them. */}
+    {top ? <div className={`bg-background ${chatId && !hero && !flags.repoChipsAlways ? "g-repo-top" : ""}`}>{top}</div> : null}
     {flags.scheduledPeek ? <ScheduledPeek chatId={chatId} /> : null}
     <QueuePeek chatId={chatId} onEdit={takeBack} />
     <TasksPeek chatId={chatId} />

@@ -31,7 +31,7 @@ const TASK_STATE = {
   completed: ["bg-ok", t("تمام")],
   failed: ["bg-bad", t("خطا")],
   canceled: ["bg-muted-foreground", t("لغو")],
-  rejected: ["bg-bad", t("رد")],
+  rejected: ["bg-bad", t("رد", { ctx: "status" })],
 };
 
 const DECISION = {
@@ -91,7 +91,7 @@ export function PeersPage({ onBack, onMenu = null }) {
             <Menu className="size-4" />
           </button>
         ) : null}
-        <button type="button" onClick={onBack} className="press inline-flex size-9 items-center justify-center rounded-lg hover:bg-muted" aria-label={t("بازگشت")}>
+        <button type="button" onClick={onBack} data-back="" className="press inline-flex size-9 items-center justify-center rounded-lg hover:bg-muted" aria-label={t("بازگشت")}>
           <ArrowRight className="rtl-mirror size-4" />
         </button>
         <h1 className="text-lg font-semibold">{t("ایجنت‌های همکاران")}</h1>

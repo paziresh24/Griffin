@@ -9,7 +9,7 @@
   "رنگ دلخواه (روشن و تیره خودش ساخته می‌شود)": "Custom colour (light and dark are derived from it)",
   "رنگ دکمه‌ها، حباب پیام‌ها و لوگو. هر پالت نسخهٔ روشن و تیره دارد.": "Colour of buttons, message bubbles and the logo. Every palette has a light and a dark version.",
   "رنگ‌ها": "Colours",
-  "روشن": "Light",
+  "روشن|theme": "Light",
   "سلام، امروز چه خبر؟": "Hi, what's new today?",
   "ظاهر به گریفین برگشت": "Appearance reset to Griffin",
   "ظاهر ذخیره شد": "Appearance saved",

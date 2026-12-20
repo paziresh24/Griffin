@@ -96,7 +96,7 @@ const TOOLS = {
   tell_person: { icon: Send, label: t("سپردن به چت مادر"), subtitle: (a) => a.person, open: true },
   telegram_people: { icon: Users, label: t("فهرست افراد") },
   feed_read: { icon: ScrollText, label: t("گزارش‌ها") },
-  telegram_pause: { icon: Pause, get label() { return t("توقف/ادامهٔ {name}", { name: BRAND.name }); }, subtitle: (a) => (a.paused ? t("توقف") : t("ادامه")) },
+  telegram_pause: { icon: Pause, get label() { return t("توقف/ادامهٔ {name}", { name: BRAND.name }); }, subtitle: (a) => (a.paused ? t("توقف") : t("ادامه", { ctx: "resume" })) },
   grafana_search: { icon: Search, label: t("جستجوی داشبورد Grafana"), subtitle: (a) => [a.cluster, a.query].filter(Boolean).join(" / ") },
   grafana_dashboard: { icon: Boxes, label: t("خواندن داشبورد Grafana"), subtitle: (a) => a.uid },
   grafana_panel_query: { icon: Database, label: t("دادهٔ پنل Grafana"), subtitle: (a) => `${a.uid} #${a.panelId}${a.from ? ` · ${a.from}` : ""}`, open: true },

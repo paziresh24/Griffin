@@ -13,6 +13,7 @@ import {
 } from "../telegram.js";
 import { Chip, Dots, FEED_PATH, PEOPLE_PATH, PersonAvatar, PersonHeader, Toggle, openGlobal, patchAccess, refreshTelegram, useTelegram } from "./Telegram.jsx";
 import { t, isRtl } from "../i18n.js";
+import { NovaSheet } from "./NovaSheet.jsx";
 
 // «تلگرام مثل خود تلگرام» (flag telegramChat; owner 2026-10-24: «بخش چتا واقعا چت نیست»). A person's
 // whole Telegram conversation as Telegram draws it, inside Griffin: what the assistant did hangs under
@@ -388,15 +389,10 @@ export function TelegramChat({ personId, onMenu }) {
       </div>
 
       {panel ? <aside className="scrollbar-thin hidden w-72 shrink-0 overflow-y-auto border-s bg-card/50 p-3 md:block"><PersonPanel person={person} threads={threads} /></aside> : null}
-      {sheet ? (
-        <>
-          <div className="fixed inset-0 z-40 bg-black/40 md:hidden" onClick={() => setSheet(false)} />
-          <aside className="fixed inset-x-0 bottom-0 z-50 max-h-[80dvh] overflow-y-auto rounded-t-2xl border-t bg-card p-3 pb-[max(env(safe-area-inset-bottom),0.75rem)] shadow-xl md:hidden">
-            <button type="button" onClick={() => setSheet(false)} className="float-end rounded-lg p-1.5 text-muted-foreground hover:bg-muted" aria-label={t("بستن")}><X className="size-4" /></button>
-            <PersonPanel person={person} threads={threads} />
-          </aside>
-        </>
-      ) : null}
+      {/* Radix sheet: Esc, focus trap and Back close it (it was a hand-made overlay). */}
+      <NovaSheet open={sheet} onOpenChange={setSheet} title={person?.name || t("تلگرام")}>
+        <div className="px-1 pb-2"><PersonPanel person={person} threads={threads} /></div>
+      </NovaSheet>
     </div>
   );
 }

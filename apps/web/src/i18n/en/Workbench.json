@@ -15,5 +15,10 @@
   "یک فایل را انتخاب کن": "Pick a file",
   "آدرس باید با http(s) شروع شود": "The address must start with http(s)",
   "برو": "Go",
-  "آدرسی را از طریق sandbox باز کن": "Open an address through the sandbox"
+  "آدرسی را از طریق sandbox باز کن": "Open an address through the sandbox",
+  "میز کار به افزونهٔ ابزارها نیاز دارد": "Workbench needs the tools add-on",
+  "میز کار در دسترس نیست": "Workbench is unavailable",
+  "ترمینال و فایل‌ها در یک sandbox پشت کارگزار ابزارها اجرا می‌شوند و کارگزار روی این سرور روشن نیست.": "Terminal and files run in a sandbox behind the tool broker, and the broker is not running on this server.",
+  "برای روشن کردن، دستور نصب را دوباره اجرا کنید (کارگزار کنار گریفین بالا می‌آید)، یا از روی سورس:": "To turn it on, run the install command again (it starts the broker next to Griffin), or from a checkout:",
+  "دوباره بررسی کن": "Check again"
 }

@@ -627,6 +627,7 @@ export function ModelPicker({ model, onChange, agent = "griffin", compact = fals
   const [accounts, setAccounts] = useState(() => peekPolled("/api/providers")?.providers || []);
   const [showOlder, setShowOlder] = useState(false);
   const menuRef = useRef(null);
+  const listRef = useRef(null);
   const [picked, setPicked] = useState({}); // the account chosen per service, while the page lives
   const [acctOpen, setAcctOpen] = useState(false); // the account list of the shown service, in place of its models
   const [groupInProvider, setGroupInProvider] = useState(() => {
@@ -859,7 +860,8 @@ export function ModelPicker({ model, onChange, agent = "griffin", compact = fals
   const offerTyped = Boolean(needle) && !searchGroups.length && kindOfAccount(browse) === "openai" && !browsingInfo?.plan && !browsingInfo?.acpAgent;
   const dot = (id) => (isBroken(id) ? "bg-red-500" : !ready(id) ? "bg-muted-foreground/40" : limitedNow(infoOf(id)) ? "bg-amber-500" : "bg-emerald-500");
   const showTip = (entry, el) => {
-    if (entry.m?.score == null || !el) return;
+    // No hover tips on touch: the tip drawn on the first tap made iOS ask for a second one.
+    if (entry.m?.score == null || !el || window.matchMedia?.("(pointer: coarse)").matches) return;
     setTip({ entry, rect: el.getBoundingClientRect() });
   };
   const modelRow = (e, i, numbered, f = browseFamily, showMark = false) => {
@@ -898,16 +900,16 @@ export function ModelPicker({ model, onChange, agent = "griffin", compact = fals
       <button
         key={f.key}
         type="button"
-        onClick={() => { setFilter(""); setShowOlder(false); setAcctOpen(false); setTip(null); setView({ kind: "models", family: f.key }); }}
+        onClick={() => { setFilter(""); setShowOlder(false); setAcctOpen(false); setTip(null); setView({ kind: "models", family: f.key }); listRef.current?.scrollTo?.({ top: 0 }); }}
         title={f.ids.some(usable) ? label : `${label} · ${f.ids.some((id) => ready(id) && !isBroken(id) && limitedNow(infoOf(id))) ? t("سقف پر") : t("در دسترس نیست")}`}
-        aria-pressed={on}
+        aria-current={on || undefined}
         className={`${railItem} ${on ? "bg-muted text-foreground" : "text-muted-foreground"}`}
       >
         <FamilyMark logo={familyLogo(f)} account={infoOf(accountIn(f))} label={label} />
         <span dir="ltr" className={railText}>{label}</span>
         {f.ids.some(isBroken) ? <span className="absolute end-1 top-1"><BadKeyDot /></span> : null}
         {/* Where this chat's model lives, seen from any other service. */}
-        {model && f.ids.includes(current) && !on ? <span aria-hidden className="absolute start-1 top-1 size-1.5 rounded-full bg-primary" /> : null}
+        {model && f.ids.includes(current) ? <span aria-hidden className="absolute start-1 top-1 size-1.5 rounded-full bg-primary" /> : null}
       </button>
     );
   };
@@ -1012,22 +1014,24 @@ export function ModelPicker({ model, onChange, agent = "griffin", compact = fals
         </div>
       </div>
       <div className="flex min-h-0 flex-1 flex-col sm:h-[22.5rem] sm:flex-initial sm:flex-row">
-        <div className="scrollbar-thin flex shrink-0 gap-1 overflow-x-auto px-2 py-1 sm:w-[4.75rem] sm:flex-col sm:overflow-y-auto sm:overflow-x-hidden sm:border-e sm:px-1.5" aria-label={t("موتورها")}>
+        {/* Wraps on a phone: a sideways rail hid OpenAI/Qoder/«افزودن» off-screen in RTL. «خودکار» is a choice
+            (ringed when chosen); a service is only the list being browsed (grey), so the two never both look pressed. */}
+        <div className="scrollbar-thin flex shrink-0 flex-wrap gap-1 px-2 py-1 sm:w-[4.75rem] sm:flex-nowrap sm:flex-col sm:overflow-y-auto sm:overflow-x-hidden sm:border-e sm:px-1.5" aria-label={t("موتورها")}>
           <button
             type="button"
             onClick={() => pick("")}
             title={t("خودکار — به ترتیب اولویت ایجنت{v}", { v: runs.provider ? ` (${accountName(runs.provider, accounts, models)}${runs.model ? ` · ${runs.model}` : ""})` : "" })}
             aria-pressed={!model}
-            className={`${railItem} ${!model ? "text-primary" : "text-muted-foreground"}`}
+            className={`${railItem} ${!model ? "bg-primary/10 text-primary ring-1 ring-inset ring-primary/40" : "text-muted-foreground"}`}
           >
             <Sparkles className="size-5 shrink-0" />
             <span className={railText}>{t("خودکار")}</span>
           </button>
           <button
             type="button"
-            onClick={() => { setFilter(""); setShowOlder(false); setAcctOpen(false); setTip(null); setView({ kind: "models", family: "__all__" }); }}
+            onClick={() => { setFilter(""); setShowOlder(false); setAcctOpen(false); setTip(null); setView({ kind: "models", family: "__all__" }); listRef.current?.scrollTo?.({ top: 0 }); }}
             title={t("همهٔ مدل‌های در دسترس با دسته‌بندی سطح و کاربرد")}
-            aria-pressed={!needle && isAllView}
+            aria-current={(!needle && isAllView) || undefined}
             className={`${railItem} ${!needle && isAllView ? "bg-muted text-primary" : "text-muted-foreground"}`}
           >
             <Layers className="size-5 shrink-0" />
@@ -1040,7 +1044,7 @@ export function ModelPicker({ model, onChange, agent = "griffin", compact = fals
             <span className={railText}>{t("افزودن")}</span>
           </button>
         </div>
-        <div onScroll={() => tip && setTip(null)} className="scrollbar-thin max-h-[50vh] min-w-0 flex-1 overflow-y-auto px-1.5 py-1 sm:h-full sm:max-h-none">
+        <div ref={listRef} onScroll={() => tip && setTip(null)} className="scrollbar-thin max-h-[50vh] min-w-0 flex-1 overflow-y-auto px-1.5 py-1 sm:h-full sm:max-h-none">
           {needle ? (
             <>
               {searchGroups.map(({ f, own }) => (
@@ -1070,7 +1074,11 @@ export function ModelPicker({ model, onChange, agent = "griffin", compact = fals
           ) : (
             <>
               <div className="flex min-h-9 items-center gap-1.5 px-2.5 pb-1 pt-1">
-                <span className="min-w-0 flex-1 truncate text-xs font-medium">{browseLabel}</span>
+                <span className="min-w-0 flex-1 truncate text-xs font-medium">
+                  {browseLabel}
+                  {/* Browsing is not choosing: say what a tap here does. */}
+                  {model && browseFamily.ids.includes(current) ? null : <span className="ms-1.5 font-normal text-muted-foreground">{t("· برای انتخاب، روی یک مدل بزنید")}</span>}
+                </span>
                 {viewSwitch}
                 {accountButton}
               </div>
@@ -1105,7 +1113,7 @@ export function ModelPicker({ model, onChange, agent = "griffin", compact = fals
   if (nova && mobile) {
     return (
       <>
-        <span onClick={() => onOpenChange(true)} className="inline-flex min-w-0 shrink-0">{<button
+        <span className="inline-flex min-w-0 shrink-0">{<button onClick={() => onOpenChange(true)}
           type="button"
           aria-label={t("مدل: {name}", { name })}
           title={`${name} · ${accountName(current, accounts, models)}${isBroken(current) ? t(" — کلید این موتور رد شده") : ""}${moved ? t(" — اجرا: {model} روی {account}{why}", { model: route.run.model, account: accountName(route.run.provider, accounts, models), why: route.why ? ` (${route.why})` : "" }) : ""}`}

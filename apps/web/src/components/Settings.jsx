@@ -36,7 +36,7 @@ import { agoPhrase, connectionRows } from "../shell-parts.js";
 import { exactTime } from "../elapsed.js";
 import { foldText } from "../chat-list.js";
 import { knowledgeLinkQuery } from "../why.js";
-import { ProxyStep } from "./Setup.jsx";
+import { ProxyStep, TelegramStep } from "./Setup.jsx";
 import { UpdateNotice } from "./UpdateNotice.jsx";
 import { SettingsSuggestions, useSettingsAsk } from "./SettingsSuggest.jsx";
 import { TwoStepSection } from "./TwoStep.jsx";
@@ -664,10 +664,8 @@ function ConnectionsSection({ page, meta, onTab }) {
       {!data ? (
         <div className="flex justify-center py-16"><Loader2 className="size-5 animate-spin text-muted-foreground" /></div>
       ) : data.integrations.length === 0 ? (
-        <button type="button" onClick={() => setAdding(true)} className="press flex w-full flex-col items-center gap-2 rounded-2xl border border-dashed py-12 text-sm text-muted-foreground hover:border-primary/60 hover:text-foreground">
-          <Send className="size-6" />
-          {t("هنوز اتصالی نیست — ربات تلگرام/بله یا اکانت تلگرام اضافه کن")}
-        </button>
+        // Empty: the wizard's three ways to connect, each one click away (it was a line of text).
+        <div className="g-card rounded-2xl border p-4"><TelegramStep onPaired={load} /></div>
       ) : (
         <Group>
           {data.integrations.map((integration) => (
@@ -796,7 +794,7 @@ function IntegrationRow({ integration, onChange, base = "/api/integrations" }) {
                         <li key={p.id} className="flex items-center gap-2">
                           <Check className="size-3.5 text-ok" />
                           <span dir="auto">{p.name}</span>
-                          <button type="button" onClick={() => patch({ unpair: p.id })} className="press ms-auto rounded-md px-2 py-1 text-xs text-muted-foreground hover:bg-muted hover:text-bad">{t("قطع")}</button>
+                          <button type="button" onClick={() => patch({ unpair: p.id })} className="press ms-auto rounded-md px-2 py-1 text-xs text-muted-foreground hover:bg-muted hover:text-bad">{t("قطع", { ctx: "action" })}</button>
                         </li>
                       ))}
                     </ul>

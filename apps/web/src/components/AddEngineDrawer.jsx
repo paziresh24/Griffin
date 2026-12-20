@@ -21,7 +21,7 @@ import {
 import { toast } from "sonner";
 import { api } from "../api.js";
 import { isRtl, locale, t } from "../i18n.js";
-import { createPortal } from "react-dom";
+import { Dialog } from "radix-ui";
 import { ACP_LOGO, EngineLogo } from "./EngineLogo.jsx";
 import { ProbeResult } from "./Setup.jsx";
 import { ClaudeSignin, OAuthMintSignin, PlanSignin } from "./Providers.jsx";
@@ -707,20 +707,6 @@ export function AddEngineDrawer({ open, onClose, data, onAdded }) {
     if (!acpLoadedRef.current) loadAcp(false);
   }, [open, loadAcp]);
 
-  useEffect(() => {
-    if (!open) return undefined;
-    const prevOverflow = document.body.style.overflow;
-    document.body.style.overflow = "hidden";
-    const onKey = (e) => {
-      if (e.key === "Escape" && !saving) onClose?.();
-    };
-    window.addEventListener("keydown", onKey);
-    return () => {
-      document.body.style.overflow = prevOverflow;
-      window.removeEventListener("keydown", onKey);
-    };
-  }, [open, saving, onClose]);
-
   const selectItem = (item) => {
     setSelected(item);
     setLabel("");
@@ -1040,21 +1026,26 @@ export function AddEngineDrawer({ open, onClose, data, onAdded }) {
   );
 
   // On <body> in the page's direction (audit 12-17: rendered inside Settings it fell under the
-  // settings' own stacking layers, and its dir was fixed to rtl for English too).
-  return createPortal(
+  // settings' own stacking layers, and its dir was fixed to rtl for English too). A Radix dialog:
+  // focus stays inside, Esc and a click outside close it (not while saving), scroll is locked.
+  return (
+    <Dialog.Root open={open} onOpenChange={(next) => !next && resetAndClose()}>
     <AnimatePresence>
       {open ? (
-        <div className="fixed inset-0 z-[60] flex justify-end" dir={isRtl ? "rtl" : "ltr"} role="dialog" aria-modal="true" aria-label={t("افزودن موتور هوش مصنوعی")}>
+        <Dialog.Portal forceMount>
+        <div className="fixed inset-0 z-[60] flex justify-end" dir={isRtl ? "rtl" : "ltr"}>
+          <Dialog.Overlay asChild forceMount>
           <motion.div
             key="backdrop"
             initial={{ opacity: 0 }}
             animate={{ opacity: 1 }}
             exit={{ opacity: 0 }}
             transition={{ duration: 0.18 }}
-            onClick={resetAndClose}
             className="fixed inset-0 bg-black/50 backdrop-blur-[2px]"
           />
+          </Dialog.Overlay>
 
+          <Dialog.Content asChild forceMount aria-describedby={undefined} aria-label={t("افزودن موتور هوش مصنوعی")}>
           <motion.div
             key="drawer"
             initial={{ x: "-100%", opacity: 0.6 }}
@@ -1077,9 +1068,9 @@ export function AddEngineDrawer({ open, onClose, data, onAdded }) {
                   </button>
                 ) : null}
                 <div className="min-w-0">
-                  <h2 className="truncate text-base font-semibold">
+                  <Dialog.Title className="truncate text-base font-semibold">
                     {selected ? selected.title : t("افزودن موتور یا پروایدر جدید")}
-                  </h2>
+                  </Dialog.Title>
                   <p className="truncate text-xs text-muted-foreground">
                     {selected
                       ? t("پیکربندی خروجی شبکه، امنیت و اتصال حساب")
@@ -1654,9 +1645,11 @@ export function AddEngineDrawer({ open, onClose, data, onAdded }) {
               </div>
             )}
           </motion.div>
+          </Dialog.Content>
         </div>
+        </Dialog.Portal>
       ) : null}
-    </AnimatePresence>,
-    document.body,
+    </AnimatePresence>
+    </Dialog.Root>
   );
 }

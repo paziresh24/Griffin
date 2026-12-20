@@ -21,6 +21,16 @@ export function useIsMobile(breakpoint = 767) {
   return mobile;
 }
 
+// Scrolled away from its top: the sheet body, or a list inside it that scrolls itself (the model
+// picker's own max-h list). A pull down there scrolls that list back; it must not drag the sheet.
+export function scrolledAbove(target, body) {
+  for (let el = target; el; el = el.parentElement) {
+    if (el.scrollTop > 2) return true;
+    if (el === body) break;
+  }
+  return false;
+}
+
 /** Native Vaul-style Bottom Sheet with drag-to-dismiss, velocity physics & mobile Back support. */
 export function NovaSheet({ open, onOpenChange, title, onBack = null, children }) {
   useBackClose(open, () => onOpenChange?.(false));
@@ -43,8 +53,8 @@ export function NovaSheet({ open, onOpenChange, title, onBack = null, children }
   const startDrag = (clientY, target, fromHeader) => {
     // Never hijack horizontal sliders or text inputs inside the sheet (e.g. Effort slider)
     if (target?.closest?.('[role="slider"], input, textarea, select')) return;
-    if (!fromHeader && bodyRef.current && bodyRef.current.scrollTop > 2) return;
-    dragRef.current = { startY: clientY, startTime: Date.now(), fromHeader, active: fromHeader };
+    if (!fromHeader && scrolledAbove(target, bodyRef.current)) return;
+    dragRef.current = { startY: clientY, startTime: Date.now(), fromHeader, active: fromHeader, target };
     if (fromHeader) setDragging(true);
   };
 
@@ -53,7 +63,7 @@ export function NovaSheet({ open, onOpenChange, title, onBack = null, children }
     if (!d) return;
     const raw = clientY - d.startY;
     if (!d.active) {
-      if (raw > 8 && (!bodyRef.current || bodyRef.current.scrollTop <= 2)) {
+      if (raw > 8 && !scrolledAbove(d.target, bodyRef.current)) {
         d.active = true;
         d.startY = clientY;
         d.startTime = Date.now();

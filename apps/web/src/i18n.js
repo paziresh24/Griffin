@@ -25,9 +25,10 @@ export const locale = lang === "fa" ? "fa-IR" : "en-US";
 // module-level t()) is already there.
 const EN = lang === "en" ? (await import("./i18n-en.js")).default : {};
 
-/** Translate a Persian UI string. `{name}` placeholders are filled from `vars`. */
+/** Translate a Persian UI string. `{name}` placeholders are filled from `vars`. One Persian word with two
+ *  English meanings («روشن»: On / Light) takes `vars.ctx`: its entry is keyed "روشن|theme". */
 export function t(fa, vars) {
-  let text = (lang === "en" && EN[fa]) || fa;
+  let text = (lang === "en" && EN[vars?.ctx ? `${fa}|${vars.ctx}` : fa]) || fa;
   if (vars) text = text.replace(/\{(\w+)\}/g, (match, key) => (key in vars ? String(vars[key]) : match));
   return text;
 }

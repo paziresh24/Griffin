@@ -5,12 +5,14 @@ import { BRAND } from "../brand.js";
 import { locale, num, t } from "../i18n.js";
 import { Group, Item } from "./SettingsParts.jsx";
 import { clockLabel } from "../elapsed.js";
+import { netError } from "../net-error.js";
 
 const CLUSTER_NAMES = {}; // optional display names per cluster id
-const OPS_MODES = { record: t("فقط ثبت"), shadow: t("سایه (بدون ارسال)"), live: t("فعال"), off: t("خاموش") };
+const OPS_MODES = { record: t("فقط ثبت"), shadow: t("سایه (بدون ارسال)"), live: t("فعال", { ctx: "status" }), off: t("خاموش") };
 
 // A provider with no key/URL is a choice, not an outage: shown muted and not counted as a problem.
-const notConfigured = (check) => /^no .*(api key|base url)/i.test(String(check?.error || ""));
+// No key yet, or the optional tools add-on (broker) not installed: a setup step, not «down».
+const notConfigured = (check) => /^no .*(api key|base url)/i.test(String(check?.error || "")) || netError(check?.error).missing;
 
 function stateOf(check) {
   if (!check) return "none";
@@ -41,7 +43,7 @@ export function StatusSection() {
   const opsBad = Boolean(ops && ops.mode !== "off" && (ops.error || (ops.lastPollAt && !ops.lastOkAt)));
   const problems = [
     ...(engines.length ? engines.map((p) => engineState(p) === "bad") : providers.map(([, c]) => stateOf(c) === "bad")),
-    !health.broker?.ok,
+    stateOf(health.broker) === "bad",
     ...clusters.map(([, c]) => !c.api?.ok),
     opsBad,
   ].filter(Boolean).length;
@@ -83,7 +85,7 @@ export function StatusSection() {
               ops.openIncidents ? t("{n} حادثهٔ باز", { n: num(ops.openIncidents) }) : null,
               ops.lastOkAt ? t("آخرین خواندن {when}", { when: ago(ops.lastOkAt) }) : t("هنوز خوانده نشده"),
             ].filter(Boolean).join(" · ")}
-            trailing={<Pill state={ops.mode === "off" ? "none" : opsBad ? "bad" : "ok"} title={ops.error || ""}>{ops.mode === "off" ? t("خاموش") : opsBad ? t("خطا") : t("فعال")}</Pill>}
+            trailing={<Pill state={ops.mode === "off" ? "none" : opsBad ? "bad" : "ok"} title={ops.error || ""}>{ops.mode === "off" ? t("خاموش") : opsBad ? t("خطا") : t("فعال", { ctx: "status" })}</Pill>}
           />
         ) : null}
       </Group>
@@ -168,7 +170,7 @@ function uptime(seconds) {
   const d = Math.floor(seconds / 86400);
   const h = Math.floor((seconds % 86400) / 3600);
   const m = Math.floor((seconds % 3600) / 60);
-  return [d ? t("{n} روز", { n: fa(d) }) : null, h ? t("{n} ساعت", { n: fa(h) }) : null, !d && m ? t("{n} دقیقه", { n: fa(m) }) : null].filter(Boolean).join(t(" و ")) || t("کمتر از یک دقیقه");
+  return [d ? t("{n} روز", { ctx: "short", n: fa(d) }) : null, h ? t("{n} ساعت", { n: fa(h) }) : null, !d && m ? t("{n} دقیقه", { n: fa(m) }) : null].filter(Boolean).join(t(" و ")) || t("کمتر از یک دقیقه");
 }
 
 function Check({ check }) {
@@ -199,7 +201,7 @@ export function Dot({ state, large = false }) {
 
 function tip(check) {
   if (!check) return "";
-  return check.ok ? `OK ${check.status ?? ""} ${check.ms ?? ""}ms` : String(check.error || "down");
+  return check.ok ? `OK ${check.status ?? ""} ${check.ms ?? ""}ms` : netError(check.error || "down").text;
 }
 
 const ago = (at) => clockLabel(at);

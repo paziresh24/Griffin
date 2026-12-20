@@ -27,7 +27,7 @@ export function answerItems(parts, answer, other) {
 
 // --- Suggested chats -----------------------------------------------------------------------
 
-const SUGGESTION_LABELS = { started: t("شروع شد"), dismissed: t("رد شد") };
+const SUGGESTION_LABELS = { started: t("شروع شد"), dismissed: t("رد شد", { ctx: "dismissed" }) };
 
 // A prompt shorter than this is shown expanded in the thread card; a longer one takes one tap.
 export const PROMPT_OPEN_MAX = 600;

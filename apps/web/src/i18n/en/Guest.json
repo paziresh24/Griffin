@@ -10,7 +10,7 @@
   "گفتگویی با شما به اشتراک گذاشته شده": "A chat has been shared with you",
   "با کدی که به تلگرامِ {who} می‌رود، روی همین دستگاه باز می‌شود و روی دستگاه قبلی بسته.": "With a code sent to {who} on Telegram it opens on this device and closes on the previous one.",
   "برای باز کردن آن، کدی به تلگرامِ {who} فرستاده می‌شود. بعد از ورودِ کد، این لینک فقط روی همین دستگاه باز می‌شود.": "To open it, a code is sent to {who} on Telegram. Once the code is entered, this link opens only on this device.",
-  "شما": "you",
+  "شما|object": "you",
   "کد ۶ رقمی": "6-digit code",
   "ورود": "Sign in",
   "کد نرسید؟ دوباره بفرست": "No code? Send it again",

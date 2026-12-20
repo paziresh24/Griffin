@@ -1398,9 +1398,7 @@ html[data-look] .g-repo-top:has([data-state="open"]) {
 [data-look="nova"] .g-nova-banners :is(button, a):hover {
   background: var(--nova-selected) !important;
 }
-[data-look="nova"] .g-nova-banners button:has(> svg:only-child),
-[data-look="nova"] .g-nova-banners button[aria-label="بعداً"],
-[data-look="nova"] .g-nova-banners button[aria-label="بستن"] {
+[data-look="nova"] .g-nova-banners button:has(> svg:only-child) {
   border: 0 !important;
   background: transparent !important;
   color: var(--muted-foreground) !important;
@@ -1411,9 +1409,7 @@ html[data-look] .g-repo-top:has([data-state="open"]) {
   align-items: center !important;
   justify-content: center !important;
 }
-[data-look="nova"] .g-nova-banners button:has(> svg:only-child):hover,
-[data-look="nova"] .g-nova-banners button[aria-label="بعداً"]:hover,
-[data-look="nova"] .g-nova-banners button[aria-label="بستن"]:hover {
+[data-look="nova"] .g-nova-banners button:has(> svg:only-child):hover {
   background: var(--nova-hover) !important;
   color: var(--foreground) !important;
 }
@@ -1984,7 +1980,7 @@ html[data-look] .g-repo-top:has([data-state="open"]) {
   border-color: var(--bad) !important;
   background: var(--bad) !important;
 }
-[data-look="nova"] .g-chat-row.is-active button[aria-label="گزینه‌ها"] {
+[data-look="nova"] .g-chat-row.is-active button[data-row-options] {
   opacity: 0.85 !important;
 }
 [data-look="nova"] .g-nova-list-menu {
@@ -2332,8 +2328,8 @@ html[data-look] .g-repo-top:has([data-state="open"]) {
 }
 
 /* Active sidebar row — keep ••• clearly visible like Claude Desktop */
-[data-look="nova"] .g-chat-row.bg-muted button[aria-label="گزینه‌ها"],
-[data-look="nova"] .g-chat-row[data-active="true"] button[aria-label="گزینه‌ها"] {
+[data-look="nova"] .g-chat-row.bg-muted button[data-row-options],
+[data-look="nova"] .g-chat-row[data-active="true"] button[data-row-options] {
   opacity: 0.85 !important;
 }
 
@@ -2926,12 +2922,28 @@ html[data-look] .g-repo-top:has([data-state="open"]) {
     padding-inline: 12px !important;
     font-size: 15px !important;
   }
-  /* Subpages mobile touch targets: comfortable 40px back arrows and clean breathing room */
-  [data-look="nova"] main header button[aria-label="بازگشت"],
-  [data-look="nova"] main button[aria-label="بازگشت"] {
+  /* Subpages mobile touch targets: comfortable 40px back arrows and clean breathing room.
+     data-back, not aria-label="بازگشت": the Persian label never matched in English. */
+  [data-look="nova"] main button[data-back] {
     min-width: 40px;
     min-height: 40px;
   }
+}
+
+/* Touch: small icon buttons keep their look but get a 44px hit area. Alone (.g-hit, a notice's ✕)
+   in both directions; in a row of actions only in height, so neighbours never steal a tap. */
+@media (pointer: coarse) {
+  .g-msg-actions button, .g-nova-notice-x { position: relative; }
+  :is(.g-hit, .g-nova-notice-x, .g-msg-actions button)::after {
+    content: "";
+    position: absolute;
+    left: 50%;
+    top: 50%;
+    width: max(100%, 44px);
+    height: max(100%, 44px);
+    transform: translate(-50%, -50%);
+  }
+  .g-msg-actions button::after { width: 100%; }
 }
 
 @media (max-width: 639px) {

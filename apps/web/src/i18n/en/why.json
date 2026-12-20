@@ -26,7 +26,7 @@
   "حالت (ایجنت/برنامه‌ریزی) عوض شد": "mode (agent/plan) changed",
   "خوانده نشد": "Could not read it",
   "خوانده نشد: {error}": "Could not read it: {error}",
-  "در حال خواندن…": "Reading…",
+  "در حال خواندن…": "Loading…",
   "در محدودهٔ مورد اعتماد بود": "within the trusted scope",
   "درخواست‌کننده عوض شد": "requester changed",
   "دو بازبین تأیید کردند": "both reviewers approved",

@@ -1738,6 +1738,10 @@ const hasAcpEnv = (id) => planAccount(id)?.id === "acp" && Object.keys(acpEnvOf(
 const keyedAccount = (id) => demo || (planAccount(id)?.id === "antigravity"
   ? Boolean(agyCli.identity(id))
   : Boolean(providerKey(id)) || Boolean(cliSignin(id)?.identity(id)) || hasAcpEnv(id) || isAnonymousEngine(id));
+// «Is any engine connected?» has one answer, the one the Engines page shows: an enabled account with a key,
+// a CLI sign-in, ACP env or an anonymous engine. The wizard (/api/setup), the doctor and the network card ask
+// this; /api/setup counted stored keys only, so a subscription-only install was sent back to the wizard.
+const engineConnected = () => accounts().some((a) => a.enabled && keyedAccount(a.id));
 const stateOf = (id) => engineState({ enabled: accountEnabled(id), keyed: agyLicenseRequired(id) || keyedAccount(id), limitedUntil: limitedUntil(id), creditAt: creditAt(id), authAt: authAt(id), authFinal: authFinal(id) });
 const usableAccount = (id) => stateOf(id).state === "ok";
 // PLAN_FALLBACK=ask (plan-fallback.mjs; owner install): an owner's own chat never moves to another
@@ -4235,7 +4239,7 @@ const network = createNetwork({ store, peerAuth, secrets, runner, trustedProxies
   // any engine can answer now (a plan limit everywhere means a late answer, not a dead agent).
   // A centralized install introduces its members' own assistants (those who chose to be seen).
   members: () => (installMode() === "central" ? networkMembers(store) : []),
-  presence: () => ({ commit: BUILD_COMMIT || null, activeRuns: runner.activeCount(), canThink: accounts().some((a) => usableAccount(a.id)), noEngine: !demo && !accounts().some((a) => a.enabled && keyedAccount(a.id)) }) });
+  presence: () => ({ commit: BUILD_COMMIT || null, activeRuns: runner.activeCount(), canThink: accounts().some((a) => usableAccount(a.id)), noEngine: !demo && !engineConnected() }) });
 // Shared speech-to-text transcriber and cached Telegram voice transcripts (composer, bots, account, UI).
 workCasesHolder.current = createWorkCases({ store, runner });
 const sttKeyResolve = () => {
@@ -4348,7 +4352,7 @@ async function getCapabilities(enginesOverride = null) {
 
 const doctor = createDoctor({
   store, runner, providers, providerKey, providerConfig, integrations, backups,
-  mcpServers, getCapabilities,
+  mcpServers, getCapabilities, engineConnected,
   openaiBaseUrl: () => genv("OPENAI_BASE_URL", ""),
   engineIds: PROVIDERS, dataDir: DATA,
   notify: async (text) => {
@@ -5899,10 +5903,9 @@ const app = createApp({
     });
     api.post("/api/doctor/heal", async (c) => c.json(await doctor.heal()));
     api.get("/api/setup", (c) => {
-      const working = PROVIDERS.filter((id) => providerKey(id));
       return c.json({
         done: store.getKv("setup:done") === "1",
-        needsEngine: !working.length,
+        needsEngine: !engineConnected(),
         persona: PERSONA,
         personaFromEnv: Boolean(genv("ASSISTANT_NAME")),
         mode: installMode(),

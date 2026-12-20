@@ -106,7 +106,7 @@ export function WorkLog({ run, parts, renderText, renderReasoning }) {
   const thoughts = parts.filter((p) => p.type === "reasoning").length;
   const seconds = run.endedAt && run.startedAt ? Math.max(1, Math.round((new Date(run.endedAt) - new Date(run.startedAt)) / 1000)) : null;
   const summary = [
-    seconds ? t("{formatDuration} کار", { formatDuration: formatDuration(seconds, { compact: true }) }) : running ? t("در حال کار") : t("کار"),
+    seconds ? t("{formatDuration} کار", { formatDuration: formatDuration(seconds, { compact: true }) }) : running ? t("در حال کار") : t("کار", { ctx: "work" }),
     tools ? t("{toLocaleString} ابزار", { toLocaleString: tools.toLocaleString(locale) }) : null,
     thoughts ? t("{toLocaleString} فکر", { toLocaleString: thoughts.toLocaleString(locale) }) : null,
   ].filter(Boolean).join(" · ");
