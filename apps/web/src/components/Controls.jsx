@@ -12,7 +12,7 @@ import { api, peekPolled, refreshPolled, usePolling } from "../api.js";
 import { useFlag, useLook } from "../ui-prefs.js";
 import { NovaSheet, useIsMobile } from "./NovaSheet.jsx";
 import { agentMeta, PROVIDER_META } from "../brand.js";
-import { DEFAULT_EFFORT, isHeavyModel } from "../model-policy.js";
+import { DEFAULT_EFFORT, isHeavyModel, modelHeld } from "../model-policy.js";
 import { isMember } from "../auth-me.js";
 import { askConfirm } from "../dialog.jsx";
 import { locale, t, isRtl } from "../i18n.js";
