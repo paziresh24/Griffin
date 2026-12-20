@@ -3,6 +3,7 @@ import { createPortal } from "react-dom";
 import { toast } from "sonner";
 import { AreaChart, Download, Loader2, Maximize2, Table2, X } from "lucide-react";
 import { api } from "../api.js";
+import { holdLayout } from "../layout-hold.js";
 import { useApiBase } from "../base.js";
 import { isRtlText, textDir } from "../dir.js";
 import { SourceBadge } from "./Tool.jsx";
@@ -136,7 +137,20 @@ function prepare(spec, { height, maximized = false } = {}) {
   return copy;
 }
 
-function VegaView({ spec, height, maximized = false, onView }) {
+// A chart's place, held across mounts: its answer and its drawn height (a chat opened again shows the
+// chart's box at its size at once, instead of a 10rem box, then 20rem, then the chart). ponytail: grows
+// with the charts seen in this tab (a few hundred bytes each).
+const chartAnswers = new Map(); // chartId -> chart
+const drawnHeights = new Map(); // chartId -> px
+// Before a chart was ever drawn here: its height from the spec (prepare() gives 260 / 200 per row),
+// plus title, axes and legend.
+function guessHeight(spec) {
+  if (!spec) return 300;
+  if (Array.isArray(spec.vconcat)) return spec.vconcat.reduce((sum, child) => sum + (typeof child.height === "number" && child.height >= 120 ? child.height : 200) + 50, 20);
+  return (typeof spec.height === "number" ? spec.height : 260) + 70;
+}
+
+function VegaView({ spec, height, maximized = false, onView, sizeKey = null }) {
   const ref = useRef(null);
   const [error, setError] = useState(null);
   // Light/dark and the skin both change the colours read by vegaConfig(); either one redraws.
@@ -144,6 +158,14 @@ function VegaView({ spec, height, maximized = false, onView }) {
   const [theme, setTheme] = useState(look);
   // The chart's place while vega loads and draws: the thread does not jump by a chart's height.
   const [drawn, setDrawn] = useState(false);
+  // vega (~290 KB) loads when the chart comes near the screen, not with every chat that has one.
+  const [near, setNear] = useState(maximized || typeof IntersectionObserver === "undefined");
+  useEffect(() => {
+    if (near || !ref.current) return undefined;
+    const watch = new IntersectionObserver((hits) => hits.some((hit) => hit.isIntersecting) && setNear(true), { rootMargin: "600px 0px" });
+    watch.observe(ref.current);
+    return () => watch.disconnect();
+  }, [near]);
 
   useEffect(() => {
     const observer = new MutationObserver(() => setTheme(look()));
@@ -152,8 +174,10 @@ function VegaView({ spec, height, maximized = false, onView }) {
   }, []);
 
   useEffect(() => {
+    if (!near) return undefined;
     let view;
     let cancelled = false;
+    const release = drawn ? () => {} : holdLayout();
     let resizeObserver;
     (async () => {
       try {
@@ -178,6 +202,7 @@ function VegaView({ spec, height, maximized = false, onView }) {
         onView?.(view);
         setError(null);
         setDrawn(true);
+        if (sizeKey && !maximized && ref.current.offsetHeight) drawnHeights.set(sizeKey, ref.current.offsetHeight);
         resizeObserver = new ResizeObserver(() => {
           try {
             view.resize().runAsync();
@@ -189,19 +214,22 @@ function VegaView({ spec, height, maximized = false, onView }) {
         requestAnimationFrame(() => view.resize().runAsync().catch(() => {}));
       } catch (caught) {
         if (!cancelled) setError(caught.message);
+      } finally {
+        release();
       }
     })();
     return () => {
       cancelled = true;
+      release();
       resizeObserver?.disconnect();
       // A finalized view must not stay the card's: «دانلود PNG» on it threw (audit 12-17: table shown).
       if (view) onView?.((current) => (current === view ? null : current));
       view?.finalize();
     };
-  }, [spec, height, maximized, theme, onView]);
+  }, [spec, height, maximized, theme, onView, near, sizeKey]);
 
   if (error) return <p className="ltr text-xs text-bad">{error}</p>;
-  return <div ref={ref} className="ltr w-full min-w-0" style={drawn ? undefined : { minHeight: "min(20rem, 70vw)" }} />;
+  return <div ref={ref} className="ltr w-full min-w-0" style={drawn ? undefined : { minHeight: maximized ? "min(20rem, 70vw)" : drawnHeights.get(sizeKey) || guessHeight(spec) }} />;
 }
 
 function DataTable({ datasets }) {
@@ -268,7 +296,7 @@ export function ChartCard({ args = {}, result, isError, status }) {
   const base = useApiBase();
   const running = status?.type === "running" || result === undefined;
   const chartId = result?.chartId;
-  const [chart, setChart] = useState(null);
+  const [chart, setChart] = useState(() => chartAnswers.get(chartId) || null);
   const [loadError, setLoadError] = useState(null);
   const [table, setTable] = useState(false);
   const [canvas, setCanvas] = useState(false);
@@ -278,7 +306,16 @@ export function ChartCard({ args = {}, result, isError, status }) {
 
   useEffect(() => {
     if (!chartId) return;
-    api(`${base}/charts/${chartId}`).then((r) => setChart(r.chart), (e) => setLoadError(e.message));
+    if (chartAnswers.has(chartId)) {
+      setChart(chartAnswers.get(chartId));
+      return undefined;
+    }
+    const release = holdLayout();
+    api(`${base}/charts/${chartId}`).then((r) => {
+      if (r?.chart) chartAnswers.set(chartId, r.chart);
+      setChart(r.chart);
+    }, (e) => setLoadError(e.message)).finally(release);
+    return release;
   }, [chartId, base]);
 
   useEffect(() => {
@@ -343,7 +380,7 @@ export function ChartCard({ args = {}, result, isError, status }) {
   ) : loadError ? (
     <p className="ltr px-3 py-2 text-xs text-bad">{loadError}</p>
   ) : !chart ? (
-    <div className="h-40" />
+    <div style={{ height: drawnHeights.get(chartId) || guessHeight(null) }} />
   ) : table ? (
     <DataTable datasets={chart.spec.datasets || {}} />
   ) : (
@@ -353,6 +390,7 @@ export function ChartCard({ args = {}, result, isError, status }) {
       height={canvas ? canvasHeight : undefined}
       maximized={canvas}
       onView={setView}
+      sizeKey={chartId}
     />
   );
 

@@ -9,7 +9,7 @@ import {
   Box, ChevronLeft, Inbox, LayoutDashboard, Moon, PanelRightClose, Server, Settings2, Store, Sun, Trash2, Users, X,
 } from "lucide-react";
 import { toast } from "sonner";
-import { api, navigate, usePolling } from "../api.js";
+import { api, navigate, readSetup, usePolling } from "../api.js";
 import { BRAND, agentMeta, iconUrl, readSetting, writeSetting } from "../brand.js";
 import {
   AnthroIcon, NOVA_SECTION_GLYPHS,
@@ -931,7 +931,7 @@ function UserBar({ onNavigate, nova = false, theme = "dark", onTheme = null }) {
   useEffect(() => {
     if (member) return undefined;
     let live = true;
-    api("/api/setup").then((r) => live && setSetupMissing(Boolean(r?.needsEngine)), () => {});
+    readSetup().then((r) => live && setSetupMissing(Boolean(r?.needsEngine)), () => {});
     return () => {
       live = false;
     };

@@ -1,11 +1,11 @@
 import { useEffect, useState } from "react";
 import { Download, ExternalLink, FileText, Maximize2 } from "lucide-react";
-import { Streamdown } from "streamdown";
 import { useApiBase } from "../base.js";
 import { textDir } from "../dir.js";
 import { t } from "../i18n.js";
-import { DirBlock } from "./DirBlock.jsx";
+import { Markdown } from "./Markdown.jsx";
 import { openImageLightbox } from "./ImageLightbox.jsx";
+import { holdLayout } from "../layout-hold.js";
 
 const TEXT = /^text\/|^application\/(json|yaml|xml|x-ndjson)$/;
 
@@ -96,17 +96,32 @@ function PdfView({ url, name }) {
   );
 }
 
+// A file's text seen before shows at once when its chat opens again: it was fetched on every mount and
+// grew from one «در حال بارگذاری…» line to its full box, pushing the thread (the last few kept).
+const texts = new Map(); // url -> text
 function TextView({ url, type }) {
-  const [text, setText] = useState(null);
+  const [text, setText] = useState(() => texts.get(url) ?? null);
   const [error, setError] = useState(null);
   useEffect(() => {
+    if (texts.has(url)) {
+      setText(texts.get(url));
+      return undefined;
+    }
     let alive = true;
+    const release = holdLayout();
     fetch(url, { credentials: "same-origin" })
       .then((r) => (r.ok ? r.text() : Promise.reject(new Error(`http ${r.status}`))))
-      .then((body) => alive && setText(body.length > 400_000 ? `${body.slice(0, 400_000)}\n… ${t("[بریده شد]")}` : body))
-      .catch((e) => alive && setError(e.message));
+      .then((body) => {
+        const shown = body.length > 400_000 ? `${body.slice(0, 400_000)}\n… ${t("[بریده شد]")}` : body;
+        texts.set(url, shown);
+        if (texts.size > 24) texts.delete(texts.keys().next().value);
+        if (alive) setText(shown);
+      })
+      .catch((e) => alive && setError(e.message))
+      .finally(release);
     return () => {
       alive = false;
+      release();
     };
   }, [url]);
   if (error) return <p className="text-xs text-bad">{error}</p>;
@@ -115,7 +130,7 @@ function TextView({ url, type }) {
     const dir = textDir(text) === "ltr" ? "ltr" : "rtl";
     return (
       <div className="scrollbar-thin sd-block max-h-[32rem] overflow-auto rounded-md border px-4 py-3 text-sm" dir={dir}>
-        <Streamdown dir={dir} BlockComponent={DirBlock}>{text}</Streamdown>
+        <Markdown dir={dir}>{text}</Markdown>
       </div>
     );
   }

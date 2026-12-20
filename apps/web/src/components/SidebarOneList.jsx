@@ -8,7 +8,7 @@ import {
   ChevronRight, ExternalLink, Filter, FolderInput, FolderPlus, FolderTree, Inbox, LogOut, Mail, MailOpen, MoreHorizontal, Pencil, Pin, PinOff, Search,
   CircleHelp, Hourglass, PanelRightClose, Plus, Settings2, Trash2, Users, X, Zap,
 } from "lucide-react";
-import { api, navigate, usePolling } from "../api.js";
+import { api, navigate, readSetup, usePolling } from "../api.js";
 import { FeedbackBarButton, PROFILE_ITEMS, profileAction } from "./Feedback.jsx";
 import { peoplePath } from "../inbox-people.js";
 import { isUnreadChat, markSeen, markUnread, seenOf, useSeenOf, useSeenVersion } from "../seen.js";
@@ -61,7 +61,7 @@ function useSetupMissing() {
   useEffect(() => {
     if (member) return undefined;
     let live = true;
-    api("/api/setup").then((r) => live && setMissing(Boolean(r?.needsEngine)), () => {});
+    readSetup().then((r) => live && setMissing(Boolean(r?.needsEngine)), () => {});
     return () => {
       live = false;
     };

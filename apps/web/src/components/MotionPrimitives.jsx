@@ -1,3 +1,4 @@
+import { useState } from "react";
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 
 const EASE = [0.22, 1, 0.36, 1];
@@ -24,25 +25,26 @@ export function Collapse({ open, className = "", children }) {
 }
 
 /**
- * The page switch (chat ↔ a section ↔ a module): the new page fades in. Opacity only, and no exit
- * wait: a transform would make the page a containing block for its fixed/sticky children (composer,
- * sheets), and waiting for the old page to leave would delay every click. No motion when reduced.
+ * The page switch (chat ↔ a section ↔ a module): the new page fades in (CSS .g-page-in). Opacity only,
+ * and no exit wait: a transform would make the page a containing block for its fixed/sticky children
+ * (composer, sheets), and waiting for the old page to leave would delay every click. Not the first page,
+ * not when reduced, and not when goHash already cross-fades the whole page (View Transitions).
  */
 export function PageStage({ routeKey, className = "h-full min-h-0 flex-1", children }) {
-  const reduced = useReducedMotion();
   return (
-    <AnimatePresence initial={false}>
-      <motion.div
-        key={routeKey}
-        initial={reduced ? false : { opacity: 0 }}
-        animate={{ opacity: 1 }}
-        transition={{ duration: 0.16, ease: EASE }}
-        className={className}
-      >
-        {children}
-      </motion.div>
-    </AnimatePresence>
+    <Stage key={routeKey} className={className}>
+      {children}
+    </Stage>
   );
+}
+let firstStage = true;
+function Stage({ className, children }) {
+  const [fade] = useState(() => {
+    const fades = !firstStage && !("routeFade" in document.documentElement.dataset);
+    firstStage = false;
+    return fades;
+  });
+  return <div className={fade ? `${className} g-page-in` : className}>{children}</div>;
 }
 
 /** Clean, consistent empty state with icon anchor, title, hint and optional action button. */

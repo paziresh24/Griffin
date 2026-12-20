@@ -4,8 +4,6 @@ import { createContext, memo, useContext, useEffect, useLayoutEffect, useMemo, u
 import {
   ActionBarPrimitive, AttachmentPrimitive, ComposerPrimitive, MessagePrimitive, ThreadPrimitive, unstable_useComposerInput, useAui, useAuiEvent, useAuiState,
 } from "@assistant-ui/react";
-import { Streamdown } from "streamdown";
-import { code } from "@streamdown/code";
 import { motion } from "motion/react";
 import { Collapse } from "./MotionPrimitives.jsx";
 import { humanModelName } from "../model-names.js";
@@ -18,14 +16,14 @@ import { ToolCard } from "./Tool.jsx";
 import { ChatFind } from "./ChatFind.jsx";
 import { formatAnsweredAt, formatDuration, splitRun, toolProps, WorkLog } from "./Work.jsx";
 import { cleanMarkdownText, textDir } from "../dir.js";
-import { DirBlock } from "./DirBlock.jsx";
+import { Markdown } from "./Markdown.jsx";
 import { filesLine, rewindChoices, textBackToBox } from "../rewind.js";
 import { AgentGlyph, EffortPicker, ModeToggle, ModelPicker, loadDoctor, useRunAccount } from "./Controls.jsx";
 import { agentMeta } from "../brand.js";
 import { pickSuggestions } from "../suggestions.js";
 import { toast } from "sonner";
 import { countProblem, dragHasFiles, formatBytes, isImageAttachment, overLimit } from "../attachments.js";
-import { api, navigate, reloadTimeline, usePolling } from "../api.js";
+import { api, navigate, readSetup, reloadTimeline, usePolling } from "../api.js";
 import { RESTORE_EVENT, editSend, retrySend, returnToBox, useRuntimeChat } from "../runtime.jsx";
 import { FAILED_LABEL, SENDING_LABEL } from "../outbox.js";
 import { parseQuoted, quoteStore } from "../quotes.js";
@@ -67,6 +65,7 @@ import { copyText } from "../copy.js";
 import { clockLabel, exactTime, fullAgo } from "../elapsed.js";
 import { answerTokens } from "../tokens-format.js";
 import { MentionPart } from "./Mention.jsx";
+import { layoutPending } from "../layout-hold.js";
 import { locale, t, isRtl } from "../i18n.js";
 
 const ChatContext = createContext({ chatId: null, readOnly: false, settled: { current: true } });
@@ -145,7 +144,50 @@ function useGlide(viewport, content, settled, follow = true) {
   }, [viewport, content, settled, follow]);
 }
 
-const plugins = { code };
+// A chat opening draws its messages hidden, at its end, and shows them once their size holds: the
+// height unchanged for SETTLE_FRAMES frames and nothing it waits for still loading (layout-hold.js: a
+// file's text, a chart), or SETTLE_MAX_MS at most — then one 120 ms fade. It used to show at once and
+// then jump as previews and charts took their size (CLS 0.27 over five switches). Messages that come
+// after this belong to useGlide and the message fade (useEntering).
+const SETTLE_FRAMES = 3;
+const SETTLE_MAX_MS = 450;
+function useSettle(viewport, content, settled, hasMessages, skip) {
+  useLayoutEffect(() => {
+    const view = viewport.current;
+    const box = content.current;
+    if (settled.current || !hasMessages || !view || !box) return undefined;
+    const reveal = () => {
+      settled.current = true;
+      box.style.visibility = "";
+      view.scrollTop = view.scrollHeight;
+      if (!window.matchMedia("(prefers-reduced-motion: reduce)").matches) box.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 120, easing: "ease-out" });
+    };
+    view.scrollTop = view.scrollHeight;
+    if (skip.current || typeof requestAnimationFrame === "undefined") {
+      settled.current = true;
+      return undefined;
+    }
+    box.style.visibility = "hidden";
+    const started = performance.now();
+    let last = -1;
+    let quiet = 0;
+    let frame = requestAnimationFrame(function check() {
+      const height = box.offsetHeight;
+      quiet = height === last && !layoutPending() ? quiet + 1 : 0;
+      last = height;
+      if (quiet >= SETTLE_FRAMES || performance.now() - started > SETTLE_MAX_MS) {
+        frame = 0;
+        reveal();
+      } else frame = requestAnimationFrame(check);
+    });
+    return () => {
+      if (!frame) return;
+      cancelAnimationFrame(frame);
+      box.style.visibility = "";
+    };
+  }, [viewport, content, settled, hasMessages, skip]);
+}
+
 // Code blocks stay compact: copy only. Tables keep download (CSV) and fullscreen — a wide table is
 // unreadable inside the chat column.
 const controls = { code: { copy: true, download: false }, table: { copy: true, download: true, fullscreen: true } };
@@ -313,16 +355,14 @@ function ThreadBody({ runInfo, readOnly, agentLabel, agent, fresh, recentTitles,
   const homeBoard = useFlag("homeBoard") && !nova;
   const docked = showHero && !compact && homeBoard;
   const composerProps = { agentLabel, mode, model, agent, onModeChange, onModelChange, effort, onEffortChange, top: composerTop, compact, placeholder };
-  // A chat opens at its end in the frame it first draws, not at its top and then a jump down.
   const { settled } = useContext(ChatContext);
   const viewport = useRef(null);
   const count = useAuiState((s) => s.thread.messages.length);
-  useLayoutEffect(() => {
-    if (settled.current || !count) return;
-    settled.current = true;
-    if (viewport.current) viewport.current.scrollTop = viewport.current.scrollHeight;
-  }, [count, settled]);
   const content = useRef(null);
+  // The new chat page's first message is not «a chat opening»: it rises from the box at once.
+  const wasHero = useRef(false);
+  if (showHero) wasHero.current = true;
+  useSettle(viewport, content, settled, count > 0, wasHero);
   useGlide(viewport, content, settled, !showHero);
 
   return (
@@ -599,7 +639,7 @@ function SetupCard() {
     let alive = true;
     let idleId = null;
     let timerId = null;
-    api("/api/setup").then((r) => {
+    readSetup().then((r) => {
       if (!alive) return;
       setSetup(r);
       // Avoid a 5.7 s 21-engine probe right on home-page open when setup is already done:
@@ -780,7 +820,7 @@ function NoteText({ text }) {
     <div className="relative">
       <div className={`sd-block chat-text text-[13px] leading-6 [&_:is(h1,h2,h3,h4)]:my-1 [&_:is(h1,h2,h3,h4)]:text-sm [&_:is(h1,h2,h3,h4)]:font-semibold ${long && !open ? "max-h-[7.5rem] overflow-hidden [mask-image:linear-gradient(to_bottom,black_65%,transparent)]" : ""}`} dir={dir}>
         {/* A report's lines are lines (markdown would join «نامعلوم/خطا: …» onto the summary). */}
-        <Streamdown dir={dir} BlockComponent={DirBlock}>{text.replace(/([^\n])\n(?=[^\n])/g, "$1  \n")}</Streamdown>
+        <Markdown dir={dir}>{text.replace(/([^\n])\n(?=[^\n])/g, "$1  \n")}</Markdown>
       </div>
       {long ? <button type="button" onClick={() => setOpen(!open)} className="press text-xs text-primary hover:underline">{open ? t("بستن") : t("نمایش کامل")}</button> : null}
     </div>
@@ -1217,9 +1257,9 @@ const MarkdownText = memo(function MarkdownText({ text, streaming, compact = fal
   const dir = chatDir(shown);
   return (
     <div className={`sd-block ${compact ? "leading-7" : "g-answer leading-8"} [&_pre]:my-2`} dir={dir}>
-      <Streamdown dir={dir} BlockComponent={DirBlock} plugins={plugins} controls={controls} isAnimating={streaming} animated={streaming ? NOVA_WORDS : undefined} shikiTheme={shikiTheme} translations={answerLabels}>
+      <Markdown dir={dir} highlight controls={controls} isAnimating={streaming} animated={streaming ? NOVA_WORDS : undefined} shikiTheme={shikiTheme} translations={answerLabels}>
         {shown}
-      </Streamdown>
+      </Markdown>
       {capped ? (
         <button
           type="button"

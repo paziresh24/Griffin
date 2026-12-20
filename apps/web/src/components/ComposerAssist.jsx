@@ -4,7 +4,7 @@ import { AtSign, Bot, ChevronDown, GitFork, MessagesSquare, RefreshCw, Sparkles,
 import { insertMention, mentionHandle, mentionQuery, mentionSpans } from "@griffin/timeline";
 import { Popover } from "radix-ui";
 import { toast } from "sonner";
-import { api, listedChats, navigate } from "../api.js";
+import { api, listedChats, navigate, readPolled } from "../api.js";
 import { useFlag, useLook } from "../ui-prefs.js";
 import {
   acceptsNextStep, dismissNextStep, enterPicks, fastNote, filterCommands, forkRunId, isClearCommand, moveIndex, nextStepReturnsOn, pickCommand, shownNextStep, slashQuery,
@@ -53,7 +53,8 @@ function useMentionables() {
       tagSources = {
         at: Date.now(),
         promise: Promise.all([
-          api("/api/agents").then((d) => d?.agents || [], () => []),
+          // The list preloadPolls (api.js) asked for at start: one request for both.
+          readPolled("/api/agents").then((d) => d?.agents || [], () => []),
           api("/api/network").then((d) => (d?.agents || []).filter((a) => a.connected), () => []),
         ]).then(([profiles, network]) => ({ profiles, network })),
       };

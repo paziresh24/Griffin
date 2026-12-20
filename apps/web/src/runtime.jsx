@@ -116,7 +116,10 @@ export function runtimeKey(previousKey, previousChatId, chatId) {
   return chatId;
 }
 
-export function GriffinRuntime({ chatId, timeline, settings, kept = [], onError, children }) {
+const noSubscribe = () => () => {};
+// timeline, or source ({ get, subscribe }, api.js useTimelineSource): then only this follows the stream.
+export function GriffinRuntime({ chatId, timeline: given, source, settings, kept = [], onError, children }) {
+  const timeline = useSyncExternalStore(source ? source.subscribe : noSubscribe, source ? source.get : () => given, source ? source.get : () => given);
   const waiting = useSyncExternalStore(outbox.subscribe, () => outbox.forChat(chatId), () => outbox.forChat(chatId));
   // The owner's messages still on their way show after the thread, each with its state.
   const messages = useMemo(() => mergeOutbox(timeline.messages, waiting), [timeline.messages, waiting]);
@@ -266,10 +269,20 @@ export function GriffinRuntime({ chatId, timeline, settings, kept = [], onError,
   }, [chatId, boxId, marked, waiting, uploading, attachmentAdapter, isRunning, convert, settings.mode, settings.model, settings.agent, settings.repo, settings.effort, settings.groupId, onError]);
 
   const runtime = useExternalStoreRuntime(adapter);
-  const sendQuotes = adapter.sendQuotes;
+  // One function for the runtime's life (the adapter is rebuilt with every streamed frame).
+  const sendQuotesNow = useRef(adapter.sendQuotes);
+  sendQuotesNow.current = adapter.sendQuotes;
+  const sendQuotes = useCallback((force) => sendQuotesNow.current(force), []);
   // settings: what a new chat would start with (the composer's «بعداً» keeps it with the note).
   // The thread's chapter list (chat_chapter) for the floating table of contents.
-  const chapters = useMemo(() => collectChapters(messages), [messages]);
+  // The same list while the chapters stay the same: a fresh [] per streamed frame redrew every reader of
+  // RuntimeChat (the composer and its pickers) ~60 times in 12 s of streaming.
+  const chaptersHeld = useRef([]);
+  const chapters = useMemo(() => {
+    const next = collectChapters(messages);
+    if (JSON.stringify(next) !== JSON.stringify(chaptersHeld.current)) chaptersHeld.current = next;
+    return chaptersHeld.current;
+  }, [messages]);
   const activeRunModel = isRunning ? lastRun?.model || null : null;
   const activeRunProvider = isRunning ? lastRun?.provider || null : null;
   const activeRun = useMemo(

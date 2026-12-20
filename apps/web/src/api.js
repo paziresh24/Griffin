@@ -1,6 +1,6 @@
 import { setNextStepReturns } from "./assist.js";
 import { setEnterKey } from "./touch.js";
-import { startTransition, useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { startTransition, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { emptyTimeline } from "@griffin/timeline";
 import { createTimelineMemo } from "./timeline-memo.js";
 import { lang } from "./i18n.js";
@@ -78,6 +78,8 @@ export function useChats() {
     let againAfter = false;
     let lastLoad = 0;
     let archiveStamp = null; // the archive as last read (active list's archiveStamp); null: not read yet
+    let loaded = false; // the first list is in (the inbox store reads its own first copy: inbox.js)
+    let streamOpened = false;
     const load = async () => {
       clearTimeout(retryTimer);
       // A change while a read is on its way: one more read when it lands, not two lists racing.
@@ -105,7 +107,8 @@ export function useChats() {
           const privateShare = active.privateShare === true;
           return chats === s.chats && sideChat === s.sideChat && privateShare === s.privateShare && !s.loading && !s.failed ? s : { ...s, chats, sideChat, privateShare, loading: false, failed: false };
         });
-        window.dispatchEvent(new Event(INBOX_EVENT));
+        if (loaded) window.dispatchEvent(new Event(INBOX_EVENT));
+        loaded = true;
         freshenRemembered(active.chats);
         // The archive is ~900 KB of JSON on busy installs and rarely changes: settle groups right away
         // and load archived chats in the background unless the open #/c/<id> may live in the archive.
@@ -173,7 +176,15 @@ export function useChats() {
         source.addEventListener("prefs", (ev) => window.dispatchEvent(new CustomEvent("griffin:settings-changed", { detail: { kind: ev.data || "all" } })));
         return source;
       },
-      onOpen: load,
+      // A reconnect reads the list again (what changed while it was down). The first open does not
+      // when the page's first read started moments ago: that read answers for this moment, and a second
+      // one doubled /api/chats, /api/groups and the inbox on every page load. ponytail: a change the
+      // server made between answering that read and opening the stream waits for the next event.
+      onOpen: () => {
+        const first = !streamOpened;
+        streamOpened = true;
+        if (!first || Date.now() - lastLoad > 5_000) load();
+      },
       onState: (state) => setServerLink(state, () => keeper.retryNow()),
     });
     return () => {
@@ -254,11 +265,37 @@ export { catchUpTimeline };
 // for events after the last one it holds, and the server replays only newer ones, so nothing is
 // duplicated or lost; a stream the browser gave up on is reopened. A chat opened before in this
 // tab is shown from memory at once (timeline-memo.js) while the server is asked for anything newer.
-export function useTimeline(chatId) {
-  const [state, setState] = useState({ chatId: null, timeline: EMPTY, connection: "idle" });
+//
+// The events themselves go through `source` ({ get, subscribe }), not React state: App holds this
+// hook, and a state change per streamed frame redrew the whole page — header, composer, pickers,
+// every closed popover — ~50 times in 12 s of streaming. Only what reads the source (the runtime,
+// useTimeline) follows the stream; the hook's own state changes with the connection and `earlier`.
+export function useTimelineSource(chatId) {
+  const [state, setState] = useState({ chatId: null, connection: "idle", earlier: 0 });
   const [reloadKey, setReloadKey] = useState(0);
   const reloaded = useRef(0);
   const openRef = useRef(null);
+  const wanted = useRef(chatId);
+  wanted.current = chatId;
+  const live = useRef(null);
+  live.current ||= { chatId: null, timeline: EMPTY, listeners: new Set() };
+  const source = useMemo(
+    () => ({
+      subscribe: (fn) => {
+        live.current.listeners.add(fn);
+        return () => live.current.listeners.delete(fn);
+      },
+      // Until the stream of a newly chosen chat has shown, the held copy belongs to the previous one:
+      // show the remembered copy (or nothing), never another chat's thread.
+      get: () => {
+        const id = wanted.current;
+        if (!id) return EMPTY;
+        if (live.current.chatId === id) return live.current.timeline;
+        return memo.recall(id)?.timeline || EMPTY;
+      },
+    }),
+    [],
+  );
   const reconnect = useCallback(() => openRef.current?.retryNow(), []);
   const loadOlder = useCallback(() => openRef.current?.loadOlder() ?? Promise.resolve(false), []);
 
@@ -286,7 +323,14 @@ export function useTimeline(chatId) {
       onShow: ({ timeline, rev, connection }) => {
         if (!alive) return;
         memo.remember(chatId, timeline, rev);
-        startTransition(() => setState({ chatId, timeline, connection }));
+        const held = live.current;
+        if (held.chatId !== chatId || held.timeline !== timeline) {
+          held.chatId = chatId;
+          held.timeline = timeline;
+          for (const fn of held.listeners) fn();
+        }
+        const earlier = timeline.earlier || 0;
+        startTransition(() => setState((s) => (s.chatId === chatId && s.connection === connection && s.earlier === earlier ? s : { chatId, connection, earlier })));
       },
     });
     return () => {
@@ -298,12 +342,17 @@ export function useTimeline(chatId) {
     };
   }, [chatId, reloadKey]);
 
-  // Until the effect for a newly chosen chat has run, state still belongs to the previous one:
-  // show the remembered copy (or nothing), never another chat's thread.
-  if (!chatId) return { timeline: EMPTY, connection: "idle", reconnect, loadOlder };
-  if (state.chatId === chatId) return { timeline: state.timeline, connection: state.connection, reconnect, loadOlder };
+  if (!chatId) return { source, connection: "idle", earlier: 0, reconnect, loadOlder };
+  if (state.chatId === chatId) return { source, connection: state.connection, earlier: state.earlier, reconnect, loadOlder };
   const remembered = memo.recall(chatId);
-  return { timeline: remembered?.timeline || EMPTY, connection: remembered ? "refreshing" : "loading", reconnect, loadOlder };
+  return { source, connection: remembered ? "refreshing" : "loading", earlier: remembered?.timeline.earlier || 0, reconnect, loadOlder };
+}
+
+/** The timeline as React state: the component re-renders with every streamed frame. */
+export function useTimeline(chatId) {
+  const held = useTimelineSource(chatId);
+  const timeline = useSyncExternalStore(held.source.subscribe, held.source.get, held.source.get);
+  return { ...held, timeline };
 }
 
 // The last answer per path, for the whole page. The composer is mounted anew for every chat: its repo
@@ -367,6 +416,14 @@ const PRELOADED = ["/api/providers"];
 export function peekPolled(path) {
   return polledEntry(path).data;
 }
+/** The answer for a path if one came in the last `maxAgeMs`, else ask (shared with one in flight). */
+export function readPolled(path, maxAgeMs = POLL_FRESH_MS) {
+  const entry = polledEntry(path);
+  return entry.data && Date.now() - entry.at < maxAgeMs ? Promise.resolve(entry.data) : askPolled(path);
+}
+// /api/setup at page start: App (first-run check), the sidebar's «connect» dot and the home page's setup
+// card read one answer instead of asking one after another. Seconds only: finishing a wizard changes it.
+export const readSetup = () => readPolled("/api/setup", 5_000);
 /** Ask now (shared with any request already in flight) and remember the answer for the next page. */
 export function refreshPolled(path) {
   return askPolled(path);

@@ -4,6 +4,7 @@ import { AnimatePresence, motion } from "motion/react";
 import { Activity, BarChart3, Bell, Cpu, Palette, ArrowRight, Bot, Check, ChevronDown, ChevronLeft, Copy, ExternalLink, KeyRound, Languages, Loader2, LogOut, MessageSquare, Plug, Plus, RefreshCw, Search, Send, ShieldOff, Sparkles, Store, Trash2, UserRound, X, Pencil, Undo2 } from "lucide-react";
 import { toast } from "sonner";
 import { api } from "../api.js";
+import { crossfade } from "../lib/back-stack.js";
 import { StatusSection, Pill } from "./Health.jsx";
 import { Choice, Group, Item, SectionHeader, SettingRow, Tabs, Toggle } from "./SettingsParts.jsx";
 import { BRAND, agentMeta, readSetting, writeSetting } from "../brand.js";
@@ -112,9 +113,8 @@ export function SettingsPage({ onBack, onSection, theme, onTheme, modal = false 
   useEffect(() => {
     if (linked && !fromStatus) writeSetting(LAST_SECTION, linked);
   }, [linked, fromStatus]);
-  const setSection = useCallback((id) => {
-    window.location.hash = `/settings/${id}`;
-  }, []);
+  // The section cross-fades in (back-stack.js) instead of cutting.
+  const setSection = useCallback((id) => crossfade(`/settings/${id}`, () => { window.location.hash = `/settings/${id}`; }), []);
 
   // A search result opens its section and shows the row it found.
   const [focus, setFocus] = useState(null);
