@@ -119,9 +119,50 @@ function getStack() {
 
 /** Sets the page's hash; from inside an open sheet or drawer, without leaving a history step behind. */
 export function goHash(hash) {
-  const s = getStack();
-  if (s?.replaceTop(hash)) return;
-  window.location.hash = hash;
+  const go = () => {
+    const s = getStack();
+    if (s?.replaceTop(hash)) return;
+    window.location.hash = hash;
+  };
+  crossfade(hash, go);
+}
+
+// A move to another chat or page cross-fades (150 ms) instead of cutting: the browser keeps a picture of
+// the page as it was and fades the new one in over it. The new page is drawn after the hashchange event
+// (the router reads the hash; React commits in a microtask), so the picture of it is taken a task later.
+// While it runs, <html data-route-fade> tells PageStage (MotionPrimitives.jsx) not to fade the page twice.
+const CROSSFADE_MS = 150;
+/** change() moves the page to `hash`; with a cross-fade where the browser can and motion is welcome. */
+export function crossfade(hash, change) {
+  const url = hash.startsWith("#") ? hash : `#${hash}`;
+  if (typeof document === "undefined" || !document.startViewTransition || window.location.hash === url || window.matchMedia?.("(prefers-reduced-motion: reduce)").matches) return change();
+  const root = document.documentElement;
+  let transition;
+  try {
+    transition = document.startViewTransition(
+      () =>
+        new Promise((resolve) => {
+          let settled = false;
+          const done = () => {
+            if (settled) return;
+            settled = true;
+            window.removeEventListener("hashchange", done);
+            setTimeout(resolve, 0);
+          };
+          window.addEventListener("hashchange", done);
+          root.dataset.routeFade = "";
+          change();
+          setTimeout(done, 200); // no hashchange came: never hold the page
+        }),
+    );
+  } catch {
+    change();
+    return;
+  }
+  transition.ready
+    .then(() => root.animate({ opacity: [0, 1] }, { duration: CROSSFADE_MS, easing: "ease-out", pseudoElement: "::view-transition-new(root)" }))
+    .catch(() => {});
+  transition.finished.finally(() => delete root.dataset.routeFade).catch(() => {});
 }
 
 export function useBackClose(active, onClose) {

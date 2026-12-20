@@ -464,6 +464,8 @@ body {
   .composer-box textarea { transition: height 160ms cubic-bezier(0.2, 0, 0, 1); }
   /* A list row or card that appears (an engine card moving between lists, a freshly loaded row). */
   .row-in { animation: thread-in 240ms cubic-bezier(0.16, 1, 0.3, 1) both; }
+  /* A page that replaces another without a cross-fade (MotionPrimitives.jsx PageStage). */
+  .g-page-in { animation: fade-in 160ms cubic-bezier(0.22, 1, 0.36, 1) both; }
 }
 @keyframes thread-in {
   from { opacity: 0; transform: translateY(6px); }
@@ -595,7 +597,7 @@ body {
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .press, .pop, .pop[data-state="closed"], .overlay, .overlay[data-state="closed"], .msg-in, .g-send-state, .row-in, .g-banner-in { animation: none; transition: none; }
+  .press, .pop, .pop[data-state="closed"], .overlay, .overlay[data-state="closed"], .msg-in, .g-send-state, .row-in, .g-banner-in, .g-page-in { animation: none; transition: none; }
   .composer-box textarea { transition: none; }
   .effort-thumb { transition: none; }
 }
