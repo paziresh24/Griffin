@@ -16,7 +16,7 @@ import { createApp } from "./app.mjs";
 import { createDualServer, loadTls, parseTrustedProxies } from "./listen.mjs";
 import { ASK_REQUESTER_TOOL, ASK_TOOL, createAsks } from "./asks.mjs";
 import { isStandingClaim, ownerClaim, ownerReached, trackOwnerReach, unaskedWaitNudge, unbackedAnswerNudge, waitingOnOwner } from "./owner-reach.mjs";
-import { ASK_AGENT_TOOL, CONSULT_TOOL, DELEGATE_TOOL, RUN_WORKERS_TOOL, SUBTASKS_TOOL, CONSULT_MAX_TURNS, CONSULT_WITHHELD, WRITE_LANE_TOOLS, consultCandidates, consultOf, createPeers, resolveConsultAccounts } from "./peers.mjs";
+import { ASK_AGENT_TOOL, CONSULT_TOOL, DELEGATE_TOOL, RUN_WORKERS_TOOL, SUBTASKS_TOOL, CONSULT_MAX_TURNS, CONSULT_WITHHELD, SELF_HOP_KEY, consultCandidates, consultOf, createPeers, resolveConsultAccounts } from "./peers.mjs";
 import { approvePendingNotes, createKnowledge, createKnowledgeTouchGate, createNote, deleteNote, knowledgeAutoApprove, editNote, injectableNotes, listAgentNotes, listTrash, purgeNote, playbookIndex, readAudit, relevantNotes, restoreNote, reviewedRunbooks, setNoteReviewed } from "./knowledge.mjs";
 import { createChatTrust } from "./knowledge-trust.mjs";
 import { createOwnerExecTrust, markOwnerExec } from "./owner-exec.mjs";
@@ -45,7 +45,7 @@ import { buildManifest, recordManifest } from "./manifest.mjs";
 import { simulateTools } from "./sim.mjs";
 import { createSpillover, spillEnabled } from "./tool-spillover.mjs";
 import { orchestratorOn, pickWorker, workerList } from "./worker-pick.mjs";
-import { WORKER_NOTE_KEY, readOnlyWorkerTools } from "./worker-tools.mjs";
+import { WORKER_NOTE_KEY, WORKER_WITHHELD } from "./worker-tools.mjs";
 import { auditSummary } from "./recall-budget.mjs";
 import { createRunner, keptList, ownerTyped } from "./runner.mjs";
 import { pickAccountHop, pickFallback, pickRoute, planFallbackMode, resetFromText, scopeSwitch, isClaudePlanLimit, soonestFutureReset } from "./plan-fallback.mjs";
@@ -3276,8 +3276,10 @@ const runner = createRunner({
     }
     const ownJob = (name, args) => name === "jobs_delete" && store.getKv(`jobfrom:${args?.id}`) === rootChatId;
     // The job's own chat runs on the owner's quota instead of the scheduler's lean one (and its
-    // rules say so, below).
-    const quotaCaller = fullGrant || (ownerJob && caller === "scheduler") ? "owner" : caller;
+    // rules say so, below). A tiered ask_agent self-child (peers.mjs SELF_HOP_KEY) runs with the
+    // quota of the chat that asked for it.
+    const selfHopQuota = store.getKv(`${SELF_HOP_KEY}${chat.id}`)?.quotaCaller;
+    const quotaCaller = fullGrant || (ownerJob && caller === "scheduler") ? "owner" : selfHopQuota || caller;
     let filtered = filterToolsByProfile(customTools, profile, { caller: quotaCaller });
     // The tool classes turned off for this person (team.mjs policy), on top of the member set.
     if (memberUserId) filtered = narrowTools(filtered, policyOf(memberRowNow));
@@ -3467,18 +3469,17 @@ const runner = createRunner({
     // A consult answers inside its call: nothing it starts may outlive it (peers.mjs).
     if (consultOf(store, chat.id)) for (const name of CONSULT_WITHHELD) delete filtered[name];
     // A side chat the owner started with «اجازهٔ تغییر فایل» off only reads and asks.
-    // An orchestrator's worker (peers.mjs run_workers) only reads: its own list of read tools, and — like a read-only
-    // side chat — no shell, no file writes and no Claude Code built-ins.
-    // A write lane (run_workers task.write/writes) keeps the read tools plus the worktree's file edits, and the
-    // chat's own file access; it runs one at a time (dag-lanes.mjs serialWrites).
+    // An orchestrator's worker (peers.mjs run_workers) is the same agent on a cheaper model: it
+    // inherits the asking chat's tools and file access (owner 2026-12-20). Only starting more agents
+    // or waiting on a person (WORKER_WITHHELD) stays with the orchestrator. A write task still runs
+    // one at a time (dag-lanes.mjs serialWrites) so two workers never edit the tree together.
     // A consult shares the asking chat's worktree: it reads it but never edits, runs a shell or commits
     // (2026-12-18: two agents in one tree raced) — its own tool set otherwise (CONSULT_WITHHELD).
     const workerNote = store.getKv(`${WORKER_NOTE_KEY}${chat.id}`);
     const workerChat = Boolean(workerNote);
-    const writeLane = Boolean(workerNote?.write);
     const consultChat = Boolean(consultOf(store, chat.id));
-    const readOnlySide = sideIsReadOnly(store, chat) || (workerChat && !writeLane) || consultChat;
-    if (workerChat) filtered = writeLane ? { ...readOnlyWorkerTools(filtered), ...Object.fromEntries(Object.entries(filtered).filter(([name]) => WRITE_LANE_TOOLS.includes(name))) } : readOnlyWorkerTools(filtered);
+    const readOnlySide = sideIsReadOnly(store, chat) || consultChat;
+    if (workerChat) for (const name of WORKER_WITHHELD) delete filtered[name];
     else if (readOnlySide && !consultChat) filtered = restrictForReadOnlySide(filtered);
 
     // A colleague's conversation (Telegram or their agent) that reached the owner is marked, so its

@@ -298,7 +298,7 @@ export function usageTokens(data) {
 const CHAT_KV_PREFIXES = [
   "manifest:", "jobrunby:", "kept:", "runq:", "todo:", "chatplan:",
   "third-party:", "mode-auto:", "mode-user:", "shell-yes:", "title-manual:",
-  "title-ev:", "peerbg:", "delegate:", "consult:", "worker:", "sharedthread:",
+  "title-ev:", "peerbg:", "delegate:", "consult:", "worker:", "selfhop:", "sharedthread:",
   "threadsubs:", "handoffchat:", "fwdback:", "tg-origin:", "origin:",
   "fork-of:", "fullaccess:", "recallaudit:",
   "pdfs:", "fast:", "resolved:", "motherof:", "side-edits:", "repomove:", "heavyok:",

@@ -37,6 +37,33 @@ export function tofuKnownHosts(env = process.env) {
   return tofuFile;
 }
 
+// ssh_exec takes a hostname or IP; ssh resolves real DNS names itself, but local aliases (the
+// owner's ssh config: db-primary, edge-router, …) exist only in a ~/.ssh/config that neither the
+// broker nor the app container has. SSH_HOST_ALIASES names them for both: comma-separated
+// "alias=host[:port]" entries (e.g. "db-primary=10.20.0.69"). Only the address (and an optional
+// port) comes from an alias — the login user and the key stay ssh_exec's own read-only ones.
+export function parseHostAliases(spec) {
+  const map = new Map();
+  for (const raw of String(spec || "").split(",")) {
+    const item = raw.trim();
+    const eq = item.indexOf("=");
+    if (eq <= 0) continue;
+    const name = item.slice(0, eq).trim().toLowerCase();
+    const m = /^([A-Za-z0-9][A-Za-z0-9._-]{0,252})(?::(\d{1,5}))?$/.exec(item.slice(eq + 1).trim());
+    if (!/^[a-z0-9][a-z0-9._-]{0,252}$/.test(name) || !m) continue;
+    const port = m[2] ? Number(m[2]) : null;
+    if (m[2] && !(port >= 1 && port <= 65535)) continue;
+    map.set(name, { host: m[1], ...(port ? { port } : {}) });
+  }
+  return map;
+}
+
+export function resolveHostAlias(host, env = process.env) {
+  const raw = String(host || "");
+  const alias = parseHostAliases(genv("SSH_HOST_ALIASES", "", env)).get(raw.toLowerCase());
+  return alias || { host: raw };
+}
+
 // Runs one remote command with the owner key from the vault (or the target's own keyFile — the
 // sandbox has a dedicated key, never the owner's). The key lives in a 0600 temp file only for the
 // duration of the call.

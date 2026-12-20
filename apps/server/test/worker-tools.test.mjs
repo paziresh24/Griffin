@@ -7,14 +7,14 @@ const READS = [
   "grafana_query", "grafana_dashboard", "grafana_panel_query", "metrics_query", "s3_list", "s3_get", "http_check", "dns_lookup",
   "tls_check", "repo_read", "repo_search", "repo_list", "arvan_dns_records", "arvan_reports", "nsin_dns_records", "nsin_analytics_query",
   "mikrotik_print", "mikrotik_ping", "jobs_list", "knowledge_list", "web_fetch", "web_search", "alerts_active", "incidents_list", "list_agents",
-  "tool_output_read", "vcenter_vms", "ssh_status",
+  "tool_output_read", "vcenter_vms", "ssh_status", "ssh_exec",
 ];
 const WRITES = [
   "kube_create", "kube_delete", "kube_exec", "kube_copy_secret", "kube_secret", "gitlab_propose", "gitlab_project_member", "repo_write", "repo_edit",
   "repo_git", "repo_push", "git_push", "git_clone", "telegram_send", "telegram_read", "telegram_dialogs", "chat_read", "chat_send", "chat_list",
   "ask_owner", "ask_requester", "ask_agent", "owner_task", "delegate", "subtasks", "run_workers", "consult", "jobs_create", "jobs_run",
   "arvan_dns_create", "arvan_cache_purge", "nsin_cache_purge", "nsin_dns_update", "mikrotik_exec", "mikrotik_api", "mikrotik_set_enabled",
-  "infisical_get", "infisical_list", "infisical_upsert", "browser_open", "browser_click", "chrome_eval", "chrome_snapshot", "debug_exec", "ssh_exec",
+  "infisical_get", "infisical_list", "infisical_upsert", "browser_open", "browser_click", "chrome_eval", "chrome_snapshot", "debug_exec",
   "knowledge_write", "knowledge_edit", "agent_settings_set", "peer_invite", "notify_owner", "tell_owner", "build_tool", "self_fix", "engine_manage",
   "mcp_server_add", "network_ask", "network_send_file", "vcenter_vm_create",
 ];
@@ -60,4 +60,16 @@ test("pg_query is not read-only anywhere but a worker, which gets it with write 
   await kept.pg_query.execute({ sql: "delete from x", write: true });
   assert.equal(seen.write, false);
   assert.deepEqual(droppedTools({ pg_query: { execute() {} }, kube_delete: {} }), ["kube_delete"]);
+});
+
+// 2026-12-20: a worker inherits the asking chat's tools; only starting more agents or waiting on a
+// person stays with the orchestrator.
+test("workers keep every inherited tool except starting agents or asking a person", async () => {
+  const { WORKER_WITHHELD } = await import("../src/worker-tools.mjs");
+  for (const n of ["ask_agent", "delegate", "subtasks", "consult", "run_workers", "ask_owner", "ask_requester", "owner_task", "build_tool", "network_ask", "team_ask", "chat_send"]) {
+    assert.ok(WORKER_WITHHELD.has(n), n);
+  }
+  for (const n of ["ssh_exec", "debug_exec", "kube_get", "kube_exec", "repo_write", "gitlab_propose", "web_search", "infisical_get", "telegram_send"]) {
+    assert.ok(!WORKER_WITHHELD.has(n), n);
+  }
 });

@@ -153,6 +153,21 @@ export function sshHostKey(raw) {
   }
   return host;
 }
+// ssh_exec accepts the install's SSH_HOST_ALIASES (broker ssh.mjs: "name=host[:port],…"): resolve
+// a name the same way before the own-host check, so an alias that points at Griffin's own servers
+// still asks like the IP it names.
+function sshAliasHost(raw, env = process.env) {
+  const host = String(raw || "").trim().toLowerCase();
+  const spec = env.GRIFFIN_SSH_HOST_ALIASES || "";
+  for (const item of spec.split(",")) {
+    const eq = item.indexOf("=");
+    if (eq <= 0 || item.slice(0, eq).trim().toLowerCase() !== host) continue;
+    const m = /^([A-Za-z0-9][A-Za-z0-9._-]{0,252})(?::(\d{1,5}))?$/.exec(item.slice(eq + 1).trim());
+    if (m) return m[1];
+  }
+  return raw;
+}
+
 // The owner's kubeconfig on the bastions is readable by the griffin user (/home/griffin/.kube/owner):
 // a plain ssh_exec read of it is a full cluster-admin credential, so it is never free.
 const OWNER_KUBECONFIG = /\.kube\/owner\b|kube\/owner\b|KUBECONFIG=\S*owner/;
@@ -237,7 +252,7 @@ export function classify(name, args = {}) {
     // debug_exec there, whoever the user (security audit 2026-10-29: ssh_exec to the app host was free while
     // debug_exec host "griffin" asked).
     if (OWNER_KUBECONFIG.test(command)) return { approve: "خواندن/استفاده از kubeconfig مالک (griffin-owner) روی bastion" };
-    const host = sshHostKey(args?.host);
+    const host = sshHostKey(sshAliasHost(args?.host));
     if (host === "loopback" || ownHosts().has(host) || ownHosts().has(host.replace(/\.(local|lan|internal|localdomain|home\.arpa)$/, ""))) return { approve: `اجرای دستور با SSH روی سرور خودِ گریفین (${args?.host})` };
     // The user griffin is read-only by construction (no sudo but docker ps/logs, no write to anyone's
     // files), so asking added nothing. Another user asks.

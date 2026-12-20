@@ -277,7 +277,7 @@ test("a consult never edits, runs a shell or commits in the tree it shares; its 
   assert.match(description, /READ-ONLY/);
   assert.ok(peers.consultTool(parent.id).inputSchema.properties.continue);
   const index = fs.readFileSync(new URL("../src/index.mjs", import.meta.url), "utf8");
-  assert.match(index, /readOnlySide = sideIsReadOnly\(store, chat\) \|\| \(workerChat && !writeLane\) \|\| consultChat/, "no Claude Code built-ins or local writes in a consult");
+  assert.match(index, /readOnlySide = sideIsReadOnly\(store, chat\) \|\| consultChat/, "no Claude Code built-ins or local writes in a consult");
   done();
 });
 

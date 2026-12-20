@@ -542,3 +542,20 @@ test("the ops room reads inside a pod without asking: rabbitmqctl listings yes, 
   await purge;
   assert.equal(ran, 1, "a change still goes through the gate (refused in the unattended ops room)");
 });
+
+// An ssh_exec alias from SSH_HOST_ALIASES pointing at Griffin's own server must ask like the IP
+// it names, not slip past the own-host check.
+test("ssh_exec resolves SSH_HOST_ALIASES before the own-host check", () => {
+  const prev = { a: process.env.GRIFFIN_SSH_HOST_ALIASES, o: process.env.GRIFFIN_OWN_HOSTS };
+  process.env.GRIFFIN_SSH_HOST_ALIASES = "own-alias=10.20.0.46,outside-alias=10.0.0.9";
+  process.env.GRIFFIN_OWN_HOSTS = "10.20.0.46";
+  try {
+    assert.ok(classify("ssh_exec", { host: "own-alias", command: "hostname" })?.approve, "an alias to the own host asks like the IP");
+    assert.equal(classify("ssh_exec", { host: "outside-alias", command: "hostname" }), null);
+  } finally {
+    for (const [k, v] of [["GRIFFIN_SSH_HOST_ALIASES", prev.a], ["GRIFFIN_OWN_HOSTS", prev.o]]) {
+      if (v === undefined) delete process.env[k];
+      else process.env[k] = v;
+    }
+  }
+});
