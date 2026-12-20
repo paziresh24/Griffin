@@ -1,4 +1,4 @@
-import { AGENT_ID, CORE_TOOLS } from "./registry.mjs";
+import { AGENT_ID, CORE_TOOLS, MAX_INSTRUCTIONS } from "./registry.mjs";
 import { SELF_MGMT_TOOLS, unique } from "./profiles.mjs";
 import { normalizeProvider } from "../providers/ids.mjs";
 
@@ -24,7 +24,7 @@ export function agentPayload(raw = {}, { builtIn = false } = {}) {
     label: str(raw.label, 120).trim() || id,
     domain: str(raw.domain, 500),
     blurb: str(raw.blurb, 500),
-    instructions: str(raw.instructions, 20_000),
+    instructions: str(raw.instructions, MAX_INSTRUCTIONS),
     provider: normalizeProvider(raw.provider),
     model: raw.model ? str(raw.model, 120) : null,
     tools: unique([...tools, ...SELF_MGMT_TOOLS]),
@@ -34,7 +34,7 @@ export function agentPayload(raw = {}, { builtIn = false } = {}) {
 }
 
 /** Who may call this agent, and with which tools. Owner always may. */
-function normalizeCallers(raw) {
+export function normalizeCallers(raw) {
   const out = {};
   if (raw && typeof raw === "object") {
     for (const [caller, quota] of Object.entries(raw)) {

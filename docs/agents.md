@@ -14,7 +14,7 @@ delegating, charts, files, notes, jobs, messengers. Everything else you add.
 |---|---|
 | `id` | the handle other agents use (`delegate {agent: "release-manager"}`), and its workspace directory |
 | `label`, `domain` | how it appears in the UI and in `list_agents`, so peers know what it is for |
-| `instructions` | the agent's own brief, appended to the shared core rules on every run |
+| `instructions` | the agent's own brief, appended to the shared core rules on every run (at most 20,000 characters) |
 | `provider`, `model` | Cursor or Claude, and which model |
 | `tools` / `allTools` | what it may use at all: a named list, or everything this install has |
 | `callers` | who may call it, and which subset of its tools they get |
@@ -52,7 +52,8 @@ waits; in an unattended chain (a job, the ops room) it is refused. Every decisio
 
 ## Create one
 
-From the UI: **#/agents → ایجنت جدید**, then set its tools and callers on the detail page.
+From the UI: **#/agents → ایجنت جدید**, then set its tools on the detail page; the page also shows who may
+call it. Callers are set from the API (`callers` in `POST` or `PATCH /api/agents/:id`).
 
 From the API:
 
@@ -107,3 +108,32 @@ delegation can never be used to reach a tool the caller was not given.
 
 `list_agents` is how an agent discovers who exists — ids, labels and domains come from the same
 table you edit, so a new agent is immediately visible to the others.
+
+## Callers when you change tools
+
+`callers` is optional. Without it, a new agent gets the default rows: the owner and `griffin` use all
+of its tools, `team` too, `scheduler` all but the questions only a person can answer. With it, the rows
+are exactly yours. A row can only name tools the agent has; a name it does not have is dropped.
+
+When the tool list changes later (`tools`, `enable`, `disable`), default rows follow the new list.
+Rows you wrote keep your choice: a tool you enable is not handed to any caller, a tool you disable
+leaves every row. Send `callers` again to change them.
+
+A specialist calling another specialist (`ask_agent` from `ui-designer` to `ux-architect`) is a caller
+too: without a `ui-designer` row on `ux-architect`, that run gets none of `ux-architect`'s tools. A call
+back up the chain (`griffin → ui-designer → griffin`) is refused as a loop.
+
+## What a tool list does not cover
+
+The tool list and the caller rows decide Griffin's own tools. In the owner's own chains (his chat, and
+the agents it calls) the engine also brings its file and shell tools — Claude Code's built-ins, or the
+same set (`Bash`, `Read`, `Write`, `Edit`, `Glob`, `Grep`) on other engines — with the reach the root
+chat's mode gives them (`agent` mode: the whole machine). A "read-only" tool list is not a read-only agent
+there; the chat's mode and the approval gate are the control. A colleague's or a peer's chain gets none.
+
+## Knowledge notes for the agents
+
+`POST /api/knowledge/:agent/note` writes a new note (`{file?, title, body, reviewed?}`; owner only). The
+same checks as `knowledge_write` apply (size, secrets); `reviewed: true` puts it in that agent's prompt
+from its next run. An existing note is edited with `PUT` on the same path. An agent reads another
+agent's notes with `knowledge_list {agent}`.

@@ -156,9 +156,11 @@ export function promisesWork(text) {
 
 // Read-only calls the model issued in one round run concurrently (it already declared them
 // independent by batching them). Anything that can change state or ask a human stays sequential,
-// so a cancel mid-batch still stops the rest (2026-10-06).
+// so a cancel mid-batch still stops the rest (2026-10-06). ask_agent: each ask blocks up to 3 minutes
+// and asks to different agents are meant to run side by side (peers.mjs); a cancel stops every one
+// of them (index.mjs onCancel → cancelChildren).
 const PARALLEL_SAFE =
-  /^(Read|Glob|Grep|kube_(get|status|logs|df)|gitlab_(file|search|projects|commits)|infisical_(list|get|projects|access)|http_check|dns_lookup|tls_check|web_search|web_fetch|metrics_query|grafana_(search|dashboard|panel_query|query)|alerts_active|s3_list|knowledge_list|incidents_list|incident_history|list_agents|mikrotik_print|mikrotik_ping|nsin_edge_ranges|arvan_(domains|dns_records|dns_export|dnssec|cache_settings|purge_tags))$/;
+  /^(ask_agent|Read|Glob|Grep|kube_(get|status|logs|df)|gitlab_(file|search|projects|commits)|infisical_(list|get|projects|access)|http_check|dns_lookup|tls_check|web_search|web_fetch|metrics_query|grafana_(search|dashboard|panel_query|query)|alerts_active|s3_list|knowledge_list|incidents_list|incident_history|list_agents|mikrotik_print|mikrotik_ping|nsin_edge_ranges|arvan_(domains|dns_records|dns_export|dnssec|cache_settings|purge_tags))$/;
 export function parallelSafe(call) {
   const args = call?.args || {};
   if (call?.name === "debug_exec") return !args.host || args.host === "sandbox";

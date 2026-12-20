@@ -3,7 +3,7 @@ import { reportRunError } from "./sentry.mjs";
 import { DatabaseSync } from "node:sqlite";
 import { EventEmitter } from "node:events";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
-import { AGENTS, DEFAULT_AGENT, SPECIALIST_AGENTS, registerAgent, specialistsOff, unregisterAgent } from "./agents/registry.mjs";
+import { AGENTS, DEFAULT_AGENT, MAX_INSTRUCTIONS, SPECIALIST_AGENTS, registerAgent, specialistsOff, unregisterAgent } from "./agents/registry.mjs";
 import { seedProfilesFromRegistry, unique } from "./agents/profiles.mjs";
 import { normalizeProvider } from "./providers/ids.mjs";
 import { nameOf } from "./profile.mjs";
@@ -3215,7 +3215,12 @@ export function openStore(file, { seedProvider, coalesceMs = Number(process.env.
       const at = now();
       const existing = store.getAgentProfile(id);
       const toolsJson = JSON.stringify(unique(Array.isArray(tools) ? tools : []));
-      const metaJson = JSON.stringify(meta && typeof meta === "object" ? meta : {});
+      // The instructions live in the column and in meta.instructions (the agents page, agent_settings_*
+      // and modules wrote only meta, the prompt read the column first: an edit never reached a run).
+      // Both are written the same; meta wins when a caller gave it.
+      const metaObj = meta && typeof meta === "object" ? meta : {};
+      instructions = String(typeof metaObj.instructions === "string" ? metaObj.instructions : instructions || "").slice(0, MAX_INSTRUCTIONS);
+      const metaJson = JSON.stringify({ ...metaObj, instructions });
       // An extra account (claude-zai, claude-custom …) is only known once setAccounts ran, which is
       // after openStore seeds the profiles: a seed that only adds tools must not turn the stored
       // account into cursor (an install once lost its engine on an update).
@@ -3261,6 +3266,8 @@ export function openStore(file, { seedProvider, coalesceMs = Number(process.env.
       }
       if (Array.isArray(patch.disabled)) meta.disabled = unique(patch.disabled);
 
+      // An instructions patch reaches both copies (upsertAgentProfile keeps them equal).
+      if (patch.instructions !== undefined) meta.instructions = String(patch.instructions);
       let tools = patch.tools !== undefined ? unique(patch.tools) : current.tools;
       // An explicit tool list means leaving "every tool" mode.
       if (patch.tools !== undefined && patch.allTools === undefined && patch.allPlatform === undefined) {
@@ -3274,7 +3281,7 @@ export function openStore(file, { seedProvider, coalesceMs = Number(process.env.
         label: patch.label !== undefined ? String(patch.label).slice(0, 120) : current.label,
         domain: patch.domain !== undefined ? String(patch.domain).slice(0, 500) : current.domain,
         blurb: patch.blurb !== undefined ? String(patch.blurb).slice(0, 500) : current.blurb,
-        instructions: patch.instructions !== undefined ? String(patch.instructions).slice(0, 20_000) : current.instructions,
+        instructions: meta.instructions,
         provider: patch.provider !== undefined ? patch.provider : current.provider,
         model: patch.model !== undefined ? (patch.model || null) : current.model,
         tools,
@@ -3343,16 +3350,19 @@ function profileFromRow(row) {
   } catch {
     meta = {};
   }
+  meta = meta && typeof meta === "object" ? meta : {};
+  // A row saved before the two copies were kept equal: meta.instructions is the newer one (only edits wrote it).
+  const instructions = typeof meta.instructions === "string" ? meta.instructions : row.instructions || "";
   return {
     id: row.id,
     label: row.label,
     domain: row.domain || "",
     blurb: row.blurb || "",
-    instructions: row.instructions || "",
+    instructions,
     provider: row.provider || "cursor",
     model: row.model || null,
     tools: Array.isArray(tools) ? tools : [],
-    meta: meta && typeof meta === "object" ? meta : {},
+    meta: { ...meta, instructions },
     built_in: Boolean(row.built_in),
     created_at: row.created_at,
     updated_at: row.updated_at,

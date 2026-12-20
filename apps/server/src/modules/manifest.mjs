@@ -15,6 +15,8 @@ const SLOT = /^[a-z][a-z0-9-]{1,40}$/;
 const CATEGORIES = new Set(["team", "support", "ops", "dev", "tools", "other"]);
 
 const fail = (id, message) => Object.assign(new Error(`module ${id}: ${message}`), { code: "invalid" });
+// agents/registry.mjs MAX_INSTRUCTIONS (not imported: this file stays pure).
+const MAX_INSTRUCTIONS = 20_000;
 const str = (value, max) => (typeof value === "string" ? value.trim().slice(0, max) : "");
 
 /** An id usable as a tool-name prefix: `mr-explainer` -> `mr_explainer`. */
@@ -79,7 +81,7 @@ export function parseManifest(raw, dirName) {
     if (agentId !== id && !agentId.startsWith(`${id}-`)) throw fail(id, `agent id «${agentId}» must be «${id}» or start with «${id}-»`);
     if (!str(a.label, 60) || !str(a.domain, 500)) throw fail(id, `agent «${agentId}» needs a label and a domain`);
     const tools = (Array.isArray(a.tools) ? a.tools : []).map(String);
-    return { id: agentId, label: str(a.label, 60), domain: str(a.domain, 500), blurb: str(a.blurb, 500), instructions: str(a.instructions, 6000), tools };
+    return { id: agentId, label: str(a.label, 60), domain: str(a.domain, 500), blurb: str(a.blurb, 500), instructions: str(a.instructions, MAX_INSTRUCTIONS), tools };
   });
 
   const tools = (Array.isArray(raw.tools) ? raw.tools : []).map((t) => {

@@ -12,6 +12,9 @@ import { genv } from "../env.mjs";
 
 export const DEFAULT_AGENT = "griffin";
 
+/** The longest instructions an agent may carry: the API, the agents page, agent_create/settings and imports. */
+export const MAX_INSTRUCTIONS = 20_000;
+
 export function isSpecialistTool(name) {
   const n = String(name);
   return n.startsWith("arvan_") || n.startsWith("nsin_");

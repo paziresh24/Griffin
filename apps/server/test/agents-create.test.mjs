@@ -5,7 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import { openStore } from "../src/db.mjs";
 import { AGENTS, agentIdError, resolveAgentId } from "../src/agents/registry.mjs";
-import { createCustomAgent, customCallers } from "../src/agents/create.mjs";
+import { createCustomAgent, customCallers, MAX_INSTRUCTIONS } from "../src/agents/create.mjs";
 import { createAgentSettingsTools } from "../src/agents/settings-tools.mjs";
 import { resolveEnabledTools, seedProfilesFromRegistry } from "../src/agents/profiles.mjs";
 import { buildRules } from "../src/prompt.mjs";
@@ -66,7 +66,7 @@ test("createCustomAgent refuses bad names, ids, tools and duplicates", () => {
   refuse({ tools: ["rm_everything"] }, /unknown tools/);
   refuse({ tools: ["agent_create"] }, /edit agents/);
   refuse({ provider: "nonsense" }, /unknown engine/);
-  refuse({ instructions: "x".repeat(6001) }, /at most/);
+  refuse({ instructions: "x".repeat(MAX_INSTRUCTIONS + 1) }, /at most/);
   createCustomAgent({ store, catalogNames: CATALOG, input: { ...base, id: "analyst" }, ...engine });
   refuse({ id: "analyst" }, /already exists/);
   assert.equal(agentIdError("report-writer"), null);
