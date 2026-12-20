@@ -19,9 +19,17 @@ import { applyDocumentLang, isRtl, t } from "./i18n.js";
 import { ASK_EVENT, catchAskLink } from "./ask-link.js";
 import { installClipboardFallback } from "./copy.js";
 import { watchFullscreenTables } from "./dir.js";
+import { preloadMarkdown } from "./components/Markdown.jsx";
 
 installClipboardFallback();
 watchFullscreenTables();
+
+// A chat (or a shared one) needs its markdown chunk at once: it starts loading beside the page. The
+// home page and the sections fetch it when the browser is idle, before the first chat is opened.
+if (/^(#\/?)?$|^#\/(settings|jobs|agents|incidents|peers|workbench|inbox|setup|m)\b/.test(window.location.hash)) {
+  if (window.requestIdleCallback) window.requestIdleCallback(() => preloadMarkdown(), { timeout: 5000 });
+  else setTimeout(preloadMarkdown, 3000);
+} else preloadMarkdown();
 
 watchStaleChunks();
 applyDocumentLang();

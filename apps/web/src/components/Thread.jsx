@@ -4,8 +4,6 @@ import { createContext, memo, useContext, useEffect, useLayoutEffect, useMemo, u
 import {
   ActionBarPrimitive, AttachmentPrimitive, ComposerPrimitive, MessagePrimitive, ThreadPrimitive, unstable_useComposerInput, useAui, useAuiEvent, useAuiState,
 } from "@assistant-ui/react";
-import { Streamdown } from "streamdown";
-import { code } from "@streamdown/code";
 import { motion } from "motion/react";
 import { Collapse } from "./MotionPrimitives.jsx";
 import { humanModelName } from "../model-names.js";
@@ -18,7 +16,7 @@ import { ToolCard } from "./Tool.jsx";
 import { ChatFind } from "./ChatFind.jsx";
 import { formatAnsweredAt, formatDuration, splitRun, toolProps, WorkLog } from "./Work.jsx";
 import { cleanMarkdownText, textDir } from "../dir.js";
-import { DirBlock } from "./DirBlock.jsx";
+import { Markdown } from "./Markdown.jsx";
 import { filesLine, rewindChoices, textBackToBox } from "../rewind.js";
 import { AgentGlyph, EffortPicker, ModeToggle, ModelPicker, loadDoctor, useRunAccount } from "./Controls.jsx";
 import { agentMeta } from "../brand.js";
@@ -190,7 +188,6 @@ function useSettle(viewport, content, settled, hasMessages, skip) {
   }, [viewport, content, settled, hasMessages, skip]);
 }
 
-const plugins = { code };
 // Code blocks stay compact: copy only. Tables keep download (CSV) and fullscreen — a wide table is
 // unreadable inside the chat column.
 const controls = { code: { copy: true, download: false }, table: { copy: true, download: true, fullscreen: true } };
@@ -823,7 +820,7 @@ function NoteText({ text }) {
     <div className="relative">
       <div className={`sd-block chat-text text-[13px] leading-6 [&_:is(h1,h2,h3,h4)]:my-1 [&_:is(h1,h2,h3,h4)]:text-sm [&_:is(h1,h2,h3,h4)]:font-semibold ${long && !open ? "max-h-[7.5rem] overflow-hidden [mask-image:linear-gradient(to_bottom,black_65%,transparent)]" : ""}`} dir={dir}>
         {/* A report's lines are lines (markdown would join «نامعلوم/خطا: …» onto the summary). */}
-        <Streamdown dir={dir} BlockComponent={DirBlock}>{text.replace(/([^\n])\n(?=[^\n])/g, "$1  \n")}</Streamdown>
+        <Markdown dir={dir}>{text.replace(/([^\n])\n(?=[^\n])/g, "$1  \n")}</Markdown>
       </div>
       {long ? <button type="button" onClick={() => setOpen(!open)} className="press text-xs text-primary hover:underline">{open ? t("بستن") : t("نمایش کامل")}</button> : null}
     </div>
@@ -1260,9 +1257,9 @@ const MarkdownText = memo(function MarkdownText({ text, streaming, compact = fal
   const dir = chatDir(shown);
   return (
     <div className={`sd-block ${compact ? "leading-7" : "g-answer leading-8"} [&_pre]:my-2`} dir={dir}>
-      <Streamdown dir={dir} BlockComponent={DirBlock} plugins={plugins} controls={controls} isAnimating={streaming} animated={streaming ? NOVA_WORDS : undefined} shikiTheme={shikiTheme} translations={answerLabels}>
+      <Markdown dir={dir} highlight controls={controls} isAnimating={streaming} animated={streaming ? NOVA_WORDS : undefined} shikiTheme={shikiTheme} translations={answerLabels}>
         {shown}
-      </Streamdown>
+      </Markdown>
       {capped ? (
         <button
           type="button"

@@ -1,11 +1,9 @@
 import { createContext, useContext, useEffect, useState } from "react";
 import { DotsSpinner } from "./Spinner.jsx";
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
-import { Streamdown } from "streamdown";
-import { code } from "@streamdown/code";
 import { agentMeta, BRAND } from "../brand.js";
 import { targetLook, textDir } from "../dir.js";
-import { DirBlock } from "./DirBlock.jsx";
+import { Markdown } from "./Markdown.jsx";
 import { api, navigate, useRoute } from "../api.js";
 import { AskCard } from "./Ask.jsx";
 import { ASKS_INSIDE, chatAsk } from "../ask.js";
@@ -38,7 +36,6 @@ import { todoList } from "../todos.js";
 // the child chat while it works instead of only after it finishes.
 export const ChatChildrenContext = createContext([]);
 
-const mdPlugins = { code };
 // Same object every render, so Streamdown's memo holds (see Thread.jsx).
 const shikiTheme = ["github-light", "github-dark"];
 
@@ -560,9 +557,9 @@ function PeerMarkdown({ text }) {
   const dir = textDir(text) === "ltr" ? "ltr" : "rtl";
   return (
     <div className="sd-block chat-text leading-7 [&_pre]:my-2 [&_table]:my-2" dir={dir}>
-      <Streamdown dir={dir} BlockComponent={DirBlock} plugins={mdPlugins} shikiTheme={shikiTheme}>
+      <Markdown dir={dir} highlight shikiTheme={shikiTheme}>
         {text}
-      </Streamdown>
+      </Markdown>
     </div>
   );
 }

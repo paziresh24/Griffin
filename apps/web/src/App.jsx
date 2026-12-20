@@ -112,10 +112,18 @@ const PeersPage = lazyPage("PeersPage");
 const InboxPeoplePage = lazyPage("InboxPeoplePage");
 const SettingsPage = lazyPage("SettingsPage");
 const WorkbenchPage = lazyPage("WorkbenchPage");
+// A page's chunk is fetched when the pointer or focus reaches a link to it (or a finger touches one):
+// fetching every page at idle cost each visit ~600 KB (the settings pages share one chunk) that most
+// visits never open. A link reached is opened a few hundred ms later, by when the chunk is usually here.
+const PAGE_OF_ROUTE = { agents: "AgentsPage", jobs: "JobsPage", incidents: "IncidentsPage", peers: "PeersPage", inbox: "InboxPeoplePage", settings: "SettingsPage", workbench: "WorkbenchPage" };
 function prefetchPages() {
-  const fetchAll = () => Object.entries(PAGE_CHUNKS).forEach(([name, load]) => load().then((m) => { if (m?.[name]) fetchedPages[name] = m[name]; }, () => {}));
-  if (window.requestIdleCallback) window.requestIdleCallback(fetchAll, { timeout: 4000 });
-  else setTimeout(fetchAll, 2000);
+  const onIntent = (event) => {
+    const href = event.target?.closest?.('a[href^="#/"]')?.getAttribute("href") || "";
+    const name = PAGE_OF_ROUTE[href.slice(2).split(/[/?]/)[0]];
+    if (!name || fetchedPages[name]) return;
+    PAGE_CHUNKS[name]().then((m) => { if (m?.[name]) fetchedPages[name] = m[name]; }, () => {});
+  };
+  for (const type of ["pointerover", "focusin", "touchstart"]) document.addEventListener(type, onIntent, { capture: true, passive: true });
 }
 const SetupPage = lazy(() =>
   import("./components/Setup.jsx").then((m) => ({

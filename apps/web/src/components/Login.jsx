@@ -1,9 +1,10 @@
-import { useEffect, useState } from "react";
+import { Suspense, lazy, useEffect, useState } from "react";
 import { Fingerprint, KeyRound, ShieldCheck } from "lucide-react";
-import { browserSupportsWebAuthn, startAuthentication } from "@simplewebauthn/browser";
 import { BRAND, iconUrl } from "../brand.js";
 import { loginError } from "../login-error.js";
-import { TwoStepSection } from "./TwoStep.jsx";
+// Passkeys and the two-step setup load when used: the sign-in page and the app no longer carry them.
+const TwoStepSection = lazy(() => import("./TwoStep.jsx").then((m) => ({ default: m.TwoStepSection })));
+const canPasskey = () => typeof window.PublicKeyCredential === "function";
 import { setAuthMe } from "../auth-me.js";
 import { t } from "../i18n.js";
 
@@ -71,7 +72,9 @@ function RequiredTwoStep({ onDone }) {
             <p className="text-xs leading-5 text-muted-foreground">{t("از این به بعد ورود با توکن به‌تنهایی کافی نیست؛ یک بار اپ Authenticator گوشی را وصل کنید.")}</p>
           </div>
         </div>
-        <TwoStepSection required onDone={onDone} />
+        <Suspense fallback={null}>
+          <TwoStepSection required onDone={onDone} />
+        </Suspense>
         {/* Not now, or not this person: leave the session (audit 12-17: no exit from this screen). */}
         <button
           type="button"
@@ -98,7 +101,7 @@ function Login({ onDone }) {
   // A passkey for this name (Windows Hello, Touch ID, a phone) signs in alone — no token, no code.
   const [passkey, setPasskey] = useState(false);
   useEffect(() => {
-    if (!window.isSecureContext || !browserSupportsWebAuthn()) return;
+    if (!window.isSecureContext || !canPasskey()) return;
     post("/api/auth/passkey/options", { probe: true })
       .then((r) => r.json())
       .then((r) => setPasskey(Boolean(r.available)), () => {});
@@ -110,6 +113,7 @@ function Login({ onDone }) {
     try {
       const { challengeId, options } = await (await post("/api/auth/passkey/options", {})).json();
       if (!challengeId) return setPasskey(false);
+      const { startAuthentication } = await import("@simplewebauthn/browser");
       const response = await startAuthentication({ optionsJSON: options });
       const done = await post("/api/auth/passkey/login", { challengeId, response });
       if (done.ok) return onDone();

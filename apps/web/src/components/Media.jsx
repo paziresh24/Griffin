@@ -1,10 +1,9 @@
 import { useEffect, useState } from "react";
 import { Download, ExternalLink, FileText, Maximize2 } from "lucide-react";
-import { Streamdown } from "streamdown";
 import { useApiBase } from "../base.js";
 import { textDir } from "../dir.js";
 import { t } from "../i18n.js";
-import { DirBlock } from "./DirBlock.jsx";
+import { Markdown } from "./Markdown.jsx";
 import { openImageLightbox } from "./ImageLightbox.jsx";
 import { holdLayout } from "../layout-hold.js";
 
@@ -131,7 +130,7 @@ function TextView({ url, type }) {
     const dir = textDir(text) === "ltr" ? "ltr" : "rtl";
     return (
       <div className="scrollbar-thin sd-block max-h-[32rem] overflow-auto rounded-md border px-4 py-3 text-sm" dir={dir}>
-        <Streamdown dir={dir} BlockComponent={DirBlock}>{text}</Streamdown>
+        <Markdown dir={dir}>{text}</Markdown>
       </div>
     );
   }
