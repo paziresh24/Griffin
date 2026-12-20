@@ -23,8 +23,17 @@ export function versionShell(html, { css = "0", icon = "0" } = {}) {
     .replace(/(href=")\/icon\.svg(?:\?[^"]*)?(")/g, `$1/icon.svg?v=${icon}$2`);
 }
 
-/** Hono handler: the shell with versioned look links, never cached by the browser or the CDN. */
-export function shellHandler({ webDist, brandDir }) {
+/** The shell's <html lang dir> in a language (the page reads it as the default before any pick of its own). */
+export function langShell(html, lang) {
+  return String(html).replace(/<html([^>]*?)\slang="[^"]*"\s+dir="[^"]*"/, `<html$1 lang="${lang === "en" ? "en" : "fa"}" dir="${lang === "en" ? "ltr" : "rtl"}"`);
+}
+
+/**
+ * Hono handler: the shell with versioned look links, never cached by the browser or the CDN.
+ * `decideLang(acceptLanguage)` settles the install's language on the first visit of a new install;
+ * `langOf(c)` is the language the page opens in.
+ */
+export function shellHandler({ webDist, brandDir, decideLang = () => null, langOf = () => "fa" }) {
   const index = path.join(webDist, "index.html");
   return async (c) => {
     let html;
@@ -33,10 +42,11 @@ export function shellHandler({ webDist, brandDir }) {
     } catch {
       return c.text("not found", 404, { "cache-control": "no-store" });
     }
-    const body = versionShell(html, {
+    decideLang(c.req.header("accept-language") ?? null); // a browser sends one; a probe (curl) does not decide
+    const body = langShell(versionShell(html, {
       css: fileVersion(path.join(brandDir, "brand.css")),
       icon: fileVersion(path.join(brandDir, "icon.svg")),
-    });
+    }), langOf(c));
     return c.body(body, 200, { "content-type": "text/html; charset=utf-8", "cache-control": "no-cache, no-store, must-revalidate", "cdn-cache-control": "no-store" });
   };
 }

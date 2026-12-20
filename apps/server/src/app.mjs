@@ -1,4 +1,5 @@
 import { stallMiddleware } from "./stall.mjs";
+import { langMiddleware } from "./i18n.mjs";
 import { SCORE_ABOVE, SCORE_BELOW, resolveScore, scoreCeiling, scoreRows } from "./model-tier.mjs";
 import { canUserAccessChat, memberApiGuard, registerUserRoutes, userCaller } from "./users.mjs";
 import { CapError, openTeam, registerTeamRoutes, roleOf } from "./team.mjs";
@@ -137,6 +138,8 @@ export function createApp({ store, runner, heldToDefaults = () => false, modelUn
     }
   };
 
+  // Everything a request does speaks its reader's language (i18n.mjs).
+  app.use("*", langMiddleware);
   // What each stall of the event loop was serving (stall.mjs).
   app.use("*", stallMiddleware);
 

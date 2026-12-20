@@ -1,10 +1,12 @@
 import { genv, setConfigOverrides } from "./env.mjs";
+import { tr } from "./i18n.mjs";
 
 // Settings that used to need an env edit and a redeploy (nobody should have to leave the UI or CLI to
 // set an install up). Each one is still read through genv(), so the env stays the fallback; a
 // value set here (kv "config") wins. live:false ones are read once at start — the UI says so and
 // offers a restart. Paths, ports and the broker socket stay deploy-time on purpose.
 export const CONFIG_SCHEMA = [
+  { key: "LANGUAGE", label: "زبان پیش‌فرض این نصب: fa = فارسی، en = انگلیسی. پیام‌های سرور، تلگرام و صفحهٔ کسی که خودش زبانی انتخاب نکرده با همین است؛ هر کس از منوی کاربر یا تنظیمات زبان خودش را عوض می‌کند. اولین راه‌اندازی خودکار تعیینش می‌کند", options: ["fa", "en"], live: true },
   { key: "SIGNATURE", label: "امضای زیر پیام‌هایی که دستیار می‌فرستد (پیش‌فرض: «— نام دستیار»). {name} = نام دستیار، {owner} = نام شما، {product} = نام محصول؛ مثلاً «— {name}، دستیارِ {owner} · {product}»", live: true },
   { key: "OWNER_INFISICAL_PROJECTS", label: "پروژه‌های Infisical خود شما (نام یا شناسه، با ویرگول). خواندن و نوشتن سکرت در هر پروژهٔ دیگری اول از شما تأیید می‌گیرد؛ خالی = هر پروژه یک بار در هر گفتگو تأیید می‌گیرد", live: true },
   { key: "SETUP_ACCESS", label: "برای پرامپت راه‌اندازی: دسترسی‌ها کجاست (بدون رمز). مثلاً «شل سرور و توکن owner در Infisical پروژهٔ x، prod، مسیر /setup: کلیدهای HOST/USER/PASSWORD و OWNER_TOKEN»", live: true },
@@ -149,7 +151,7 @@ export function createConfig({ store }) {
       const saved = read();
       return CONFIG_SCHEMA.map((c) => {
         const own = saved[c.key];
-        return { ...c, value: currentValue(c.key, own ?? ""), effective: currentValue(c.key, genv(c.key, "") || ""), fromEnv: own === undefined && Boolean(genv(c.key, "")) };
+        return { ...c, label: tr(c.label), value: currentValue(c.key, own ?? ""), effective: currentValue(c.key, genv(c.key, "") || ""), fromEnv: own === undefined && Boolean(genv(c.key, "")) };
       });
     },
     set(patch) {

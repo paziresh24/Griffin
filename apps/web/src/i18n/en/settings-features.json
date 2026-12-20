@@ -189,7 +189,7 @@
   "مالک و اعضا": "Owner and members",
   "سوییچ به مدل هم‌امتیاز": "Switch to an equal-tier model",
   "وقتی سقف همهٔ حساب‌های مدلی که گفتگو یا جاب رویش است پر شد، به‌جای ۵۰ ساعت صبر، روی پروایدر دیگری با مدل هم‌رده (مثلاً Gemini ۴ به Sonnet) ادامه می‌دهد. هرگز به مدل ضعیف‌تر یا سنگین‌تر نمی‌رود.": "When every account of the model a chat or job runs on hits its limit, it continues on another provider with a model of the same tier (e.g. Gemini 4 to Sonnet) instead of waiting ~50 hours. It never moves to a weaker or heavier model.",
-  "در حالت برنامه، برنامه با یک کارت به شما و تلگرام می‌رسد و با «Approve plan» یا نوشتن «برو»، «تأیید»، «مرج کن»، «go» یا «approve» گفتگو به حالت اجرا می‌رود. فقط Claude. برای گفتگوی تازه یا بعد از راه‌اندازی دوباره اعمال می‌شود.": "In plan mode the plan reaches you and Telegram as a card; «Approve plan» or typing برو, تأیید, مرج کن, go or approve starts the work. Claude only. Applies to new chats or after a restart.",
+  "در حالت برنامه، برنامه با یک کارت به شما و تلگرام می‌رسد و با «Approve plan» یا نوشتن «برو»، «تأیید»، «مرج کن»، «go» یا «approve» گفتگو به حالت اجرا می‌رود. فقط Claude. برای گفتگوی تازه یا بعد از راه‌اندازی دوباره اعمال می‌شود.": "In plan mode the plan reaches you and Telegram as a card; «Approve plan», or typing go or approve (or the same in Persian), starts the work. Claude only. Applies to new chats or after a restart.",
   "جستجوی کنار صفحه علاوه بر عنوان گفتگو، متن پیام‌ها و پاسخ‌ها را هم می‌گردد.": "The sidebar search also looks through messages and answers, not only chat titles.",
   "فایل‌ها و نمودارهای یک پاسخ هم به تلگرام و بله فرستاده می‌شوند. خاموش: فقط متن پاسخ.": "An answer's files and charts are also sent to Telegram and Bale. Off: only the text.",
   "دستیار: به جای شما جواب می‌دهد. صندوق: هر پیام به یک چت صندوق می‌رود و بدون شما چیزی برای همکار فرستاده نمی‌شود؛ دفتر ارسال هم خودش روشن می‌شود.": "Assistant: it answers for you. Inbox: each message lands in an inbox chat and nothing reaches the colleague without you; the send ledger turns on by itself.",
@@ -206,5 +206,7 @@
   "Antigravity: مدل اجراکننده (Executor)": "Antigravity: Executor model",
   "برای مدل‌های «Orchestrator» در Antigravity، مدل اجراکننده را مشخص می‌کند؛ مثلاً gemini-helium. خالی یعنی پیش‌فرض خود agy.": "Sets the Executor model for the «Orchestrator» models in Antigravity, e.g. gemini-helium. Empty means agy's own default.",
   "Antigravity: سطح تلاش Executor": "Antigravity: Executor effort",
-  "میزان تلاش مدل اجراکننده در Orchestrator. خالی یعنی پیش‌فرض agy.": "How much effort the Executor model puts in under the Orchestrator. Empty means agy's default."
+  "میزان تلاش مدل اجراکننده در Orchestrator. خالی یعنی پیش‌فرض agy.": "How much effort the Executor model puts in under the Orchestrator. Empty means agy's default.",
+  "زبان پیش‌فرض نصب": "Install's default language",
+  "پیام‌های سرور و تلگرام، و صفحهٔ کسی که خودش زبانی انتخاب نکرده، به این زبان است. هر کس از منوی کاربر زبان خودش را عوض می‌کند. اولین راه‌اندازی از منطقهٔ زمانی سرور و زبان مرورگر تعیینش می‌کند.": "Server and Telegram messages, and the pages of anyone who hasn't picked a language, use this one. Everyone can switch their own from the user menu. First setup picks it from the server's time zone and the browser's language."
 }

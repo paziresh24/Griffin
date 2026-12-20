@@ -203,6 +203,7 @@ import { createPhoneBridge, PHONE_PATH } from "./phone-bridge.mjs";
 import { createMyBrowser, myBrowserTools, zipDir, EXTENSION_DIR } from "./my-browser.mjs";
 import { shellHandler } from "./shell.mjs";
 import { NAMES, randomName } from "./first-name.mjs";
+import { currentLang, decideInstallLanguage, requestLang } from "./i18n.mjs";
 import { probeEgress } from "./egress-probe.mjs";
 import { historyImportRoutes } from "./history-import.mjs";
 import { agentSlug, bindPersonaStore, gitPrefix, brandLine, liveOwnerName, OWNER, PERSONA, renameAssistant, saveAssistantName } from "./persona.mjs";
@@ -309,6 +310,9 @@ const mcpOauth = createMcpOauth({ mcp: createMcpServers(), secrets, log: (line) 
 const mcpClientManager = createMcpClientManager({ log: console });
 setInterval(() => mcpOauth.ensureFresh().catch(() => {}), 10 * 60_000).unref();
 const config = createConfig({ store });
+// The install's language, at first setup (i18n.mjs): Tehran time → Persian; an install set up before
+// this stays Persian; otherwise the first browser to open the page decides (shellHandler).
+decideInstallLanguage({ config, setupDone: Boolean(store.getKv("setup:done")) });
 // One-time cleanup of oversized historical events: NEVER scan the whole multi-GB events table
 // synchronously before server.listen (caused 120s+ cold-boot timeouts on a busy install). Run after boot in
 // small id-bounded slices and persist the cursor in kv so each event is checked at most once.
@@ -6001,7 +6005,7 @@ const app = createApp({
     };
     api.get("/api/setup/agent-prompt", (c) => agentPrompt(c));
     api.post("/api/setup/agent-prompt", async (c) => agentPrompt(c, await c.req.json().catch(() => ({}))));
-    api.get("/api/setup/random-name", (c) => c.json(randomName(Math.random, c.req.query("not") || "")));
+    api.get("/api/setup/random-name", (c) => c.json(randomName(Math.random, c.req.query("not") || "", currentLang())));
     // Which engine hosts this server reaches, directly and through the proxy in use (if any).
     api.get("/api/setup/egress", async (c) => {
       const proxy = env.CURSOR_PROXY || env.HTTPS_PROXY || savedProxy();
@@ -6650,12 +6654,13 @@ for (const route of ["/icon.svg", "/agents/griffin.svg"]) {
 }
 // The install's own name and colour on the home screen (the static manifest only knew one install).
 app.get("/manifest.webmanifest", async (c) => {
+  const lang = requestLang(c);
   const saved = await fs.promises.readFile(path.join(BRAND_DIR, "brand.json"), "utf8").then(JSON.parse).catch(() => null);
   return c.json({
     name: PERSONA.name,
     short_name: PERSONA.name,
-    lang: "fa",
-    dir: "rtl",
+    lang,
+    dir: lang === "fa" ? "rtl" : "ltr",
     start_url: "/",
     display: "standalone",
     background_color: "#1a120c",
@@ -6667,7 +6672,7 @@ app.get("/brand.css", async (c) => c.body(upgradeBrandCss(await fs.promises.read
 app.use("/assets/*", serveStatic({ root: WEB_DIST, precompressed: true }));
 app.get("/assets/*", (c) => c.text("not found", 404, { "cache-control": "no-store" })); // a bundle a deploy removed: never the SPA shell
 // The shell is served by us (not serveStatic) so brand.css / icon.svg get a version on their URL.
-const shell = shellHandler({ webDist: WEB_DIST, brandDir: BRAND_DIR });
+const shell = shellHandler({ webDist: WEB_DIST, brandDir: BRAND_DIR, decideLang: (acceptLanguage) => decideInstallLanguage({ config, acceptLanguage }), langOf: requestLang });
 app.get("/", shell);
 app.get("/index.html", shell);
 app.use("/*", serveStatic({ root: WEB_DIST, precompressed: true }));

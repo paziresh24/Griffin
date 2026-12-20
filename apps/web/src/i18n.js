@@ -4,14 +4,32 @@
 
 const STORAGE_KEY = "griffin.lang";
 
+// The server reads the same pick from a cookie (apps/server/src/i18n.mjs), so what it says — errors,
+// health, setup checks — comes in the page's language. No pick: no cookie, and both follow the
+// install's default.
+function writeCookie(value) {
+  try {
+    document.cookie = value ? `griffin.lang=${value}; path=/; max-age=31536000; samesite=lax` : "griffin.lang=; path=/; max-age=0; samesite=lax";
+  } catch {
+    // no cookies (a sandboxed frame): the server falls back to the install default
+  }
+}
+
 function initialLang() {
   if (typeof document === "undefined") return "fa"; // node tests: Persian keys, no Vite glob
   try {
     const saved = localStorage.getItem(STORAGE_KEY);
-    if (saved === "fa" || saved === "en") return saved;
+    if (saved === "fa" || saved === "en") {
+      writeCookie(saved);
+      return saved;
+    }
   } catch {
-    // storage unavailable: fall through to the browser language
+    // storage unavailable: fall through to the install's language
   }
+  writeCookie("");
+  // The server writes the install's language (decided at first setup) on <html lang>.
+  const served = document.documentElement.lang;
+  if (served === "fa" || served === "en") return served;
   const langs = typeof navigator !== "undefined" ? navigator.languages || [navigator.language] : [];
   return langs.some((l) => String(l).toLowerCase().startsWith("fa")) ? "fa" : "en";
 }
@@ -44,6 +62,7 @@ export function setLang(next) {
   } catch {
     // storage unavailable: the choice lasts for this page only
   }
+  writeCookie(next);
   window.location.reload();
 }
 

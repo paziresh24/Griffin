@@ -6,7 +6,9 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { genv, resolveDbPath } from "./env.mjs";
+import { serverTimeZone } from "./i18n.mjs";
 
+// i18n-ignore-start (names, picked by the install's language)
 export const NAMES = [
   ["آوا", "Ava"], ["نیلا", "Nila"], ["رها", "Raha"], ["سانا", "Sana"], ["تینا", "Tina"],
   ["دارا", "Dara"], ["کیان", "Kian"], ["آیدین", "Aydin"], ["نیکا", "Nika"], ["مانا", "Mana"],
@@ -15,10 +17,13 @@ export const NAMES = [
   ["سپند", "Sepand"], ["آتنا", "Atena"], ["ماهان", "Mahan"], ["روشا", "Rosha"], ["پویا", "Pouya"],
   ["آناهید", "Anahid"], ["شیدا", "Sheida"], ["کاوه", "Kaveh"], ["لیان", "Lian"], ["آرین", "Arian"],
 ];
+// i18n-ignore-end
+// An English install gets an English name (a Persian name read oddly to an English reader).
+export const EN_NAMES = ["Ava", "Nova", "Iris", "Luna", "Milo", "Theo", "Nora", "Ruby", "Leo", "Ivy", "Cleo", "Finn", "Hazel", "Jasper", "Mira", "Ezra", "Wren", "Atlas", "Sage", "Quinn"];
 
-/** A name from the list, never `not` (the shuffle button asks for «another one»). */
-export function randomName(random = Math.random, not = "") {
-  const pool = NAMES.filter(([name]) => name !== not);
+/** A name from the list of the language, never `not` (the shuffle button asks for «another one»). */
+export function randomName(random = Math.random, not = "", lang = "fa") {
+  const pool = (lang === "en" ? EN_NAMES.map((n) => [n, n]) : NAMES).filter(([name]) => name !== not);
   const [name, latin] = pool[Math.floor(random() * pool.length) % pool.length];
   return { name, latin };
 }
@@ -35,7 +40,8 @@ export function nameFreshInstall({ env = process.env, random = Math.random } = {
     current = {};
   }
   if (current.name || existsSync(resolveDbPath(genv("DATA", "/data", env), env))) return null;
-  const picked = randomName(random);
+  // The language is not decided yet on the very first start; Tehran time is the one early sign of Persian.
+  const picked = randomName(random, "", /^(Asia\/Tehran|Iran)$/i.test(serverTimeZone(env)) ? "fa" : "en");
   try {
     mkdirSync(data, { recursive: true });
     writeFileSync(file, JSON.stringify({ ...current, ...picked }));
