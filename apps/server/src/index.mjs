@@ -62,7 +62,7 @@ import { hasLiveBorrower, treeBorrowers, treeOwnerId, treeToRelease } from "./tr
 import { chatTreeState, cleanupChatWorktree, currentWorktree, ensureChatWorktree, isValidRepoName, listRepos, parkedTrees, shortId, staleTreeChats, sweepChatWorktrees, switchChatWorktree, worktreeCreationSettled } from "./worktrees.mjs";
 import { brokerGitTools, createRepoChatTools, PUSH_UNAVAILABLE, repoRules } from "./repo-tools.mjs";
 import { createIntegrations, integrationRoutes } from "./integrations/manager.mjs";
-import { readTelegramApp } from "./integrations/telegram-app.mjs";
+import { readTelegramApp, writeTelegramApp } from "./integrations/telegram-app.mjs";
 import { createJobs } from "./jobs/index.mjs";
 import { jobRoutes } from "./jobs/routes.mjs";
 import { createJobTools } from "./jobs/tools.mjs";
@@ -4295,6 +4295,7 @@ const integrations = createIntegrations({
   // A burst of a colleague's messages waits this long after the latest one and becomes one turn.
   burstMs: Number(genv("TG_BURST_SECONDS", "45")) * 1000,
   telegramApp: () => readTelegramApp(DATA),
+  saveTelegramApp: (app) => writeTelegramApp(DATA, app),
   // TELEGRAM_FILES=off: messengers get text only; read per answer, so it is live.
   sendFiles: () => genv("TELEGRAM_FILES", "on") !== "off",
   // /model from the messengers (bots.mjs → manager.mjs modelMenu): the models this chat may run on.

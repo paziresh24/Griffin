@@ -45,6 +45,7 @@ import { MyAssistantSection } from "./MyAssistant.jsx";
 import { useAuthMe } from "../auth-me.js";
 import { lang, locale, setLang, t } from "../i18n.js";
 import { askConfirm } from "../dialog.jsx";
+import { MyTelegramAccount } from "./MyTelegramAccount.jsx";
 
 const KIND_META = {
   telegram_bot: { label: t("ربات تلگرام"), icon: Send, tint: "text-sky-500 bg-sky-500/12", link: (u, code) => `https://t.me/${u}?start=${code}`, help: t("در تلگرام از @BotFather یک ربات بساز و توکنش را اینجا بگذار.") },
@@ -410,6 +411,7 @@ export function SettingsPage({ onBack, onSection, theme, onTheme, modal = false 
                 {member ? <MyUsage /> : null}
                 {member ? <MyAssistantSection /> : null}
                 {member ? <MyMessengersSection /> : null}
+                {member ? <MyTelegramAccount /> : null}
                 <ProfileSection member={member} username={me?.user?.username} />
                 <TwoStepSection />
                 <AccountSection member={member} />

@@ -27,3 +27,11 @@ export function readTelegramApp(dataDir) {
     return null;
   }
 }
+
+/** The default app, written once from Settings (owner or an admin): mode 0600, like owner.token. */
+export function writeTelegramApp(dataDir, { apiId, apiHash }) {
+  if (!validTelegramApp(apiId, apiHash)) throw new Error("bad telegram app");
+  const file = path.join(dataDir, TELEGRAM_APP_FILE);
+  fs.writeFileSync(file, JSON.stringify({ apiId: String(apiId), apiHash: String(apiHash) }), { mode: 0o600 });
+  fs.chmodSync(file, 0o600);
+}

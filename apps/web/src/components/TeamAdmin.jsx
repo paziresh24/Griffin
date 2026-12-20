@@ -60,7 +60,7 @@ export function TeamSection() {
           </button>
         ))}
       </div>
-      {tab === "people" ? <UsersSection /> : tab === "usage" ? <UsageDashboard /> : tab === "audit" ? <AuditLog /> : <DefaultsEditor />}
+      {tab === "people" ? <UsersSection /> : tab === "usage" ? <UsageDashboard /> : tab === "audit" ? <AuditLog /> : <div className="space-y-4"><DefaultsEditor /><TelegramAppCard /></div>}
     </div>
   );
 }
@@ -106,7 +106,7 @@ export function UsageDashboard() {
                 <td className="w-32 px-3 py-2"><UsageBar used={p.day.tokens} cap={p.policy?.dailyTokens} label={t("{count} اجرا", { count: num(p.day.runs) })} /></td>
                 <td className="w-32 px-3 py-2"><UsageBar used={p.week.tokens} cap={p.policy?.weeklyTokens} label={t("{count} اجرا", { count: num(p.week.runs) })} /></td>
                 <td className="px-3 py-2 tabular-nums" dir="ltr">{compact(p.month.tokens)}</td>
-                <td className="px-3 py-2 tabular-nums">{num(share(p.week.tokens) / 100, { style: "percent" })}</td>
+                <td className="px-3 py-2 tabular-nums">{num(share(p.week.tokens) / 100, { style: "percent" })}<WindowShares windows={p.windows} /></td>
                 <td className="px-3 py-2 text-xs text-muted-foreground" dir="ltr">{p.topModels.slice(0, 3).map((m) => `${m.model || "auto"} ${compact(m.tokens)}`).join(" · ") || "—"}</td>
                 <td className="px-3 py-2 tabular-nums">{p.active == null ? "—" : num(p.active)}</td>
               </tr>
@@ -136,6 +136,8 @@ const ACTION_LABEL = {
   "chat.share": () => t("اشتراک گفتگو"),
   "chat.unshare": () => t("برداشتن اشتراک"),
   "chat.continue": () => t("ادامهٔ گفتگوی اشتراکی"),
+  "user.signout": () => t("خروج از همهٔ دستگاه‌ها"),
+  "user.2fa_reset": () => t("ریست ورود دومرحله‌ای"),
 };
 
 export function AuditLog() {
@@ -344,10 +346,66 @@ export function MyUsage() {
       <h3 className="flex items-center gap-1.5 text-sm font-medium"><Gauge className="size-4 text-muted-foreground" />{t("مصرف من")} <RoleChip role={me.role} /></h3>
       <UsageBar used={usage.day.tokens} cap={policy.dailyTokens} label={t("۲۴ ساعت گذشته")} />
       <UsageBar used={usage.week.tokens} cap={policy.weeklyTokens} label={t("۷ روز گذشته")} />
+      {me.windows?.length ? <div className="text-[11px] text-muted-foreground">{t("سهم شما از پنجره‌های اشتراک")}<WindowShares windows={me.windows} /></div> : null}
       <p className="text-[11px] text-muted-foreground">
         {policy.maxConcurrent != null ? t("حداکثر {count} کار هم‌زمان", { count: num(policy.maxConcurrent) }) : t("کار هم‌زمان بی‌سقف")}
         {policy.maxEffort ? ` · ${t("سطح فکر تا {effort}", { effort: policy.maxEffort })}` : ""}
       </p>
     </section>
+  );
+}
+
+// A person's part of each Claude subscription window (server team.mjs windowShares): «۵ ساعته 12% of 40%».
+function WindowShares({ windows }) {
+  if (!windows?.length) return null;
+  return (
+    <ul className="mt-1 space-y-0.5 text-[11px] text-muted-foreground">
+      {windows.map((w) => (
+        <li key={`${w.account}:${w.window}`} className="tabular-nums">
+          {t("{account} {window}: {share} از {total}", { account: w.label, window: t(w.window), share: num(w.share / 100, { style: "percent", maximumFractionDigits: 1 }), total: num(w.percentage / 100, { style: "percent" }) })}
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+// The install's Telegram app (api_id/api_hash from my.telegram.org), set once so everyone's own
+// Telegram account logs in with a phone only. Write-only: the server never sends the ids back.
+function TelegramAppCard() {
+  const [preset, setPreset] = useState(null);
+  const [apiId, setApiId] = useState("");
+  const [apiHash, setApiHash] = useState("");
+  const [busy, setBusy] = useState(false);
+  useEffect(() => {
+    api("/api/integrations/telegram-account/app").then((d) => setPreset(Boolean(d.preset)), () => setPreset(false));
+  }, []);
+  const save = async () => {
+    setBusy(true);
+    try {
+      await api("/api/integrations/telegram-account/app", { method: "PUT", body: { apiId: apiId.trim(), apiHash: apiHash.trim() } });
+      setPreset(true);
+      setApiId("");
+      setApiHash("");
+      toast.success(t("ذخیره شد"));
+    } catch (e) {
+      toast.error(e.message);
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <div className="space-y-3 rounded-2xl border bg-card p-4 shadow-sm">
+      <h3 className="text-sm font-medium">{t("اپ تلگرام برای اکانت‌های افراد")}</h3>
+      <p className="text-xs leading-5 text-muted-foreground">
+        {preset ? t("تنظیم شده است؛ هر کس اکانت تلگرام خودش را فقط با شماره وصل می‌کند. برای عوض کردن، مقدار تازه بنویسید.") : t("هنوز تنظیم نشده. api_id و api_hash را یک بار از my.telegram.org بگیرید و این‌جا بنویسید تا هر کس اکانت تلگرام خودش را فقط با شماره وصل کند.")}
+      </p>
+      <div className="grid gap-2 sm:grid-cols-2">
+        <input value={apiId} onChange={(e) => setApiId(e.target.value)} placeholder="api_id" dir="ltr" inputMode="numeric" className="rounded-lg border bg-background px-3 py-2 text-sm" />
+        <input value={apiHash} onChange={(e) => setApiHash(e.target.value)} placeholder="api_hash" dir="ltr" autoComplete="off" className="rounded-lg border bg-background px-3 py-2 font-mono text-sm" />
+      </div>
+      <button type="button" disabled={busy || !apiId || !apiHash} onClick={save} className="press rounded-lg bg-primary px-3 py-2 text-sm text-primary-foreground disabled:opacity-50">
+        {busy ? <Loader2 className="size-4 animate-spin" /> : t("ذخیره")}
+      </button>
+    </div>
   );
 }
