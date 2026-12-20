@@ -1,4 +1,7 @@
+import { genv } from "../env.mjs";
 import { AGY_ACCESS_BLOCKED, AGY_LICENSE_TEXT, AGY_VERIFY_TEXT } from "../engine-state.mjs";
+import { agyUsageError, agyUsageSeenAt, agyUsageWindows, readAgyUsage } from "../agy-quota.mjs";
+import { execFileSync } from "node:child_process";
 import fsSync from "node:fs";
 import fs from "node:fs/promises";
 import os from "node:os";
@@ -76,6 +79,53 @@ export function clearAgyLogin(id, env = process.env) {
   } catch {}
 }
 
+
+const AGY_EFFORTS = new Set(["low", "medium", "high", "xhigh"]);
+const labelCache = new Map(); // account id -> { at, labels: Map<variant id, label> }
+/** `agy models` prints «<variant id>\t<label>» (gemini-4-neon-high → Gemini Neon (High)); cached ten minutes per account. */
+export function agyModelLabels(id, { bin, env = process.env, run = execFileSync } = {}) {
+  const hit = labelCache.get(id);
+  if (hit && Date.now() - hit.at < 600_000) return hit.labels;
+  const labels = new Map();
+  try {
+    const out = String(run(bin, ["models"], { env: agyEnv(id, null, env), timeout: 20_000, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }));
+    for (const line of out.split("\n")) {
+      const [vid, label] = line.split("\t");
+      if (vid && label && /^[a-z0-9][a-z0-9._-]*$/i.test(vid.trim())) labels.set(vid.trim().toLowerCase(), label.trim());
+    }
+  } catch {
+    /* not signed in or no binary: the value then goes through as written */
+  }
+  labelCache.set(id, { at: Date.now(), labels });
+  return labels;
+}
+/**
+ * The «Orchestrator» models of agy plan with one model and hand the plan to another (Planner / Executor,
+ * each with its own thinking effort). ACP offers no per-session option for that, only agy's `--settings`
+ * key "orchestrator": a map of strings whose values are a model's display label WITH its effort, e.g.
+ * {"planner":"Gemini Neon (High)","executor":"Gemini Helium (Medium)"} (measured 2026-12-19: a variant id
+ * like gemini-4-neon-low selects the model but silently keeps High). The roles come from the install
+ * settings (config.mjs AGY_ORCH_*: a model id such as gemini-4-neon, or the label itself, plus an effort);
+ * `labels` (agyModelLabels) turns id+effort into that label. A role left empty keeps agy's own default.
+ * Returns the argv to add, or [].
+ */
+export function agyOrchestratorArgs(env = process.env, labels = new Map()) {
+  // The settings page overrides are visible only through process.env (env.mjs); a run's env is a copy.
+  const get = (key) => String(genv(key, "", process.env) || genv(key, "", env) || "").trim();
+  const role = (name) => {
+    const model = get(`AGY_ORCH_${name}`);
+    if (!model || !/^[a-z0-9][a-z0-9._ ()-]*$/i.test(model)) return "";
+    const effort = get(`AGY_ORCH_${name}_EFFORT`).toLowerCase();
+    const named = /-(?:low|medium|high|xhigh)$/i.test(model);
+    const variant = (AGY_EFFORTS.has(effort) && !named ? `${model}-${effort}` : model).toLowerCase();
+    return labels.get(variant) || model;
+  };
+  const planner = role("PLANNER");
+  const executor = role("EXECUTOR");
+  if (!planner && !executor) return [];
+  return ["--settings", JSON.stringify({ orchestrator: { ...(planner ? { planner } : {}), ...(executor ? { executor } : {}) } })];
+}
+
 export const AGY_FLAVOR = {
   key: "agy",
   label: "Antigravity",
@@ -85,7 +135,19 @@ export const AGY_FLAVOR = {
   binary: { env: "GRIFFIN_AGY_BIN", name: "agy", fallbacks: [path.join(os.homedir(), ".local", "bin", "agy")] },
   installHint: "curl -fsSL https://antigravity.google/cli/install.sh | bash یا GRIFFIN_AGY_BIN.",
   // agy keeps its state under HOME (--app-data-dir must be relative to it), so the per-account HOME is the isolation.
-  args: (extra = []) => ["acp", ...extra, "--disable-telemetry"],
+  // `--settings <json>` is a global flag of agy: it goes BEFORE the «acp» subcommand (`agy acp --settings` fails
+  // with «flags provided but not defined»); everything else goes after it.
+  args: (extra = []) => {
+    const at = extra.indexOf("--settings");
+    const global = at >= 0 ? extra.slice(at, at + 2) : [];
+    const rest = at >= 0 ? [...extra.slice(0, at), ...extra.slice(at + 2)] : extra;
+    return [...global, "acp", ...rest, "--disable-telemetry"];
+  },
+  // Extra argv for the long-lived server process only (not --login); a change restarts the connection.
+  serverArgs: (env, { id, bin } = {}) => {
+    const wanted = agyOrchestratorArgs(env);
+    return wanted.length && id && bin ? agyOrchestratorArgs(env, agyModelLabels(id, { bin, env })) : wanted;
+  },
   minVersion: AGY_MIN_VERSION,
   authMethodId: "oauth-personal",
   models: AGY_MODELS,
@@ -125,9 +187,21 @@ export function createAgyAcpProvider(opts) {
       const models = await provider.listModels();
       return models.map((m) => /^gemini-[0-3](?:\.|-|$)/i.test(m.id) ? { ...m, more: true } : m);
     },
-    async usage() {
-      // ACP token counts describe a turn or its context. agy exposes model quotas in its interactive /usage panel.
-      return { quotaUnavailable: true, windows: [] };
+    async usage({ fresh = false } = {}) {
+      // ACP token counts describe a turn or its context; the pools (Gemini / Claude and GPT, five-hour and weekly)
+      // come from `agy -p "/usage"`, which answers without calling a model (agy-quota.mjs).
+      const { id, dataDir, egress, binary, env = process.env, runUsage } = opts;
+      const runEnv = { ...env, ...(dataDir ? { GRIFFIN_DATA: dataDir } : {}) };
+      let bin;
+      try {
+        bin = resolveAgyBinary({ customBin: binary, env });
+      } catch {
+        return { quotaUnavailable: true, windows: [] };
+      }
+      const key = `${dataDir || ""}:${id}`;
+      const parsed = await readAgyUsage({ bin, env: agyEnv(id, egress, runEnv), cwd: os.tmpdir(), key, ...(fresh ? { cacheMs: 0 } : {}), ...(runUsage ? { run: runUsage } : {}) });
+      if (!parsed) return { quotaUnavailable: true, windows: [], error: agyUsageError(key) };
+      return { windows: agyUsageWindows(parsed), pools: parsed, seenAt: new Date(agyUsageSeenAt(key) || Date.now()).toISOString() };
     },
     async probe({ timeoutMs = 30_000 } = {}) {
       const { id, dataDir, egress, binary, spawnImpl, env = process.env } = opts;

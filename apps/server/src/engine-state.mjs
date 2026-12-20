@@ -47,7 +47,7 @@ const TIER = { ok: 0, limited: 1, auth: 2, credit: 3, no_key: 4, off: 5 };
  *  idOf(item) -> account id; stateOf(id) -> engineState(). */
 export function rankByState(list, stateOf, idOf = (item) => item.provider ?? item.id) {
   return list
-    .map((item, index) => ({ item, index, s: stateOf(idOf(item)) }))
+    .map((item, index) => ({ item, index, s: stateOf(idOf(item), item) }))
     .sort((a, b) => (TIER[a.s.state] ?? 9) - (TIER[b.s.state] ?? 9) || (a.s.state === "limited" ? a.s.until - b.s.until : 0) || a.index - b.index)
     .map((x) => x.item);
 }

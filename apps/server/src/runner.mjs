@@ -166,10 +166,10 @@ export function createRunner({
   // Only for an explicit cancel (user / API), not for every run end.
   onUserCancel = () => {},
   onFinished = () => {},
-  // onTurnServed(provider) — a run finished on this account: a «limited» mark left over from an older
+  // onTurnServed(provider, model) — a run finished on this account: a «limited» mark left over from an older
   // window is stale (index.mjs clears it; a plan account that answered a real turn is not at its cap).
   onTurnServed = () => {},
-  // onPlanLimit(chat, error, provider) -> true when the chat should be retried once on another provider.
+  // onPlanLimit(chat, error, provider, model) -> true when the chat should be retried once on another provider.
   onPlanLimit = () => false,
   // onAuthFailed(chat, error, provider) -> true when the account's login or key was refused and the
   // chat should be retried once on another account (that account is taken out of routing meanwhile).
@@ -318,6 +318,7 @@ export function createRunner({
     const label = runLabel(chat);
     // The account of the process this turn runs in, which the chat may have been routed off already.
     entry.provider = runAccount.get(chatId) || label.provider;
+    entry.model = label.model;
     emit("run.started", { model: label.model, mode: chat.mode, provider: entry.provider, ...(label.effort ? { effort: label.effort } : {}), ...(label.lane && label.lane !== "standard" ? { lane: label.lane } : {}), wake: true });
     return {
       onDelta: ({ update }) => {
@@ -391,7 +392,7 @@ export function createRunner({
     }
     const moves = result?.error?.autoFallback ?? result?.error?.code === "plan_limit";
     if (result?.error?.code !== "plan_limit" || !moves) return false;
-    const moved = onPlanLimit(chat, result.error, entry.provider);
+    const moved = onPlanLimit(chat, result.error, entry.provider, entry.model);
     if (moved && (!askFallback(chat) || accountHop(chat))) return true;
     planLimitResume(chatId, result.error, emit);
     return false;
@@ -416,7 +417,7 @@ export function createRunner({
     if (status === "finished" && !follow) Promise.resolve().then(() => onFinished(chatId)).catch(() => {});
     // The account that just served a whole turn is alive: its stale «limited» mark goes (2026-12-03 —
     // Antigravity accounts stayed marked limited until a reset hours away while answering fine).
-    if (status === "finished") try { onTurnServed(entry.provider); } catch {}
+    if (status === "finished") try { onTurnServed(entry.provider, entry.model); } catch {}
     if (followUp(chatId, follow)) return;
     const refused = wakeRefused(chatId, entry, result, status, emit);
     if (refused && !entry.queue.length && kept.next(chatId) < 0) {
@@ -977,6 +978,7 @@ export function createRunner({
       // when the error comes back (the owner may have moved the agent meanwhile — 2026-10-18 the
       // API-key account got marked with the subscription's weekly limit and every chat stalled).
       entry.provider = label.provider;
+      entry.model = label.model;
       runAccount.set(chatId, label.provider);
       // «Connecting» can take long (a new engine, a fresh session) and has no run to cancel yet: Stop or
       // «فوری» wakes this race so the turn ends now instead of after the engine finally answers.
@@ -999,6 +1001,7 @@ export function createRunner({
           entry.provider = l.provider;
           runAccount.set(chatId, l.provider);
         }
+        entry.model = l.model;
         return { model: undefined, effort: undefined, ...modelOptsOf(l, c) };
       };
       const connecting = startSdkRun(chat, sdkMessage, {
@@ -1115,7 +1118,7 @@ export function createRunner({
         const limitTried = new Set(entry.limitTried || []);
         const usedProvider = entry.provider || runLabel(limitedChat)?.provider;
         if (usedProvider) limitTried.add(usedProvider);
-        const moves = onPlanLimit(limitedChat, result.error, entry.provider);
+        const moves = onPlanLimit(limitedChat, result.error, entry.provider, entry.model);
         const nextProvider = runLabel(limitedChat)?.provider;
         // Walk across all accounts in a multi-account pool (e.g. 6 Gemini accounts) until one runs
         // or none are left; fall back to the single-retry guard when runLabel has no provider.
@@ -1175,7 +1178,7 @@ export function createRunner({
       // is the same model.
       if (status === "error" && result.error?.code === "no_answer" && entry.afterEmpty && !entry.produced) {
         const chat = store.getChat(chatId);
-        if (onPlanLimit(chat, { message: result.error.message, resetsAt: Date.now() + 15 * 60_000 }, entry.provider)) {
+        if (onPlanLimit(chat, { message: result.error.message, resetsAt: Date.now() + 15 * 60_000 }, entry.provider, entry.model)) {
           entry.retryOnFallback = true;
           entry.hop = accountHop(chat) || null;
         }
@@ -1327,7 +1330,7 @@ export function createRunner({
     }
     // The account that just served a whole turn is alive: its stale «limited» mark goes (2026-12-03 —
     // Antigravity accounts stayed marked limited until a reset hours away while answering fine).
-    if (status === "finished") try { onTurnServed(entry.provider); } catch {}
+    if (status === "finished") try { onTurnServed(entry.provider, entry.model); } catch {}
     if (followUp(chatId, entry.follow)) return;
     // Everything that queued up during the run goes in as ONE turn: separate turns answered each
     // stale message on its own (a colleague got three replies in a minute, 2026-09-25).

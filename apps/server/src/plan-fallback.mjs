@@ -189,10 +189,10 @@ export function pickRoute(list, { usable, enabled, keyed = () => true, ask = fal
   if (ask) {
     const home = list.find((c) => enabled(c.provider) && keyed(c.provider));
     // The same model on another usable account of the same pool is not a switch: taken without asking.
-    if (home && !usable(home.provider)) {
-      const alt = list.find((c) => usable(c.provider) && sameModelAccount(home, c, kindOf, sameGroup));
+    if (home && !usable(home.provider, home)) {
+      const alt = list.find((c) => usable(c.provider, c) && sameModelAccount(home, c, kindOf, sameGroup));
       if (alt) return alt;
-      if (broken(home.provider)) return list.find((c) => usable(c.provider)) || home;
+      if (broken(home.provider)) return list.find((c) => usable(c.provider, c)) || home;
     }
     return home || list.find((c) => enabled(c.provider)) || list[0] || null;
   }
@@ -209,16 +209,16 @@ export function pickRoute(list, { usable, enabled, keyed = () => true, ask = fal
   const pinnedModelId = pinnedModel || (first?.model && first.model !== "auto" ? first.model : null);
   const same = pinnedModelId ? list.filter((c) => c.model === pinnedModelId) : [];
   const waiting = same.filter((c) => enabled(c.provider) && keyed(c.provider) && !broken(c.provider));
-  if (same.length && (same.some((c) => usable(c.provider)) || waiting.length)) {
-    const free = same.find((c) => usable(c.provider));
+  if (same.length && (same.some((c) => usable(c.provider, c)) || waiting.length)) {
+    const free = same.find((c) => usable(c.provider, c));
     if (free) return free;
     // Every account of the chosen model is spent (owner 2026-12-12: jobs sat for 58h on «Individual
     // quota reached»): a free account running a model of the SAME tier (model-tier.mjs) takes the run
     // before the chat waits for a reset. Never a weaker or a heavier model.
-    const twin = equivalent && list.find((c) => !same.includes(c) && usable(c.provider) && equivalent(c, pinnedModelId));
+    const twin = equivalent && list.find((c) => !same.includes(c) && usable(c.provider, c) && equivalent(c, pinnedModelId));
     return twin || waiting[0];
   }
-  return list.find((c) => usable(c.provider)) || list.find((c) => enabled(c.provider)) || list[0] || null;
+  return list.find((c) => usable(c.provider, c)) || list.find((c) => enabled(c.provider)) || list[0] || null;
 }
 
 // The same model on another account of the same kind, when the chat's own account (the first
@@ -234,8 +234,8 @@ export const sameModelAccount = (home, c, kindOf, sameGroup = null) =>
   c.model === home.model;
 export function pickAccountHop(list, route, { enabled, keyed = () => true, usable, nameOf, kindOf = (id) => id, sameGroup = null }) {
   const home = list.find((c) => enabled(c.provider) && keyed(c.provider));
-  if (!home || usable(home.provider)) return null;
-  const alt = list.find((c) => usable(c.provider) && sameModelAccount(home, c, kindOf, sameGroup));
+  if (!home || usable(home.provider, home)) return null;
+  const alt = list.find((c) => usable(c.provider, c) && sameModelAccount(home, c, kindOf, sameGroup));
   if (!alt || (route && route.provider !== alt.provider)) return null;
   return { provider: alt.provider, from: nameOf(home.provider) || home.provider, account: nameOf(alt.provider) || alt.provider };
 }
@@ -244,7 +244,7 @@ export function pickAccountHop(list, route, { enabled, keyed = () => true, usabl
 // nameOf(id) -> the account's shown name. Another account of the same model says which account.
 export function pickFallback(list, current, { usable, nameOf, kindOf = (id) => id }) {
   if (!current) return null;
-  const next = list.find((c) => c.provider !== current.provider && usable(c.provider));
+  const next = list.find((c) => c.provider !== current.provider && usable(c.provider, c));
   if (!next) return null;
   const fromName = nameOf(current.provider) || current.provider;
   const model = next.model && next.model !== "auto" ? next.model : nameOf(next.provider) || next.provider;

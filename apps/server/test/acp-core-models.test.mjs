@@ -5,7 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import { after, describe, it } from "node:test";
 import { fileURLToPath } from "node:url";
-import { createAcpProvider, removeAcpState, stopConnection } from "../src/providers/acp-core.mjs";
+import { createAcpProvider, limitErrorWithReset, removeAcpState, stopConnection } from "../src/providers/acp-core.mjs";
 import { PROVIDER_OPENAI, SECURITY_TRUSTED } from "../src/providers/ids.mjs";
 
 // The model picker of an ACP agent with no static list (Kimi Code): the agent offers its models in the
@@ -78,5 +78,20 @@ describe("acp-core model list", () => {
     const run = await p.create({ cwd: dataDir }).send("hi");
     await run.wait();
     assert.deepEqual((await p.listModels()).map((m) => m.id), ["fixed"]);
+  });
+});
+
+describe("ACP plan-limit errors carry their own reset time", () => {
+  it("parses a relative reset from the error text", () => {
+    const now = Date.now();
+    const out = limitErrorWithReset({ code: "plan_limit", message: "rate limited; resets in 25m" });
+    assert.ok(out.resetsAt >= now + 24 * 60_000 && out.resetsAt <= now + 26 * 60_000, "25m from now");
+  });
+
+  it("keeps an explicit resetsAt and leaves other errors untouched", () => {
+    const at = Date.now() + 5 * 60_000;
+    assert.equal(limitErrorWithReset({ code: "plan_limit", message: "resets in 2h", resetsAt: at }).resetsAt, at);
+    const plain = { code: "auth", message: "resets in 25m" };
+    assert.equal(limitErrorWithReset(plain), plain);
   });
 });

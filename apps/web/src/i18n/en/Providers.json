@@ -297,5 +297,8 @@
   "خروجی مخصوص جمنای (پروکسی)": "Gemini-only exit (proxy)",
   "فقط برنامهٔ Gemini Web همین حساب از این خروجی می‌رود؛ Claude و بقیهٔ گریفین همان مسیر فعلی را دارند. خالی = مسیر مشترک نصب. با عوض‌کردن خروجی، کوکی را هم از مرورگری که از همان خروجی وارد شده دوباره بگیرید.": "Only this account's Gemini Web program goes through this exit; Claude and the rest of Griffin keep their current path. Empty = the install's shared path. When you change the exit, copy the cookie again from a browser signed in through that same exit.",
   "ایزوله به‌طور پیش‌فرض: در چت با حالت «بدون پرسیدن» دسترسی کامل می‌گیرد؛ حالت‌های دیگر ترمینال و فایل‌های سرور را ندارند.": "Isolated by default: a chat in «Bypass» mode gets full access; other modes have no terminal or server files.",
-  "معتمد: ترمینال و فایل‌های سرور را مثل کدکس دارد.": "Trusted: has the terminal and server files, like Codex."
+  "معتمد: ترمینال و فایل‌های سرور را مثل کدکس دارد.": "Trusted: has the terminal and server files, like Codex.",
+  "سقف مدل‌های {pool} پر است (تا {time}).": "The {pool} models' quota is used up (until {time}).",
+  "Claude و GPT": "Claude and GPT",
+  "مدل‌های بقیهٔ خانواده‌ها همچنان کار می‌کنند.": "Models in the other pools keep working."
 }

@@ -183,6 +183,7 @@ import { createClaudeSignin } from "./claude-signin.mjs";
 import { cleanEnv as cleanAcpEnv, createAcpRegistryAuth } from "./providers/acp-agents.mjs";
 import { loadRegistry as loadAcpRegistry, pickDistribution as pickAcpDistribution } from "./providers/acp-registry.mjs";
 import { AGY_ACCESS_BLOCKED, createAgyAuth } from "./providers/agy-acp.mjs";
+import { agyExhausted, agyFamilyName, agyFamilyOf } from "./agy-quota.mjs";
 import { createCodexCliAuth, stopAllAppServers } from "./providers/codex-cli.mjs";
 import { stopAllAcpConnections } from "./providers/acp-core.mjs";
 import { accountLoginDir, isLoginDirKey, linkSharedEntries, loginDirKey, loginDirOf, mainConfigDir, removeLoginDir } from "./claude-account-dir.mjs";
@@ -1508,8 +1509,36 @@ vpn.setHosts(engineHosts());
 // Claude, so Griffin never goes silent when one plan runs dry (2026-10-08).
 // kv synlock:<id> = the Synthetic weekly lock (synthetic-usage.mjs lockDecision): out until usage is back to 0%.
 const synLockUntil = (provider) => Number(store.getKv(`synlock:${provider}`)) || 0;
-const limitedUntil = (provider) => Math.max(Number(store.getKv(`limited:${provider}`)) || 0, synLockUntil(provider));
-const isLimited = (provider) => limitedUntil(provider) > Date.now();
+// Antigravity draws Gemini and Claude/GPT models from two separate quota pools: a spent Gemini pool must not close
+// the Claude models of the same account (owner 2026-12-20). A limit seen while a model ran is kept per pool
+// (kv limited:<id>:<family>, agy-quota.mjs); a call that names a model sees that pool too, one that does not sees
+// only the account-wide mark.
+const agyPoolOf = (id, model) => (model == null || planAccount(id)?.id !== "antigravity" ? null : agyFamilyOf(model));
+const poolLimitKey = (id, family) => `limited:${id}:${family}`;
+const poolLimitedUntil = (id, model) => {
+  const family = agyPoolOf(id, model);
+  return family ? Number(store.getKv(poolLimitKey(id, family))) || 0 : 0;
+};
+// The Antigravity pools still closed: { gemini: <ms>, claude: <ms> } or null.
+function limitedPoolsOf(id) {
+  if (planAccount(id)?.id !== "antigravity") return null;
+  const out = {};
+  for (const family of ["gemini", "claude"]) {
+    const until = Number(store.getKv(poolLimitKey(id, family))) || 0;
+    if (until > Date.now()) out[family] = until;
+  }
+  return Object.keys(out).length ? out : null;
+}
+// After a limit, ask agy which pools are really spent and until when (`agy -p "/usage"`, agy-quota.mjs): the real
+// reset beats the banner's guess, and a Claude pool spent in the same breath is marked too. Best effort, never throws.
+async function syncAgyPools(id) {
+  try {
+    const usage = await providers[id]?.usage?.({ fresh: true });
+    for (const [family, until] of Object.entries(agyExhausted(usage?.pools))) store.setKv(poolLimitKey(id, family), until);
+  } catch {}
+}
+const limitedUntil = (provider, model = null) => Math.max(Number(store.getKv(`limited:${provider}`)) || 0, synLockUntil(provider), poolLimitedUntil(provider, model));
+const isLimited = (provider, model = null) => limitedUntil(provider, model) > Date.now();
 // Out of credit (engine-state.mjs): kv credit:<id> = when it was seen; cleared by a new key, a
 // sign-in, «دوباره امتحان کن» or a passing test.
 const creditAt = (provider) => Number(store.getKv(`credit:${provider}`)) || 0;
@@ -1543,6 +1572,7 @@ const clearAuthMarks = (id) => {
 const clearEngineMarks = (id, { keepLock = false } = {}) => {
   clearAuthMarks(id);
   store.deleteKv(`limited:${id}`);
+  for (const family of ["gemini", "claude"]) store.deleteKv(poolLimitKey(id, family));
   if (!keepLock) store.deleteKv(`synlock:${id}`);
 };
 // Candidates in order; the first USABLE one runs (enabled, has a key, not at its plan limit):
@@ -1709,7 +1739,7 @@ async function checkSuggestModel(account, model, chat) {
   if (!kindOf(id)) return `unknown engine account "${id}"; accounts: ${accounts().map((a) => a.id).join(", ")}`;
   if (!accountEnabled(id)) return `engine account "${id}" is turned off`;
   if (!providerKey(id) && !demo) return `engine account "${id}" has no key`;
-  if (isLimited(id)) return `engine account "${id}" is at its plan limit until ${new Date(limitedUntil(id)).toISOString()}`;
+  if (isLimited(id, model)) return `engine account "${id}" is at its plan limit until ${new Date(limitedUntil(id, model)).toISOString()}`;
   if (modelSwitchedOff(id, model)) return `model "${model}" is switched off on engine account "${id}" (Engines page)`;
   const ids = (await models(id).catch(() => [])).map((m) => m.id);
   if (ids.length && !ids.includes(model)) return `engine account "${id}" does not list model "${model}"; valid ids: ${ids.join(", ")}`;
@@ -1742,8 +1772,9 @@ const keyedAccount = (id) => demo || (planAccount(id)?.id === "antigravity"
 // a CLI sign-in, ACP env or an anonymous engine. The wizard (/api/setup), the doctor and the network card ask
 // this; /api/setup counted stored keys only, so a subscription-only install was sent back to the wizard.
 const engineConnected = () => accounts().some((a) => a.enabled && keyedAccount(a.id));
-const stateOf = (id) => engineState({ enabled: accountEnabled(id), keyed: agyLicenseRequired(id) || keyedAccount(id), limitedUntil: limitedUntil(id), creditAt: creditAt(id), authAt: authAt(id), authFinal: authFinal(id) });
-const usableAccount = (id) => stateOf(id).state === "ok";
+const stateOf = (id, model = null) => engineState({ enabled: accountEnabled(id), keyed: agyLicenseRequired(id) || keyedAccount(id), limitedUntil: limitedUntil(id, model), creditAt: creditAt(id), authAt: authAt(id), authFinal: authFinal(id) });
+// `cand` (a route candidate) makes the check model-aware: usableAccount(id, cand) also looks at that model's quota pool.
+const usableAccount = (id, cand = null) => stateOf(id, cand?.model ?? null).state === "ok";
 // PLAN_FALLBACK=ask (plan-fallback.mjs; owner install): an owner's own chat never moves to another
 // engine by itself at a plan limit — a card asks first. Chats nobody types into (jobs, colleagues'
 // threads, subtasks) and consults (same model, account to account) keep the auto-fallback.
@@ -1836,6 +1867,21 @@ function accountRoom(id, cache = null, excludeChatId = null) {
 // 「تازه‌سازی» still reads one account (POST /api/providers/:id/usage) and a run's own report
 // still fills the load, so routing keeps working — it just stops asking Anthropic on a clock.
 if (genv("DEMO") !== "1" && genv("ACCOUNT_BALANCE", "on") !== "off" && claudeSafety(genv).usagePoll) accountLoads.start();
+// Antigravity pools (Gemini / Claude and GPT) are read every 15 minutes from `agy -p "/usage"` (no model call, agy-quota.mjs),
+// one enabled account at a time, so the usage panel is fresh without a page view and a spent pool closes before a run hits it
+// (owner 2026-12-20: «هر یک ربع یکبار»). A failed read keeps the last good one and shows agy's own line on the panel.
+const AGY_USAGE_POLL_MS = 15 * 60_000;
+async function pollAgyUsage() {
+  for (const a of accounts()) {
+    if (a.removed || !a.enabled || planAccount(a.id)?.id !== "antigravity" || !keyedAccount(a.id) || !providers[a.id]) continue;
+    await syncAgyPools(a.id);
+    await new Promise((resolve) => setTimeout(resolve, 2_000));
+  }
+}
+if (genv("DEMO") !== "1" && !process.env.NODE_TEST_CONTEXT) {
+  setTimeout(() => pollAgyUsage().catch(() => {}), 45_000).unref?.();
+  setInterval(() => pollAgyUsage().catch(() => {}), AGY_USAGE_POLL_MS).unref?.();
+}
 // Synthetic weekly lock: every few minutes read each Synthetic account's quota (/v2/quotas does not
 // count against it); spent → lock until it has fully regenerated, back to 0% → open early.
 const isSyntheticAccount = (a) => {
@@ -1923,7 +1969,7 @@ function routeModel(chat) {
   const ask = asksBeforeSwitch(chat);
   const baseList = balancedCandidates(chat);
   const home = baseList.find((c) => accountEnabled(c.provider) && keyedAccount(c.provider)) || baseList[0] || null;
-  const list = ask ? baseList : rankByState(baseList, stateOf);
+  const list = ask ? baseList : rankByState(baseList, (id, c) => stateOf(id, c?.model ?? null));
   const pinnedSplit = splitModel(chat?.model);
   const pinnedId = pinnedSplit?.model || (home?.model && home.model !== "auto" ? home.model : null);
   // Never silently switch models/accounts over concurrent run counts or warmup caps (owner 2026-12-18:
@@ -1958,8 +2004,8 @@ function chatRoute(chat) {
     : null;
   let why = null;
   if (pinned && !same) {
-    const state = stateOf(pinned.provider);
-    const until = limitedUntil(pinned.provider);
+    const state = stateOf(pinned.provider, pinned.model);
+    const until = limitedUntil(pinned.provider, pinned.model);
     // Tehran wall clock, as every time a person reads is (plan-fallback.mjs does the same).
     const when = until > Date.now() ? new Intl.DateTimeFormat("fa-IR", { timeZone: DEFAULT_TZ, hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).format(until) : "";
     why = run?.busyPin
@@ -2321,6 +2367,7 @@ async function buildProvidersPayload({ includeModels = true } = {}) {
         proxyUrl: cfg.proxyUrl || "",
         timezone: cfg.timezone || "",
         limitedUntil: isLimited(id) ? limitedUntil(id) : null,
+        limitedPools: limitedPoolsOf(id),
         lastLimit: limit,
         // Account-health signals, counted for the card on the Engines page (owner 2026-11-25: five
         // subscription accounts were banned; these are the shapes that preceded it). Read-only
@@ -2359,7 +2406,7 @@ async function buildProvidersPayload({ includeModels = true } = {}) {
     }),
   );
   return {
-    providers: rankByState(list, stateOf, (p) => p.id),
+    providers: rankByState(list, (id) => stateOf(id), (p) => p.id),
     defaultEngine: defaultEngine(),
     switchSameKind: switchSameKind(),
     kinds: KINDS,
@@ -2686,11 +2733,11 @@ const modelChoices = async (chat) => {
     const name = model === "auto" ? "auto" : String(alias).replace(/^claude-/i, "").replace(/^gemini-/i, "").replace(/-latest$/, "");
     const existing = seenModel.get(`${kindOf(c.provider)}::${alias}`);
     if (existing) {
-      if (limitedUntil(c.provider) > now) existing.accounts.push(accountName(c.provider));
+      if (limitedUntil(c.provider, model) > now) existing.accounts.push(accountName(c.provider));
       else if (model !== "auto" && existing.accounts.length && !existing.accounts.at(-1).includes("auto")) existing.accounts.push(accountName(c.provider));
       continue;
     }
-    const until = limitedUntil(c.provider);
+    const until = limitedUntil(c.provider, model);
     const entry = {
       value: `${c.provider}/${model}`,
       model,
@@ -2838,18 +2885,23 @@ const runner = createRunner({
   },
   // A whole turn just ran on this account: any «limited» mark from an older window is stale (2026-12-03
   // — Antigravity accounts sat marked limited until a reset hours away while serving messages fine).
-  onTurnServed: (id) => {
+  onTurnServed: (id, model = null) => {
     if (!id) return;
     try {
       markAgyVerified(id);
       if (Number(store.getKv(`limited:${id}`)) || 0) store.deleteKv(`limited:${id}`);
+      // A turn on a Claude model says nothing about the Gemini pool: only the pool that answered is cleared.
+      const family = agyPoolOf(id, model);
+      if (family && Number(store.getKv(poolLimitKey(id, family))) || 0) store.deleteKv(poolLimitKey(id, family));
     } catch {}
   },
   // Plan limit on Claude: remember until it resets (or an hour) and retry the run on the profile's
   // provider, so a colleague's message never dies with the owner's Pro quota.
-  onPlanLimit: (chat, error, used) => {
+  onPlanLimit: (chat, error, used, usedModel = null) => {
     const routeFrom = runModel(chat);
     const limited = used || routeFrom.provider;
+    // The model that really ran when the runner knows it, else the route's own when it is on the same account.
+    const ranModel = usedModel ?? (routeFrom.provider === limited ? routeFrom.model : null);
     // Out of credit is no plan window: marked apart, tried last, and no reset to wait for.
     if (isCreditError(error?.message)) {
       store.setKv(`credit:${limited}`, Date.now());
@@ -2860,13 +2912,19 @@ const runner = createRunner({
       return next !== limited;
     }
     const until = error.resetsAt && error.resetsAt > Date.now() ? error.resetsAt : Date.now() + 60 * 60_000;
-    store.setKv(`limited:${limited}`, until);
+    // Antigravity: the pool of the model that ran is spent, not the account; the other pool keeps serving.
+    const pool = agyPoolOf(limited, ranModel);
+    if (pool) {
+      store.setKv(poolLimitKey(limited, pool), until);
+      store.setKv(`limitseen:${limited}`, { at: Date.now(), until, pool });
+      syncAgyPools(limited);
+    } else store.setKv(`limited:${limited}`, until);
     // Per-account usage for the engines page: when it last hit its limit and until when.
-    store.setKv(`limitseen:${limited}`, { at: Date.now(), until });
+    if (!pool) store.setKv(`limitseen:${limited}`, { at: Date.now(), until });
     // A plan repeatedly pushed to its ceiling is one of the shapes that preceded a ban (riskOf).
     if (plainClaude(limited)) noteRisk(limited, "cap");
     const next = runModel(chat).provider;
-    console.error(`[${limited}] plan limit until ${new Date(until).toISOString()} — chat ${chat?.id} moves to ${next}`);
+    console.error(`[${limited}] plan limit${pool ? ` (${agyFamilyName(pool)} pool)` : ""} until ${new Date(until).toISOString()} — chat ${chat?.id} moves to ${next}`);
     if (next !== limited) logRouteMove(chat, routeFrom, runModel(chat), "plan limit");
     else console.error(`[route] chat ${chat?.id} plan limit on ${limited}: no usable engine to move to, waits`);
     return next !== limited;
@@ -2886,14 +2944,14 @@ const runner = createRunner({
     if (consultOf(store, chat?.id)) return null;
     const named = Number(error?.resetsAt) || resetFromText(error?.message);
     // Asking before a switch: the chat waits for its own engine's reset, not for any engine's.
-    if (asksBeforeSwitch(chat)) return soonestFutureReset([limitedUntil(routeModel(chat).provider)], { errorResetAt: named });
+    if (asksBeforeSwitch(chat)) { const r = routeModel(chat); return soonestFutureReset([limitedUntil(r.provider, r.model)], { errorResetAt: named }); }
     // The chat comes back when the EARLIEST account of its own provider type does (owner 2026-12-11: «روی همون تایپ پروایدری که
     // هست، زودترین اکانتی که برمیگرده»): every Antigravity account for an Antigravity chat, not the soonest of every engine, which made
     // the banner say «۱ دقیقه دیگر» whenever some unrelated engine was free. With only the failed account, the reset its own error named.
     const own = routeModel(chat).provider;
     const kin = modelCandidates(chat)
       .filter((c) => ["ok", "limited"].includes(stateOf(c.provider).state) && (c.provider === own || sameModelPool(c.provider, own)))
-      .map((c) => limitedUntil(c.provider));
+      .map((c) => limitedUntil(c.provider, c.model));
     return soonestFutureReset(kin, { errorResetAt: named });
   },
   askFallback: asksBeforeSwitch,
@@ -4184,6 +4242,7 @@ async function usage() {
         enabled: a.enabled !== false,
         state: a.enabled === false ? "off" : st.state,
         limitedUntil: isLimited(id) ? limitedUntil(id) : null,
+        limitedPools: limitedPoolsOf(id),
         creditAt: st.state === "credit" ? creditAt(id) : null,
         hasKey: keyedAccount(id),
         ...(meta.plan === "antigravity" ? {
@@ -4375,8 +4434,10 @@ const doctor = createDoctor({
     else if (verdict === "auth") markAuthRefused(id, result.detail);
     else if (verdict === "limited") {
       const until = result.until > Date.now() ? result.until : Date.now() + 60 * 60_000;
-      store.setKv(`limited:${id}`, until);
-      store.setKv(`limitseen:${id}`, { at: Date.now(), until });
+      // The probe talks to the account's default model: on Antigravity that only says its own pool is spent.
+      const pool = agyPoolOf(id, result.model ?? "auto");
+      store.setKv(pool ? poolLimitKey(id, pool) : `limited:${id}`, until);
+      store.setKv(`limitseen:${id}`, { at: Date.now(), until, ...(pool ? { pool } : {}) });
     }
     // The account-health card counts the shapes that preceded the bans (riskOf): a login that had to be
     // redone and a «region» answer are both visible right here in the probe's own verdict.
@@ -4866,7 +4927,7 @@ const app = createApp({
     const eff = effortOf(chat?.effort) || DEFAULT_EFFORT;
     const targetModel = run.model && run.model !== "auto" ? run.model : "sonnet";
     const twin = modelCandidates(chat).find(
-      (c) => !plainClaude(c.provider) && usableAccount(c.provider) && c.model && c.model !== "auto" && equivalentModel(targetModel, c.model, eff),
+      (c) => !plainClaude(c.provider) && usableAccount(c.provider, c) && c.model && c.model !== "auto" && equivalentModel(targetModel, c.model, eff),
     );
     return {
       count,

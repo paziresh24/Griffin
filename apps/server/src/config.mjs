@@ -105,6 +105,10 @@ export const CONFIG_SCHEMA = [
   { key: "TELEGRAM_VOICE_STT", label: "تبدیل خودکار ویس‌های تلگرام به متن: watched = همکاران فعال (پیش‌فرض)؛ dms = همهٔ پیام‌های خصوصی؛ all = همه + ویس‌های خروجی شما؛ off = خاموش", options: ["watched", "dms", "all", "off"], live: true },
   { key: "TELEGRAM_BOT_VOICE_STT", label: "تبدیل خودکار ویس‌ها در ربات تلگرام و بله (پیش‌فرض روشن)", options: ["on", "off"], live: true },
   { key: "ORCHESTRATOR", label: "حالت ارکستریتور و زیرایجنت‌های موازی سطح‌بندی‌شده (run_workers با مدل‌های سبک برای جمع‌آوری داده؛ پیش‌فرض روشن)", options: ["on", "off"], live: true },
+  { key: "AGY_ORCH_PLANNER", label: "Antigravity، مدل «Orchestrator»: مدل برنامه‌ریز (Planner)، مثلاً gemini-4-neon (خالی = پیش‌فرض خود agy). فهرست مدل‌ها با «agy models»؛ بعد از تغییر، اتصال Antigravity با نخستین پیام تازه می‌شود", live: true },
+  { key: "AGY_ORCH_PLANNER_EFFORT", label: "Antigravity، Orchestrator: سطح تلاش Planner (خالی = پیش‌فرض agy)", options: ["", "low", "medium", "high", "xhigh"], live: true },
+  { key: "AGY_ORCH_EXECUTOR", label: "Antigravity، مدل «Orchestrator»: مدل اجراکننده (Executor)، مثلاً gemini-helium (خالی = پیش‌فرض خود agy)", live: true },
+  { key: "AGY_ORCH_EXECUTOR_EFFORT", label: "Antigravity، Orchestrator: سطح تلاش Executor (خالی = پیش‌فرض agy)", options: ["", "low", "medium", "high", "xhigh"], live: true },
   { key: "WORKER_MODELS", label: "مدل‌های پیشنهادی کارگران موازی (هر خط یا با ویرگول: account:model؛ خالی = انتخاب خودکار از موتورهای سبک نصب)", live: true },
   { key: "SUBAGENT_MODEL", label: "مدل پیش‌فرض ساب‌ایجنت‌های داخلی Claude (پیش‌فرض haiku تا Opus/Sonnet کارهای جست‌وجو و جمع‌آوری را به مدل سبک و سریع بسپارند؛ off = هم‌مدل با والد)", live: true },
 ];

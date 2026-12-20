@@ -12,6 +12,7 @@ import { hardenedEnv } from "../claude-safety.mjs";
 import { accountEgressEnv } from "../account-egress.mjs";
 import { maskText } from "../redact.mjs";
 import { createTurnGate, gateAgent, maxTurnsFromEnv } from "./turn-gate.mjs";
+import { resetFromText } from "../plan-fallback.mjs";
 
 // The chat so far as plain text for a fresh session (same shape as the Claude provider's seed).
 const ACP_SEED_MAX = 24_000;
@@ -48,6 +49,14 @@ export const ACP_SETTLE = { debounceMs: 3_000, quietLimitMs: 120_000, unlearnedL
 const REQUEST_TIMEOUT_MS = 60_000;
 const DEFAULT_LIMIT_TEXT = /quota|rate.?limit|RESOURCE_EXHAUSTED|\b429\b|exhausted/i;
 const DEFAULT_AUTH_TEXT = /authentication required|not signed in|unauthenticated|\b401\b|login/i;
+
+// A plan-limit error that names its own reset («resets in 25m», «resets at 2026-…», «resets 14:00 UTC»)
+// carries that time to the router, so the account waits for the real window, not a flat hour.
+export function limitErrorWithReset(err) {
+  if (err?.code !== "plan_limit" || err.resetsAt) return err;
+  const at = resetFromText(err.message);
+  return at ? { ...err, resetsAt: at } : err;
+}
 
 /** Where the flavor's account `id` keeps its state: <data>/<stateDir>/<id>/home (the agent's HOME). */
 export const acpDirs = (flavor, id, env = process.env) => {
@@ -248,7 +257,8 @@ export function stopAllAcpConnections() {
 }
 export function connectionFor(flavor, id, { bin, egress = null, spawnImpl, env = process.env, trusted = true } = {}) {
   const key = `${flavor.key}/${id}`;
-  const fingerprint = JSON.stringify([bin, acpDirs(flavor, id, env).root, egress?.proxyUrl || "", egress?.timezone || "", trusted]);
+  const serverArgs = flavor.serverArgs ? flavor.serverArgs(env, { id, bin }) : [];
+  const fingerprint = JSON.stringify([bin, acpDirs(flavor, id, env).root, egress?.proxyUrl || "", egress?.timezone || "", trusted, serverArgs]);
   const cur = connections.get(key);
   if (cur && cur.fingerprint === fingerprint) return cur.conn;
   cur?.conn.stop();
@@ -256,7 +266,7 @@ export function connectionFor(flavor, id, { bin, egress = null, spawnImpl, env =
     flavor,
     bin,
     env: acpEnv(flavor, id, egress, env),
-    args: flavor.args([]),
+    args: flavor.args(serverArgs),
     prepare: () => ensureDirs(flavor, id, env),
     spawnImpl,
     onRequest: (req) => {
@@ -961,27 +971,27 @@ export function createAcpProvider(flavor, { id, defaultModel = flavor.defaultMod
             if (stop === "cancelled" || cancelled) return finish({ status: "cancelled" });
             if (stop === "end_turn" || stop === "max_turn_requests") {
               const earlyErr = takeReplyError(result);
-              if (earlyErr) return finish({ status: "error", error: earlyErr });
+              if (earlyErr) return finish({ status: "error", error: limitErrorWithReset(earlyErr) });
               if (pendingReply) flushPendingReply();
               if (flavor.settle !== false) await watch.settled({ ...settleCfg, ...(flavor.settle || {}), cancelled: () => cancelled });
               const lateErr = takeReplyError(result);
-              if (lateErr) return finish({ status: "error", error: lateErr });
+              if (lateErr) return finish({ status: "error", error: limitErrorWithReset(lateErr) });
               flushPendingReply();
               // An agent that reports a failed turn as end_turn: its own log says what happened.
               const failure = outcome ? await outcome(result) : undefined;
-              if (failure) return finish({ status: "error", error: failure });
+              if (failure) return finish({ status: "error", error: limitErrorWithReset(failure) });
               const usage = usageOf(result?.usage) || streamUsage;
               if (usage) emit({ type: "turn-ended", usage });
               return finish(cancelled ? { status: "cancelled" } : { status: "finished" });
             }
             const stopErr = takeReplyError(result);
-            if (stopErr) return finish({ status: "error", error: stopErr });
+            if (stopErr) return finish({ status: "error", error: limitErrorWithReset(stopErr) });
             flushPendingReply();
             return finish({ status: "error", error: { message: `${flavor.key} stopped: ${stop}` } });
           } catch (error) {
             const bufferedErr = takeReplyError();
             if (bufferedErr) {
-              return finish({ status: cancelled ? "cancelled" : "error", error: bufferedErr });
+              return finish({ status: cancelled ? "cancelled" : "error", error: limitErrorWithReset(bufferedErr) });
             }
             if (!cancelled) flushPendingReply();
             const msg = String(error?.message || error);
@@ -990,9 +1000,10 @@ export function createAcpProvider(flavor, { id, defaultModel = flavor.defaultMod
               : flavor.licenseText?.test(msg) ? "license_required"
               : limitText.test(msg) ? "plan_limit"
               : authText.test(msg) ? "auth" : null);
+            const resetsAt = code === "plan_limit" ? (error?.resetsAt || resetFromText(msg)) : null;
             finish({
               status: cancelled ? "cancelled" : "error",
-              error: { message: msg, ...(code ? { code } : {}) },
+              error: { message: msg, ...(code ? { code } : {}), ...(resetsAt ? { resetsAt } : {}) },
             });
           } finally {
             off();

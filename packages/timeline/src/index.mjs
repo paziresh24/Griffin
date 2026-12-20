@@ -518,13 +518,15 @@ function requestUsage(prev, data) {
 
 function addUsage(prev, data) {
   const n = (v) => Number(v) || 0;
-  const input = n(data?.prompt_tokens ?? data?.inputTokens ?? data?.input_tokens);
-  const output = n(data?.completion_tokens ?? data?.outputTokens ?? data?.output_tokens);
-  const cached = n(data?.prompt_tokens_details?.cached_tokens ?? data?.cacheReadTokens ?? data?.cache_read_input_tokens);
+  // ACP engines (Antigravity, Codex, Kimi, OpenCode, registry agents) emit plain {input, output,
+  // cacheRead, cacheWrite}; without these keys every such turn showed 0 tokens in the chat header.
+  const input = n(data?.prompt_tokens ?? data?.inputTokens ?? data?.input_tokens ?? data?.input);
+  const output = n(data?.completion_tokens ?? data?.outputTokens ?? data?.output_tokens ?? data?.output);
+  const cached = n(data?.prompt_tokens_details?.cached_tokens ?? data?.cacheReadTokens ?? data?.cache_read_input_tokens ?? data?.cacheRead);
   // total: everything the request billed, as token-usage.mjs counts it (and the run footer shows):
   // input + output + cache writes + cache reads. OpenAI-style prompt_tokens already hold the cached
   // part, Anthropic-style input_tokens do not; cache writes used to be dropped.
-  const cacheWrite = n(data?.cache_creation_input_tokens ?? data?.cacheWriteTokens);
+  const cacheWrite = n(data?.cache_creation_input_tokens ?? data?.cacheWriteTokens ?? data?.cacheWrite);
   const billed = (data?.prompt_tokens != null ? input : input + cached) + output + cacheWrite;
   return {
     input: n(prev?.input) + input,

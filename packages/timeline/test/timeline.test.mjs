@@ -156,6 +156,23 @@ test("retry phase, manifest changes and per-model usage (each run once)", () => 
   assert.deepEqual(usageByModel(split), { total: 175, byModel: [{ model: "glm-5.3", tokens: 120 }, { model: "sonnet", tokens: 55 }] });
 });
 
+test("ACP usage events (plain input/output/cacheRead keys) count in the chat and per model", () => {
+  const t = foldEvents([
+    ev("run.started", { model: "gpt-6.3-astra" }, "r1"),
+    ev("usage", { input: 1000, output: 100, cacheRead: 9000, cacheWrite: 50 }, "r1"),
+    ev("run.finished", { status: "finished" }, "r1"),
+  ]);
+  const run = t.messages[0];
+  assert.equal(run.usage.input, 1000);
+  assert.equal(run.usage.output, 100);
+  assert.equal(run.usage.cached, 9000);
+  assert.equal(run.usage.cacheWrite, 50);
+  assert.equal(run.usage.total, 1000 + 9000 + 100 + 50);
+  // input + output for the header; billed total counts cache reads and writes.
+  assert.deepEqual(usageByModel(t.messages), { total: 1100, byModel: [{ model: "gpt-6.3-astra", tokens: 1100 }] });
+  assert.deepEqual(usageByModel(t.messages, { billed: true }), { total: 10150, byModel: [{ model: "gpt-6.3-astra", tokens: 10150 }] });
+});
+
 // Telegram v2: a colleague's message in a mother chat says who wrote it; desk notes are messages of
 // their own that never disturb the run around them.
 test("tg.note folds into a note message; user.from is kept; runs and the final text are untouched", () => {
