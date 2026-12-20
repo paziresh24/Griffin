@@ -4,21 +4,21 @@ import { beforeAt, isDefaultEngineLabel, reconcileConnectedLabel, sanitizeEngine
 
 describe("engine-label", () => {
   it("extracts email prefix and rejects default labels", () => {
-    assert.equal(beforeAt("erfankhani2585@gmail.com"), "erfankhani2585");
+    assert.equal(beforeAt("user.one@example.com"), "user.one");
     assert.equal(isDefaultEngineLabel("Google Antigravity"), true);
     assert.equal(sanitizeEngineLabel("Google Antigravity"), "");
-    assert.equal(sanitizeEngineLabel("erfankhani2585"), "erfankhani2585");
+    assert.equal(sanitizeEngineLabel("user.one"), "user.one");
   });
 
   it("resets stale label matching previous email on re-login", () => {
     assert.deepEqual(
       reconcileConnectedLabel({
-        label: "erfankhani1386",
-        email: "erfankhani2585@gmail.com",
-        prevEmail: "erfankhani1386@gmail.com",
+        label: "user.two",
+        email: "user.one@example.com",
+        prevEmail: "user.two@example.com",
         plan: "antigravity",
       }),
-      { resetLabel: true, nextEmail: "erfankhani2585@gmail.com" },
+      { resetLabel: true, nextEmail: "user.one@example.com" },
     );
   });
 
@@ -26,11 +26,11 @@ describe("engine-label", () => {
     assert.deepEqual(
       reconcileConnectedLabel({
         label: "ahajiabedi87",
-        email: "erfankhani2585@gmail.com",
+        email: "user.one@example.com",
         prevEmail: "",
         plan: "antigravity",
       }),
-      { resetLabel: true, nextEmail: "erfankhani2585@gmail.com" },
+      { resetLabel: true, nextEmail: "user.one@example.com" },
     );
   });
 
@@ -38,32 +38,32 @@ describe("engine-label", () => {
     assert.deepEqual(
       reconcileConnectedLabel({
         label: "حساب شرکت",
-        email: "erfankhani2585@gmail.com",
-        prevEmail: "erfankhani1386@gmail.com",
+        email: "user.one@example.com",
+        prevEmail: "user.two@example.com",
         plan: "antigravity",
       }),
-      { resetLabel: false, nextEmail: "erfankhani2585@gmail.com" },
+      { resetLabel: false, nextEmail: "user.one@example.com" },
     );
     assert.deepEqual(
       reconcileConnectedLabel({
         label: "my-backup",
-        email: "erfankhani2585@gmail.com",
-        prevEmail: "erfankhani1386@gmail.com",
+        email: "user.one@example.com",
+        prevEmail: "user.two@example.com",
         plan: "antigravity",
       }),
-      { resetLabel: false, nextEmail: "erfankhani2585@gmail.com" },
+      { resetLabel: false, nextEmail: "user.one@example.com" },
     );
   });
 
   it("keeps label when email did not change", () => {
     assert.deepEqual(
       reconcileConnectedLabel({
-        label: "erfankhani2585",
-        email: "erfankhani2585@gmail.com",
-        prevEmail: "erfankhani2585@gmail.com",
+        label: "user.one",
+        email: "user.one@example.com",
+        prevEmail: "user.one@example.com",
         plan: "antigravity",
       }),
-      { resetLabel: false, nextEmail: "erfankhani2585@gmail.com" },
+      { resetLabel: false, nextEmail: "user.one@example.com" },
     );
   });
 });

@@ -8,14 +8,9 @@ import { newRecoveryCodes, newTotpSecret, otpauthUri, recoveryHash, totpMatch } 
 import { hashUserToken, mintUserToken, publicAppUser } from "./users.mjs";
 
 const COOKIE = "griffin_session";
-// A sign-in lasts 14 days, counted from when it was made (owner 2026-11-03: «عمر لاگین رو بکن 14 روز»;
-// it was 24 hours since 2026-10-25): a cookie copied off a device is dead within two weeks, and
+// A sign-in lasts 14 days, counted from when it was made: a cookie copied off a device is dead within two weeks, and
 // «logout» / session_version still kill it at once. A passkey makes a fresh sign-in one touch.
 const SESSION_MS = 14 * 24 * 3_600_000;
-// A Karsara install moved onto Griffin keeps its kv (session_secret, session_version,
-// session_revoked), so its devices still hold a valid legacy_session: accepted within the same
-// lifetime and re-issued as Griffin's cookie on first use.
-const KARSARA_COOKIE = "legacy_session";
 const FAILURE_WINDOW_MS = 15 * 60_000;
 const GLOBAL_FAILURE_WINDOW_MS = 10 * 60_000;
 // Wrong second-step codes after a right token, across every address: past this many in the window,
@@ -25,8 +20,7 @@ const PENDING_SETUP_MS = 10 * 60_000;
 
 // Local owner auth with no external identity provider, so it keeps working when external auth
 // (and Authentik) is down. The owner token lives in the data volume (0600).
-// Two-step sign-in (a colleague 2026-10-24: «هر کسی اون سکرت رو داشته باشه می‌تونه لاگین کنه… کل
-// پذیرش رو»): once the owner turns it on, the token alone no longer opens Griffin from the network —
+// Two-step sign-in (whoever holds the token could otherwise sign in from anywhere): once the owner turns it on, the token alone no longer opens Griffin from the network —
 // a sign-in also needs the 6-digit code of an authenticator app (or a one-time recovery code), and
 // the token as a Bearer header works only from this machine itself (its own scripts, the CLI on the
 // server). A request from this machine needs no code: whoever can send one already has the data folder.
@@ -211,8 +205,7 @@ export function createAuth({
     return Math.max(0, MAX_TRIES - count);
   }
 
-  // Revoked session ids: one kv map { id: revokedAt } (Karsara's format, so migrated logouts still
-  // hold). An id older than the longest cookie lifetime can never come back and is pruned on write.
+  // Revoked session ids: one kv map { id: revokedAt } . An id older than the longest cookie lifetime can never come back and is pruned on write.
   function revokedMap() {
     const map = store.getKv("session_revoked");
     return map && typeof map === "object" && !Array.isArray(map) ? map : {};
@@ -224,15 +217,14 @@ export function createAuth({
     next[sessionId] = now;
     store.setKv("session_revoked", next);
   }
-  // session_revoked:<id> is Karsara's older per-key format.
+  // session_revoked:<id> is an older per-key format.
   const isRevoked = (sessionId) => Boolean(revokedMap()[sessionId] || store.getKv(`session_revoked:${sessionId}`));
 
   // Value = issued.version[.sessionId]. A Griffin cookie from before session ids has none; it is
   // still accepted (re-issued with an id on use) so existing devices are not logged out.
-  function valueValid(value, needsId = false) {
+  function valueValid(value) {
     if (!value || String(value).startsWith("u.")) return false;
     const [issued, version, sessionId] = String(value).split(".");
-    if (needsId && !sessionId) return false;
     if (Date.now() - Number(issued) > SESSION_MS) return false;
     if (version !== String(store.getKv("session_version") || 1)) return false;
     return !sessionId || !isRevoked(sessionId);
@@ -261,18 +253,11 @@ export function createAuth({
     return value;
   }
 
-  // The request's live session value, or null. A Karsara cookie or an id-less Griffin cookie is
-  // re-issued as a current Griffin cookie (Karsara's session id kept, so its revocation follows).
+  // The request's live session value, or null. An id-less cookie is re-issued with a session id.
   async function session(c) {
     const value = await getSignedCookie(c, secret, COOKIE);
-    if (valueValid(value)) {
-      if (String(value).split(".")[2]) return value;
-      return issue(c);
-    }
-    const karsara = await getSignedCookie(c, secret, KARSARA_COOKIE);
-    if (!valueValid(karsara, true)) return null;
-    deleteCookie(c, KARSARA_COOKIE, { path: "/" });
-    return issue(c, String(karsara).split(".")[2]);
+    if (!valueValid(value)) return null;
+    return String(value).split(".")[2] ? value : issue(c);
   }
 
   function userValueState(value) {
@@ -308,7 +293,7 @@ export function createAuth({
 
   // The public name moved (OLD_HOSTS, app.mjs): the browser's cookie belongs to the old name, so the
   // redirect carries the session over with a one-time code instead of asking for the token again
-  // (owner 2026-10-24, karsara-* → griffin-*: «کسی به مشکل نخوره»). Single use, two minutes, in memory.
+  // (nobody should be locked out by a rename). Single use, two minutes, in memory.
   const carries = new Map();
   async function carryCode(c) {
     const value = await session(c);
@@ -385,7 +370,6 @@ export function createAuth({
             }
             failures.delete(ip);
             const fresh = store.updateAppUser(member.id, { lastLoginAt: new Date().toISOString() }) || member;
-            deleteCookie(c, KARSARA_COOKIE, { path: "/" });
             await issueUser(c, fresh);
             return c.json({ ok: true, role: fresh.role || "member", user: publicAppUser(fresh), ...(memberSetupRequired(fresh.id) ? { setupRequired: true } : {}) });
           }
@@ -461,7 +445,6 @@ export function createAuth({
             // Every other device signed out, this page kept in.
             renew: async () => {
               store.setKv("session_version", Number(store.getKv("session_version") || 1) + 1);
-              deleteCookie(c, KARSARA_COOKIE, { path: "/" });
               await issue(c);
             },
           };
@@ -597,11 +580,9 @@ export function createAuth({
       // Ends this session only (its id is revoked server-side, so a copied cookie dies too);
       // revoke-all is the every-device action.
       app.post("/api/auth/logout", async (c) => {
-        for (const name of [COOKIE, KARSARA_COOKIE]) {
-          const sessionId = sessionIdOf(await getSignedCookie(c, secret, name));
-          if (sessionId) revoke(sessionId);
-          deleteCookie(c, name, { path: "/" });
-        }
+        const sessionId = sessionIdOf(await getSignedCookie(c, secret, COOKIE));
+        if (sessionId) revoke(sessionId);
+        deleteCookie(c, COOKIE, { path: "/" });
         return c.json({ ok: true });
       });
 
@@ -627,7 +608,6 @@ export function createAuth({
         if (denied) return denied;
         store.setKv("session_version", Number(store.getKv("session_version") || 1) + 1);
         deleteCookie(c, COOKIE, { path: "/" });
-        deleteCookie(c, KARSARA_COOKIE, { path: "/" });
         return c.json({ ok: true });
       });
 
@@ -639,7 +619,6 @@ export function createAuth({
         if (denied) return denied;
         const token = writeOwnerToken();
         store.setKv("session_version", Number(store.getKv("session_version") || 1) + 1);
-        deleteCookie(c, KARSARA_COOKIE, { path: "/" });
         await issue(c);
         c.header("cache-control", "no-store");
         return c.json({ ok: true, token });

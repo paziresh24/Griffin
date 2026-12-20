@@ -11,6 +11,8 @@
 //   confirmed — tool calls that returned without an error (evidence exists; the output is not shown)
 // It claims nothing a tool did not return: "confirmed" means "the tool answered", not "it is right".
 
+import { gitPrefix } from "./persona.mjs";
+
 const ASK_TOOLS = new Set(["ask_owner", "ask_requester", "owner_task", "request_full_access", "ask_agent"]);
 const MAX_RESOURCES = 40;
 const MAX_FAILURES = 6;
@@ -20,7 +22,8 @@ const URL_RE = /https?:\/\/[^\s"'<>)\]]{4,160}/g;
 const PATH_RE = /(?<![\w:/.-])\/(?:[\w.@+-]+\/)+[\w.@+-]+/g;
 const MR_RE = /(?<![\w!])![0-9]{1,6}\b/g;
 const SHA_RE = /\b(?=[0-9a-f]*\d)(?=[0-9a-f]*[a-f])[0-9a-f]{7,40}\b/g;
-const BRANCH_RE = /\b(?:iris|fix|feat|feature|hotfix|release)\/[\w.-]{3,60}/g;
+// Branches: this install's chat prefix (persona.mjs gitPrefix: GIT_BRANCH_PREFIX, else the assistant's name) and the usual kinds.
+const branchRe = () => new RegExp(`\\b(?:${[...new Set([gitPrefix(), "griffin", "fix", "feat", "feature", "hotfix", "release"])].join("|")})/[\\w.-]{3,60}`, "g");
 
 const textOf = (content) => {
   if (typeof content === "string") return content;
@@ -73,7 +76,7 @@ export function buildCheckpoint(messages = []) {
     const scan = `${body}\n${(message?.tool_calls || []).map((call) => call?.function?.arguments || "").join("\n")}`.slice(0, 60_000);
     addUnique(resources, scan.match(URL_RE) || [], MAX_RESOURCES);
     addUnique(resources, scan.match(MR_RE) || [], MAX_RESOURCES);
-    addUnique(resources, scan.match(BRANCH_RE) || [], MAX_RESOURCES);
+    addUnique(resources, scan.match(branchRe()) || [], MAX_RESOURCES);
     addUnique(resources, scan.match(PATH_RE) || [], MAX_RESOURCES);
     addUnique(resources, scan.match(SHA_RE) || [], MAX_RESOURCES);
     if (message?.role === "tool") {

@@ -168,7 +168,7 @@ export const ENDPOINT_ENV_VARS = [
 ];
 
 // Claude Code does not know a non-Claude model's window, assumes its default, and may compact only
-// after the real limit ("Prompt is too long"): CLAUDE_CODE_AUTO_COMPACT_WINDOW says it (Karsara).
+// after the real limit ("Prompt is too long"): CLAUDE_CODE_AUTO_COMPACT_WINDOW says it.
 // A pin written before the [1m] ids ("GLM-5.3", any case) still matches its model, window included.
 const bareModel = (id) => String(id || "").toLowerCase().replace(/\[1m\]$/, "");
 const windowOf = (endpoint, model) =>

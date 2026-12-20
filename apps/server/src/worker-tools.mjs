@@ -15,7 +15,7 @@ const DENY_WORDS = /secret|infisical|password|token|^browser_|^chrome_|^telegram
 // Reads that do not end in a read word, or that the word list would miss.
 const EXTRA = new Set([
   // pg_query is not here: the same tool runs write SQL with `write: true` (guard.mjs).
-  "http_check", "dns_lookup", "tls_check", "metrics_query", "sepidar_query", "web_fetch", "web_search",
+  "http_check", "dns_lookup", "tls_check", "metrics_query", "web_fetch", "web_search",
   "list_agents", "knowledge_list", "tool_output_read", "alerts_active", "incidents_list", "network_agents", "inbox_list",
   "show_media", "visualize", "kube_df", "kube_status", "tunnel_route_status",
 ]);

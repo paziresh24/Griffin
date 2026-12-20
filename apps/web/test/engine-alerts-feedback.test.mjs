@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { engineAlerts } from "../src/host-health.js";
 import { chatIdOf, feedbackPayload, recentErrors, recordError } from "../src/feedback.js";
 import { groupChats } from "../src/chat-list.js";
-import { layoutChats } from "../src/karsara-chat-list.js";
+import { layoutChats } from "../src/one-list.js";
 
 const NOW = Date.parse("2026-10-18T12:00:00Z");
 

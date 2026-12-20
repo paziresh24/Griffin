@@ -1,5 +1,5 @@
 import { lang, t } from "./i18n.js";
-// Shaping for Settings → «مصرف توکن» (GET /api/usage/tokens), from Karsara.
+// Shaping for Settings → «مصرف توکن» (GET /api/usage/tokens).
 
 export function formatTokens(n) {
   n = Number(n) || 0;
@@ -156,9 +156,8 @@ export function formatDayCalendar(isoDate, style = "short", currentLang = lang) 
   }
 }
 
-// The token count under an answer in the Karsara skin, as Karsara writes it (its usage-format.js):
-// everything billed (the timeline's total: input, cache writes and reads, output), «۳.۶M توکن» (the
-// skin's font draws the digits Persian); the split on hover, input counting the cache writes.
+// The token count under an answer, compact: everything billed (the timeline's total: input, cache
+// writes and reads, output), «۳.۶M توکن»; the split on hover, input counting the cache writes.
 // Nothing when the run billed nothing. A usage folded before `total` existed: the sum.
 export function answerTokens(usage) {
   const n = (v) => Number(v) || 0;

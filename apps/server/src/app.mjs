@@ -39,7 +39,7 @@ import { isOwnersMessage } from "./owner-chat-tools.mjs";
 import { materializeTaskChat } from "./tasks.mjs";
 import { buildInbox, removeOwnerTask } from "./inbox.mjs";
 import { currentProduct } from "./identity.mjs";
-import { OWNER, PERSONA } from "./persona.mjs";
+import { PERSONA } from "./persona.mjs";
 import { explainRun } from "./why.mjs";
 import { aggregateTokenUsage, chatsByDay, dayWindowUtc, isDateKey, ownerTimeZone, tokenUsageSince, TOKEN_USAGE_MAX_DAYS } from "./token-usage.mjs";
 import { registerGuestRoutes, registerOwnerShareRoutes } from "./private-share.mjs";
@@ -458,7 +458,7 @@ export function createApp({ store, runner, heldToDefaults = () => false, modelUn
   // Everything waiting for the owner, from every chain, for the main page (inbox.mjs).
   app.get("/api/inbox", (c) => c.json(buildInbox({ store, asks, isActive: (chatId) => runner.isActive(chatId) })));
 
-  // A chore Iris left him: done or let go, it leaves the board either way. Access he granted wakes
+  // A chore the assistant left him: done or let go, it leaves the board either way. Access he granted wakes
   // the conversation that asked, so the agent carries on with the work itself.
   app.post("/api/inbox/chores/:id", async (c) => {
     const { action } = await readJson(c);
@@ -610,7 +610,7 @@ export function createApp({ store, runner, heldToDefaults = () => false, modelUn
       ? { ...input, text: coverageOwnerNote(store.getPerson?.(chat.person_id)?.display_name, input.text) }
       : input;
 
-  // --- Notes («بعداً», from Karsara): the owner writes a message now and sends it later — by hand,
+  // --- Notes («بعداً»): the owner writes a message now and sends it later — by hand,
   // or at a time chosen relative to now. Into an existing chat (queued behind its run if one is
   // active) or as the first message of a new chat with the composer's settings.
   const NOTE_OPTION_KEYS = ["repo", "model", "agent", "mode", "effort", "groupId"];
@@ -807,15 +807,15 @@ export function createApp({ store, runner, heldToDefaults = () => false, modelUn
     const chat = { ...row, run_status: last?.status ?? null, run_started_at: last?.started_at ?? null };
     // Tokens per model only here, not in the list: summed from the cached fold (the same one the
     // timeline route serves; a warm entry reads only events after it, by events_chat).
-    // usage: input + output (Griffin's header); usageBilled: everything billed (the Karsara skin's, as
-    // Karsara's header counts it).
+    // usage: input + output (Griffin's header); usageBilled: everything billed (the header's
+    // full count, flag headerCounts).
     const { messages } = (await timelines.get(chat.id)).timeline;
     const usage = usageByModel(messages);
     const usageBilled = usageByModel(messages, { billed: true });
     return c.json({ chat: { ...publicChat(store, chat, childChatsOf(store, chat.id)), usage, usageBilled }, active: runner.isActive(chat.id) });
   });
 
-  // Context gauge (Karsara C7, engine-agnostic): the last run's prompt tokens over the window.
+  // Context gauge (engine-agnostic): the last run's prompt tokens over the window.
   // The window is the owner's own number for that model (Engines page), else the model family's real
   // window (model-window.mjs), else GRIFFIN_CONTEXT_WINDOW. «خلاصه‌سازی» is the existing /compact command.
   app.get("/api/chats/:id/context", async (c) => {
@@ -1015,7 +1015,7 @@ export function createApp({ store, runner, heldToDefaults = () => false, modelUn
     return c.json({ chat: publicChat(store, updated) });
   });
 
-  // Moving an open chat to another repo (from Karsara: «تغییر پوشه» after a confirmation that says
+  // Moving an open chat to another repo («تغییر پوشه» after a confirmation that says
   // what stays behind). GET ?repo= says what a move would leave behind; POST { repo } moves. The old
   // tree is set aside untouched, never deleted. Owner chats with a repo of their own only.
   const folderRequest = (c, repo) => {
@@ -1080,7 +1080,7 @@ export function createApp({ store, runner, heldToDefaults = () => false, modelUn
       return c.json({ delivered: "compacted" }, 202);
     }
     // The run is parked on a question to the owner: a typed message answers it instead of waiting
-    // in the queue for the answer the owner believes they just gave (from Karsara). Not a "/" command.
+    // in the queue for the answer the owner believes they just gave. Not a "/" command.
     // With files, the text answers and the files follow as the next message (they cannot ride an
     // answer, and the question would otherwise stay open while they wait behind it).
     const answerText = input.files?.length ? `${input.text}\n\n[${input.files.length} فایل پیوست در پیام بعدی می‌رسد]` : input.text;
@@ -1180,7 +1180,7 @@ export function createApp({ store, runner, heldToDefaults = () => false, modelUn
     return c.json({ ok: true });
   });
 
-  // Karsara's name for the same thing (its web and colleagues' scripts): a kept message is an
+  // The older name for the same thing (older clients and scripts): a kept message is an
   // «undelivered» one. Owner chats only; not while a run is open (the list may still change).
   app.delete("/api/chats/:id/undelivered/:msgId", (c) => {
     const chat = store.getChat(c.req.param("id"));
@@ -1245,7 +1245,7 @@ export function createApp({ store, runner, heldToDefaults = () => false, modelUn
     }
   });
 
-  // MCP servers of a chat's open Claude Code process (from Karsara), and their reconnect / on-off.
+  // MCP servers of a chat's open Claude Code process, and their reconnect / on-off.
   // Settings uses the newest open process: an MCP server's live state exists only inside one.
   app.get("/api/chats/:id/mcp", async (c) => {
     const chat = store.getChat(c.req.param("id"));
@@ -1305,7 +1305,7 @@ export function createApp({ store, runner, heldToDefaults = () => false, modelUn
     return c.json({ ok: true });
   });
 
-  // Side chats (from Karsara): an aside next to an owner's chat. It starts with that chat's
+  // Side chats: an aside next to an owner's chat. It starts with that chat's
   // conversation as context (index.mjs seedMessages) and never writes into it.
   app.get("/api/chats/:id/sides", (c) => {
     const chat = store.getChat(c.req.param("id"));
@@ -1343,7 +1343,7 @@ export function createApp({ store, runner, heldToDefaults = () => false, modelUn
     return c.json({ chat: publicChat(store, store.getChat(chat.id)), ...sent }, 201);
   });
 
-  // Chats an agent suggested with chat_suggest (from Karsara). Nothing runs until the owner starts one.
+  // Chats an agent suggested with chat_suggest. Nothing runs until the owner starts one.
   app.get("/api/suggestions", (c) => {
     const status = c.req.query("status") || null;
     if (status && !["open", "started", "dismissed"].includes(status)) return c.json({ error: "invalid status" }, 400);
@@ -1411,7 +1411,7 @@ export function createApp({ store, runner, heldToDefaults = () => false, modelUn
     const edited = typeof body.text === "string" ? body.text.trim() : "";
     const moved = store.getKv(`repomove:${chat.id}`);
     if (moved?.noteId && eventId <= moved.noteId) return c.json({ error: "این گفتگو بعد از آن پیام به ریپوی دیگری رفته؛ برگشت به قبل از آن ممکن نیست" }, 409);
-    // What to take back (from Karsara): the files, the conversation, or both (default). dryRun
+    // What to take back: the files, the conversation, or both (default). dryRun
     // previews the files without changing anything, for the dialog's choices.
     const wantFiles = body.files !== false;
     const wantConversation = body.conversation !== false || Boolean(edited);
@@ -1561,7 +1561,7 @@ export function createApp({ store, runner, heldToDefaults = () => false, modelUn
   // The composer's «/» list: Griffin's own commands, and on Claude its session's commands and skills.
   // Also the engine of the chat's next run (routing is too costly to run for every chat in the list).
   app.get("/api/commands", (c) => {
-    // No chat: the new-chat page, on the engine a new chat would run on (as Karsara lists it there).
+    // No chat: the new-chat page, on the engine a new chat would run on (as listed there).
     // A member names only a chat of their own (audit IDOR: ?chat= read another person's session commands).
     const authUser = c.get?.("authUser") || null;
     const asked = c.req.query("chat") || "";
@@ -1855,9 +1855,8 @@ export function createApp({ store, runner, heldToDefaults = () => false, modelUn
   app.get("/api/usage/tokens", (c) => {
     const asked = Number(c.req.query("days"));
     const date = c.req.query("date");
-    // Trial: the per-chat day breakdown is shown only on Mohammad's install until it is rolled out.
-    // GRIFFIN_DAY_BREAKDOWN=on|off overrides; otherwise it follows the owner identity of this install.
-    const dayBreakdown = process.env.GRIFFIN_DAY_BREAKDOWN ? process.env.GRIFFIN_DAY_BREAKDOWN === "on" : OWNER.fullName === "SeyedMohammad Mohammadi";
+    // Trial: the per-chat day breakdown is shown only where GRIFFIN_DAY_BREAKDOWN=on until it is rolled out.
+    const dayBreakdown = process.env.GRIFFIN_DAY_BREAKDOWN === "on";
     if (date !== undefined && !dayBreakdown) return c.json({ error: "not available" }, 404);
     if (date !== undefined && !isDateKey(date)) return c.json({ error: "date must be YYYY-MM-DD" }, 400);
     const timeZone = ownerTimeZone();
@@ -2034,7 +2033,7 @@ function publicChat(store, chat, children = null) {
     ...(chat.repo ? { branch: branchOfTree(chat.worktree_path) || branchName(chat.id), worktreePath: chat.worktree_path || null } : {}),
     // Kept messages waiting for «ارسال دوباره» (oldest first); the thread's retry notice follows it.
     kept,
-    // Karsara's names for the same list (its web, migrated installs' scripts).
+    // Older names for the same list (older clients and scripts).
     undeliveredIds: kept,
     pendingUndelivered: kept.length,
     pinned: Boolean(chat.pinned),

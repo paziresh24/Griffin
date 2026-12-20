@@ -6,6 +6,6 @@
   "settings": { "config": ["NETWORK", "PEER_SELF_SERVE"] },
   "description": "همتاها، کارهای ایجنت‌های همکاران و شبکهٔ ایجنت‌ها",
   "builtin": true,
-  "presets": ["griffin", "karsara"],
+  "presets": ["griffin"],
   "pages": [{ "id": "main", "title": "ایجنت‌های همکاران", "icon": "users", "kind": "builtin", "route": "/peers" }]
 }

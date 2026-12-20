@@ -1,11 +1,10 @@
 import { genv, setConfigOverrides } from "./env.mjs";
 
-// Settings that used to need an env edit and a redeploy (owner 2026-10-12: «کاربر نباید برای راه‌اندازی
-// از UI یا CLI خارج شود»). Each one is still read through genv(), so the env stays the fallback; a
+// Settings that used to need an env edit and a redeploy (nobody should have to leave the UI or CLI to
+// set an install up). Each one is still read through genv(), so the env stays the fallback; a
 // value set here (kv "config") wins. live:false ones are read once at start — the UI says so and
 // offers a restart. Paths, ports and the broker socket stay deploy-time on purpose.
 export const CONFIG_SCHEMA = [
-  { key: "PRODUCT", label: "نام محصول در عنوان صفحه، ظاهر پیش‌فرض مرورگر تازه و {product} در امضا: griffin = گریفین (پیش‌فرض)؛ karsara = کارسرا", options: ["griffin", "karsara"], live: true },
   { key: "SIGNATURE", label: "امضای زیر پیام‌هایی که دستیار می‌فرستد (پیش‌فرض: «— نام دستیار»). {name} = نام دستیار، {owner} = نام شما، {product} = نام محصول؛ مثلاً «— {name}، دستیارِ {owner} · {product}»", live: true },
   { key: "OWNER_INFISICAL_PROJECTS", label: "پروژه‌های Infisical خود شما (نام یا شناسه، با ویرگول). خواندن و نوشتن سکرت در هر پروژهٔ دیگری اول از شما تأیید می‌گیرد؛ خالی = هر پروژه یک بار در هر گفتگو تأیید می‌گیرد", live: true },
   { key: "SETUP_ACCESS", label: "برای پرامپت راه‌اندازی: دسترسی‌ها کجاست (بدون رمز). مثلاً «شل سرور و توکن owner در Infisical پروژهٔ x، prod، مسیر /setup: کلیدهای HOST/USER/PASSWORD و OWNER_TOKEN»", live: true },
@@ -13,8 +12,8 @@ export const CONFIG_SCHEMA = [
   { key: "REQUIRE_2FA", label: "اجبار ورود دومرحله‌ای: off = اختیاری (پیش‌فرض، به همه پیشنهاد می‌شود)؛ owner = فقط مالک؛ members = همهٔ اعضا؛ all = مالک و همهٔ اعضا. تا کسی که اجباری است راه‌اندازی نکرده، صفحه‌اش فقط راه‌اندازی ورود دومرحله‌ای را باز می‌کند؛ برای عضو، پس‌کی هم کافی است", options: ["off", "owner", "members", "all"], live: true },
   { key: "PUBLIC_URL", label: "آدرس عمومی (لینک‌های نمودار/فایل در پیام‌رسان‌ها)", live: false },
   { key: "OPS_MODE", label: "اتاق عملیات هشدارها", options: ["off", "record", "critical", "shadow"], live: false },
-  { key: "WORKTREE_LINK", label: "فایل‌های ignore‌شدهٔ ریپو (مثل .env یا app.db) که در worktree هر گفتگوی تازه به‌صورت لینک از پوشهٔ اصلی ریپو آورده شوند، مثل کارسرا؛ با ویرگول. ریپو هم می‌تواند فایل .worktreeinclude داشته باشد. فقط فایل‌هایی که git نادیده می‌گیرد", live: true },
-  { key: "SELF_HEAL", label: "تعمیر خودکار هر ۱۵ دقیقه", options: ["on", "off"], live: false },
+  { key: "WORKTREE_LINK", label: "فایل‌های ignore‌شدهٔ ریپو (مثل .env یا app.db) که در worktree هر گفتگوی تازه به‌صورت لینک از پوشهٔ اصلی ریپو آورده شوند؛ با ویرگول. ریپو هم می‌تواند فایل .worktreeinclude داشته باشد. فقط فایل‌هایی که git نادیده می‌گیرد", live: true },
+  { key: "SELF_HEAL", label: "تعمیر خودکار هر ۱۵ دقیقه (پیش‌فرض روشن)", options: ["on", "off"], live: false },
   { key: "AUTO_CONTINUE", label: "ادامهٔ خودکار گفتگو بعد از بازشدن سقف مصرف (حداکثر سه بار پشت هم؛ هر پیام شما لغوش می‌کند؛ پیش‌فرض روشن)", options: ["on", "off"], live: true },
   { key: "CLAUDE_TOKEN_KEEPER", label: "نگهبان توکن اکانت‌های Claude: قفل تمدیدِ جامانده از پردازهٔ مرده را برمی‌دارد و توکن را چند دقیقه پیش از تمام شدن خودش تمدید می‌کند، تا اجراها با «another Claude Code process is refreshing it» نخوابند (پیش‌فرض خاموش)", options: ["off", "on"], live: true },
   { key: "CLAUDE_USAGE_POLL", label: "خواندن خودکارِ سهم اکانت‌ها از Anthropic روی ساعت (هر ۱۵ دقیقه). خاموش = سهم هر اکانت فقط از گزارش اجرای واقعی خودش پر می‌شود و دکمهٔ «تازه‌سازی» هر اکانت دستی کار می‌کند؛ پخش‌کردن گفتگوها کار می‌کند، ولی گریفین روی ساعت از اکانت‌ها چیزی نمی‌پرسد (پیش‌فرض خاموش)", options: ["off", "on"], live: true },
@@ -39,6 +38,8 @@ export const CONFIG_SCHEMA = [
   { key: "PRIVATE_SHARE", label: "اشتراکِ خصوصیِ یک گفتگو با یک نفر از راهِ تلگرامِ شما: دعوت و کدِ یک‌بارمصرف به تلگرامِ او می‌رود، فقط روی یک دستگاه باز می‌شود، می‌خواند و یادداشت می‌گذارد و هر وقت بخواهید بسته می‌شود (به اکانت تلگرامِ وصل نیاز دارد؛ پیش‌فرض روشن). خاموش‌کردن لینک‌های ساخته‌شده را متوقف می‌کند ولی نمی‌بندد: با روشن‌کردنِ دوباره برمی‌گردند، مگر آن‌ها را از منوی اشتراک بسته باشید", options: ["on", "off"], live: true },
   { key: "NETWORK_ADMIT", label: "عضو تازهٔ شبکهٔ ایجنت‌ها: auto (پیش‌فرض) هر نصبی روی دامنه‌های شرکت که سلام کند فوراً توکن می‌گیرد؛ owner غیرفعال ساخته می‌شود و کارت «منتظر شما» می‌آید تا مالک در تنظیمات ← همتاها فعالش کند. عضوهای فعلی دست نمی‌خورند", options: ["auto", "owner"], live: true },
   { key: "NETWORK", label: "شبکهٔ ایجنت‌ها: این نصب خودش را به ایجنت‌های همکاران معرفی کند و با آن‌ها حرف بزند (پیش‌فرض روشن). off برای نصب آزمایشی کنار نصب اصلی همان شخص، تا کار همکاران دو جا اجرا نشود", options: ["on", "off"], live: true },
+  { key: "NETWORK_DOMAINS", label: "دامنه‌های شبکهٔ ایجنت‌ها: فقط نصب‌هایی با آدرس https روی این دامنه‌ها (با ویرگول، مثل example.com) عضو می‌شوند؛ خالی = دامنهٔ اصلی آدرس عمومی همین نصب (PUBLIC_URL). بعد از ری‌استارت اعمال می‌شود", live: false },
+  { key: "NETWORK_SEEDS", label: "نصب‌هایی که این نصب در شروع به آن‌ها سلام می‌کند تا به شبکه بپیوندد (آدرس https، با ویرگول؛ خالی = هیچ‌کدام). بعد از ری‌استارت اعمال می‌شود", live: false },
   { key: "SIDE_CHAT", label: "چت کناری کنار گفتگوهای شما (پیش‌فرض روشن)", options: ["on", "off"], live: true },
   { key: "ENTER_KEY", label: "کلید ارسال پیام در کادر: enter = اینتر می‌فرستد و شیفت+اینتر خط بعد (پیش‌فرض)؛ shiftEnter = شیفت+اینتر می‌فرستد و اینتر می‌رود خط بعد. روی گوشی لمسی همیشه اینتر خط بعد است", options: ["enter", "shiftEnter"], live: true },
   { key: "NEXT_STEP_RETURNS", label: "پیشنهادِ پیامِ بعدی وقتی جعبهٔ پیام خالی شد دوباره نشان داده شود (مثل Claude Code؛ پیش‌فرض خاموش: با تایپ کنار می‌رود)", options: ["off", "on"], live: true },
@@ -46,7 +47,7 @@ export const CONFIG_SCHEMA = [
   { key: "LIMIT_RESET_OFFER", label: "گفتگویی که منتظر بازشدن سقف Claude است، اگر حسابش ریست رایگان دارد، کنار «ادامهٔ خودکار» دکمهٔ «ادامه با ریست» نشان دهد (مثل /limit-reset در Claude Code؛ پیش‌فرض خاموش)", options: ["off", "on"], live: true },
   { key: "CLAUDE_FABLE", label: "مدل Fable در فهرست مدل‌های Claude، بعد از Opus (اگر طرح Claude شما Fable دارد؛ پیش‌فرض خاموش)", options: ["off", "on"], live: true },
   { key: "CLAUDE_HOST", label: "Claude Code کامل کجا اجرا شود: off = داخل کانتینر گریفین (پیش‌فرض)؛ owner = گفتگوهای خود شما روی خود سرور با کاربر شما (کلید SSH، kubectl، gh، git، مهارت‌ها، CLAUDE.md و حافظهٔ شما، مثل Claude دسکتاپ)؛ owner+jobs = جاب‌های خود شما هم. بخش‌های دیگر (همکاران، ایجنت همکاران، اتاق عملیات، میز تلگرام) ترمینال ندارند و همیشه در کانتینر می‌مانند. فقط وقتی Claude Code کامل روشن است و سرور برای آن آماده شده (GRIFFIN_CLAUDE_HOST_TARGET)", options: ["off", "owner", "owner+jobs"], live: true },
-  { key: "CLAUDE_BACKGROUND_TASKS", label: "کارهای پس‌زمینهٔ Claude Code (ترمینال یا ایجنتی که در پس‌زمینه اجرا شده) بعد از پایان پاسخ هم ادامه دهند؛ هر کدام در گفتگو با دکمهٔ توقف خودش دیده می‌شود و نتیجه‌اش به پیام بعدی می‌رسد؛ با بایگانی یا حذف گفتگو متوقف می‌شوند (فقط وقتی Claude Code کامل روشن است؛ برای چت‌های تازه یا بعد از ری‌استارت؛ پیش‌فرض روشن، مثل کارسرا)", options: ["on", "off"], live: true },
+  { key: "CLAUDE_BACKGROUND_TASKS", label: "کارهای پس‌زمینهٔ Claude Code (ترمینال یا ایجنتی که در پس‌زمینه اجرا شده) بعد از پایان پاسخ هم ادامه دهند؛ هر کدام در گفتگو با دکمهٔ توقف خودش دیده می‌شود و نتیجه‌اش به پیام بعدی می‌رسد؛ با بایگانی یا حذف گفتگو متوقف می‌شوند (فقط وقتی Claude Code کامل روشن است؛ برای چت‌های تازه یا بعد از ری‌استارت؛ پیش‌فرض روشن)", options: ["on", "off"], live: true },
   { key: "CLAUDE_STEER", label: "پیامی که وسط کار Claude Code می‌فرستید همان لحظه به همان پاسخ برسد، نه بعد از تمام شدنش (فقط وقتی Claude Code کامل و «کارهای پس‌زمینه» روشن‌اند؛ برای چت‌های تازه یا بعد از ری‌استارت؛ پیش‌فرض روشن)", options: ["on", "off"], live: true },
   { key: "STATE_GUARD", label: "با Claude Code کامل، ترمینال (Bash) و هر ابزار دیگر هم نتواند در انبار دانش و پوشهٔ داده (توکن مالک، کلید رمزها، پایگاه داده) بنویسد؛ خواندن آزاد است (پیش‌فرض خاموش؛ فقط وقتی Claude Code کامل روشن است)", options: ["on", "off"], live: true },
   { key: "TELEGRAM_INSTRUCTION_GUARD", label: "گفتگویی که از پیام تلگرامِ کس دیگری ساخته شده نتواند فایل‌های دستورالعمل شما را بنویسد (CLAUDE.md، تنظیمات، حافظه، مهارت‌ها، hookها، core.md)؛ Saved Messages و ربات خودتان آزادند (پیش‌فرض روشن؛ فقط وقتی Claude Code کامل روشن است)", options: ["on", "off"], live: true },
@@ -56,11 +57,11 @@ export const CONFIG_SCHEMA = [
   { key: "PEER_BRIDGE_GUARD", label: "ایجنت ایجنتِ همکار را فقط از راه شبکهٔ ایجنت‌ها (network_ask) صدا بزند، نه از یک پل MCP دست‌ساز به /mcp او که جواب دیررسش هیچ‌وقت به چت برنمی‌گردد (پیش‌فرض روشن)", options: ["on", "off"], live: true },
   { key: "OWNER_CHAT_TOOLS", label: "ابزارهای چت‌به‌چت در گفتگوهای خود شما: فهرست و خواندن چت‌ها، پیام به چت دیگر (زنجیره تا دو قدم)، زنگ به گوشی (دقیقه‌ای یک بار)؛ همکاران و جاب‌ها هرگز؛ پیش‌فرض روشن", options: ["on", "off"], live: true },
   { key: "TELEGRAM_LEDGER", label: "دفتر ارسال تلگرام: هر پیامی که از حساب تلگرام شما فرستاده می‌شود با نام چتی که فرستاده ثبت شود، تا جواب طرف به همان چت برگردد؛ فقط گفتگوهای خود شما آن را می‌خوانند (پیش‌فرض روشن)", options: ["on", "off"], live: true },
-  { key: "PLAN_APPROVAL", label: "حالت برنامه در گفتگوهای خود شما (Claude): برنامه با کارت سؤال به شما (و تلگرام) می‌رسد و با «Approve plan» یا تایپ دقیق «برو / تأیید / مرج کن / go / approve» گفتگو به حالت اجرا می‌رود، مثل کارسرا؛ برای گفتگوی تازه یا بعد از راه‌اندازی دوباره اعمال می‌شود؛ پیش‌فرض روشن", options: ["on", "off"], live: true },
-  { key: "TELEGRAM_FILES", label: "فایل‌ها و نمودارهای یک پاسخ هم به تلگرام و بله فرستاده شوند؛ off = فقط متن پاسخ، مثل کارسرا (پیش‌فرض روشن)", options: ["on", "off"], live: true },
+  { key: "PLAN_APPROVAL", label: "حالت برنامه در گفتگوهای خود شما (Claude): برنامه با کارت سؤال به شما (و تلگرام) می‌رسد و با «Approve plan» یا تایپ دقیق «برو / تأیید / مرج کن / go / approve» گفتگو به حالت اجرا می‌رود؛ برای گفتگوی تازه یا بعد از راه‌اندازی دوباره اعمال می‌شود؛ پیش‌فرض روشن", options: ["on", "off"], live: true },
+  { key: "TELEGRAM_FILES", label: "فایل‌ها و نمودارهای یک پاسخ هم به تلگرام و بله فرستاده شوند؛ off = فقط متن پاسخ (پیش‌فرض روشن)", options: ["on", "off"], live: true },
   { key: "COMPACT_EVENTS", label: "یکی کردن تکه‌های پاسخ‌های قدیمی در پایگاه داده (یک بار، در پس‌زمینه و فقط وقتی کاری در جریان نیست): باز شدن گفتگوهای بزرگ سریع‌تر می‌شود و آنچه هر گفتگو نشان می‌دهد عوض نمی‌شود؛ ردیف‌های ذخیره‌شده بازنویسی می‌شوند (پیش‌فرض خاموش)", options: ["off", "on"], live: true },
-  { key: "CHAT_SEARCH_MESSAGES", label: "جستجوی کنار صفحه متن پیام‌ها و پاسخ‌ها را هم بگردد، نه فقط عنوان گفتگو (مثل کارسرا؛ پیش‌فرض خاموش)", options: ["off", "on"], live: true },
-  { key: "TELEGRAM_DM_MODE", label: "پیام خصوصی همکاران در تلگرام: iris = دستیار شما به جای شما جواب می‌دهد (چت مادر هر نفر؛ پیش‌فرض)؛ inbox = مثل کارسرا، هر پیام به یک چت «Telegram inbox» می‌رود که جواب را به همان چتی که پیام را فرستاده بود برمی‌گرداند یا موضوع تازه را به‌صورت پیشنهاد چت نشان می‌دهد؛ بدون شما چیزی برای همکار فرستاده نمی‌شود. دفتر ارسال در این حالت خودبه‌خود روشن است.", options: ["iris", "inbox"], live: true },
+  { key: "CHAT_SEARCH_MESSAGES", label: "جستجوی کنار صفحه متن پیام‌ها و پاسخ‌ها را هم بگردد، نه فقط عنوان گفتگو (پیش‌فرض خاموش)", options: ["off", "on"], live: true },
+  { key: "TELEGRAM_DM_MODE", label: "پیام خصوصی همکاران در تلگرام: assistant = دستیار شما به جای شما جواب می‌دهد (چت مادر هر نفر؛ پیش‌فرض)؛ inbox = صندوق: هر پیام به یک چت «Telegram inbox» می‌رود که جواب را به همان چتی که پیام را فرستاده بود برمی‌گرداند یا موضوع تازه را به‌صورت پیشنهاد چت نشان می‌دهد؛ بدون شما چیزی برای همکار فرستاده نمی‌شود. دفتر ارسال در این حالت خودبه‌خود روشن است.", options: ["assistant", "inbox"], live: true },
   { key: "TEAM_PROVIDER", label: "رشته‌های همکاران: حساب موتور", kind: "account", live: true },
   { key: "TEAM_MODEL", label: "رشته‌های همکاران: مدل", live: true },
   { key: "TEAM_EFFORT", label: "رشته‌های همکاران: میزان فکر", options: ["", "low", "medium", "high", "xhigh", "max"], live: true },
@@ -80,13 +81,13 @@ export const CONFIG_SCHEMA = [
   { key: "CHAT_IDLE_DAYS", label: "بایگانی خودکار گفتگوی بی‌کار روی ریپو بعد از این چند روز (۰ = هرگز؛ پیش‌فرض ۳؛ بعد از ری‌استارت)", live: false },
   { key: "GIT_NAME", label: "نام شما برای کامیت‌ها (با GIT_EMAIL)؛ خالی = کامیت‌ها با نام دستیار", live: true },
   { key: "GIT_EMAIL", label: "ایمیل شما برای کامیت‌ها (با GIT_NAME)", live: true },
-  { key: "GIT_BRANCH_PREFIX", label: "پیشوند شاخهٔ چت‌های تازه، مثلاً erfan → erfan/<id>؛ خالی = نام دستیار", live: true },
+  { key: "GIT_BRANCH_PREFIX", label: "پیشوند شاخهٔ چت‌های تازه، مثلاً alex → alex/<id>؛ خالی = نام دستیار", live: true },
   { key: "DEFAULT_REPO", label: "ریپوی پیش‌فرض چت تازه", live: true },
   { key: "PEER_SELF_SERVE", label: "راهنمای «خودت انجام بده» برای ایجنت همکاران ({user} = شناسهٔ همکار)", multiline: true, live: true },
   { key: "KNOWLEDGE_AUTO_APPROVE", label: "دانش خودکار: هر یادداشتی که ایجنت می‌نویسد (در هر گفتگو، حتی گفتگوی همکاران) بی‌سؤال ذخیره و تأیید می‌شود و به گفتگوهای بعدی می‌رسد؛ یادداشت‌های در انتظار هم تأیید می‌شوند و در «دانش» فقط حذف می‌ماند (پیش‌فرض روشن)", options: ["on", "off"], live: true },
   { key: "WEB_SEARCH", label: "جستجوی وب و خواندن صفحه برای همهٔ موتورها (ابزارهای web_search و web_fetch؛ پیش‌فرض روشن). نتیجهٔ وب «حرف دیگران» حساب می‌شود و با آن نمی‌شود دانش را خودکار تأیید کرد", options: ["on", "off"], live: true },
   { key: "WEB_SEARCH_URL", label: "آدرس SearXNG خودتان برای جستجو، مثل https://searx.example.com/search (خالی = DuckDuckGo بدون کلید)", live: true },
-  { key: "MODULES", label: "ماژول‌های روشن این نصب (پوشهٔ modules/): بخش‌های گریفین (تلگرام، جاب، حادثه‌ها، ایجنت‌های همکاران، میز کار) و بخش‌هایی مثل «مرج ریکوئست‌ها» هرکدام یک ماژول‌اند. خالی = پیش‌فرض محصول (گریفین یا کارسرا)؛ all = همه؛ «a,b» = دقیقاً همین‌ها؛ «default,-jobs,+tickets» = پیش‌فرض، بدون جاب، با تیکت. بعد از ری‌استارت اعمال می‌شود", live: false },
+  { key: "MODULES", label: "ماژول‌های روشن این نصب (پوشهٔ modules/): بخش‌های گریفین (تلگرام، جاب، حادثه‌ها، ایجنت‌های همکاران، میز کار) و بخش‌هایی مثل «مرج ریکوئست‌ها» هرکدام یک ماژول‌اند. خالی = پیش‌فرض محصول؛ all = همه؛ «a,b» = دقیقاً همین‌ها؛ «default,-jobs,+tickets» = پیش‌فرض، بدون جاب، با تیکت. بعد از ری‌استارت اعمال می‌شود", live: false },
   { key: "PREVIEW", label: "پیش‌نمایش زندهٔ اپ‌ها در چت: ایجنت کد یا اپ را در سندباکس اجرا می‌کند و صفحه‌اش را همان‌جا نشان می‌دهد (ابزارهای preview_*؛ پیش‌فرض روشن)", options: ["on", "off"], live: true },
   { key: "PREVIEW_RUNNER", label: "پیش‌نمایش‌ها کجا اجرا شوند: auto = سندباکس، مگر نصب روی هاست باشد و سندباکس نداشته باشد (آن‌وقت روی خود ماشین با همان کاربر نصب)؛ sandbox = همیشه سندباکس؛ local = همیشه روی خود ماشین. بعد از ری‌استارت اعمال می‌شود", options: ["auto", "sandbox", "local"], live: false },
   { key: "PREVIEW_IDLE_HOURS", label: "پیش‌نمایش بعد از چند ساعت بی‌بازدید خاموش شود (پیش‌فرض ۲۴). بعد از ری‌استارت اعمال می‌شود", live: false },
@@ -108,6 +109,10 @@ export const CONFIG_SCHEMA = [
   { key: "SUBAGENT_MODEL", label: "مدل پیش‌فرض ساب‌ایجنت‌های داخلی Claude (پیش‌فرض haiku تا Opus/Sonnet کارهای جست‌وجو و جمع‌آوری را به مدل سبک و سریع بسپارند؛ off = هم‌مدل با والد)", live: true },
 ];
 const KEYS = new Set(CONFIG_SCHEMA.map((c) => c.key));
+// Old values a setting still accepts, mapped to today's (TELEGRAM_DM_MODE's assistant mode had another name).
+const LEGACY_VALUES = { TELEGRAM_DM_MODE: { iris: "assistant" } }; // leak-check: allow (stored by older installs)
+/** A stored or submitted value under its current name. */
+export const currentValue = (key, value) => LEGACY_VALUES[key]?.[value] ?? value;
 
 /**
  * How this install is used (owner's plan 2026-12-06): «personal» = غیرمتمرکز, one person's own Griffin
@@ -140,7 +145,7 @@ export function createConfig({ store }) {
       const saved = read();
       return CONFIG_SCHEMA.map((c) => {
         const own = saved[c.key];
-        return { ...c, value: own ?? "", effective: genv(c.key, "") || "", fromEnv: own === undefined && Boolean(genv(c.key, "")) };
+        return { ...c, value: currentValue(c.key, own ?? ""), effective: currentValue(c.key, genv(c.key, "") || ""), fromEnv: own === undefined && Boolean(genv(c.key, "")) };
       });
     },
     set(patch) {
@@ -148,7 +153,7 @@ export function createConfig({ store }) {
       const changed = [];
       for (const [key, value] of Object.entries(patch || {})) {
         if (!KEYS.has(key)) throw new Error(`unknown setting ${key}`);
-        const text = value == null ? "" : String(value).trim().slice(0, 4000);
+        const text = currentValue(key, value == null ? "" : String(value).trim().slice(0, 4000));
         const spec = CONFIG_SCHEMA.find((c) => c.key === key);
         if (text && spec.options && !spec.options.includes(text)) throw new Error(`${key} must be one of ${spec.options.filter(Boolean).join(", ")}`);
         if (text) next[key] = text;

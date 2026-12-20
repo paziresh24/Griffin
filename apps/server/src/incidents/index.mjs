@@ -357,7 +357,7 @@ export function createIntake({
           const n = (failures.get(cluster) || 0) + 1;
           failures.set(cluster, n);
           if (n >= unreachableAfter) {
-            const g = metaGroup(cluster, "AlertSourceUnreachable", `منبع ${cluster} از .46 خوانده نمی‌شود: ${String(info.error || "").slice(0, 200)}`);
+            const g = metaGroup(cluster, "AlertSourceUnreachable", `منبع ${cluster} از این سرور خوانده نمی‌شود: ${String(info.error || "").slice(0, 200)}`);
             g.seenFrom = ["griffin"];
             groups.set(g.key, g);
           }

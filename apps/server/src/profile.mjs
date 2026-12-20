@@ -1,9 +1,9 @@
-// The owner's name and photo at the foot of the sidebar (from Karsara). The connected Telegram
+// The owner's name and photo at the foot of the sidebar. The connected Telegram
 // account gives both; a name typed in Settings («نام شما») wins over Telegram's; with neither, name
 // and photo are null and the page keeps its default. This is the owner, not the assistant (persona.mjs).
 // The photo is served from memory (the Telegram channel downloads it), never stored. While Telegram
-// gives none (not connected, or switched off), the last ones another install showed stand in: a moved
-// Karsara's (scripts/from-karsara.mjs carryProfile) kv "profile".telegramName and <data>/profile-photo.jpg.
+// gives none (not connected, or switched off), the last ones stored stand in: kv
+// "profile".telegramName and <data>/profile-photo.jpg.
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";

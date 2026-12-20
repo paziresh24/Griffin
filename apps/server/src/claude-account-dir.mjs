@@ -103,7 +103,7 @@ export const hasLogin = (dir) => Boolean(dir) && fs.existsSync(path.join(dir, ".
 // only Claude Code in the container refreshes it; a token with less than `minLeftMs` to live gives
 // null, so that run goes to the container, whose Claude Code refreshes the login (owner 2026-10-20:
 // with the main account at its plan limit, his chats on the backup account lost the host — no ssh
-// keys to .46/.32 in the container).
+// keys in the container).
 export function loginDirToken(dir, { now = Date.now(), minLeftMs = 60 * 60_000 } = {}) {
   if (!dir) return null;
   try {

@@ -4,7 +4,6 @@ import { quotePreview, quoteStore } from "../quotes.js";
 import { textDir } from "../dir.js";
 import { useTouchPrimary } from "../touch.js";
 import { isRtl, t } from "../i18n.js";
-import { useFlag, useLook } from "../ui-prefs.js";
 import { MentionText } from "./Mention.jsx";
 import { useAutosize } from "../autosize.js";
 import { ChatRecord, MentionList, useMentionPicker } from "./ComposerAssist.jsx";
@@ -32,7 +31,6 @@ export function QuoteList({ chatId, quotes, onDone }) {
 // the edit, so a send never carries the old quote.
 export function QuoteChip({ chatId, quote, onDone }) {
   const touch = useTouchPrimary();
-  const karsara = useLook() === "karsara";
   const [draft, setDraft] = useState(null);
   const textBox = useRef(null);
   const noteBox = useRef(null);
@@ -116,7 +114,7 @@ export function QuoteChip({ chatId, quote, onDone }) {
     );
   }
   return (
-    <div className={`group/quote flex items-start gap-1.5 bg-muted/60 px-2 py-1 text-xs ${karsara ? "rounded-md border-s-2 border-primary" : "rounded-lg"}`}>
+    <div className="group/quote flex items-start gap-1.5 rounded-lg bg-muted/60 px-2 py-1 text-xs">
       <button
         type="button"
         onClick={() => setDraft({ text: quote.text, note: quote.note || "" })}
@@ -131,7 +129,7 @@ export function QuoteChip({ chatId, quote, onDone }) {
         </span>
         <Pencil className="mt-0.5 size-3 shrink-0 text-muted-foreground opacity-0 transition-opacity group-hover/quote:opacity-100 group-focus-within/quote:opacity-100 pointer-coarse:opacity-100" />
       </button>
-      <button type="button" onClick={() => quoteStore.remove(chatId, quote.id)} className={`shrink-0 rounded text-muted-foreground hover:bg-muted ${karsara ? "flex size-5 items-center justify-center" : "p-0.5"}`} aria-label={t("برداشتن نقل‌قول")}>
+      <button type="button" onClick={() => quoteStore.remove(chatId, quote.id)} className="shrink-0 rounded p-0.5 text-muted-foreground hover:bg-muted" aria-label={t("برداشتن نقل‌قول")}>
         <X className="size-3" />
       </button>
     </div>

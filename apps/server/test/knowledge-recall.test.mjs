@@ -25,7 +25,7 @@ function tree() {
 test("relevantNotes: the notes a message is about, ranked title > file > body, beyond the prompt's own block", () => {
   const { root, write } = tree();
   write("apisix-route.md", "مسیر APISIX برای سرویس پرداخت", "روت پرداخت روی APISIX گیت‌وی یزد است.", "2026-01-01T00:00:00Z");
-  write("payment-db.md", "دیتابیس پرداخت", "کلاستر CNPG پرداخت روی mobin است.", "2026-01-02T00:00:00Z");
+  write("payment-db.md", "دیتابیس پرداخت", "کلاستر CNPG پرداخت روی prod-1 است.", "2026-01-02T00:00:00Z");
   write("unrelated.md", "تنظیم مانیتورینگ", "گرافانا و پرومتئوس.", "2026-01-03T00:00:00Z");
   const got = relevantNotes(root, AGENT, "روت APISIX سرویس پرداخت کار نمی‌کند");
   assert.equal(got[0].file, "apisix-route.md");

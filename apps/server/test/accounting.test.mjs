@@ -538,7 +538,7 @@ test("buildReport splits Tehran-today usage and formatHourlyDigest ranks top use
       ],
       accounts: [{ id: "claude", kind: "claude", enabled: true, fingerprint: "aaaa1111bbbb", org: uuid, email: "team@example.com", label: "TeamA", windowsAt: tNow.toISOString(), windows: { five_hour: { percent: 42, resetsAt: "2026-11-30T08:30:00Z" }, seven_day: { percent: 60, resetsAt: "2026-12-03T00:00:00Z" } } }],
       install: "a.example.com",
-      owner: "آیدا اردانی",
+      owner: "آیدا تهرانی",
       now: tNow,
     }),
     tNow,
@@ -548,7 +548,7 @@ test("buildReport splits Tehran-today usage and formatHourlyDigest ranks top use
       rows: [{ at: "2026-11-30T04:00:00Z", provider: "claude", model: "claude-sonnet-4-5", usage: { input_tokens: 50_000, output_tokens: 10_000 } }],
       accounts: [{ id: "claude", kind: "claude", enabled: true, fingerprint: "aaaa1111bbbb", org: uuid, email: "team@example.com", label: "TeamA", windows: { five_hour: { percent: 42, resetsAt: "2026-11-30T08:30:00Z" } } }],
       install: "b.example.com",
-      owner: "علیرضا صدر",
+      owner: "علیرضا نیک",
       now: tNow,
     }),
     tNow,
@@ -562,9 +562,9 @@ test("buildReport splits Tehran-today usage and formatHourlyDigest ranks top use
   assert.match(digest, /team@example\.com/);
   assert.match(digest, /۵س: 42٪/);
   assert.match(digest, /۷ر: 60٪/);
-  assert.match(digest, /🥇 آیدا اردانی/);
-  assert.match(digest, /🥈 علیرضا صدر/);
-  assert.ok(digest.indexOf("آیدا اردانی") < digest.indexOf("علیرضا صدر"));
+  assert.match(digest, /🥇 آیدا تهرانی/);
+  assert.match(digest, /🥈 علیرضا نیک/);
+  assert.ok(digest.indexOf("آیدا تهرانی") < digest.indexOf("علیرضا نیک"));
 
   // sendHourly deduplicates within the same Tehran hour.
   const sent = [];
@@ -644,7 +644,7 @@ test("buildReport splits Tehran-today usage and formatHourlyDigest ranks top use
   const botTo = [];
   const asked = [];
   const km = new Map([["accounting:hourly", { enabled: true, members: { "a.example.com": { id: "41026785", user: "@someone" }, "x.example.com": { id: "555555", user: null }, "nogroup.example.com": { id: "777777", user: null } } }]]);
-  const am = createAccounting({ store: { getKv: (key) => km.get(key), setKv: (key, v) => km.set(key, v) }, supportHost: () => "hub.example.com", selfHost: () => "hub.example.com", collect: async () => rA, notifyChat: async (chat, txt) => { if (chat === "41026785") { botTo.push(txt); return true; } throw new Error("Forbidden: bot can't initiate conversation with a user"); }, notifyPremium: async (txt, chat) => (asked.push([chat, txt]), true), log: { error() {} }, now: () => tNow });
+  const am = createAccounting({ botLink: () => "https://t.me/ExampleBot", store: { getKv: (key) => km.get(key), setKv: (key, v) => km.set(key, v) }, supportHost: () => "hub.example.com", selfHost: () => "hub.example.com", collect: async () => rA, notifyChat: async (chat, txt) => { if (chat === "41026785") { botTo.push(txt); return true; } throw new Error("Forbidden: bot can't initiate conversation with a user"); }, notifyPremium: async (txt, chat) => (asked.push([chat, txt]), true), log: { error() {} }, now: () => tNow });
   am.keep(rA);
   const firstMembers = await am.sendMemberDigests();
   assert.deepEqual(firstMembers.sent, ["a.example.com"]);
@@ -654,7 +654,7 @@ test("buildReport splits Tehran-today usage and formatHourlyDigest ranks top use
   const secondMembers = await am.sendMemberDigests();
   assert.deepEqual(secondMembers.invited, ["a.example.com"]);
   assert.equal(asked[0][0], "@later");
-  assert.match(asked[0][1], /GriffinAgent_Bot/);
+  assert.match(asked[0][1], /t\.me\/ExampleBot/);
   assert.deepEqual((await am.sendMemberDigests()).invited, [], "not again the same day");
   const stNow = km.get("accounting:hourly");
   km.set("accounting:hourly", { ...stNow, invited: { 555555: { at: new Date(tNow.getTime() - 25 * 3600_000).toISOString(), n: 1 } } });
@@ -662,7 +662,7 @@ test("buildReport splits Tehran-today usage and formatHourlyDigest ranks top use
   // Two callers at once (the hourly tick and a manual send) ask each person once, not twice.
   const askedTwice = [];
   const kc = new Map([["accounting:hourly", { enabled: true, members: { "a.example.com": { id: "999999", user: null } } }]]);
-  const ac = createAccounting({ store: { getKv: (key) => kc.get(key), setKv: (key, v) => kc.set(key, v) }, supportHost: () => "hub.example.com", selfHost: () => "hub.example.com", collect: async () => rA, notifyChat: async () => { throw new Error("Forbidden: bot can't initiate conversation with a user"); }, notifyPremium: async (txt, chat) => { await new Promise((r) => setTimeout(r, 20)); askedTwice.push(chat); return true; }, log: { error() {} }, now: () => tNow });
+  const ac = createAccounting({ botLink: () => "https://t.me/ExampleBot", store: { getKv: (key) => kc.get(key), setKv: (key, v) => kc.set(key, v) }, supportHost: () => "hub.example.com", selfHost: () => "hub.example.com", collect: async () => rA, notifyChat: async () => { throw new Error("Forbidden: bot can't initiate conversation with a user"); }, notifyPremium: async (txt, chat) => { await new Promise((r) => setTimeout(r, 20)); askedTwice.push(chat); return true; }, log: { error() {} }, now: () => tNow });
   ac.keep(rA);
   await Promise.all([ac.sendMemberDigests(), ac.sendMemberDigests()]);
   assert.equal(askedTwice.length, 1, "one invitation, however many callers");
@@ -676,7 +676,7 @@ test("aggregateFleet keeps Team seats with different emails separate and include
       rows: [{ at: "2026-11-30T05:30:00Z", provider: "claude", model: "claude-sonnet-4-5", usage: { input_tokens: 100_000, output_tokens: 50_000 } }],
       accounts: [{ id: "claude", kind: "claude", enabled: true, fingerprint: "1111aaaa2222", org: teamOrg, email: "seat1@silverliffey.com", windowsAt: tNow.toISOString(), windows: { five_hour: { percent: 15, resetsAt: "2026-11-30T10:00:00Z" } } }],
       install: "seat1.example.com",
-      owner: "صدر",
+      owner: "نیک",
       now: tNow,
     }),
     tNow,
@@ -694,9 +694,9 @@ test("aggregateFleet keeps Team seats with different emails separate and include
   const rAnti = cleanReport(
     buildReport({
       rows: [{ at: "2026-11-30T06:10:00Z", provider: "openai-antigravity", model: "gemini-4-hydrogen", usage: { input_tokens: 2_000_000, output_tokens: 500_000 } }],
-      accounts: [{ id: "openai-antigravity", kind: "openai", plan: "antigravity", label: "beigi-ag", enabled: true, fingerprint: "5555cccc6666", email: "beigi@gmail.com" }],
-      install: "beigi.example.com",
-      owner: "بیگی",
+      accounts: [{ id: "openai-antigravity", kind: "openai", plan: "antigravity", label: "dana-ag", enabled: true, fingerprint: "5555cccc6666", email: "dana@gmail.com" }],
+      install: "dana.example.com",
+      owner: "دانایی",
       now: tNow,
     }),
     tNow,
@@ -709,8 +709,8 @@ test("aggregateFleet keeps Team seats with different emails separate and include
   assert.match(digest, /seat1@silverliffey\.com/);
   assert.match(digest, /seat2@silverliffey\.com/);
   assert.match(digest, /\[Antigravity\]/);
-  // Beigi used 2.5M fresh tokens on Antigravity (zero USD) and should still rank #1 by fresh tokens.
-  assert.match(digest, /🥇 بیگی/);
+  // Danaei used 2.5M fresh tokens on Antigravity (zero USD) and should still rank #1 by fresh tokens.
+  assert.match(digest, /🥇 دانایی/);
 });
 
 // PULL (2026-12-06): the hub reads every connected install itself. Seven installs had gone silent for six days
@@ -722,14 +722,14 @@ test("pull: the hub reads each connected install; an old version or a refusal is
     const store = memStore();
     const acc = createAccounting({
       store,
-      supportHost: () => "iris.example.com",
+      supportHost: () => "main.example.com",
       selfHost: () => host,
       collect: async () => buildReport({ rows: [turn(1, "claude", 1000)], accounts: [{ id: "claude", kind: "claude", enabled: true, fingerprint: "aaaaaaaaaaaa", email: "x@y.z" }], install: host, owner: host.split(".")[0], now: NOW }),
       network: { memberIs: async (userId, h) => userId === `net-${h.replace(/\W/g, "-")}` },
       now: () => NOW,
     });
     const app = fakeApp();
-    acc.routes(app, { authenticate: () => (refuse ? { error: "invalid token", status: 401 } : { userId: "net-iris-example-com", label: "iris" }) });
+    acc.routes(app, { authenticate: () => (refuse ? { error: "invalid token", status: 401 } : { userId: "net-main-example-com", label: "main" }) });
     members[host] = { acc, app, store, old };
     return members[host];
   };
@@ -742,7 +742,7 @@ test("pull: the hub reads each connected install; an old version or a refusal is
     list: () => [
       ...["a", "b", "c", "w"].map((h) => ({ id: `${h}-example-com`, url: `https://${h}.example.com`, product: "Griffin", owner: h, connected: true })),
       { id: "off-example-com", url: "https://off.example.com", product: "Griffin", connected: false },
-      { id: "iris-example-com", url: "https://iris.example.com", product: "Griffin", connected: true },
+      { id: "main-example-com", url: "https://main.example.com", product: "Griffin", connected: true },
     ],
     post: async (id, path, body) => {
       posts.push({ id, path, body });
@@ -757,7 +757,7 @@ test("pull: the hub reads each connected install; an old version or a refusal is
     },
   };
   const sent = [];
-  const hub = createAccounting({ store: hubStore, network, supportHost: () => "iris.example.com", selfHost: () => "iris.example.com", collect: async () => null, notify: async (t) => sent.push(t), now: () => NOW });
+  const hub = createAccounting({ store: hubStore, network, supportHost: () => "main.example.com", selfHost: () => "main.example.com", collect: async () => null, notify: async (t) => sent.push(t), now: () => NOW });
   const app = fakeApp();
   hub.ownerRoutes(app);
   // Another member's report is already here (a push): the pulled install's company answer is built from it.
@@ -792,21 +792,21 @@ test("pull: the hub reads each connected install; an old version or a refusal is
   assert.equal(refresh.out.b.failed.length, 3);
   // The pulled member stays quiet (no push to the hub); the others, not pulled, still would.
   let pushed = 0;
-  const quiet = createAccounting({ store: members["a.example.com"].store, supportHost: () => "iris.example.com", selfHost: () => "a.example.com", collect: async () => buildReport({ install: "a.example.com", now: NOW }), network: { list: () => [{ id: "iris", connected: true, url: "https://iris.example.com" }], post: async () => (pushed++, { ok: true }) }, now: () => NOW });
+  const quiet = createAccounting({ store: members["a.example.com"].store, supportHost: () => "main.example.com", selfHost: () => "a.example.com", collect: async () => buildReport({ install: "a.example.com", now: NOW }), network: { list: () => [{ id: "main", connected: true, url: "https://main.example.com" }], post: async () => (pushed++, { ok: true }) }, now: () => NOW });
   assert.deepEqual(await quiet.pushOnce(), { ok: true, via: "pull" });
   assert.equal(pushed, 0);
-  const loud = createAccounting({ store: members["b.example.com"].store, supportHost: () => "iris.example.com", selfHost: () => "b.example.com", collect: async () => buildReport({ install: "b.example.com", now: NOW }), network: { list: () => [{ id: "iris", connected: true, url: "https://iris.example.com" }], post: async () => (pushed++, { ok: true }) }, now: () => NOW });
+  const loud = createAccounting({ store: members["b.example.com"].store, supportHost: () => "main.example.com", selfHost: () => "b.example.com", collect: async () => buildReport({ install: "b.example.com", now: NOW }), network: { list: () => [{ id: "main", connected: true, url: "https://main.example.com" }], post: async () => (pushed++, { ok: true }) }, now: () => NOW });
   assert.equal((await loud.pushOnce()).ok, true);
   assert.equal(pushed, 1);
   // Two days without a pull and the member pushes again (the hub cannot reach it).
-  const later = createAccounting({ store: members["a.example.com"].store, supportHost: () => "iris.example.com", selfHost: () => "a.example.com", collect: async () => buildReport({ install: "a.example.com", now: NOW }), network: { list: () => [{ id: "iris", connected: true, url: "https://iris.example.com" }], post: async () => (pushed++, { ok: true }) }, now: () => new Date(NOW.getTime() + 2 * 86_400_000) });
+  const later = createAccounting({ store: members["a.example.com"].store, supportHost: () => "main.example.com", selfHost: () => "a.example.com", collect: async () => buildReport({ install: "a.example.com", now: NOW }), network: { list: () => [{ id: "main", connected: true, url: "https://main.example.com" }], post: async () => (pushed++, { ok: true }) }, now: () => new Date(NOW.getTime() + 2 * 86_400_000) });
   assert.equal((await later.pushOnce()).via, undefined);
   assert.equal(pushed, 2);
 });
 
 test("pull: only the hub may pull a member; the hub itself is not pulled", async () => {
   const mk = (self, who) => {
-    const acc = createAccounting({ store: memStore(), supportHost: () => "iris.example.com", selfHost: () => self, collect: async () => buildReport({ install: self, now: NOW }), network: { memberIs: async (u, h) => u === "net-iris-example-com" && h === "iris.example.com" }, now: () => NOW });
+    const acc = createAccounting({ store: memStore(), supportHost: () => "main.example.com", selfHost: () => self, collect: async () => buildReport({ install: self, now: NOW }), network: { memberIs: async (u, h) => u === "net-main-example-com" && h === "main.example.com" }, now: () => NOW });
     const app = fakeApp();
     acc.routes(app, { authenticate: () => who });
     return app;
@@ -816,10 +816,10 @@ test("pull: only the hub may pull a member; the hub itself is not pulled", async
     await app.routes["POST /api/public/network/usage-pull"](c);
     return c.out;
   };
-  assert.equal((await call(mk("a.example.com", { userId: "net-iris-example-com" }))).status, 200);
+  assert.equal((await call(mk("a.example.com", { userId: "net-main-example-com" }))).status, 200);
   assert.equal((await call(mk("a.example.com", { userId: "net-b-example-com" }))).status, 403, "another member is not the hub");
   assert.equal((await call(mk("a.example.com", { error: "invalid token", status: 401 }))).status, 401);
-  assert.equal((await call(mk("iris.example.com", { userId: "net-iris-example-com" }))).status, 404);
+  assert.equal((await call(mk("main.example.com", { userId: "net-main-example-com" }))).status, 404);
 });
 
 // ---- permanent history + the company's hourly message (2026-12-06) ----
@@ -856,7 +856,7 @@ test("boundaryShare: of the day a window opens in, only the hours from the reset
 
 test("the hub keeps every report's buckets for good, and the history API answers from them", async () => {
   const hist = memHistory();
-  const hub = createAccounting({ store: memStore(), usageHistory: hist, supportHost: () => "iris.example.com", selfHost: () => "iris.example.com", collect: async () => null, now: () => NOW });
+  const hub = createAccounting({ store: memStore(), usageHistory: hist, supportHost: () => "main.example.com", selfHost: () => "main.example.com", collect: async () => null, now: () => NOW });
   const app = fakeApp();
   hub.ownerRoutes(app);
   const rep = (rows) => cleanReport(buildReport({ rows, accounts: [{ id: "claude", kind: "claude", enabled: true, fingerprint: "aaaaaaaaaaaa", email: "One@X.com" }], install: "a.example.com", owner: "الف", now: NOW }), NOW);
@@ -874,7 +874,7 @@ test("the hub keeps every report's buckets for good, and the history API answers
   assert.equal(g.out.b.daily[0].email, "one@x.com", "the identity the slot had is kept, lower-cased");
   assert.ok(g.out.b.coverage.first < g.out.b.coverage.last);
   // not on a member: the page is not there
-  const member = createAccounting({ store: memStore(), usageHistory: hist, supportHost: () => "iris.example.com", selfHost: () => "b.example.com", collect: async () => null, now: () => NOW });
+  const member = createAccounting({ store: memStore(), usageHistory: hist, supportHost: () => "main.example.com", selfHost: () => "b.example.com", collect: async () => null, now: () => NOW });
   const mapp = fakeApp();
   member.ownerRoutes(mapp);
   const m = ctx();
@@ -898,12 +898,12 @@ test("the hourly message: each company account, what it spent since its weekly r
   const day = (d, h) => new Date(Date.parse("2026-10-15T00:00:00Z") + d * 86_400_000 + h * 3600_000).toISOString();
   const rows = (install, list) => list.map(([d, h, input]) => ({ at: day(d, h), provider: "claude", model: "opus", usage: { input_tokens: input } }));
   const reports = [
-    mk("a.example.com", "قانع", [...rows("a", [[0, 9, 7e6], [1, 3, 5e6], [4, 5, 11e6], [3, 20, 1e6]]), turn(1, "claude", 2e6)]),
+    mk("a.example.com", "نادری", [...rows("a", [[0, 9, 7e6], [1, 3, 5e6], [4, 5, 11e6], [3, 20, 1e6]]), turn(1, "claude", 2e6)]),
     mk("b.example.com", "حمیدی", rows("b", [[2, 4, 3e6], [4, 22, 1e6]])),
     mk("c.example.com", "جدا", [turn(2, "claude", 9e6)], "other@x.tech", "bbbbbbbbbbbb"),
   ];
   const hist = memHistory();
-  const hub = createAccounting({ store: memStore(), usageHistory: hist, supportHost: () => "iris.example.com", selfHost: () => "iris.example.com", collect: async () => null, now: () => NOW });
+  const hub = createAccounting({ store: memStore(), usageHistory: hist, supportHost: () => "main.example.com", selfHost: () => "main.example.com", collect: async () => null, now: () => NOW });
   for (const r of reports) hub.keep(r);
   // an install whose rows are older than the window start: not in «since the reset»
   hist.ingest("a.example.com", { claude: { hours: [{ h: "2026-10-10T05", input: 5e7, output: 0, cacheWrite: 0, cacheRead: 0, total: 5e7, turns: 1, usd: 99 }], modelDays: {} } }, () => ({ type: "claude", email: "dara@x.tech" }), NOW);
@@ -914,7 +914,7 @@ test("the hourly message: each company account, what it spent since its weekly r
   // a: 7+5+1+11+2 = 26M, b: 3M (its 22:00 turn is in the future); the 50M hour before the window start is left out
   assert.match(text, /از ریست هفتگی: ۲۹٫۰ میلیون توکن/);
   // each person's share of the account, the share of the weekly 19% it makes, and the model
-  assert.match(text, /👤 قانع · ۹۰٪ \(۱۷٪ از هفتگی\)\n\u200F\s+Opus/);
+  assert.match(text, /👤 نادری · ۹۰٪ \(۱۷٪ از هفتگی\)\n\u200F\s+Opus/);
   assert.match(text, /👤 حمیدی · ۱۰٪ \(۲٪ از هفتگی\)\n\u200F\s+Opus/);
   assert.ok(!/(^|[^\d.])(5\d|79)\.\dM/.test(text), "the hour before the window is not counted");
   // the other seat is its own account line, with its own top user
@@ -923,13 +923,13 @@ test("the hourly message: each company account, what it spent since its weekly r
   assert.ok(!/پرمصرف:/.test(text));
   // detail adds tokens per person
   const detailed = formatCompanyDigest(aggregateFleet(reports, { now: NOW }), hist, { now: NOW, detail: true });
-  assert.match(detailed, /👤 قانع · ۹۰٪ \(۱۷٪ از هفتگی\) · ۲۶٫۰ میلیون توکن/);
+  assert.match(detailed, /👤 نادری · ۹۰٪ \(۱۷٪ از هفتگی\) · ۲۶٫۰ میلیون توکن/);
   assert.ok(!/\d{4}-\d\d-\d\dT/.test(text), "no UTC timestamps");
   // the short message the hub really sends: one line per account, one per person, nothing else
   const short = formatCompanyCompact(aggregateFleet(reports, { now: NOW }), hist, { now: NOW });
   assert.match(short, /### ✅ گروه [۱۲] · ۵ ساعته ۳۴٪ · هفتگی ۱۹٪/, "the summary table numbers the groups, no account name");
   assert.ok(!/dara/.test(short), "the account name is not shown");
-    assert.match(short, /\| قانع \| \*\*۹۰٪\*\* \| Opus \|/);
+    assert.match(short, /\| نادری \| \*\*۹۰٪\*\* \| Opus \|/);
   assert.match(short, /\| حمیدی \| \*\*۱۰٪\*\* \| Opus \|/);
   assert.ok(!/میلیون|دلار|ریست|🔄/.test(short), "no tokens, dollars or reset times");
   assert.ok(short.split("\n").length <= 24, "short");
@@ -968,16 +968,16 @@ test("backfill: the hub reads an install's older usage a week at a time into the
   const memberStore = memStore();
   const member = createAccounting({
     store: memberStore,
-    supportHost: () => "iris.example.com",
+    supportHost: () => "main.example.com",
     selfHost: () => "a.example.com",
     collect: async () => null,
     usageRows: (from, to) => (asked.push([from.slice(0, 10), to.slice(0, 10)]), own.filter((r) => r.at >= from && r.at < to)),
     firstUsageAt: () => own[0].at,
-    network: { memberIs: async (u, h) => u === "net-iris-example-com" && h === "iris.example.com" },
+    network: { memberIs: async (u, h) => u === "net-main-example-com" && h === "main.example.com" },
     now: () => NOW,
   });
   const mapp = fakeApp();
-  member.routes(mapp, { authenticate: () => ({ userId: "net-iris-example-com" }) });
+  member.routes(mapp, { authenticate: () => ({ userId: "net-main-example-com" }) });
   const call = async (body) => {
     const c = ctx(body);
     await mapp.routes["POST /api/public/network/usage-pull"](c);
@@ -998,8 +998,8 @@ test("backfill: the hub reads an install's older usage a week at a time into the
   const hub = createAccounting({
     store: hubStore,
     usageHistory: hist,
-    supportHost: () => "iris.example.com",
-    selfHost: () => "iris.example.com",
+    supportHost: () => "main.example.com",
+    selfHost: () => "main.example.com",
     collect: async () => null,
     network: {
       list: () => [{ id: "a-example-com", url: "https://a.example.com", product: "Griffin", owner: "الف", connected: true }, { id: "old-example-com", url: "https://old.example.com", product: "Griffin", connected: true }],
@@ -1047,8 +1047,8 @@ test("backfill: an install that answers with a report only is an older version; 
   const hub = createAccounting({
     store: memStore(),
     usageHistory: hist,
-    supportHost: () => "iris.example.com",
-    selfHost: () => "iris.example.com",
+    supportHost: () => "main.example.com",
+    selfHost: () => "main.example.com",
     collect: async () => null,
     network: {
       list: () => [
@@ -1115,7 +1115,7 @@ test("a plan window whose reset time has passed is over: 0% and expired, not the
       rows: [turn(0.01, "claude", 1000)],
       accounts: [{ id: "claude", kind: "claude", enabled: true, fingerprint: "aaaaaaaaaaaa", email: "x@y.tech", windows: [{ label: "۵ ساعته", percentage: 100, resetAt: Date.parse("2026-12-06T11:10:00Z") }, { label: "هفتگی", percentage: 48, resetAt: Date.parse("2026-12-08T23:00:00Z") }], windowsAt: new Date(NOWX - 1000).toISOString() }],
       install: "a.example.com",
-      owner: "قانع",
+      owner: "نادری",
       now: NOWX,
     }),
     NOWX,

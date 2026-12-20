@@ -11,7 +11,7 @@
 // Persian sentence cannot be read reliably for "will this change anything", and a wrong guess would
 // thin the thinking of a real question. The owner switches it on per install when he wants it.
 //
-// Settings (env, read through genv: GRIFFIN_WORK_LANES_* or the legacy SOKAN_BAN_* prefix), all optional:
+// Settings (env, read through genv: GRIFFIN_WORK_LANES_*), all optional:
 //   GRIFFIN_WORK_LANES_AUX_EFFORT   low|medium  effort for the auxiliary lane (default low)
 //   GRIFFIN_WORK_LANES_QUICK        on|off      quick lane for read-only turns (default off)
 

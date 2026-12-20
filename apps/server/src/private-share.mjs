@@ -5,7 +5,7 @@ import { PERSONA } from "./persona.mjs";
 import { sendQuiet } from "./integrations/telegram-account.mjs";
 import { rememberShareSend } from "./integrations/share-sends.mjs";
 
-// Private share: the owner gives ONE chat to ONE named person (Karsara owner, 2026-10-13; ported from
+// Private share: the owner gives ONE chat to ONE named person (config
 // PRIVATE_SHARE, default off). The invite link
 // and a one-time code go to that person's Telegram from the owner's own account; typing the code
 // binds the link to that device (a later code, again to that person, moves it to a new device and the
@@ -59,7 +59,7 @@ const GLOBAL_PAUSE_MS = 60_000;
 // store: where the sent ids are kept (share-sends.mjs); markSent(id): the live echo of this send is ours.
 export function telegramForShares(client, { searchRequest = defaultSearchRequest, now = Date.now, store = null, markSent = null } = {}) {
   // Known = a Telegram contact of the owner. Being in the recent chats is not enough: anyone can
-  // write first and land there (from Karsara).
+  // write first and land there.
   const isContact = (e) => Boolean(e?.contact || e?.mutualContact);
   if (!accountState.has(client)) accountState.set(client, { dialogs: null, dialogsAt: 0, globalPausedUntil: 0 });
   const state = accountState.get(client);
@@ -380,7 +380,7 @@ export function registerOwnerShareRoutes(app, { store, guestTelegram, publicUrl 
     }
     if (!peer?.peerId) return c.json({ error: "این گیرنده در تلگرامِ شما پیدا نشد." }, 400);
     // Someone outside the owner's contacts: a similar name is not enough — the owner confirms the
-    // exact @username, and without one it cannot be confirmed (from Karsara).
+    // exact @username, and without one it cannot be confirmed.
     if (peer.known !== true) {
       if (!peer.username) return c.json({ error: "این شخص در مخاطبان شما نیست و نامِ کاربری ندارد؛ اول او را در تلگرام به مخاطبان اضافه کنید." }, 400);
       const typed = String(body?.confirmUsername ?? "").trim().replace(/^@/, "").toLowerCase();

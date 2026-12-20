@@ -1,4 +1,4 @@
-// The chat header's token total under the Karsara skin counts what Karsara's header counts (input,
+// The chat header's token total with the full count (flag headerCounts) counts (input,
 // cache writes and reads, output); Griffin's own header keeps input + output (diff.md §4.1).
 import test from "node:test";
 import assert from "node:assert/strict";
@@ -52,7 +52,7 @@ test("a Claude turn's usage is counted once: the result; each request only fills
   const { messages } = foldEvents(events);
   const usage = messages.find((m) => m.role === "assistant").usage;
   const billed = sum.input_tokens + sum.cache_creation_input_tokens + sum.cache_read_input_tokens + sum.output_tokens;
-  assert.equal(usage.total, billed, "Karsara's figure for the turn");
+  assert.equal(usage.total, billed, "the full figure for the turn");
   assert.equal(usageByModel(messages, { billed: true }).total, billed);
   assert.equal(usageByModel(messages).total, sum.input_tokens + sum.output_tokens, "Griffin's own header, no longer doubled");
   assert.equal(usage.context, 5, "the context meter: the last request, not the turn's sum");

@@ -31,12 +31,12 @@ export function AuthGate({ children }) {
     check();
     const onUnauthorized = () => { setAuthMe(null); setState("out"); };
     const onSetup = () => setState("setup");
-    window.addEventListener("sokan:unauthorized", onUnauthorized);
+    window.addEventListener("griffin:unauthorized", onUnauthorized);
     window.addEventListener(SETUP_EVENT, onSetup);
     return () => {
       alive = false;
       clearTimeout(timer);
-      window.removeEventListener("sokan:unauthorized", onUnauthorized);
+      window.removeEventListener("griffin:unauthorized", onUnauthorized);
       window.removeEventListener(SETUP_EVENT, onSetup);
     };
   }, [round]);

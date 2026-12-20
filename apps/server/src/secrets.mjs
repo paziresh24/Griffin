@@ -37,7 +37,7 @@ export function createSecretStore({ dataDir }) {
   }
 
   // Parsed once a second, not on every get/has/list: routing reads keys on every pick and the file
-  // was read and parsed hundreds of times a second on .46 (2026-12-17). Plain values are cached
+  // was read and parsed hundreds of times a second on a busy install (2026-12-17). Plain values are cached
   // for the same second; set/delete write both maps through.
   let items = null;
   let loadedAt = 0;

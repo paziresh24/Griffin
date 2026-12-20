@@ -1,13 +1,13 @@
-// The Karsara skin's shell: relative times in Persian digits, the Telegram inbox row, one list with
-// job runs and the peers' chats folded, and counted group headers.
+// Shell parts for the compact flags: relative times in Persian digits, the Telegram inbox row, one list
+// with job runs and the peers' chats folded, and counted group headers.
 import test from "node:test";
 import assert from "node:assert/strict";
-import { agoPhrase, connectionRows, inboxRow, shortAgo } from "../src/karsara-shell.js";
+import { agoPhrase, connectionRows, inboxRow, shortAgo } from "../src/shell-parts.js";
 
 const NOW = Date.parse("2026-10-15T12:00:00.000Z");
 const min = (n) => new Date(NOW - n * 60_000).toISOString();
 
-test("shortAgo: Karsara's «۵ دقیقه», not a clock time", () => {
+test("shortAgo: «۵ دقیقه», not a clock time", () => {
   assert.equal(shortAgo(min(0), NOW), "الان");
   assert.equal(shortAgo(min(5), NOW), "۵ دقیقه");
   assert.equal(shortAgo(min(16 * 60), NOW), "۱۶ ساعت");
@@ -36,7 +36,7 @@ test("inboxRow: only in inbox mode with a chat, badge in Persian digits", () => 
   assert.equal(inboxRow({ mode: "inbox", chatId: "c1", pending: 250 }).badge, "99+");
 });
 
-test("connectionRows: Karsara's «وضعیت اتصال‌ها» checklist from fast reads", () => {
+test("connectionRows: the «وضعیت اتصال‌ها» checklist from fast reads", () => {
   assert.deepEqual(connectionRows(), []);
   const rows = connectionRows({
     setup: { needsEngine: false },
@@ -62,21 +62,21 @@ test("connectionRows: Karsara's «وضعیت اتصال‌ها» checklist from 
   assert.deepEqual(missing.map((r) => [r.id, r.level, r.action?.href]), [["engine", "warn", "#/setup/engine"]]);
 });
 
-test("Karsara skin's new chat page: centred blurb, setup card and composer, nothing under it (as Karsara)", async () => {
+test("home board off: the new chat page is the centred blurb, setup card and composer, nothing under it", async () => {
   const { readFileSync } = await import("node:fs");
   const thread = readFileSync(new URL("../src/components/Thread.jsx", import.meta.url), "utf8");
   const body = thread.slice(thread.indexOf("function ThreadBody("), thread.indexOf("function WelcomeHero("));
-  assert.match(body, /const docked = showHero && !compact && homeBoard;/, "never docked with the board off (the Karsara preset)");
+  assert.match(body, /const docked = showHero && !compact && homeBoard;/, "never docked with the board off");
   const hero = thread.slice(thread.indexOf("function WelcomeHero("), thread.indexOf("const fadeUp ="));
-  const karsara = hero.slice(hero.indexOf("if (!homeBoard) {"), hero.indexOf("// One tree whether"));
-  const order = ["meta.blurb || meta.label", "<SetupCard />", "{composer}"].map((x) => karsara.indexOf(x));
+  const centred = hero.slice(hero.indexOf("if (!homeBoard) {"), hero.indexOf("// One tree whether"));
+  const order = ["meta.blurb || meta.label", "<SetupCard />", "{composer}"].map((x) => centred.indexOf(x));
   assert.ok(order.every((i) => i > 0), "blurb, setup card and composer are all there");
-  assert.deepEqual([...order].sort((a, b) => a - b), order, "in Karsara's order");
-  assert.doesNotMatch(karsara, /FoldedBoard/, "Karsara has no board on its new-chat page");
-  assert.doesNotMatch(karsara, /board \? null : <h2/, "the blurb shows even when the board has items");
+  assert.deepEqual([...order].sort((a, b) => a - b), order, "in that order");
+  assert.doesNotMatch(centred, /FoldedBoard/, "no board on the centred new-chat page");
+  assert.doesNotMatch(centred, /board \? null : <h2/, "the blurb shows even when the board has items");
 });
 
-test("Karsara skin wiring: one list stays on screen for a job or peer chat; Settings can open on «وضعیت»", async () => {
+test("compact flags wiring: one list stays on screen for a job or peer chat; Settings can open on «وضعیت»", async () => {
   const { readFileSync } = await import("node:fs");
   const read = (f) => readFileSync(new URL(`../src/${f}`, import.meta.url), "utf8");
   const sidebar = read("components/Sidebar.jsx");

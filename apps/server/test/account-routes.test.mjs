@@ -1,4 +1,4 @@
-// Karsara's account / usage routes on Griffin's engine accounts (account-routes.mjs), the Z.ai
+// The account / usage routes on Griffin's engine accounts (account-routes.mjs), the Z.ai
 // sign-in service on Griffin's secret store (zai-account.mjs), and the auth gate on /api/auth/zai.
 import test from "node:test";
 import assert from "node:assert/strict";
@@ -20,7 +20,7 @@ const tmp = (t) => {
   return dir;
 };
 
-// ---- Z.ai sign-in service (from Karsara zai-account-service.test.mjs) ----
+// ---- Z.ai sign-in service ----
 const INIT = { code: 0, data: { flow_id: "f1", authorize_url: "https://chat.z.ai/authorize?x=1", expires_at: 9999999999, poll_interval_sec: 3 } };
 const READY = { code: 0, data: { status: "ready", token: "zcode-jwt", zai: { access_token: "oauth-tok" }, user: { user_id: "u1", name: "Owner", email: "o@x.ir" } } };
 const STATUS_OK = { code: 0, data: { available_five_hour_resets: [{ expire_at: 1791154665128 }], available_week_resets: [] } };
@@ -111,7 +111,7 @@ const fakeSignin = () => {
 };
 const json = (body, method = "POST") => ({ method, headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
 
-test("Claude accounts: list, add (Karsara name -> claude-<x>), switch active, remove; main stays", async () => {
+test("Claude accounts: list, add (legacy name -> claude-<x>), switch active, remove; main stays", async () => {
   const { state, engines } = fakeEngines();
   const api = new Hono();
   accountRoutes(api, { engines, signin: fakeSignin() });
@@ -154,7 +154,7 @@ test("Claude login: start hands the address out, a bad code says what to do, a g
   assert.doesNotMatch(JSON.stringify(good), /sk-ant/);
 });
 
-test("keys: Karsara ids map to endpoint accounts (made once), keys never come back, custom config is checked", async () => {
+test("keys: legacy ids map to endpoint accounts (made once), keys never come back, custom config is checked", async () => {
   const { state, engines } = fakeEngines();
   const api = new Hono();
   accountRoutes(api, { engines, signin: fakeSignin() });
@@ -220,7 +220,7 @@ test("/api/auth/zai sits behind the owner session; the sign-in routes stay publi
   assert.equal((await app.request("http://localhost/api/auth/me")).status, 200);
 });
 
-test("Karsara account names and custom endpoint checks", () => {
+test("legacy account names and custom endpoint checks", () => {
   assert.equal(claudeAccountId("main"), "claude");
   assert.equal(claudeAccountId(undefined), "claude");
   assert.equal(claudeAccountId("Work-1"), "claude-work1");

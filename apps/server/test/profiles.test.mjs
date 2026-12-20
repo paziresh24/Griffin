@@ -319,7 +319,7 @@ test("a tool the registry newly gives a caller reaches the stored row once; one 
 test("updating a profile keeps an account id the registry does not know yet", () => {
   const { store, dir } = tempStore();
   store.updateAgentProfile("griffin", { provider: "claude", model: "sonnet" });
-  // As from-karsara.mjs leaves it: an extra account, before setAccounts has run in this process.
+  // As a migration leaves it: an extra account, before setAccounts has run in this process.
   store.db.prepare("UPDATE agent_profiles SET provider = 'claude-custom' WHERE id = 'griffin'").run();
   const row = store.getAgentProfile("griffin");
   store.updateAgentProfile("griffin", { meta: { ...row.meta, note: 1 } });

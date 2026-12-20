@@ -4,7 +4,7 @@ import { DARK_SELECTOR, LIGHT_SELECTOR, brandCss, upgradeBrandCss } from "../src
 
 const set = { brand: "#123456", primary: "#123456", primaryForeground: "#ffffff", accent: "#eeeeee" };
 
-test("the palette is written to win over the Karsara look too", () => {
+test("the palette is written to win over every look", () => {
   const css = brandCss({ light: set, dark: set });
   assert.ok(css.includes(`${LIGHT_SELECTOR}{--brand:#123456`));
   assert.ok(css.includes(`${DARK_SELECTOR}{--brand:#123456`));

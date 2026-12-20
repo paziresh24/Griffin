@@ -111,7 +111,7 @@ export const SETTINGS_PAGES = [
   },
 ];
 
-// What older pages, links and the Karsara list called them, and a page's own id (its first tab).
+// What older pages, links and the one list called them, and a page's own id (its first tab).
 const ALIASES = {
   profile: "account",
   security: "account",

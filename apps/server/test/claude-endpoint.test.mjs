@@ -6,7 +6,7 @@ import { createProviders, setAccounts } from "../src/providers/index.mjs";
 import { CLAUDE_ENDPOINTS, endpointChatBase, endpointOf, endpointModel, endpointSettings } from "../src/providers/claude-endpoint.mjs";
 import { splitModel, kindOf } from "../src/providers/ids.mjs";
 
-// GLM (Z.ai) inside Claude Code (Karsara 5651ac9): a claude-* account whose settings name an
+// GLM (Z.ai) inside Claude Code: a claude-* account whose settings name an
 // endpoint runs the same Claude Code — Bash, skills, hooks, MCP — with only the env of its query()
 // changed. A fake Claude Code records the options it was started with and answers with `answer`.
 const ZAI = CLAUDE_ENDPOINTS.find((e) => e.id === "zai");
@@ -97,7 +97,7 @@ test("a Claude alias or no model on an endpoint account means its default model,
   assert.equal(fake.calls[0].env.ANTHROPIC_MODEL, "glm-5.4[1m]");
 });
 
-// A pin written before the [1m] ids (Karsara case, "GLM-5.3") runs as it did, but its model's real
+// A pin written before the [1m] ids ("GLM-5.3") runs as it did, but its model's real
 // window is still found for compaction: the match ignores case and the [1m] suffix.
 test("a pre-[1m] model pin keeps its window and passes through unchanged", async () => {
   const fake = fakeClaude();

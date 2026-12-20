@@ -39,8 +39,7 @@ export const PEER_NEVER_TOOLS = [
   "telegram_dialogs", "telegram_read", "telegram_media", "telegram_send", "telegram_edit", "telegram_delete", "telegram_create_group", "telegram_watch_list",
   "peer_invite", "peer_connection",
   ...NETWORK_TOOL_NAMES,
-  // Financial accounting & owner install control never belong to external peer:* callers.
-  "sepidar_query",
+  // Owner install control never belongs to external peer:* callers.
   "mcp_server_list", "mcp_server_add", "mcp_server_login", "mcp_server_remove",
   "app_settings_get", "app_settings_set",
   "engine_list", "engine_manage",
@@ -107,7 +106,7 @@ const USER_NEVER_TOOLS = [
 ];
 
 // A member's chain (user:<id>, centralized install) gets ONLY these (audit Critical-2: a blocklist
-// missed sepidar_query, pg_query, gitlab_*, s3_*, kube_* — every new broker tool reached members by
+// missed pg_query, gitlab_*, s3_*, kube_* — every new broker tool reached members by
 // default). Everything here works on the member's own data, the public web or the sandbox browser;
 // nothing carries the owner's infrastructure credentials. Widening it is the owner's decision.
 export const MEMBER_TOOL_NAMES = [

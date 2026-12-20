@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useReducer, useRef, useState } from "react";
 import { Popover } from "radix-ui";
-import { Check, CheckCircle2, ChevronDown, Circle, Columns2, GitCompare, Globe, LayoutGrid, Lightbulb, ListChecks, ListTodo, Loader2, Maximize2, MessagesSquare, PanelBottom, PanelLeft, Pin, Plus, RefreshCw, Rows2, Square, SquareTerminal, X } from "lucide-react";
-import { BacklogView } from "./BacklogPane.jsx";
+import { Check, CheckCircle2, ChevronDown, Circle, Columns2, GitCompare, Globe, LayoutGrid, Lightbulb, ListChecks, Loader2, Maximize2, MessagesSquare, PanelBottom, PanelLeft, Pin, Plus, RefreshCw, Rows2, Square, SquareTerminal, X } from "lucide-react";
 import { useBackClose } from "../lib/back-stack.js";
 import { useIsMobile } from "./NovaSheet.jsx";
 import { toast } from "sonner";
@@ -20,7 +19,6 @@ import { Terminal, useTermTabs } from "./Workbench.jsx";
 
 const VIEW = {
   plan: { label: () => t("پلن"), Icon: ListChecks },
-  backlog: { label: () => t("بک‌لاگ"), Icon: ListTodo },
   changes: { label: () => t("تغییرات"), Icon: GitCompare },
   terminal: { label: () => t("ترمینال"), Icon: SquareTerminal },
   browser: { label: () => t("مرورگر"), Icon: Globe },
@@ -397,7 +395,6 @@ export function ChatPane({ chatId, chat = null, messages = null, pane, dispatch,
 
   const renderTileBody = (id) => {
     if (id === "plan") return <PlanView plan={plan} act={act} onRefine={onRefine} />;
-    if (id === "backlog") return <BacklogView chatId={chatId} chat={chat} messages={messages} />;
     if (id === "changes") return <ChangesView chatId={chatId} onSend={onSend} tile />;
     if (id === "terminal") return <Terminals key={chatId} chatId={chatId} />;
     if (id === "browser") return <BrowserPanel key={chatId} chatId={chatId} exists={browserExists} embedded tile onClose={close} />;
@@ -552,7 +549,6 @@ export function ChatPane({ chatId, chat = null, messages = null, pane, dispatch,
         ) : (
           <>
             {tab === "plan" ? <PlanView plan={plan} act={act} onRefine={onRefine} /> : null}
-            {tab === "backlog" ? <BacklogView chatId={chatId} chat={chat} messages={messages} /> : null}
             {tab === "changes" ? <ChangesView chatId={chatId} onSend={onSend} onClose={nova ? close : null} extraAction={novaSelfHeader ? novaAddBtn : null} /> : null}
             {terminalSeen ? <div className={tab === "terminal" ? "flex min-h-0 flex-1 flex-col" : "hidden"}><Terminals key={chatId} chatId={chatId} /></div> : null}
             {tab === "browser" ? <BrowserPanel key={chatId} chatId={chatId} exists={browserExists} embedded onClose={close} extraAction={novaSelfHeader ? novaAddBtn : null} /> : null}
@@ -970,7 +966,4 @@ export function NovaBottomTerminal({ chatId, open, onClose, onMoveToWorkspace = 
   );
 }
 
-export const paneViews = (hasSide, hasBacklog = false) => [
-  ...PANE_VIEWS.filter((id) => id !== "side" || hasSide),
-  ...(hasBacklog ? ["backlog"] : []),
-];
+export const paneViews = (hasSide) => PANE_VIEWS.filter((id) => id !== "side" || hasSide);

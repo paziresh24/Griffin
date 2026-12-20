@@ -3,8 +3,8 @@ import assert from "node:assert/strict";
 import { chatMentionTitles, filterMentionables, findMentions, insertMention, mentionHandle, mentionNote, mentionQuery } from "../src/index.mjs";
 
 const agents = [
-  { id: "karsara-kazemi-example-org", name: "یارا", owner: "علیرضا کاظمی" },
-  { id: "karsara-sharifi-example-org", name: "دستیار راوی", owner: "آناهیتا شریفی" },
+  { id: "griffin-kazemi-example-org", name: "یارا", owner: "علیرضا کاظمی" },
+  { id: "griffin-sharifi-example-org", name: "دستیار راوی", owner: "آناهیتا شریفی" },
   { id: "griffin-rezaei-example-org", name: "گریفین", owner: "علی رضایی" },
   { id: "griffin-x-example-org", name: "گریفین", owner: "علی ایکس" },
 ];
@@ -25,8 +25,8 @@ test("query: only an «@» at a word start, up to the caret", () => {
 });
 
 test("filter: name starts first, owner matches too", () => {
-  assert.deepEqual(filterMentionables(agents, "یا").map((a) => a.id), ["karsara-kazemi-example-org", "karsara-sharifi-example-org"]);
-  assert.deepEqual(filterMentionables(agents, "شریفی").map((a) => a.id), ["karsara-sharifi-example-org"]);
+  assert.deepEqual(filterMentionables(agents, "یا").map((a) => a.id), ["griffin-kazemi-example-org", "griffin-sharifi-example-org"]);
+  assert.deepEqual(filterMentionables(agents, "شریفی").map((a) => a.id), ["griffin-sharifi-example-org"]);
   assert.equal(filterMentionables(agents, "").length, 4);
 });
 
@@ -37,15 +37,15 @@ test("insert: replaces the typed query and the rest of that word", () => {
 
 test("find: whole handles only, punctuation ends a handle", () => {
   const found = findMentions("@یارا و @گریفین_رضایی، لطفاً بررسی کنید. ایمیل a@یارا", agents);
-  assert.deepEqual(found.map((a) => a.id), ["karsara-kazemi-example-org", "griffin-rezaei-example-org"]);
+  assert.deepEqual(found.map((a) => a.id), ["griffin-kazemi-example-org", "griffin-rezaei-example-org"]);
   assert.deepEqual(findMentions("@یاراها", agents), []);
-  assert.deepEqual(findMentions("@دستیار_راوی؟", agents).map((a) => a.id), ["karsara-sharifi-example-org"]);
+  assert.deepEqual(findMentions("@دستیار_راوی؟", agents).map((a) => a.id), ["griffin-sharifi-example-org"]);
 });
 
 test("note: names the network ids for network_ask; empty without tags", () => {
   assert.equal(mentionNote([]), "");
   const note = mentionNote([agents[0]], agents);
-  assert.match(note, /network_ask \{agent: "karsara-kazemi-example-org"\}/);
+  assert.match(note, /network_ask \{agent: "griffin-kazemi-example-org"\}/);
   assert.match(note, /@یارا/);
 });
 
@@ -77,7 +77,7 @@ test("own agents: found by label, filtered by id/domain; a network twin of the s
 test("note: one block per kind, with the tool to use", () => {
   const note = mentionNote([own[0], agents[0], chats[1]], [...own, ...agents, ...chats]);
   assert.match(note, /delegate \{agent: "platform"\}/);
-  assert.match(note, /network_ask \{agent: "karsara-kazemi-example-org"\}/);
+  assert.match(note, /network_ask \{agent: "griffin-kazemi-example-org"\}/);
   assert.match(note, /chatId "c2"/);
   assert.match(note, /chat_read/);
   assert.doesNotMatch(mentionNote([chats[0]]), /network_ask|delegate/);

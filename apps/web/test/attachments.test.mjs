@@ -43,7 +43,7 @@ test("any file up to 50 MB is taken; an empty or bigger one is refused with the 
   assert.match(fileProblem({ name: "a.pdf", size: 0 }), /خالی است/);
   assert.equal(MAX_FILE_BYTES, 50 * 1024 * 1024);
   assert.match(fileProblem({ name: "a.pdf", size: MAX_FILE_BYTES + 1 }), /بزرگ‌تر از ۵۰ مگابایت/);
-  // Mr. Nouri, 2026-10-23: a 9 MB file was refused at 5 MB; the server now keeps it for the agent.
+  // 2026-10-23: a 9 MB file was refused at 5 MB; the server now keeps it for the agent.
   assert.equal(fileProblem({ name: "big.pdf", size: 9 * 1024 * 1024, type: "application/pdf" }), null);
   assert.equal(fileProblem({ name: "big.pdf", size: MAX_PDF_BYTES + 1 }), null);
   assert.equal(fileProblem({ name: "a.zip", size: 5, type: "application/zip" }), null);
@@ -102,7 +102,7 @@ test("a message on its way shows its files' names, and the thread shows them und
   assert.match(runtime, /adapters: \{ attachments: attachmentAdapter \}/);
   assert.match(runtime, /files: message\.files \|\| null/);
   const thread = fs.readFileSync(new URL("../src/components/Thread.jsx", import.meta.url), "utf8");
-  assert.equal((thread.match(/<ComposerPrimitive\.Attachments components=\{\{ Attachment: ComposerAttachment \}\} \/>/g) || []).length, 3, "every composer (Griffin, Karsara and «نوا»)");
+  assert.equal((thread.match(/<ComposerPrimitive\.Attachments components=\{\{ Attachment: ComposerAttachment \}\} \/>/g) || []).length, 2, "every composer (Griffin and «نوا»)");
   assert.match(thread, /custom\?\.files\?\.length \? <SentFiles files=\{custom\.files\} \/>/);
   assert.match(thread, /useAuiEvent\("composer\.attachmentAddError"/);
 });

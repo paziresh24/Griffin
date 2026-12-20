@@ -12,13 +12,13 @@ describe("browser error report", () => {
 
   it("keeps the type and first-party bundle frames without the error message", () => {
     const e = new TypeError("boom");
-    e.stack = "TypeError: boom\n    at f (https://iris.example.ir/assets/index-abc12345.js:10:5)\n    at https://iris.example.ir/assets/vendor-xyz12345.js:2:1\n    at https://other.example.ir/assets/index-abc12345.js:3:4";
-    const p = clientErrorPayload(e, "#/c/abc", "https://iris.example.ir");
+    e.stack = "TypeError: boom\n    at f (https://agent.example.com/assets/index-abc12345.js:10:5)\n    at https://agent.example.com/assets/vendor-xyz12345.js:2:1\n    at https://other.example.ir/assets/index-abc12345.js:3:4";
+    const p = clientErrorPayload(e, "#/c/abc", "https://agent.example.com");
     assert.equal(p.type, "TypeError");
     assert.ok(!JSON.stringify(p).includes("boom"));
     assert.deepEqual(p.frames, [{ file: "index-abc12345.js", line: 10, col: 5 }, { file: "vendor-xyz12345.js", line: 2, col: 1 }]);
     assert.equal(p.route, "chat");
-    assert.ok(!JSON.stringify(p).includes("iris.example.ir"));
+    assert.ok(!JSON.stringify(p).includes("agent.example.com"));
   });
 
   it("sends each error once and at most five a minute", () => {

@@ -75,7 +75,7 @@ const inputSchema = {
     question: {
       type: "string",
       description:
-        "One short question in everyday Persian, the way you would ask a colleague out loud: who wants what, what you would do, OK? — e.g. «خانم اردانی می‌خوان … ؛ برای این کار باید روی گیت‌وی cilium یه route اضافه کنم. اوکیه؟». No table/column/pod/tool names, IDs or JSON; the detail goes in `detail` or lives in the chat link.",
+        "One short question in everyday Persian, the way you would ask a colleague out loud: who wants what, what you would do, OK? — e.g. «خانم تهرانی می‌خوان … ؛ برای این کار باید روی گیت‌وی cilium یه route اضافه کنم. اوکیه؟». No table/column/pod/tool names, IDs or JSON; the detail goes in `detail` or lives in the chat link.",
     },
     detail: {
       type: "string",
@@ -135,7 +135,7 @@ const PEER_ASK_NOTE =
 
 const OPS_ASK_MS = 30 * 60_000;
 
-// Typed plan approval (from Karsara asks.mjs, config PLAN_APPROVAL): free text on a plan is often a
+// Typed plan approval (config PLAN_APPROVAL): free text on a plan is often a
 // change request, so only these exact words approve.
 const PLAN_APPROVAL_WORDS = new Set(["برو", "تأیید", "مرج کن", "go", "approve"]);
 export function isPlanApprovalText(text) {
@@ -452,7 +452,7 @@ export function createAsks({ store = null, onSettled = () => {}, log = console, 
     // Claude Code's plan approval (ExitPlanMode in plan mode; config PLAN_APPROVAL, providers/claude.mjs).
     // via:"plan" — a revised plan shown again after «Keep planning» must reach the owner, so the nag
     // guard leaves it alone; approvePlanByText finds it by this mark.
-    // An MCP server asks the owner (Claude Code elicitation, from Karsara): a sign-in link (link) or
+    // An MCP server asks the owner (Claude Code elicitation): a sign-in link (link) or
     // a form field. Its own card in the chat; resolves like confirm.
     elicit(chatId, { question, options, link = null, header = null }) {
       return enqueue(chatId, String(question || ""), { audience: OWNER, options, link, header, via: "elicit" });
@@ -464,7 +464,7 @@ export function createAsks({ store = null, onSettled = () => {}, log = console, 
 
     // The owner typed an exact approval word (isPlanApprovalText) while a plan card is open — callers
     // check the sender is the owner. Only a plan card of the SAME chat the word was typed in, and only
-    // when exactly one is open there; never a child's plan mirrored into the chain (from Karsara).
+    // when exactly one is open there; never a child's plan mirrored into the chain.
     approvePlanByText(chatId, text) {
       if (!isPlanApprovalText(text)) return false;
       const plans = (pending.get(targetOf(chatId)) || []).filter((item) => item.via === "plan" && item.sourceChatId === chatId);

@@ -34,7 +34,7 @@ import { isMember } from "../auth-me.js";
 import { useInbox } from "../inbox.js";
 import { peoplePath } from "../inbox-people.js";
 import { exactTime } from "../elapsed.js";
-import { inboxRow, shortAgo } from "../karsara-shell.js";
+import { inboxRow, shortAgo } from "../shell-parts.js";
 import { OneList, RepoNewChat, SearchSnippet, UserMenu } from "./SidebarOneList.jsx";
 import { focusText } from "../focus.js";
 import { UpdateNotice, useUpdateDot } from "./UpdateNotice.jsx";
@@ -71,7 +71,6 @@ const sectionOfPage = (page) => Object.keys(SECTIONS).find((k) => SECTIONS[k].pa
 
 export function Sidebar({ chats, archived, groups = [], looseAt = null, loading = false, failed = false, onRetry = null, filter = "all", onFilter, onNewChat = null, activeId, activeSource = null, activePersonId = null, page = null, agent, onAgentChange, onClose, onHide, theme = "dark", onTheme = null }) {
   const { look, flags } = useUiPrefs();
-  const k = look === "karsara";
   // «نوا»: Claude desktop's sidebar — an icon row, «جدید» and «جستجو» as rows, two-line chats.
   const nova = look === "nova";
   // «یک فهرست برای همه»: the owner's chats, the job runs and the peers' chats share one list, which stays
@@ -103,7 +102,7 @@ export function Sidebar({ chats, archived, groups = [], looseAt = null, loading 
     ) : (
       <div className="mt-2 flex items-center gap-1 px-2">
         <div className="min-w-0 flex-1">
-          <NavButton k={k} active={!page && !activeId} icon={LayoutDashboard} href="#/" label={t("فضای کار")} onClick={() => startChat(null)} badge={flags.homeBoard ? inbox.count : 0} />
+          <NavButton active={!page && !activeId} icon={LayoutDashboard} href="#/" label={t("فضای کار")} onClick={() => startChat(null)} badge={flags.homeBoard ? inbox.count : 0} />
         </div>
         <a
           href="#/"
@@ -112,7 +111,7 @@ export function Sidebar({ chats, archived, groups = [], looseAt = null, loading 
             event.preventDefault();
             startChat(null);
           }}
-          className={k ? "kc-icon-btn shrink-0 !w-auto gap-1 px-2 text-xs" : "press flex h-9 shrink-0 items-center justify-center gap-1 rounded-lg px-2 text-xs text-muted-foreground hover:bg-muted hover:text-foreground"}
+          className="press flex h-9 shrink-0 items-center justify-center gap-1 rounded-lg px-2 text-xs text-muted-foreground hover:bg-muted hover:text-foreground"
           title={t("گفتگوی جدید")}
           aria-label={t("گفتگوی جدید")}
         >
@@ -122,12 +121,12 @@ export function Sidebar({ chats, archived, groups = [], looseAt = null, loading 
         </a>
       </div>
     ),
-    // The one list marks a section by the page alone (an open job run keeps «جاب» unmarked, as Karsara does).
-    sections: <SidebarNav section={oneList ? sectionOfPage(page) : section} go={go} k={k} flags={flags} nova={nova} />,
+    // The one list marks a section by the page alone (an open job run keeps «جاب» unmarked).
+    sections: <SidebarNav section={oneList ? sectionOfPage(page) : section} go={go} flags={flags} nova={nova} />,
   };
 
   return (
-    <aside className={k ? "flex h-full w-full flex-col overflow-x-hidden bg-background" : "g-sidebar flex h-full w-full flex-col overflow-x-hidden bg-card"} data-nova={nova ? "" : undefined}>
+    <aside className="g-sidebar flex h-full w-full flex-col overflow-x-hidden bg-card" data-nova={nova ? "" : undefined}>
       {nova ? (
         <div className="g-nova-bar flex min-w-0 items-center gap-1 px-2.5 pb-1 pt-[max(env(safe-area-inset-top),0.5rem)]">
           {onHide ? (
@@ -142,40 +141,38 @@ export function Sidebar({ chats, archived, groups = [], looseAt = null, loading 
           {navStyleOf(flags) === "launcher" ? <NavLauncher go={go} activeSection={oneList ? sectionOfPage(page) : section} /> : null}
         </div>
       ) : (
-      <div className={`flex min-w-0 items-center ${k ? "gap-1.5 px-2 pb-2 pt-[max(env(safe-area-inset-top),0.6rem)]" : "gap-2 px-2.5 pb-2.5 pt-[max(env(safe-area-inset-top),0.85rem)]"}`}>
+      <div className="flex min-w-0 items-center gap-2 px-2.5 pb-2.5 pt-[max(env(safe-area-inset-top),0.85rem)]">
         {/* The logo goes home, to a new chat (a colleague 2026-10-24: «لوگوهای بالا به صفحهٔ جدید هدایت نمی‌کنند»). */}
-        {k ? null : (
-          <a
-            href="#/"
-            onClick={(event) => {
-              if (!isPlainClick(event)) return;
-              event.preventDefault();
-              startChat(null);
-            }}
-            className="press shrink-0 rounded-xl"
-            title={t("{name} — فضای کار", { name: BRAND.name })}
-            aria-label={t("فضای کار")}
-          >
-            <img src={iconUrl()} alt={BRAND.name} className="size-9 rounded-xl" />
-          </a>
-        )}
+        <a
+          href="#/"
+          onClick={(event) => {
+            if (!isPlainClick(event)) return;
+            event.preventDefault();
+            startChat(null);
+          }}
+          className="press shrink-0 rounded-xl"
+          title={t("{name} — فضای کار", { name: BRAND.name })}
+          aria-label={t("فضای کار")}
+        >
+          <img src={iconUrl()} alt={BRAND.name} className="size-9 rounded-xl" />
+        </a>
         <AgentPicker agent={agent} onChange={(id) => (onAgentChange?.(id), onClose?.())} onAdd={member ? null : () => go("/agents/new")} className="min-w-0 flex-1" />
         {navStyleOf(flags) === "launcher" ? <NavLauncher go={go} activeSection={oneList ? sectionOfPage(page) : section} /> : null}
         {onHide ? (
-          <button type="button" onClick={onHide} className={k ? "kc-icon-btn hidden shrink-0 md:inline-flex" : "hidden size-8 shrink-0 items-center justify-center rounded-lg text-muted-foreground hover:bg-muted hover:text-foreground md:inline-flex"} aria-label={t("پنهان کردن فهرست گفتگوها")} title={t("پنهان کردن فهرست گفتگوها (Ctrl+B یا ⌘B)")}>
-            <PanelRightClose className={k ? undefined : "size-4"} />
+          <button type="button" onClick={onHide} className="hidden size-8 shrink-0 items-center justify-center rounded-lg text-muted-foreground hover:bg-muted hover:text-foreground md:inline-flex" aria-label={t("پنهان کردن فهرست گفتگوها")} title={t("پنهان کردن فهرست گفتگوها (Ctrl+B یا ⌘B)")}>
+            <PanelRightClose className="size-4" />
           </button>
         ) : null}
         {onClose ? (
-          <button type="button" onClick={onClose} className={k ? "kc-icon-btn shrink-0 md:hidden" : "inline-flex size-8 shrink-0 items-center justify-center rounded-lg hover:bg-muted md:hidden"} aria-label={t("بستن")}>
-            <X className={k ? undefined : "size-5"} />
+          <button type="button" onClick={onClose} className="inline-flex size-8 shrink-0 items-center justify-center rounded-lg hover:bg-muted md:hidden" aria-label={t("بستن")}>
+            <X className="size-5" />
           </button>
         ) : null}
       </div>
       )}
 
       {oneList ? (
-        <OneList chats={chats} archived={archived} groups={groups} looseAt={looseAt} loading={loading} failed={failed} onRetry={onRetry} onNewChat={onNewChat} activeId={activeId} onClose={onClose} nav={nav} karsara={k} nova={nova} />
+        <OneList chats={chats} archived={archived} groups={groups} looseAt={looseAt} loading={loading} failed={failed} onRetry={onRetry} onNewChat={onNewChat} activeId={activeId} onClose={onClose} nav={nav} nova={nova} />
       ) : (
         <TabList
           section={section}
@@ -193,21 +190,20 @@ export function Sidebar({ chats, archived, groups = [], looseAt = null, loading 
           nav={nav}
           startChat={startChat}
           onClose={onClose}
-          k={k}
           nova={nova}
           inboxOn={flags.inboxRow}
         />
       )}
 
       {member || nova ? null : (<><HostNotice /><PushNudge /><TwoStepNotice /><SettingsNudge /><UpdateNotice /></>)}
-      {flags.userMenu ? <UserMenu onNavigate={onClose} /> : <UserBar onNavigate={onClose} k={k} nova={nova} theme={theme} onTheme={onTheme} />}
+      {flags.userMenu ? <UserMenu onNavigate={onClose} /> : <UserBar onNavigate={onClose} nova={nova} theme={theme} onTheme={onTheme} />}
     </aside>
   );
 }
 
 // Each tab's own list (the one list off): «گفتگو» is what the owner started by hand; Telegram-born,
 // peer, ops-room and job threads live under their tabs.
-function TabList({ section, chats, archived, groups, looseAt, loading, failed, onRetry, filter, onFilter, activeId, activePersonId, nav, startChat, onClose, k, nova = false, inboxOn }) {
+function TabList({ section, chats, archived, groups, looseAt, loading, failed, onRetry, filter, onFilter, activeId, activePersonId, nav, startChat, onClose, nova = false, inboxOn }) {
   const [query, setQuery] = useState("");
   const [sort, setSort] = useListChoice("sort", "griffin.sidebar.sort", "updated", SORTS);
   const [sectionOrders, setSectionOrder] = useSectionOrder(); // sections dragged into the owner's order (drag.js)
@@ -228,7 +224,7 @@ function TabList({ section, chats, archived, groups, looseAt, loading, failed, o
     runAction(() => api("/api/list-prefs", { method: "PUT", body: { groupBy: value, section } }), [], { failText: t("گروه‌بندی روی سرور ذخیره نشد"), retry: false });
     return next;
   });
-  // The server keeps the grouping so every device shows the same list (from Karsara).
+  // The server keeps the grouping so every device shows the same list.
   useEffect(() => {
     api("/api/list-prefs").then((prefs) => {
       if (!prefs?.sections || !Object.keys(prefs.sections).length) return;
@@ -273,7 +269,7 @@ function TabList({ section, chats, archived, groups, looseAt, loading, failed, o
   );
   const archivedHere = useMemo(() => archived.filter((c) => sourceOf(c) === section), [archived, section]);
 
-  // Words inside messages too, not only titles (from Karsara), and «جستجوی توصیفی» (Ghane 2026-12-12):
+  // Words inside messages too, not only titles, and «جستجوی توصیفی»:
   // ChatSearch.jsx. Message hits from other tabs (Telegram, colleagues, threads) are listed too, never
   // dropped because this tab is another one (chat-list.js searchPool); the model's picks come in its
   // order, each with its reason (describedChats).
@@ -374,8 +370,8 @@ function TabList({ section, chats, archived, groups, looseAt, loading, failed, o
           </label>
           {showSortFilter ? (
             <div className="flex h-9 shrink-0 items-center gap-0.5 rounded-xl border border-border/60 bg-background/60 px-1">
-              <SortMenu sort={sort} groupBy={groupBy} defaultGroupBy={defaultGroupBy} onSort={setSort} onGroupBy={setGroupBy} k={k} />
-              <FilterMenu filter={filter} onFilter={setFilter} k={k} />
+              <SortMenu sort={sort} groupBy={groupBy} defaultGroupBy={defaultGroupBy} onSort={setSort} onGroupBy={setGroupBy} />
+              <FilterMenu filter={filter} onFilter={setFilter} />
             </div>
           ) : null}
         </div>
@@ -383,13 +379,13 @@ function TabList({ section, chats, archived, groups, looseAt, loading, failed, o
         {nova ? null : <SearchOffer search={search} query={query} />}
       </div>
 
-      {/* Only «جدید» and the search stay fixed; everything else scrolls with the chat list (from Karsara).
+      {/* Only «جدید» and the search stay fixed; everything else scrolls with the chat list.
           It stays under Telegram too: it is the way back to the owner's own chats. */}
       {nav.top}
       </div>
 
       <nav className="scrollbar-thin mt-0.5 min-h-0 flex-1 overflow-y-auto px-2 pb-2">
-        <SidebarSuggestions refreshKey={chats} onNavigate={onClose} karsara={k} />
+        <SidebarSuggestions refreshKey={chats} onNavigate={onClose} />
         {query.trim() ? null : nav.sections}
 
         <div className={nova ? "h-3" : "my-4 flex items-center justify-center"} aria-hidden>
@@ -539,7 +535,7 @@ function TabList({ section, chats, archived, groups, looseAt, loading, failed, o
             </button>
           ) : null}
           {/* Not «گفتگویی نیست» while the list is still being read: loading and a failed read say so. */}
-          <ListStatus loading={loading && !chats.length} failed={failed} onRetry={onRetry} empty={!prepared.length} k={k}>
+          <ListStatus loading={loading && !chats.length} failed={failed} onRetry={onRetry} empty={!prepared.length}>
             <div className="px-3 py-6 text-center text-sm text-muted-foreground">
               <p>{t("گفتگویی نیست.")}</p>
               {filter !== "all" ? (
@@ -839,7 +835,7 @@ function NovaListMenu({
   );
 }
 
-function SortMenu({ sort, groupBy, defaultGroupBy = "none", onSort, onGroupBy, k: karsara = false, nova = false, onNewGroup = null }) {
+function SortMenu({ sort, groupBy, defaultGroupBy = "none", onSort, onGroupBy, nova = false, onNewGroup = null }) {
   const [open, setOpen] = useState(false);
   const active = sort !== "updated" || groupBy !== defaultGroupBy;
   return (
@@ -852,12 +848,10 @@ function SortMenu({ sort, groupBy, defaultGroupBy = "none", onSort, onGroupBy, k
           className={`press flex items-center justify-center ${
             nova
               ? `g-nova-head-btn size-6 rounded-md ${active || open ? "is-active" : ""}`
-              : karsara
-                ? `size-7 rounded-lg hover:bg-muted ${active ? "text-primary" : "text-muted-foreground hover:text-foreground"}`
-                : `size-8 rounded-lg ${active || open ? "bg-primary/12 text-primary" : "text-muted-foreground hover:bg-muted hover:text-foreground"}`
+              : `size-8 rounded-lg ${active || open ? "bg-primary/12 text-primary" : "text-muted-foreground hover:bg-muted hover:text-foreground"}`
           }`}
         >
-          <ArrowUpDown className={nova || karsara ? "size-3.5" : "size-4"} />
+          <ArrowUpDown className={nova ? "size-3.5" : "size-4"} />
         </button>
       </Popover.Trigger>
       <Popover.Portal>
@@ -888,7 +882,7 @@ function SortMenu({ sort, groupBy, defaultGroupBy = "none", onSort, onGroupBy, k
   );
 }
 
-function FilterMenu({ filter, onFilter, k: karsara = false, nova = false }) {
+function FilterMenu({ filter, onFilter, nova = false }) {
   const [open, setOpen] = useState(false);
   const active = filter !== "all";
   return (
@@ -901,12 +895,10 @@ function FilterMenu({ filter, onFilter, k: karsara = false, nova = false }) {
           className={`press flex items-center justify-center ${
             nova
               ? `g-nova-head-btn size-6 rounded-md ${active || open ? "is-active" : ""}`
-              : karsara
-                ? `size-7 rounded-lg hover:bg-muted ${active ? "text-primary" : "text-muted-foreground hover:text-foreground"}`
-                : `size-8 rounded-lg ${active || open ? "bg-primary/12 text-primary" : "text-muted-foreground hover:bg-muted hover:text-foreground"}`
+              : `size-8 rounded-lg ${active || open ? "bg-primary/12 text-primary" : "text-muted-foreground hover:bg-muted hover:text-foreground"}`
           }`}
         >
-          <Filter className={nova || karsara ? "size-3.5" : "size-4"} />
+          <Filter className={nova ? "size-3.5" : "size-4"} />
         </button>
       </Popover.Trigger>
       <Popover.Portal>
@@ -933,7 +925,7 @@ function MenuPick({ icon: Icon, label, selected, onClick }) {
 // The bottom of the sidebar (owner, 2026-10-14: «منوی پایین رو حذف کن همه چی بره تو تنظیمات، آیکون
 // تنظیمات بمونه فقط و خروج», then «چرا پروفایل رفت؟»): his name and photo (opens Settings → حساب), the
 // Settings icon and log out; agents, token usage and the rest live in Settings.
-function UserBar({ onNavigate, k: karsara = false, nova = false, theme = "dark", onTheme = null }) {
+function UserBar({ onNavigate, nova = false, theme = "dark", onTheme = null }) {
   const member = isMember();
   const updateDot = useUpdateDot(); // «آپدیت فقط در تنظیمات»: a new release waits there
   // Something to connect (no engine with a working key): marked here, so it is seen without opening Settings.
@@ -1068,17 +1060,17 @@ function UserBar({ onNavigate, k: karsara = false, nova = false, theme = "dark",
         <Popover.Trigger asChild>
           <button
             type="button"
-            className={`g-user-bar press flex min-w-0 flex-1 items-center text-start hover:bg-muted data-[state=open]:bg-muted ${karsara ? "min-h-11 gap-2 rounded-md px-2" : "gap-2.5 rounded-xl bg-muted/50 px-2 py-1.5"}`}
+            className={`g-user-bar press flex min-w-0 flex-1 items-center text-start hover:bg-muted data-[state=open]:bg-muted gap-2.5 rounded-xl bg-muted/50 px-2 py-1.5`}
             title={t("پروفایل")}
             aria-label={t("منوی پروفایل")}
           >
             <img
               src={owner.photo}
               alt=""
-              className={`${karsara || nova ? "size-5" : "size-9"} shrink-0 rounded-full ${owner.isPhoto ? "object-cover" : ""}`}
+              className={`${nova ? "size-5" : "size-9"} shrink-0 rounded-full ${owner.isPhoto ? "object-cover" : ""}`}
               onError={owner.isPhoto ? onPhotoError : undefined}
             />
-            <span className={`min-w-0 truncate text-sm ${nova ? "font-medium" : karsara ? "flex-1" : "flex-1 font-medium"}`} dir="auto">{profile ? owner.name : <span className="inline-block h-3 w-20 animate-pulse rounded bg-muted align-middle" aria-hidden />}</span>
+            <span className={`min-w-0 truncate text-sm ${nova ? "font-medium" : "flex-1 font-medium"}`} dir="auto">{profile ? owner.name : <span className="inline-block h-3 w-20 animate-pulse rounded bg-muted align-middle" aria-hidden />}</span>
             {nova ? <NovaChevronDown size={13} className="text-muted-foreground" /> : null}
             {nova ? <span className="flex-1" /> : null}
             {nova && (setupMissing || updateDot) ? (
@@ -1148,11 +1140,11 @@ function UserBar({ onNavigate, k: karsara = false, nova = false, theme = "dark",
 }
 
 // A real link: middle-click, Ctrl+click and «Open in new tab» open the page in another tab; a
-// plain click stays in this one. Under the Karsara skin a flat list row (g-nav-row).
+// plain click stays in this one.
 // The top sections, as the owner set them in Settings → ظاهر (sidebar-nav.js): rows, or one row of
 // icons; hidden ones under «بیشتر», and shown anyway while one of them is the open page.
 
-function SidebarNav({ section, go, k: karsara = false, flags, nova = false }) {
+function SidebarNav({ section, go, flags, nova = false }) {
   const [more, setMore] = useState(false);
   // Every section that is on, in the order the owner dragged them into (SectionNav.jsx).
   const { items, ids, hidden, moduleSection, reorder } = useSections();
@@ -1183,9 +1175,9 @@ function SidebarNav({ section, go, k: karsara = false, flags, nova = false }) {
   }
   if (style === "rail") {
     return (
-      <div className={`md:hidden ${karsara ? "" : "space-y-0.5"}`}>
+      <div className="space-y-0.5 md:hidden">
         {items.map(({ id, label, icon, path, section: target }) => (
-          <NavButton key={id} active={activeSection === target} icon={icon} href={`#${path}`} label={label} onClick={() => go(path)} k={karsara} />
+          <NavButton key={id} active={activeSection === target} icon={icon} href={`#${path}`} label={label} onClick={() => go(path)} />
         ))}
       </div>
     );
@@ -1201,9 +1193,9 @@ function SidebarNav({ section, go, k: karsara = false, flags, nova = false }) {
       <Store className="size-4" />
     </button>
   ) : (
-    <NavButton active={false} icon={Store} href="#/settings" label={t("بازارچه · بخش‌های بیشتر")} onClick={openSettings} k={karsara} />
+    <NavButton active={false} icon={Store} href="#/settings" label={t("بازارچه · بخش‌های بیشتر")} onClick={openSettings} />
   );
-  // «ردیف «بیشتر»» off: hidden sections are not offered at all (Karsara's list).
+  // «ردیف «بیشتر»» off: hidden sections are not offered at all.
   const moreMenu = flags.navMore && (rest.length || icons) ? (
     <Popover.Root open={more} onOpenChange={setMore}>
       <Popover.Trigger asChild>
@@ -1214,9 +1206,7 @@ function SidebarNav({ section, go, k: karsara = false, flags, nova = false }) {
           className={
             icons
               ? "g-icon-btn flex size-9 items-center justify-center rounded-lg text-muted-foreground hover:bg-muted hover:text-foreground data-[state=open]:bg-muted"
-              : karsara
-                ? "kc-list-row w-full justify-start"
-                : `g-nav-row flex w-full items-center gap-2.5 rounded-lg px-3 py-2 text-sm hover:bg-muted/70 hover:text-foreground data-[state=open]:bg-muted ${openInMore ? "bg-primary/12 text-primary" : "text-muted-foreground"}`
+              : `g-nav-row flex w-full items-center gap-2.5 rounded-lg px-3 py-2 text-sm hover:bg-muted/70 hover:text-foreground data-[state=open]:bg-muted ${openInMore ? "bg-primary/12 text-primary" : "text-muted-foreground"}`
           }
           aria-current={openInMore ? "page" : undefined}
         >
@@ -1279,10 +1269,10 @@ function SidebarNav({ section, go, k: karsara = false, flags, nova = false }) {
     );
   }
   return (
-    <div className={karsara ? undefined : "space-y-0.5"}>
+    <div className="space-y-0.5">
       {shown.map(({ id, label, icon, path, section: target, badge }) => (
         <NavSlot key={id} id={id} ids={ids} onOrder={reorder}>
-          <NavButton active={activeSection === target} icon={icon} novaGlyph={nova ? (NOVA_SECTION_GLYPHS[id] || NOVA_SECTION_GLYPHS[String(id).replace(/^m:/, "")] || (String(id).includes("fanoos") ? "\ue0c9" : String(id).includes("ticket") ? "\ue100" : "\ue017")) : ""} href={`#${path}`} label={label} onClick={() => go(path)} k={karsara} badge={badge || 0} />
+          <NavButton active={activeSection === target} icon={icon} novaGlyph={nova ? (NOVA_SECTION_GLYPHS[id] || NOVA_SECTION_GLYPHS[String(id).replace(/^m:/, "")] || (String(id).includes("ticket") ? "\ue100" : "\ue017")) : ""} href={`#${path}`} label={label} onClick={() => go(path)} badge={badge || 0} />
         </NavSlot>
       ))}
       {moreMenu}
@@ -1291,7 +1281,7 @@ function SidebarNav({ section, go, k: karsara = false, flags, nova = false }) {
   );
 }
 
-function NavButton({ active, icon: Icon, novaGlyph = "", href, label, onClick, k = false, badge = 0 }) {
+function NavButton({ active, icon: Icon, novaGlyph = "", href, label, onClick, badge = 0 }) {
   return (
     <a
       href={href}
@@ -1301,9 +1291,9 @@ function NavButton({ active, icon: Icon, novaGlyph = "", href, label, onClick, k
         onClick();
       }}
       aria-current={active ? "page" : undefined}
-      className={k ? "kc-list-row w-full justify-start" : `g-nav-row flex w-full items-center justify-start gap-2.5 rounded-lg px-3 py-2 text-sm font-medium ${active ? "bg-primary/12 text-primary" : "text-foreground/80 hover:bg-muted/70 hover:text-foreground"}`}
+      className={`g-nav-row flex w-full items-center justify-start gap-2.5 rounded-lg px-3 py-2 text-sm font-medium ${active ? "bg-primary/12 text-primary" : "text-foreground/80 hover:bg-muted/70 hover:text-foreground"}`}
     >
-      {novaGlyph ? <AnthroIcon code={novaGlyph} size={17} /> : <Icon className={k ? "size-4 shrink-0 kc-muted" : "size-4 shrink-0"} />}
+      {novaGlyph ? <AnthroIcon code={novaGlyph} size={17} /> : <Icon className="size-4 shrink-0" />}
       <span>{label}</span>
       {badge > 0 ? (
         <span className="g-badge ms-auto rounded-full bg-warn px-1.5 text-[10px] leading-4 text-background" aria-label={t("{badge} مورد منتظر شما", { badge })}>{badge.toLocaleString(locale)}</span>

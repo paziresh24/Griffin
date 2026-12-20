@@ -149,7 +149,7 @@ export function promisesWork(text) {
   if (!clean) return false;
   // Only the closing sentence counts: an offer («اگر خواستید اعمال می‌کنم») or a question is fine.
   const last = clean.split(/(?<=[.!؟?\n])\s+/u).filter(Boolean).slice(-2).join(" ").slice(-220);
-  // An offer, a question, or a decision left to a human («بگویید و اجرا می‌کنم», «با تأیید عرفان») is fine.
+  // An offer, a question, or a decision left to a human («بگویید و اجرا می‌کنم», «با تأیید سارا») is fine.
   if (/[؟?]\s*$/.test(last) || /(^|\s)(اگر|اگه|در صورت|if you|بگویید|بگید|با شماست|تأیید|تایید)(\s|$)/i.test(last)) return false;
   return PROMISE_TAIL.test(last);
 }
@@ -1917,7 +1917,7 @@ function errorText(body, rawText = "") {
   if (message) {
     const hint = item?.error?.hint ? ` (${item.error.hint})` : "";
     // Google (Antigravity) asks the account holder to verify the account — «Verify your account to continue.»
-    // with the link only in details; without it the person cannot act (Ms. Mansouri, 2026-11-22).
+    // with the link only in details; without it the person cannot act (2026-11-22).
     const verify = (Array.isArray(item?.error?.details) ? item.error.details : []).map((d) => d?.metadata?.validation_url).find((u) => typeof u === "string" && /^https:\/\/accounts\.google\.com\//.test(u));
     const link = verify ? ` — حساب گوگل باید یک بار تأیید شود: این لینک را با همان حساب باز کنید: ${verify}` : "";
     return `${String(message)}${hint}${link}`;

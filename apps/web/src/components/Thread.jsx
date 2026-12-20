@@ -12,7 +12,7 @@ import { humanModelName } from "../model-names.js";
 import { useApiBase } from "../base.js";
 import { Dialog, Popover } from "radix-ui";
 import {
-  AlertCircle, Archive, ArrowDown, ArrowUp, Brain, Check, ChevronDown, Clock, Copy, CornerDownLeft, FileText, ImagePlus, Info, ListTodo, Loader2, Mic, MicOff, Network, Pencil, Plus, Quote, RotateCcw, Send, SlidersHorizontal, Sparkles, Square, StickyNote, Wrench, X, Zap,
+  AlertCircle, Archive, ArrowDown, ArrowUp, Brain, Check, ChevronDown, Clock, Copy, FileText, ImagePlus, Info, ListTodo, Loader2, Mic, MicOff, Network, Pencil, Plus, Quote, RotateCcw, SlidersHorizontal, Square, StickyNote, Wrench, X, Zap,
 } from "lucide-react";
 import { ToolCard } from "./Tool.jsx";
 import { ChatFind } from "./ChatFind.jsx";
@@ -307,9 +307,8 @@ function ThreadBody({ runInfo, readOnly, agentLabel, agent, fresh, recentTitles,
   // The first message on its way replaces the page with its bubble.
   const sending = useAuiState((s) => s.thread.messages.length > 0);
   const showHero = fresh && !readOnly && !sending;
-  // «کارهای منتظر شما و در جریان» off (ui-prefs.js): Karsara's centred home page — the blurb, the
+  // «کارهای منتظر شما و در جریان» off (ui-prefs.js): a centred home page — the blurb, the
   // setup card and the composer in the middle, no board.
-  const karsara = useLook() === "karsara";
   const nova = useLook() === "nova";
   const homeBoard = useFlag("homeBoard") && !nova;
   const docked = showHero && !compact && homeBoard;
@@ -329,7 +328,7 @@ function ThreadBody({ runInfo, readOnly, agentLabel, agent, fresh, recentTitles,
   return (
     // The hero has no messages to follow; a tall home-page board would be pulled to its bottom.
     <ThreadPrimitive.Viewport ref={viewport} data-griffin-thread="" autoScroll={!showHero} className="scrollbar-thin relative flex min-h-0 flex-1 flex-col overflow-y-auto">
-      <div ref={content} className={`g-thread-col mx-auto flex w-full ${karsara ? "max-w-3xl" : "max-w-5xl"} flex-1 flex-col px-3 pt-4 sm:px-6 ${showHero && (!homeBoard || !board) ? "justify-center" : ""}`}>
+      <div ref={content} className={`g-thread-col mx-auto flex w-full max-w-5xl flex-1 flex-col px-3 pt-4 sm:px-6 ${showHero && (!homeBoard || !board) ? "justify-center" : ""}`}>
         {showHero ? (
           <WelcomeHero
             agent={agent}
@@ -352,7 +351,7 @@ function ThreadBody({ runInfo, readOnly, agentLabel, agent, fresh, recentTitles,
         )}
       </div>
       {readOnly || (showHero && !docked) ? null : (
-        <ThreadPrimitive.ViewportFooter className={`g-thread-footer sticky bottom-0 mx-auto w-full ${karsara ? "max-w-3xl" : "max-w-5xl"} bg-gradient-to-t from-background via-background to-transparent px-3 pb-[max(env(safe-area-inset-bottom),0.75rem)] pt-2 sm:px-6`}>
+        <ThreadPrimitive.ViewportFooter className={`g-thread-footer sticky bottom-0 mx-auto w-full max-w-5xl bg-gradient-to-t from-background via-background to-transparent px-3 pb-[max(env(safe-area-inset-bottom),0.75rem)] pt-2 sm:px-6`}>
           {showHero ? null : (
             <>
               <ThreadPrimitive.ScrollToBottom className="g-scroll-bottom absolute -top-10 left-1/2 flex size-8 -translate-x-1/2 items-center justify-center rounded-full border bg-card shadow disabled:invisible">
@@ -569,7 +568,7 @@ const fadeUp = {
   show: { opacity: 1, y: 0, transition: { type: "spring", stiffness: 380, damping: 28 } },
 };
 
-// «هنوز وصل نیستند» on a new chat (from Karsara): an engine with no working key, a messenger that
+// «هنوز وصل نیستند» on a new chat: an engine with no working key, a messenger that
 // is down — each with its wizard and a «بعداً» that hides that one item on this browser.
 const SETUP_LATER = "griffin.setup-later";
 const readLater = () => {
@@ -592,9 +591,7 @@ export function setupItems(setup, report) {
 }
 
 function SetupCard() {
-  const look = useLook();
-  const karsara = look === "karsara";
-  const nova = look === "nova";
+  const nova = useLook() === "nova";
   const [setup, setSetup] = useState(null);
   const [report, setReport] = useState(null);
   const [later, setLater] = useState(readLater);
@@ -641,35 +638,6 @@ function SetupCard() {
           <X className="size-3.5" />
         </button>
       </div>
-    );
-  }
-  if (karsara) {
-    // Karsara's SetupRow (Karsara Setup.jsx): an icon tile, the line, «وصل کن», and ✕ for «بعداً».
-    return (
-      <section className="rounded-2xl border border-warn/40 bg-warn/5 p-4" aria-label={t("آماده‌سازی کارسرا")}>
-        <p className="mb-3 text-sm font-medium">{t("این‌ها هنوز وصل نیستند:")}</p>
-        <ul className="divide-y">
-          {items.map((item) => {
-            const Icon = item.flow === "telegram" ? Send : Sparkles;
-            return (
-              <li key={item.id} className="space-y-3 py-3 first:pt-0 last:pb-0">
-                <div className="flex items-start gap-3">
-                  <span className="mt-0.5 flex size-8 shrink-0 items-center justify-center rounded-lg bg-warn/15 text-warn">
-                    <Icon className="size-4" />
-                  </span>
-                  <div className="min-w-0 flex-1">
-                    <p className="text-sm font-medium" dir="auto">{item.text}</p>
-                  </div>
-                  <a href={`#/setup/${item.flow}`} className="kc-pill shrink-0">{t("وصل کن")}</a>
-                  <button type="button" className="kc-icon-btn shrink-0" onClick={() => putOff(item.id)} aria-label={t("بعداً")} title={t("بعداً")}>
-                    <X className="size-4" />
-                  </button>
-                </div>
-              </li>
-            );
-          })}
-        </ul>
-      </section>
     );
   }
   return (
@@ -761,8 +729,7 @@ function subscribeClock(onChange) {
 
 // When, as a clock («۱۴:۰۳», «دیروز ۱۴:۰۳»; owner: «۳ دقیقه پیش کلا خوب نیست»), always shown under
 // the message (owner 2026-12-08: «همیشه نشون بده، الان باید موس رو بیارم»); the exact date and time
-// (weekday, seconds) as its tooltip. The Karsara skin
-// keeps Karsara's elapsed time («۲ روز و ۲ ساعت پیش»), as its owner reads it today.
+// (weekday, seconds) as its tooltip. Flag timeAgo shows the elapsed time instead («۲ روز و ۲ ساعت پیش»).
 const MessageTime = memo(function MessageTime({ at, className = "text-xs text-muted-foreground" }) {
   useSyncExternalStore(subscribeClock, () => tickClock.tick, () => 0);
   const exact = useMemo(() => exactTime(at), [at]);
@@ -1165,7 +1132,6 @@ function KeptActions() {
   const { chatId } = useContext(ChatContext);
   const record = useContext(ChatRecord);
   const [busy, setBusy] = useState(false);
-  const karsara = useLook() === "karsara";
   const kept = Boolean(custom?.onRetry);
   const bar = keptBar({ chatId, record, kept, lastFailed: Boolean(custom?.last) && custom?.run?.status === "error" });
   if (!bar) return null;
@@ -1215,25 +1181,6 @@ function KeptActions() {
       navigate(null);
     }, t("گفتگو بایگانی شد"));
   const line = kept ? t("ایجنت جوابی نداد؛ پیامت نگه داشته شد.") : t("این کار با خطا تمام شد.");
-  if (karsara) {
-    return (
-      <div className="g-box mt-2 flex flex-wrap items-center gap-2 rounded-xl border bg-card px-3 py-2 text-sm" dir={isRtl ? "rtl" : "ltr"}>
-        <span className="text-bad">{line}</span>
-        <button type="button" disabled={busy} onClick={retry} title={t("تلاش دوباره")} aria-label={t("تلاش دوباره")} className="g-btn inline-flex h-9 items-center justify-center gap-1.5 rounded-lg border px-3 hover:bg-muted disabled:opacity-50">
-          <RotateCcw className={`size-4 ${busy ? "animate-spin" : ""}`} /> {t("دوباره")}
-        </button>
-        {picker}
-        <button type="button" disabled={busy} onClick={resolve} title={t("حل شد — بستن هشدار خطا")} aria-label={t("حل شد")} className="g-btn inline-flex size-9 items-center justify-center rounded-lg border hover:bg-muted disabled:opacity-50">
-          <Check className="size-4" />
-        </button>
-        {closable ? (
-          <button type="button" disabled={busy} onClick={archive} title={t("بایگانی کردن این گفتگو")} aria-label={t("بایگانی کردن این گفتگو")} className="press inline-flex size-9 items-center justify-center rounded-lg text-muted-foreground hover:bg-muted hover:text-foreground disabled:opacity-60">
-            <Archive className="size-4" />
-          </button>
-        ) : null}
-      </div>
-    );
-  }
   return (
     <div className="mt-1.5 flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
       <span className="text-bad">{line}</span>
@@ -1319,7 +1266,7 @@ function compactTokens(n) {
 function RunFooter({ run }) {
   const { chatId } = useContext(ChatContext);
   const [why, setWhy] = useState(false);
-  const karsara = useFlag("runFooterDetailed"); // «زیر جواب: مدت، مدل و توکن»
+  const detailed = useFlag("runFooterDetailed"); // «زیر جواب: مدت، مدل و توکن»
   const nova = useLook() === "nova";
   if (!run) return null;
   const copyable = run.status !== "running";
@@ -1349,9 +1296,9 @@ function RunFooter({ run }) {
     </ActionBarPrimitive.Root>
   ) : null;
 
-  // Detailed footer (default on Griffin & Karsara): single-row structured metadata strip
+  // Detailed footer (on by default): single-row structured metadata strip
   // (model chip · duration · tokens · timestamp) beside a compact segmented action cluster.
-  if (karsara && !nova) {
+  if (detailed && !nova) {
     const kTokens = done ? answerTokens(run.usage) : null;
     const hasTime = Boolean(done && (run.endedAt || run.startedAt));
     const sep = <span className="select-none text-muted-foreground/40" aria-hidden>·</span>;
@@ -1454,7 +1401,7 @@ function browserStorage() {
   }
 }
 
-// Voice dictation (from Karsara): one tap records, the next stops; the clip goes to
+// Voice dictation: one tap records, the next stops; the clip goes to
 // /api/transcribe and the text joins what is in the box. It never sends the message. Hidden where
 // the browser cannot record (no microphone API, or a page not served over https), and until the
 // install has speech to text set up (a colleague 2026-10-24: he spoke 30 seconds into an unset one
@@ -1790,21 +1737,19 @@ export function DictateButton({ value, setText, focus, size, className = "mb-1" 
   );
 }
 
-// compact (the side panel under the Karsara skin): no chips row, no toolbar, no «بعداً».
+// compact (the simple side chat): no chips row, no toolbar, no «بعداً».
 function Composer({ agentLabel, variant = "dock", mode = "agent", model = "", agent = "griffin", onModeChange, onModelChange, effort, onEffortChange, top = null, compact = false, placeholder: own = "" }) {
   const running = useAuiState((s) => s.thread.isRunning);
   const hero = variant === "hero";
   const touch = useTouchPrimary();
-  // The look draws the box (Karsara's: flat, the microphone inside, a square send); the flags pick its
-  // pieces (ui-prefs.js «کادر پیام»).
-  const karsara = useLook() === "karsara";
+  // The look draws the box; the flags pick its pieces (ui-prefs.js «کادر پیام»).
   const nova = useLook() === "nova";
   const { flags } = useUiPrefs();
   const inputRef = useRef(null);
   const rootRef = useRef(null);
   const aui = useAui();
   const { value: composerText, setText } = unstable_useComposerInput();
-  // The suggested next message: a row above the input, or ghost text in the empty box (Karsara skin).
+  // The suggested next message: a row above the input, or ghost text in the empty box (flag nextGhost).
   const next = useNextStep();
   // What was being typed in this chat comes back after a reload or a look at another chat
   // (draft.js). The composer is mounted once per chat, so this runs once per chat.
@@ -2063,7 +2008,7 @@ function Composer({ agentLabel, variant = "dock", mode = "agent", model = "", ag
       // Empty box: a tap says what it is (a phone has no hover, so the tooltip never showed there).
       onClick={() => (canForce ? forceSend() : toast(t("ارسال فوری"), { description: t("فوری: همین حالا وسط کار به ایجنت برسد، نه بعد از آن (Ctrl+Shift+Enter)") }))}
       aria-disabled={!canForce}
-      className={`g-force group/force relative flex shrink-0 items-center justify-center hover:bg-primary/10 ${canForce ? "text-primary" : "text-muted-foreground opacity-60 hover:bg-transparent"} ${karsara ? "size-8 rounded-md" : "size-9 rounded-full"}`}
+      className={`g-force group/force relative flex shrink-0 items-center justify-center hover:bg-primary/10 ${canForce ? "text-primary" : "text-muted-foreground opacity-60 hover:bg-transparent"} size-9 rounded-full`}
       aria-label={t("ارسال فوری")}
     >
       <Zap className="size-4" />
@@ -2079,8 +2024,6 @@ function Composer({ agentLabel, variant = "dock", mode = "agent", model = "", ag
     ? own
     : nova
     ? running ? t("پیامی بنویسید تا وسط کار برسد…") : hero ? t("چطور می‌تونم کمکتون کنم؟") : t("پیامی بنویسید…")
-    : karsara
-    ? running ? t("پیام بده تا وسط کار به ایجنت برسد…") : t("کاری را شرح دهید یا سؤالی بپرسید")
     : running ? (hero ? t("پیام بده تا وسط کار برسد…") : t("پیام بده تا وسط کار به ایجنت برسد…")) : t("از {agentLabel} بپرس…", { agentLabel });
   const input = (
     <ComposerPrimitive.Input
@@ -2096,11 +2039,7 @@ function Composer({ agentLabel, variant = "dock", mode = "agent", model = "", ag
       onKeyDown={onInputKey}
       aria-label={t("پیام به {agentLabel}", { agentLabel })}
       placeholder={placeholder}
-      className={`scrollbar-thin relative z-[1] min-w-0 resize-none bg-transparent outline-none placeholder:text-muted-foreground ${
-        karsara
-          ? `max-h-[50dvh] pointer-coarse:max-h-[28dvh] px-1.5 py-2 text-start text-[15px] leading-7 ${hero ? "min-h-16" : "min-h-10"}`
-          : "max-h-[50dvh] pointer-coarse:max-h-[28dvh] min-h-10 flex-1 px-1 py-2 text-start leading-7"
-      }`}
+      className="scrollbar-thin relative z-[1] max-h-[50dvh] min-h-10 min-w-0 flex-1 resize-none bg-transparent px-1 py-2 text-start leading-7 outline-none placeholder:text-muted-foreground pointer-coarse:max-h-[28dvh]"
     />
   );
   const runAccount = useRunAccount(model, agent);
@@ -2153,7 +2092,7 @@ function Composer({ agentLabel, variant = "dock", mode = "agent", model = "", ag
     ) : (
       send
     );
-  // «هشدار موتور غیر Claude»: Karsara's line under the box when the chat runs on anything but its plain Claude login.
+  // «هشدار موتور غیر Claude»: a line under the box when the chat runs on anything but its plain Claude login.
   const nonClaude = flags.nonClaudeHint && runAccount && runAccount.split("-")[0] !== "claude" ? <div className="kc-note px-3 pb-2">{t("ابزارها و تصویر ممکن است کامل کار نکنند")}</div> : null;
   // «حالت سریع کنار مدل» / «حلقهٔ مصرف»: readouts at the end of the bar under the box (the
   // server-resources gauge that sat here is gone: its alerts are at the bottom of the sidebar).
@@ -2302,65 +2241,6 @@ function Composer({ agentLabel, variant = "dock", mode = "agent", model = "", ag
       </div>
     );
   }
-  if (karsara) {
-    return (
-      <div ref={rootRef} className="min-w-0">
-        {compact ? null : top}
-        {flags.scheduledPeek ? <ScheduledPeek chatId={chatId} /> : null}
-        {/* Even in the side panel: a waiting message is not in its thread. */}
-        <QueuePeek chatId={chatId} onEdit={takeBack} />
-        <TasksPeek chatId={chatId} />
-        {advice}
-        <ComposerPrimitive.Root className="composer-box g-composer relative z-[1] rounded-xl border bg-card focus-within:border-primary/60" onClick={focusFromFrame}>
-          <QuoteList chatId={chatId} quotes={quotes} onDone={focusInput} />
-          <ComposerAssist inputRef={inputRef} next={next} />
-      <MentionBackdrop inputRef={inputRef} />
-          <ComposerPrimitive.Attachments components={{ Attachment: ComposerAttachment }} />
-          <div className="flex items-end gap-1 px-2 py-1.5">
-            {/* The input and the ghost suggestion share one grid cell. */}
-            <div className="grid min-w-0 flex-1 [&>*]:min-w-0 [&>*]:[grid-area:1/1]" onClick={(event) => event.target === event.currentTarget && focusInput()}>
-              {input}
-              {ghost}
-            </div>
-            <DictateButton value={composerText} setText={setText} focus={focusInput} size="size-5" />
-            {running && canForce ? (
-              <ComposerPrimitive.Cancel className="g-icon-btn flex size-8 shrink-0 items-center justify-center rounded-lg text-muted-foreground" data-stop="" title={t("توقف")} aria-label={t("توقف")}>
-                <Square className="size-3.5 fill-current" />
-              </ComposerPrimitive.Cancel>
-            ) : null}
-            {forceButton}
-            {running && !canForce ? (
-              <ComposerPrimitive.Cancel className={KC_SEND} data-stop="" title={t("توقف")}>
-                <Square className="size-3.5 fill-current" />
-              </ComposerPrimitive.Cancel>
-            ) : quotesOnly ? (
-              <button type="button" onClick={() => sendQuotes()} className={KC_SEND} title={t("ارسال نقل‌قول‌ها")} aria-label={t("ارسال")}>
-                <CornerDownLeft className="size-4" />
-              </button>
-            ) : (
-              withLater(
-                <ComposerPrimitive.Send className={KC_SEND} title={`${touch ? t("ارسال") : t("ارسال (Enter)")}${laterHint}`}>
-                  <CornerDownLeft className="size-4" />
-                </ComposerPrimitive.Send>,
-              )
-            )}
-          </div>
-          {nonClaude}
-        </ComposerPrimitive.Root>
-        {compact ? null : <div className="g-composer-bar mt-1 flex min-w-0 items-center gap-1">
-          <ComposerPrimitive.AddAttachment className="g-icon-btn flex size-8 shrink-0 items-center justify-center rounded-lg text-muted-foreground hover:bg-muted" title={t("افزودن فایل یا تصویر")} aria-label={t("افزودن فایل یا تصویر")}>
-            <Plus className="size-4" />
-          </ComposerPrimitive.AddAttachment>
-          {onModeChange ? <ModeToggle mode={mode} chatId={chatId} onChange={onModeChange} /> : null}
-          <span className="flex-1" />
-          {onModelChange ? <ModelPicker model={model} agent={agent} onChange={onModelChange} compact footer={fastInMenu} route={route} effort={effort} onEffortChange={onEffortChange} /> : null}
-          {onEffortChange ? <EffortPicker effort={effort} model={model} agent={agent} onChange={onEffortChange} /> : null}
-          {barEnd}
-        </div>}
-      </div>
-    );
-  }
-
   return (
     <>
     {top ? <div className={chatId && !hero && !flags.repoChipsAlways ? "g-repo-top" : undefined}>{top}</div> : null}
@@ -2403,7 +2283,7 @@ function Composer({ agentLabel, variant = "dock", mode = "agent", model = "", ag
             </button>
           ) : (
             // Send is the one filled (accent) button while it can send; empty, it is plain like the
-            // microphone (from Karsara, owner 2026-10-12).
+            // microphone.
             withLater(
               <ComposerPrimitive.Send className="g-send flex size-9 items-center justify-center rounded-full bg-primary text-primary-foreground disabled:bg-transparent disabled:text-muted-foreground disabled:opacity-50" title={t("ارسال{laterHint}", { laterHint })}>
                 <ArrowUp className="size-5" />
@@ -2430,11 +2310,8 @@ function Composer({ agentLabel, variant = "dock", mode = "agent", model = "", ag
   );
 }
 
-// Karsara skin: a square send/stop the size of the icon buttons; its fill comes from the skin's
-// g-send rule (accent only while it can send).
 // «نوا»: Claude's 28px send, orange only while it can send (styles.css hides it on an empty box).
 const NOVA_SEND = "g-nova-send";
-const KC_SEND = "g-send g-icon-btn flex size-8 shrink-0 items-center justify-center rounded-lg text-muted-foreground disabled:opacity-50";
 
 function ComposerImage() {
   const id = useAuiState((s) => s.attachment?.id ?? null);
@@ -2547,7 +2424,7 @@ function AttachmentThumb({ onOpen } = {}) {
   );
 }
 
-// «برگشت به اینجا» (from Karsara): the conversation, the files Claude Code's editing tools changed
+// «برگشت به اینجا»: the conversation, the files Claude Code's editing tools changed
 // since that message, or both. The dialog first asks the server what would change (dryRun).
 function RewindDialog({ chatId, eventId, busy, resend = null, onRun, onClose }) {
   const [preview, setPreview] = useState(null);

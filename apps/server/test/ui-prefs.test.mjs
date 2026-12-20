@@ -14,13 +14,13 @@ test("ui prefs: stored per install, merged, a migration never overwrites, reset 
   const app = new Hono();
   uiPrefsRoutes(app, { store });
   assert.equal((await (await app.request("/api/ui-prefs")).json()).stored, null);
-  await json(app, "/api/ui-prefs", { look: "karsara", flags: { oneList: true, navHidden: ["jobs"] }, migrated: true }, "PUT");
+  await json(app, "/api/ui-prefs", { look: "nova", flags: { oneList: true, navHidden: ["jobs"] }, migrated: true }, "PUT");
   let { stored } = await (await app.request("/api/ui-prefs")).json();
-  assert.equal(stored.look, "karsara");
+  assert.equal(stored.look, "nova");
   assert.equal(stored.migrated, true);
   // A second device's snapshot loses to what is stored.
   await json(app, "/api/ui-prefs", { look: "griffin", flags: {}, migrated: true }, "PUT");
-  assert.equal((await (await app.request("/api/ui-prefs")).json()).stored.look, "karsara");
+  assert.equal((await (await app.request("/api/ui-prefs")).json()).stored.look, "nova");
   // The user's own change merges and drops the migration mark.
   ({ stored } = await (await json(app, "/api/ui-prefs", { flags: { homeBoard: true } }, "PUT")).json());
   assert.deepEqual(stored.flags, { oneList: true, navHidden: ["jobs"], homeBoard: true });

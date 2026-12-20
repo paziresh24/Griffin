@@ -1,5 +1,5 @@
 // A long message between two assistants goes out as numbered, signed parts «(بخش ۱ از ۳)» and is
-// joined into one request on the other side before it is answered (as Karsara does, 2026-10-15).
+// joined into one request on the other side before it is answered.
 import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
@@ -52,7 +52,7 @@ async function peerHarness() {
   const person = store.upsertPerson({ externalId: "777", name: "Kiani", username: "kiani", data: { platform: "telegram" } });
   const { user } = await integrations.bridge.bindPeerAgentPerson(person, "777");
   const tg = store.createIntegration({ kind: "telegram_account", name: "acc", secret: "{}", settings: {} });
-  const sig = "— کارسرا، دستیارِ کیانی";
+  const sig = "— گریفین، دستیارِ کیانی";
   // As the account channel does: the message joins the person's history, then is routed.
   const receive = (text) => {
     store.addPersonMessage({ personId: person.id, direction: "in", text });

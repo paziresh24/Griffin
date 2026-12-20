@@ -1,9 +1,9 @@
-// Chat-to-chat tools for the owner's own chats (from Karsara chat-tools.mjs): list his chats, read
+// Chat-to-chat tools for the owner's own chats: list his chats, read
 // one, send another chat a hand-off, and ring his phone. Per-install switch OWNER_CHAT_TOOLS
 // (on by default since 2026-10-19; index.mjs): a colleague's agent keeps its own chat_list / chat_send (related.mjs
 // createPeerChatTools) and nothing here.
 //
-// Limits, as in Karsara:
+// Limits:
 //  - owner chats only: a job, the ops room, a colleague's or a peer's chain, a delegated child, a
 //    simulation and the Telegram desk get none of these and cannot be messaged; they can be READ
 //    (chat_read), but only as fenced third-party text, after which the reader passes nothing on;

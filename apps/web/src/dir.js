@@ -34,7 +34,7 @@ export function cleanMarkdownText(value) {
   return healRepeatedStream(value);
 }
 
-// A tool row's short target (Karsara skin): paths, commands, URLs and patterns stay LTR monospace;
+// A tool row's short target (flat rows): paths, commands, URLs and patterns stay LTR monospace;
 // text that opens with a Persian letter (AskUserQuestion's question) reads right to left, in the text
 // face. The first strong letter decides, so «/docs/<Persian name>.md» stays a path.
 const FIRST_STRONG = /[A-Za-z\u0590-\u05FF\u0600-\u06FF\u0750-\u077F\u08A0-\u08FF]/;

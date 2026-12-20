@@ -13,9 +13,9 @@ export const BRAND = {
   productId: "griffin",
   color: "#e8873a",
   iconV: "", // when the install's logo last changed (server), so a new logo gets a new URL
-  // The browser tab's last part: the product when the install is set to the Karsara look, else the assistant.
+  // The browser tab's last part: the assistant's name.
   get title() {
-    return this.productId === "karsara" ? this.product : this.name;
+    return this.name;
   },
 };
 
@@ -96,8 +96,6 @@ export const AGENT_META = {
   },
 };
 
-export const KARSARA_BLURB = t("یک دستیار مختص شما.");
-
 function applyInfo({ name, latin, product, productLatin, productId, iconV, modelHold }) {
   if (iconV) setIconVersion(iconV);
   setModelHold(modelHold);
@@ -119,7 +117,7 @@ export function applyAssistant(assistant) {
 }
 
 // The last visit's brand: the page draws at once with it and the server's answer follows, instead of a
-// black page for two round trips (owner 2026-11-05: «لودینگ ندارن»). False on a first visit.
+// black page for two round trips. False on a first visit.
 const BRAND_CACHE = "griffin.brand.v1";
 export function applyCachedBrand(storage = globalThis.localStorage) {
   try {
@@ -130,7 +128,6 @@ export function applyCachedBrand(storage = globalThis.localStorage) {
     if (typeof saved.blurb === "string") AGENT_META.griffin.blurb = saved.blurb;
     if (saved.brand) applyAgentColor(saved.brand);
     if (saved.assistant) applyAssistant(saved.assistant);
-    if (BRAND.productId === "karsara") AGENT_META.griffin.blurb = KARSARA_BLURB;
     return true;
   } catch {
     return false;
@@ -165,8 +162,6 @@ export async function loadBrand({ fetchImpl = fetch, onSkin = setInstallLook, st
   } catch {
     // signed out or offline: no line
   }
-  // An install with the Karsara look keeps that look's own new-chat line.
-  if (BRAND.productId === "karsara") AGENT_META.griffin.blurb = KARSARA_BLURB;
   try {
     if (saved.info?.name) storage?.setItem(BRAND_CACHE, JSON.stringify(saved));
   } catch {

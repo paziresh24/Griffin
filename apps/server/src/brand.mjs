@@ -110,8 +110,8 @@ function checkColors(set, label) {
 }
 
 const cssBlock = (selector, set) => `${selector}{${Object.entries(COLOR_KEYS).map(([key, name]) => `${name}:${set[key]}`).join(";")}}`;
-// The install's colours win over both looks (Karsara's :root[data-look="karsara"] set its own blue,
-// so the palette changed only the logo, owner 2026-10-18), but not over a specialist's page colours
+// The install's colours win over every look (a look that set its own colours would leave the palette
+// changing only the logo), but not over a specialist's page colours
 // (html[data-agent], brand.js applyAgentTheme).
 export const LIGHT_SELECTOR = ":root,:root[data-look]:not([data-agent])";
 export const DARK_SELECTOR = ".dark,:root.dark[data-look]:not([data-agent])";

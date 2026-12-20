@@ -5,7 +5,7 @@ import { telegramOriginKey } from "./db.mjs";
 import { telegramOrigin } from "./chat-origin.mjs";
 
 // Which chats may auto-trust the notes they wrote (GRIFFIN_KNOWLEDGE_AUTO_TRUST=1, knowledge.mjs
-// injectableNotes; from Karsara MR !66). The review gate exists against knowledge poisoning: text
+// injectableNotes). The review gate exists against knowledge poisoning: text
 // from someone other than the owner (a colleague, a Telegram message, a web page, another chat)
 // must not become a standing instruction. So a chat is CLEAN only when nothing visible in it could
 // have carried such text into the model's context — decided from the chat row and its stored
@@ -59,7 +59,7 @@ export const THIRD_PARTY_MARK = "محتوای شخص ثالث";
 export const shellYesKey = (chatId) => `shell-yes:${chatId}`;
 export const THIRD_PARTY_USER_PREFIXES = Object.freeze(["📥", "[همان درخواست‌کننده"]);
 // A hand-off another owner chat sent with chat_send (owner-chat-tools.mjs): that chat's agent wrote
-// it, maybe from content this chat never saw, so it taints like a colleague's text (Karsara too).
+// it, maybe from content this chat never saw, so it taints like a colleague's text.
 export const CHAT_SEND_PREFIX = "پیام از چت «";
 const TAINT_PREFIXES = Object.freeze([...THIRD_PARTY_USER_PREFIXES, CHAT_SEND_PREFIX]);
 // A chat_send from one of the owner's own chats that holds no one else's words (owner-chat-tools.mjs

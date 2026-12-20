@@ -31,7 +31,7 @@ test("an English sentence that quotes Persian stays ltr; Persian full of English
 });
 
 test("cleanMarkdownText collapses runaway exact message repeats without touching normal prose, and textDir stays fast on huge text", () => {
-  const block = "<div dir=\"rtl\">\n\n**مستقر شد و همه چیز سالم است.**\n\n- نسخهٔ زنده روی `.46` با وضعیت `ok: true` بالا آمده است و همهٔ تست‌های سلامت سبز هستند.\n\n</div>";
+  const block = "<div dir=\"rtl\">\n\n**مستقر شد و همه چیز سالم است.**\n\n- نسخهٔ زنده روی `prod` با وضعیت `ok: true` بالا آمده است و همهٔ تست‌های سلامت سبز هستند.\n\n</div>";
   assert.ok(block.length >= 120);
   const repeated = block.repeat(822);
   const t0 = performance.now();

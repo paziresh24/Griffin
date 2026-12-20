@@ -38,7 +38,7 @@ export async function api(path, { method = "GET", body } = {}) {
 }
 
 function answered(status, data) {
-  if (status === 401) window.dispatchEvent(new Event("sokan:unauthorized"));
+  if (status === 401) window.dispatchEvent(new Event("griffin:unauthorized"));
   // The install requires two-step sign-in and it is not set up yet (auth.mjs): the setup screen shows.
   if (status === 403 && data?.setupRequired) window.dispatchEvent(new Event("griffin:setup-2fa"));
   if (status < 200 || status >= 300) throw new ApiError(status, data);

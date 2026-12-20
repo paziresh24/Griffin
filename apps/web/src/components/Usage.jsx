@@ -2,7 +2,7 @@ import { Gauge, Loader2, RefreshCw } from "lucide-react";
 import { useState } from "react";
 import { refreshPolled, usePolling } from "../api.js";
 import { useAction } from "../action.js";
-import { useFlag, useLook } from "../ui-prefs.js";
+import { useFlag } from "../ui-prefs.js";
 import { EngineLogo, engineLogoId, engineIconSrc } from "./EngineLogo.jsx";
 import { formatTokens } from "../tokens-format.js";
 import { exactTime } from "../elapsed.js";
@@ -122,7 +122,6 @@ export function UsageBadge({ open: alwaysOpen = false } = {}) {
   const [open, setOpen] = useState(false);
 
   const show = useFlag("usageMeters");
-  const karsara = useLook() === "karsara";
 
   const liveData = data;
   const providers = liveData?.providers || [];
@@ -226,7 +225,7 @@ export function UsageBadge({ open: alwaysOpen = false } = {}) {
     );
   }
 
-  if (karsara || !show || !data) return null;
+  if (!show || !data) return null;
   if (!hasWindows && !last5h.total && !last7d.total) return null;
 
   const compactSummary = providers

@@ -5,7 +5,7 @@ import { buildCapabilities, inspectMcpServers } from "../src/capabilities.mjs";
 test("inspectMcpServers flags duplicate Playwright MCP and missing executables", () => {
   const mcpServers = {
     list: () => [
-      { name: "fanoos", type: "http", url: "https://fanoos.example/mcp" },
+      { name: "tracker", type: "http", url: "https://tracker.example/mcp" },
       { name: "browser", type: "stdio", command: "npx", args: ["-y", "@playwright/mcp"] },
       { name: "broken", type: "stdio", command: "/opt/nonexistent/mcp-bin", args: [] },
       { name: "bad-chrome", type: "stdio", command: "node", args: ["server.js", "--executable-path", "/usr/bin/google-chrome"] },

@@ -1,4 +1,4 @@
-// Files the owner attaches to a message (from Karsara, 2026-10-10): PDFs and text-like files, as
+// Files the owner attaches to a message: PDFs and text-like files, as
 // POST /api/chats/:id/messages takes them — `files: [{ name, mimeType, data }]`, data in base64.
 // A text file reaches every engine as text inside the message. A PDF goes to Claude as a document
 // block (it reads the pages); the other engines (GLM through the OpenAI-compatible engine, Cursor)

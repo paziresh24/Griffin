@@ -1,6 +1,6 @@
 import { isMember } from "./auth-me.js";
 import { locale, t } from "./i18n.js";
-// Pure logic for the chat tools from Karsara (suggested chats, chapters). No React and no DOM here,
+// Pure logic for the chat tools (suggested chats, chapters). No React and no DOM here,
 // so node tests can import it directly.
 //
 // Server contract:

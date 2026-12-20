@@ -43,7 +43,7 @@ test("a sub-chat of a colleague chain gets a new session (new tools) once the ow
     log: { error() {}, info() {}, warn() {} },
   });
   const root = store.createChat({ title: "👤 همکار", mode: "ask", caller: "team" });
-  const child = store.createChat({ title: "← آیریس: رکورد DNS", mode: "agent", caller: "griffin", parentChatId: root.id });
+  const child = store.createChat({ title: "← نیلا: رکورد DNS", mode: "agent", caller: "griffin", parentChatId: root.id });
   assert.equal(store.getChat(child.id).parent_chat_id, root.id, "fixture: the sub-chat hangs under the colleague's chat");
 
   await turn(store, runner, child.id, "بساز");

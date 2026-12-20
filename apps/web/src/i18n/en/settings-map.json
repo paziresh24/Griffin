@@ -78,7 +78,7 @@
   "نقطهٔ شروع": "Starting point",
   "هر کلید را می‌شود جدا روشن و خاموش کرد؛ علامت ؟ می‌گوید چه می‌کند. قابلیت‌های تازه برچسب «تازه» دارند و بیشترشان پیش‌فرض خاموش‌اند.": "Each switch turns on and off by itself; the ? says what it does. New features carry a «New» label and most start off.",
   "همهٔ تنظیمات": "All settings",
-  "همهٔ گزینه‌های چیدمان را یک‌جا مثل گریفین یا کارسرا می‌کند؛ رنگ و فونت از کارت‌های بالا جدا انتخاب می‌شوند. هر چیزی را بعدش جدا عوض کنید، «سفارشی» می‌شود.": "Sets every layout option at once, like Griffin or Karsara; colours and fonts are picked separately on the cards above. Change anything afterwards and it becomes «Custom».",
+  "همهٔ گزینه‌های چیدمان را یک‌جا به پیش‌فرض گریفین برمی‌گرداند؛ رنگ و فونت از کارت‌های بالا جدا انتخاب می‌شوند. هر چیزی را بعدش جدا عوض کنید، «سفارشی» می‌شود.": "Sets every layout option at once to Griffin's defaults; colours and fonts are picked separately on the cards above. Change anything afterwards and it becomes «Custom».",
   "وابسته به: {v}": "Depends on: {v}",
   "ویرایش · برگشت": "Edit · Rewind",
   "یادآور ساعت ۱۷": "Reminder at 17:00",

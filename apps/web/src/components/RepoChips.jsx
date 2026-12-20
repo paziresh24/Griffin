@@ -13,7 +13,7 @@ import { isMember } from "../auth-me.js";
 import { t } from "../i18n.js";
 import { askConfirm } from "../dialog.jsx";
 
-// The row above the composer (from Karsara): where the chat runs, the repo it works on (picked
+// The row above the composer: where the chat runs, the repo it works on (picked
 // before the first message; then fixed), its own branch and its worktree. Each chip does something:
 // the repo opens the picker, branch and worktree copy themselves. Once the chat has its worktree,
 // picking another repo moves the chat there after a confirmation (the old tree is set aside whole).
@@ -58,7 +58,7 @@ export function RepoChips({ chatId = null, repo: chosen = null, locked = false, 
   // A member gets only the repos the owner gave them (the server filters the list).
   const repos = usePolling("/api/repos", 5 * 60_000);
   const repo = chosen ?? (locked ? "" : repos?.default || "");
-  const karsara = useFlag("repoCapsule"); // «چیپ «کپسول»» (ui-prefs.js)
+  const capsule = useFlag("repoCapsule"); // «چیپ «کپسول»» (ui-prefs.js)
   // The very first visit, before the list ever arrived: the chip's place, not «بدون ریپو» that then changes.
   const waiting = !member && !repos && chosen == null && !locked;
   if (member && !(repos?.repos || []).length) {
@@ -74,7 +74,7 @@ export function RepoChips({ chatId = null, repo: chosen = null, locked = false, 
   }
   return (
     <div className="mb-1.5 flex items-center gap-1.5 overflow-x-auto px-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
-      {karsara ? (
+      {capsule ? (
         <span className={chip} title={t("محیط اجرا: کپسول")}>
           <Server /> <span>{t("کپسول")}</span>
         </span>
@@ -96,8 +96,8 @@ export function RepoChips({ chatId = null, repo: chosen = null, locked = false, 
       {repo ? (
         worktreePath ? (
           <CopyChip icon={<FolderGit2 />} value={worktreePath} label="worktree" title={t("کپی مسیر worktree: {path}", { path: worktreePath })} />
-        ) : karsara && !branch ? null : (
-          // The karsara look shows the not-yet-made worktree only once the chat has its branch.
+        ) : capsule && !branch ? null : (
+          // With «کپسول» the not-yet-made worktree shows only once the chat has its branch.
           <span className={chip} title={t("این گفتگو worktree و شاخهٔ جدای خودش را می‌گیرد؛ با اولین پیام ساخته می‌شود")}>
             <FolderGit2 /> <span>worktree</span>
           </span>

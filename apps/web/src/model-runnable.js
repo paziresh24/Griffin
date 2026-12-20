@@ -1,7 +1,6 @@
 // Can a model a chat would be pinned on run right now? The composer's draft remembers the browser's last
-// pick (sokan.model); once every account that serves it is at its plan limit, refused or signed out, a new
-// chat must not open pinned on it (Ghane 2026-12-12: «چتای جدید با هیدروژن شروع میشن و خطا میخورن»;
-// owner: «نباید چت تازه ای بتونه با مدلی که در دسترس نیست شروع بشه»). Mirrors the menu's `usable`.
+// pick (griffin.model); once every account that serves it is at its plan limit, refused or signed out, a new
+// chat must not open pinned on it (new chats kept starting on an unavailable model and failing). Mirrors the menu's `usable`.
 export const limitedNow = (info, now = Date.now()) => Boolean(info?.limitedUntil && info.limitedUntil > now);
 export const brokenInfo = (info) => Boolean(info?.blocked || info?.licenseRequired || info?.state === "auth" || info?.state === "credit");
 export const runnableAccount = (info, now = Date.now()) => Boolean(info && info.enabled && info.hasKey && !brokenInfo(info) && !limitedNow(info, now));

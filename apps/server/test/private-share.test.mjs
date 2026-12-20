@@ -10,7 +10,6 @@ import { compactTranscript } from "../src/owner-chat-tools.mjs";
 import { openStore } from "../src/db.mjs";
 import { createRunner } from "../src/runner.mjs";
 
-// Ported from Karsara.
 // A private share: one chat, one named person. The invite and the one-time code go to that person's
 // Telegram from the owner's account; the code binds the link to the device that typed it.
 
@@ -39,7 +38,7 @@ function setup({ telegram = true, failSends = () => false, holdSends = () => nul
       }
     : null;
   const activity = [];
-  const app = createApp({ store, runner, auth: createAuth({ dataDir: dir, store }), privateShare: () => privateShare, guestTelegram, publicUrl: "https://karsara.example", onGuestActivity: (chat, detail) => activity.push({ chatId: chat?.id, ...detail }) });
+  const app = createApp({ store, runner, auth: createAuth({ dataDir: dir, store }), privateShare: () => privateShare, guestTelegram, publicUrl: "https://share.example", onGuestActivity: (chat, detail) => activity.push({ chatId: chat?.id, ...detail }) });
   const token = fs.readFileSync(path.join(dir, "owner.token"), "utf8").trim();
   const cleanup = () => {
     store.close();
@@ -92,7 +91,7 @@ test("private share: creating it needs the owner and sends the invite link to th
     assert.equal(body.share.state, "invited");
     assert.equal(t.sends.length, 1);
     assert.equal(t.sends[0].peerId, "777");
-    assert.ok(t.sends[0].text.includes(`https://karsara.example/#/p/${body.share.token}`), "the invite carries the link");
+    assert.ok(t.sends[0].text.includes(`https://share.example/#/p/${body.share.token}`), "the invite carries the link");
     assert.ok(t.sends[0].text.includes("فروش امروز"));
   } finally {
     t.cleanup();

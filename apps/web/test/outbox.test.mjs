@@ -1,5 +1,4 @@
-// The owner's message shows at once with its state and is stored once however often it is resent
-// (from Karsara 38bedf9/62d12f9).
+// The owner's message shows at once with its state and is stored once however often it is resent.
 import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";

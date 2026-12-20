@@ -14,7 +14,7 @@ function setup() {
   const wc = createWorkCases({ store, runner: { isActive: () => false } });
   const owner = store.createChat({ title: "MR گرافانا" });
   const owner2 = store.createChat({ title: "گفتگوی خصوصی مالک" });
-  const peer = store.createChat({ title: "درخواست قانع", caller: "peer:ebrahim-ghane" });
+  const peer = store.createChat({ title: "درخواست نادری", caller: "peer:ali-naderi" });
   const peerKid = store.createChat({ title: "زیرکار", caller: "owner", parentChatId: peer.id });
   const member = store.createChat({ title: "چت عضو", userId: "u-sara" });
   const memberKid = store.createChat({ title: "زیرکار عضو", parentChatId: member.id });

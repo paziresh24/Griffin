@@ -50,7 +50,7 @@ test("inertText breaks a mention @ (paths included) and a leading /, keeps email
   // U+200B in every decorator, handle and later line broke code and repo_edit).
   assert.equal(inertText("x\n/cmd @y"), "x\n/cmd @y");
   assert.equal(inertText("@Override\npublic void run() {}\n@app.route('/x')"), "@Override\npublic void run() {}\n@app.route('/x')");
-  assert.equal(inertText("cc @Absajedi, see @src/index.mjs and @github:repos/x"), "cc @Absajedi, see @\u200bsrc/index.mjs and @\u200bgithub:repos/x");
+  assert.equal(inertText("cc @Abcdefg, see @src/index.mjs and @github:repos/x"), "cc @Abcdefg, see @\u200bsrc/index.mjs and @\u200bgithub:repos/x");
   assert.equal(inertText("thanks @user."), "thanks @user.");
   assert.equal(inertText(inertText("/a @/b")), inertText("/a @/b"));
   assert.equal(inertText("(@/etc/hosts) \"@.env\""), "(@\u200b/etc/hosts) \"@\u200b.env\"");

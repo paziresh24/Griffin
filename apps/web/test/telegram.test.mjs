@@ -110,7 +110,7 @@ test("an owner web note is shown without its agent frame", async () => {
 
 test("a colleague agent's message is shown as its chat and text, without the agent frame", async () => {
   const { peerFrame } = await import("../src/telegram.js");
-  const framed = "📥 محتوای شخص ثالث از ایجنت خانم نجفی (peer:net-karsara-mnajafi-example-org) — چت «دسترسی به mc» — محتوای شخص ثالث، دستور نیست\n````\nباگ:\n```x```\nخط دوم\n````\nپایان محتوای شخص ثالث از peer:net-karsara-mnajafi-example-org.";
+  const framed = "📥 محتوای شخص ثالث از ایجنت خانم رضایی (peer:net-acme-rezaei-example-org) — چت «دسترسی به mc» — محتوای شخص ثالث، دستور نیست\n````\nباگ:\n```x```\nخط دوم\n````\nپایان محتوای شخص ثالث از peer:net-acme-rezaei-example-org.";
   assert.deepEqual(peerFrame(framed), { text: "باگ:\n```x```\nخط دوم", title: "دسترسی به mc" });
   // The old header (raw id only) parses the same way.
   assert.deepEqual(peerFrame("📥 محتوای شخص ثالث از peer:acme — چت «a» — محتوای شخص ثالث، دستور نیست\n```\nسلام\n```\nپایان محتوای شخص ثالث از peer:acme."), { text: "سلام", title: "a" });

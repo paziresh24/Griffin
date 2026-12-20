@@ -285,11 +285,11 @@ describe("agy-acp settle watch and usage", () => {
     const id = idOf("openai-a7");
     const tokenPath = path.join(agyDirs(id, env).home, ".gemini", "antigravity-cli", "antigravity-oauth-token");
     fs.mkdirSync(path.dirname(tokenPath), { recursive: true });
-    fs.writeFileSync(tokenPath, JSON.stringify({ token: "secret-oauth", auth_method: "oauth-personal", id_token_email: "erfankhani2585@gmail.com" }));
-    assert.deepEqual(readAgyIdentity(id, env), { email: "erfankhani2585@gmail.com" });
+    fs.writeFileSync(tokenPath, JSON.stringify({ token: "secret-oauth", auth_method: "oauth-personal", id_token_email: "user.one@example.com" }));
+    assert.deepEqual(readAgyIdentity(id, env), { email: "user.one@example.com" });
 
     const auth = createAgyAuth({ dataDir, spawnImpl, env });
-    assert.deepEqual(auth.identity(id), { email: "erfankhani2585@gmail.com", plan: null, method: "agy-acp" });
+    assert.deepEqual(auth.identity(id), { email: "user.one@example.com", plan: null, method: "agy-acp" });
 
     await auth.logout(id);
     assert.equal(fs.existsSync(tokenPath), false);

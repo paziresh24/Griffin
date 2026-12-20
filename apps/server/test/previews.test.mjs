@@ -9,7 +9,7 @@ import { cleanDir, createPreviews, localExec, previewIdleMs, previewRunsLocal, r
 
 // A kv-only store and an exec that plays the sandbox's shell: it answers the start script the way the
 // real one does (PID, READY, the log), the probe of live pids, and `hostname -i`.
-function setup({ upstreamPort = 41111, previewHost = "", publicUrl = "https://iris.example.com", script = null, ...extra } = {}) {
+function setup({ upstreamPort = 41111, previewHost = "", publicUrl = "https://main.example.com", script = null, ...extra } = {}) {
   const kv = new Map();
   const store = {
     getKv: (key) => (kv.has(key) ? JSON.parse(kv.get(key)) : null),
@@ -153,7 +153,7 @@ test("the proxy: prefix stripped, cookie and headers cleaned, redirect and csp r
     const { rec } = await s.previews.start({ chatId: "c1", command: "x" });
     // The fake upstream listens on an ephemeral port; point the record at it.
     rec.port = up.port;
-    const base = `https://iris.example.com/p/${rec.token}`;
+    const base = `https://main.example.com/p/${rec.token}`;
 
     const res = await s.previews.handle(new Request(`${base}/a/b?x=1`, { headers: { cookie: "app_session=SECRET; keep=1", "x-forwarded-proto": "https", authorization: "Bearer own" } }));
     assert.equal(res.status, 200);
@@ -180,8 +180,8 @@ test("the proxy: prefix stripped, cookie and headers cleaned, redirect and csp r
     assert.equal(bare.status, 308);
     assert.equal(bare.headers.get("location"), `/p/${rec.token}/`);
 
-    assert.equal(await s.previews.handle(new Request("https://iris.example.com/api/chats")), null, "not a preview request: carry on");
-    const unknown = await s.previews.handle(new Request("https://iris.example.com/p/AAAAAAAAAAAAAAAAAAAAAAAA/"));
+    assert.equal(await s.previews.handle(new Request("https://main.example.com/api/chats")), null, "not a preview request: carry on");
+    const unknown = await s.previews.handle(new Request("https://main.example.com/p/AAAAAAAAAAAAAAAAAAAAAAAA/"));
     assert.equal(unknown.status, 404);
   } finally {
     up.server.close();
@@ -198,7 +198,7 @@ test("a body is forwarded to the app", async () => {
     const s = setup();
     const { rec } = await s.previews.start({ chatId: "c1" });
     rec.port = up.port;
-    const res = await s.previews.handle(new Request(`https://iris.example.com/p/${rec.token}/api`, { method: "POST", body: JSON.stringify({ a: 1 }), headers: { "content-type": "application/json" }, duplex: "half" }));
+    const res = await s.previews.handle(new Request(`https://main.example.com/p/${rec.token}/api`, { method: "POST", body: JSON.stringify({ a: 1 }), headers: { "content-type": "application/json" }, duplex: "half" }));
     assert.equal(await res.text(), "ok");
     assert.equal(got, '{"a":1}');
   } finally {
@@ -210,7 +210,7 @@ test("a dead app is a 502 page that retries while it is starting", async () => {
   const s = setup({ script: (c) => (c.includes("setsid nohup") ? "PID 5\nTIMEOUT\n---LOG\n\n" : undefined) });
   const { rec } = await s.previews.start({ chatId: "c1" });
   rec.port = 1; // nothing listens there
-  const res = await s.previews.handle(new Request(`https://iris.example.com/p/${rec.token}/`));
+  const res = await s.previews.handle(new Request(`https://main.example.com/p/${rec.token}/`));
   assert.equal(res.status, 502);
   assert.match(await res.text(), /location\.reload/);
 });
@@ -219,7 +219,7 @@ test("a stopped preview answers 410", async () => {
   const s = setup();
   const { rec } = await s.previews.start({ chatId: "c1" });
   await s.previews.stop(rec.id);
-  const res = await s.previews.handle(new Request(`https://iris.example.com/p/${rec.token}/`));
+  const res = await s.previews.handle(new Request(`https://main.example.com/p/${rec.token}/`));
   assert.equal(res.status, 410);
 });
 
@@ -251,7 +251,7 @@ test("preview host: own origin, no sandbox, routed by prefix, referer and cookie
     assert.deepEqual(seen, ["/", "/assets/app.js", "/dashboard"]);
 
     // On the app's own host a preview path is refused (it would run unsandboxed next to the session).
-    const wrongHost = await s.previews.handle(new Request(`https://iris.example.com/p/${rec.token}/`));
+    const wrongHost = await s.previews.handle(new Request(`https://main.example.com/p/${rec.token}/`));
     assert.equal(wrongHost.status, 404);
 
     // Unrouted on the preview host: only what never uses the app's cookie stays open.
@@ -289,7 +289,7 @@ test("a websocket handshake is tunnelled to the app", async () => {
     const client = net.connect(front.address().port, "127.0.0.1");
     const chunks = [];
     client.on("data", (d) => chunks.push(d));
-    client.write(`GET /p/${rec.token}/hmr HTTP/1.1\r\nhost: iris.example.com\r\nupgrade: websocket\r\nconnection: Upgrade\r\ncookie: app_session=S\r\nsec-websocket-key: x\r\n\r\n`);
+    client.write(`GET /p/${rec.token}/hmr HTTP/1.1\r\nhost: main.example.com\r\nupgrade: websocket\r\nconnection: Upgrade\r\ncookie: app_session=S\r\nsec-websocket-key: x\r\n\r\n`);
     await new Promise((resolve) => setTimeout(resolve, 150));
     client.write("ping");
     await new Promise((resolve) => setTimeout(resolve, 150));
@@ -359,8 +359,8 @@ test("a host per preview: the token is the first label, nothing to route", async
     assert.equal(moved.headers.get("location"), "/new", "no prefix to add");
 
     assert.equal((await s.previews.handle(new Request("https://ffffffffffffffffffffffffffffffff.pv.example.com/"))).status, 404);
-    assert.equal(await s.previews.handle(new Request("https://iris.example.com/api/chats")), null, "the app's host is not touched");
-    assert.equal((await s.previews.handle(new Request(`https://iris.example.com/p/${rec.token}/`))).status, 404);
+    assert.equal(await s.previews.handle(new Request("https://main.example.com/api/chats")), null, "the app's host is not touched");
+    assert.equal((await s.previews.handle(new Request(`https://main.example.com/p/${rec.token}/`))).status, 404);
   } finally {
     up.server.close();
   }
@@ -396,7 +396,7 @@ test("runner: local start, look and stop of a real static server", { skip: !hasT
   const { rec, outcome } = await previews.start({ chatId: "c1", dir: tmp, command: 'env > env.txt; exec python3 -m http.server "$PORT" --bind 127.0.0.1', waitSec: 15 });
   try {
     assert.equal(outcome, "ready");
-    const res = await previews.handle(new Request(`https://iris.example.com/p/${rec.token}/`));
+    const res = await previews.handle(new Request(`https://main.example.com/p/${rec.token}/`));
     assert.equal(res.status, 200);
     assert.match(await res.text(), /<h1>hi<\/h1>/);
     assert.doesNotMatch(fs.readFileSync(path.join(tmp, "env.txt"), "utf8"), /SECRET_TOKEN/, "the app's env does not reach the preview");

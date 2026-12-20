@@ -17,7 +17,7 @@ import { thirdPartyKey } from "../src/related.mjs";
 import { heavyKey } from "../src/model-policy.mjs";
 import { createChatTrust } from "../src/knowledge-trust.mjs";
 
-// Gap 3 (Karsara → Griffin): a job the owner wrote runs with his attended tools unless its mode is
+// A job the owner wrote runs with his attended tools unless its mode is
 // «محدود»; in an asking mode its gated calls ask him and are never approved for him, in «بدون پرسیدن»
 // nothing asks; a job whose prompt another chain wrote stays unattended.
 

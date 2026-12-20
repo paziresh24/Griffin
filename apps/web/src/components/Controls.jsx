@@ -58,11 +58,8 @@ const BadKeyDot = () => <span className="size-1.5 shrink-0 rounded-full bg-amber
 
 export function AgentGlyph({ id, className = "size-8" }) {
   const meta = agentMeta(id);
-  const karsara = useLook() === "karsara";
   if (meta.icon) {
-    // Karsara draws its own logo as it is (a round mark), without Griffin's rounded tile.
-    const tile = karsara ? "" : "rounded-[22%]";
-    return <img src={meta.icon} alt="" className={`shrink-0 ${tile} ${className}`} />;
+    return <img src={meta.icon} alt="" className={`shrink-0 rounded-[22%] ${className}`} />;
   }
   return (
     <span
@@ -85,7 +82,7 @@ export function ModeToggle({ mode, onChange, named = false, chatId = null }) {
   const warned = (access?.notes || []).some((n) => n.level === "warn");
   const nova = useLook() === "nova";
   const mobile = useIsMobile();
-  // «حالت اجرا: فقط Bypass و Plan» (ui-prefs.js): Karsara's two modes, in its words.
+  // «حالت اجرا: فقط Bypass و Plan» (ui-prefs.js): two modes, by these names.
   const member = isMember();
   const simple = useFlag("modeSimple");
   if (simple) return <ModeMenu mode={mode} onChange={onChange} access={access} chatId={chatId} />;
@@ -218,15 +215,14 @@ function AccessPanel({ access, chatId = null }) {
   );
 }
 
-// Karsara skin: the mode as Karsara writes it — «Bypass permissions ▾» («Bypass» on a phone) and
-// «Plan», each with Karsara's Persian description (karsara Thread.jsx PermissionMode).
-const KARSARA_MODES = [
+// Flag modeSimple: «Bypass permissions ▾» («Bypass» on a phone) and «Plan», each with a Persian description.
+const SIMPLE_MODES = [
   { value: "agent", label: "Bypass permissions", short: "Bypass", hint: t("اجرای مستقیم؛ ابزارها بدون پرسشِ اجازه کار می‌کنند") },
   { value: "plan", label: "Plan", short: "Plan", hint: t("اول نقشه را می‌نویسد و منتظر تأیید شما می‌ماند") },
 ];
 function ModeMenu({ mode, onChange, access = null, chatId = null }) {
   const [open, setOpen] = useState(false);
-  const current = KARSARA_MODES.find((m) => m.value === mode) || KARSARA_MODES[0];
+  const current = SIMPLE_MODES.find((m) => m.value === mode) || SIMPLE_MODES[0];
   return (
     <Popover.Root open={open} onOpenChange={setOpen}>
       <Popover.Trigger asChild>
@@ -237,7 +233,7 @@ function ModeMenu({ mode, onChange, access = null, chatId = null }) {
       </Popover.Trigger>
       <Popover.Portal>
         <Popover.Content align="start" side="top" sideOffset={8} collisionPadding={16} className="g-menu pop z-50 w-64 rounded-xl border bg-card p-1 shadow-xl" dir={isRtl ? "rtl" : "ltr"}>
-          {KARSARA_MODES.map((m) => (
+          {SIMPLE_MODES.map((m) => (
             <button
               key={m.value}
               type="button"
@@ -264,7 +260,6 @@ function ModeMenu({ mode, onChange, access = null, chatId = null }) {
 /** Wide rectangular agent switcher — shell chrome, not a tiny chat-header pill. */
 // onAdd: a last row «افزودن ایجنت» (the sidebar's picker; a colleague 2026-10-24: the menu had no way to add one).
 export function AgentPicker({ agent, onChange, onAdd = null, locked = false, className = "" }) {
-  const karsara = useLook() === "karsara";
   const data = usePolling("/api/agents", 5 * 60_000);
   const agents = data?.agents || [];
   const [open, setOpen] = useState(false);
@@ -301,19 +296,6 @@ export function AgentPicker({ agent, onChange, onAdd = null, locked = false, cla
   return (
     <Popover.Root open={locked ? false : open} onOpenChange={locked ? undefined : setOpen}>
       <Popover.Trigger asChild>
-        {karsara ? (
-        <button
-          type="button"
-          disabled={locked}
-          title={locked ? t("تا پایان کار فعلی نمی‌شود ایجنت را عوض کرد") : t("انتخاب ایجنت")}
-          className={`kc-list-row min-h-11 min-w-0 flex-1 text-start data-[state=open]:bg-[var(--kc-chip)] disabled:cursor-default ${className}`}
-          aria-label={t("ایجنت")}
-        >
-          <AgentGlyph id={id} className="size-5" />
-          <span className="min-w-0 flex-1 truncate text-sm font-medium" dir="auto">{label}</span>
-          {locked ? null : <ChevronsUpDown className="size-3.5 shrink-0 text-muted-foreground" />}
-        </button>
-        ) : (
         <button
           type="button"
           disabled={locked}
@@ -326,7 +308,6 @@ export function AgentPicker({ agent, onChange, onAdd = null, locked = false, cla
           <span className="min-w-0 flex-1 truncate text-sm font-medium" dir="auto">{label}</span>
           {locked ? null : <ChevronsUpDown className="size-3.5 shrink-0 text-muted-foreground" />}
         </button>
-        )}
       </Popover.Trigger>
       <Popover.Portal>
         <Popover.Content align="start" sideOffset={8} className="pop z-50 w-[min(22rem,calc(100vw-1.5rem))] overflow-hidden rounded-xl border bg-card shadow-xl">
@@ -462,7 +443,7 @@ const SHOWN_PER_ACCOUNT = 5;
 // be turned off and the run moves on), else the profile (an older server without `route`).
 const runsOn = (profile) => (profile?.route?.provider ? profile.route : { provider: profile?.provider, model: profile?.model });
 
-// The model menu (from Karsara): this account's models first — «خودکار» (the agent's priority list),
+// The model menu: this account's models first — «خودکار» (the agent's priority list),
 // the account's default tagged, keys 1–9 pick — and every other account behind «مدل‌های بیشتر».
 // A pick is "<account>:<model>" and moves only this chat; "" = the agent's default.
 // Model and effort menus share one width and frame, like Claude's.
@@ -653,9 +634,7 @@ export function ModelPicker({ model, onChange, agent = "griffin", compact = fals
   });
   const [tip, setTip] = useState(null);
   const [filter, setFilter] = useState("");
-  const look = useLook();
-  const karsara = look === "karsara";
-  const nova = look === "nova";
+  const nova = useLook() === "nova";
   const mobile = useIsMobile();
   const labels = useFlag("modelLabels"); // «نام نسخهٔ مدل‌ها» (ui-prefs.js)
   // Only probe engines when the picker is actually opened (or reuse an existing doctor report): running
@@ -690,13 +669,12 @@ export function ModelPicker({ model, onChange, agent = "griffin", compact = fals
   const keptModel = moved && pin.model === route.run?.model;
   const otherModel = moved && !keptModel;
   const account = accounts.find((a) => a.id === current);
-  // Karsara skin: «Opus 5.5», as Karsara's menu writes it (the server's version label).
   // The chip writes the model as a person says it, as the menu does.
   const nameOf = (accountId, id) => {
     const row = models.find((m) => m.provider === accountId && m.id === id);
     return humanModelName(row || { id }, familyOf(accounts.find((a) => a.id === accountId), accountId));
   };
-  // Karsara has no «خودکار» on the chip: it names the model that will run (the agent's own).
+  // Flag modelLabels: no «خودکار» on the chip — it names the model that will run (the agent's own).
   const name = model ? nameOf(pinnedAccount, pinnedId) : labels && runs.model ? nameOf(runs.provider, runs.model) : t("خودکار");
   const actualName = otherModel && route?.run?.model ? nameOf(route.run.provider, route.run.model) : null;
   const chipName = actualName && actualName !== name ? `${name} → ${actualName}` : name;
@@ -1131,12 +1109,11 @@ export function ModelPicker({ model, onChange, agent = "griffin", compact = fals
           type="button"
           aria-label={t("مدل: {name}", { name })}
           title={`${name} · ${accountName(current, accounts, models)}${isBroken(current) ? t(" — کلید این موتور رد شده") : ""}${moved ? t(" — اجرا: {model} روی {account}{why}", { model: route.run.model, account: accountName(route.run.provider, accounts, models), why: route.why ? ` (${route.why})` : "" }) : ""}`}
-          className={karsara ? "g-pill press inline-flex min-w-0 shrink-0 items-center gap-1" : `g-text-btn press inline-flex min-w-0 shrink-0 items-center gap-1 text-muted-foreground transition-colors hover:text-foreground data-[state=open]:text-foreground h-8 ${otherModel ? "max-w-60" : "max-w-48"} px-1.5 text-xs`}
+          className={`g-text-btn press inline-flex min-w-0 shrink-0 items-center gap-1 text-muted-foreground transition-colors hover:text-foreground data-[state=open]:text-foreground h-8 ${otherModel ? "max-w-60" : "max-w-48"} px-1.5 text-xs`}
         >
           {isBroken(current) ? <BadKeyDot /> : null}
           {otherModel ? <span aria-hidden className="inline-block size-1.5 shrink-0 rounded-full bg-amber-500" /> : null}
-          {/* Karsara's chip has no sliding text: a swap caught mid-way left both names drawn over each other. */}
-          {!data || !agentData ? <span className="inline-block h-3 w-16 animate-pulse rounded bg-muted" aria-hidden /> : karsara ? <span className="ltr min-w-0 truncate">{chipName}</span> : <SwapText text={chipName} className={model || otherModel ? "ltr" : ""} />}
+          {!data || !agentData ? <span className="inline-block h-3 w-16 animate-pulse rounded bg-muted" aria-hidden /> : <SwapText text={chipName} className={model || otherModel ? "ltr" : ""} />}
         </button>}</span>
         <NovaSheet open={open} onOpenChange={onOpenChange} title={t("انتخاب مدل")}>
           <div className="g-nova-model-sheet">
@@ -1154,12 +1131,11 @@ export function ModelPicker({ model, onChange, agent = "griffin", compact = fals
           type="button"
           aria-label={t("مدل: {name}", { name: chipName })}
           title={`${name} · ${accountName(current, accounts, models)}${isBroken(current) ? t(" — کلید این موتور رد شده") : ""}${moved ? t(" — اجرا: {model} روی {account}{why}", { model: route.run.model, account: accountName(route.run.provider, accounts, models), why: route.why ? ` (${route.why})` : "" }) : ""}`}
-          className={karsara ? "g-pill press inline-flex min-w-0 shrink-0 items-center gap-1" : `g-text-btn press inline-flex min-w-0 shrink-0 items-center gap-1 text-muted-foreground transition-colors hover:text-foreground data-[state=open]:text-foreground h-8 ${otherModel ? "max-w-60" : "max-w-48"} px-1.5 text-xs`}
+          className={`g-text-btn press inline-flex min-w-0 shrink-0 items-center gap-1 text-muted-foreground transition-colors hover:text-foreground data-[state=open]:text-foreground h-8 ${otherModel ? "max-w-60" : "max-w-48"} px-1.5 text-xs`}
         >
           {isBroken(current) ? <BadKeyDot /> : null}
           {otherModel ? <span aria-hidden className="inline-block size-1.5 shrink-0 rounded-full bg-amber-500" /> : null}
-          {/* Karsara's chip has no sliding text: a swap caught mid-way left both names drawn over each other. */}
-          {!data || !agentData ? <span className="inline-block h-3 w-16 animate-pulse rounded bg-muted" aria-hidden /> : karsara ? <span className="ltr min-w-0 truncate">{chipName}</span> : <SwapText text={chipName} className={model || otherModel ? "ltr" : ""} />}
+          {!data || !agentData ? <span className="inline-block h-3 w-16 animate-pulse rounded bg-muted" aria-hidden /> : <SwapText text={chipName} className={model || otherModel ? "ltr" : ""} />}
         </button>
       </Popover.Trigger>
       <Popover.Portal>
@@ -1213,7 +1189,6 @@ export function EffortPicker({ effort = "", model = "", agent = "griffin", onCha
   const runs = runsOn(profile);
   const account = String(model || "").includes(":") ? model.split(":")[0] : runs.provider;
   const kind = kindOfAccount(account);
-  const karsara = useLook() === "karsara";
   const simple = useFlag("effortSimple"); // «تلاش: فهرست ساده، فقط برای Claude»
   // «پیشنهادی» is the model's own default (Claude Code's per-model catalog, via /api/models), not one
   // fixed level; with no pinned model, the one the agent or the engine would use.
@@ -1242,8 +1217,8 @@ export function EffortPicker({ effort = "", model = "", agent = "griffin", onCha
       </div>
     ) : null;
   }
-  // Karsara offers effort only on its plain Claude login; a Claude-compatible endpoint (Z.ai, custom) has none.
-  if (simple) return levels.length ? <KarsaraEffort levels={levels} effort={levels.includes(effort) ? effort : ""} onChange={onChange} /> : null;
+  // The simple list: a plain list of levels.
+  if (simple) return levels.length ? <SimpleEffort levels={levels} effort={levels.includes(effort) ? effort : ""} onChange={onChange} /> : null;
   return (
     <Popover.Root>
       <Popover.Trigger asChild>
@@ -1251,7 +1226,7 @@ export function EffortPicker({ effort = "", model = "", agent = "griffin", onCha
           type="button"
           aria-label={t("تلاش: {v}", { v: EFFORT_FA[current] })}
           title={t("میزان فکر کردن مدل")}
-          className={`g-text-btn inline-flex shrink-0 items-center text-muted-foreground hover:text-foreground data-[state=open]:text-foreground ${karsara ? "px-1 text-[13px]" : "h-8 px-1.5 text-xs"}`}
+          className={`g-text-btn inline-flex shrink-0 items-center text-muted-foreground hover:text-foreground data-[state=open]:text-foreground h-8 px-1.5 text-xs`}
         >
           <SwapText text={EFFORT_LABELS[current]} className="ltr" />
         </button>
@@ -1265,9 +1240,9 @@ export function EffortPicker({ effort = "", model = "", agent = "griffin", onCha
   );
 }
 
-// Karsara skin: the effort as Karsara shows it (karsara Controls.jsx EffortPicker, plain): a Persian
-// pill «تلاش پیش‌فرض ⇅» and a list — the default (no override stored), then each level.
-function KarsaraEffort({ levels, effort, onChange }) {
+// Flag effortSimple: a Persian pill «تلاش پیش‌فرض ⇅» and a list — the default (no override stored),
+// then each level.
+function SimpleEffort({ levels, effort, onChange }) {
   const [open, setOpen] = useState(false);
   const label = effort ? EFFORT_FA[effort] : t("تلاش پیش‌فرض");
   const pick = (value) => {

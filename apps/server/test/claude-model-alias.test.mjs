@@ -12,7 +12,7 @@ test("claude model aliases map to current full ids; full ids pass through", () =
   assert.equal(resolveModel(""), "");
 });
 
-// Karsara's menu reads ۱ Opus 5.5 / ۲ Fable 5.2 / ۳ Sonnet 5.5 / ۴ Haiku 5.5. Fable is an
+// The menu reads ۱ Opus 5.5 / ۲ Fable 5.2 / ۳ Sonnet 5.5 / ۴ Haiku 5.5. Fable is an
 // alias like the others (bare "fable" 404s like bare "opus" did), and is listed only where the
 // install says its plan has it (GRIFFIN_CLAUDE_FABLE), so other installs' menus are unchanged.
 test("fable resolves to a full id; the menu lists it after Opus only with GRIFFIN_CLAUDE_FABLE", async () => {

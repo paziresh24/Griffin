@@ -1,8 +1,8 @@
-// Telegram inbox (port of Karsara's inbox.mjs; owner decision 2026-10-14). How private messages to
+// Telegram inbox. How private messages to
 // the owner's own Telegram account are handled is chosen per install in Settings, at any time:
 //
 //   TELEGRAM_DM_MODE=assistant (default) Griffin as before: mother chats, the assistant answers for the owner.
-//   TELEGRAM_DM_MODE=inbox  Karsara's way: every private message from a person becomes one item in
+//   TELEGRAM_DM_MODE=inbox  every private message from a person becomes one item in
 //                           ONE owner chat (the dispatcher, «Telegram inbox»), which routes it — to
 //                           the chat that sent the message it answers (the send ledger), or as a
 //                           SUGGESTED new chat the owner starts himself — and never solves it.
@@ -108,7 +108,7 @@ export function candidateChats(peerId, lastTs, sends, windowS = 3 * 86400) {
   return [...out.values()];
 }
 
-const AGENT_MARKS = /گریفین|griffin|کارسرا|دستیار\s*(?:ِ)?\s*(?:خودکار|هوشمند|هوش\s*مصنوعی)|فرستاده\S*\s+دستیار|\bAI assistant\b/i;
+const AGENT_MARKS = /گریفین|griffin|دستیار\s*(?:ِ)?\s*(?:خودکار|هوشمند|هوش\s*مصنوعی)|فرستاده\S*\s+دستیار|\bAI assistant\b/i;
 /** The text signs itself as an agent's. An agent's request is weighed, never obeyed. */
 export const looksLikeAgent = (text) => AGENT_MARKS.test(String(text || ""));
 
@@ -545,7 +545,7 @@ export function createInbox({
       const failedItems = store.listInboxItems({ status: "failed", limit: 1000 });
       return {
         mode: mode(),
-        // Karsara's names: on, and whether the owner ever chose (its setup card asks until then).
+        // On, and whether the owner ever chose (its setup card asks until then).
         enabled: isInbox(),
         decided: typeof s.decided === "boolean" ? s.decided : false,
         chatId: chatOf()?.id || null,
@@ -660,7 +660,7 @@ export function inboxPerson(store, peerId, { limit = 200, inboxChatId = null } =
   return { peerId: String(peerId), name: itemMeta(rows.at(-1))?.name || null, total, items, chats: [...chats.values()] };
 }
 
-// setMode(mode): writes config TELEGRAM_DM_MODE (live), so Karsara's on / off is the same switch.
+// setMode(mode): writes config TELEGRAM_DM_MODE (live), so the inbox's on / off is the same switch.
 export function inboxRoutes(api, inbox, { setMode = null, store = null } = {}) {
   api.get("/api/telegram-inbox/status", (c) => c.json(inbox.status()));
   api.get("/api/inbox/status", (c) => c.json(inbox.status()));

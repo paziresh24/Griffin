@@ -12,7 +12,7 @@ import { colleagueCaller, fullAccessLive } from "./colleague-access.mjs";
 import { UPGRADE_TOOL, upgradeNote } from "./model-upgrade.mjs";
 import { accountMoveNote, doneTools, droppedNote, ENGINE_UNAVAILABLE, resetFromText, FALLBACK_KEY, FALLBACK_OFFERS_KEY, fallbackNote, fallbackQuestion, saidWait, saidYes, storableMessage, withLeadNote } from "./plan-fallback.mjs";
 
-// Kept messages (from Karsara): the owner's message whose run ended in an error before anything
+// Kept messages: the owner's message whose run ended in an error before anything
 // reached them (no text, no tool) is kept in the store's kv, oldest first, until a retry gets
 // through or the owner deletes it. A newer message joins the end of that FIFO, never jumps it.
 // After MAX_KEPT_RETRIES failed retries a kept message is no longer retried on its own and stops
@@ -26,7 +26,7 @@ export function keptList(store, chatId) {
 // What the thread shows: ids only, oldest first (a delete names one by id, never by position).
 export const keptIds = (store, chatId) => keptList(store, chatId).map((k) => k.id);
 
-// Restart resume (from Karsara): what a chat was doing survives the process. runq:<chat> holds the
+// Restart resume: what a chat was doing survives the process. runq:<chat> holds the
 // turn in flight (its own message text and the «در صف» events it carries) and the messages queued
 // behind it; resume:pending lists, oldest first, the chats to pick up after the next boot — the
 // ones our own graceful stop cut (a deploy) and the ones a crash left `running`.
@@ -52,7 +52,7 @@ export function lostTasksPrompt(names = []) {
   );
 }
 
-// The continue after a restart wiped a chat's wake-ups (Karsara's wording): re-arm or do them now.
+// The continue after a restart wiped a chat's wake-ups : re-arm or do them now.
 export function lostWakeupsPrompt(crons = []) {
   const lines = (Array.isArray(crons) ? crons : []).slice(0, 12).map((cron) => `- ${cron.schedule ? `«${cron.schedule}» ` : ""}${cron.recurring ? "(تکرارشونده) " : ""}«${String(cron.prompt || "بی‌متن").slice(0, 400)}»`);
   return (
@@ -66,7 +66,7 @@ export function lostWakeupsPrompt(crons = []) {
 const MAX_RESUMES = 3;
 const RESUME_GAP_MS = 15_000;
 
-// Continue after the plan limit resets (from Karsara, the desktop app's «Auto-continue when limits
+// Continue after the plan limit resets (the desktop app's «Auto-continue when limits
 // reset»): a run the limit stopped, with no other engine to move to, continues by itself a minute
 // after the reset time — at most MAX_LIMIT_RESUMES tries in a row. Kept in the store's kv so a
 // restart does not forget the wait; any message of the owner or a Stop ends it.
@@ -197,7 +197,7 @@ export function createRunner({
   // Pause between two chats resumed after a boot (one at a time, not a burst on the engines).
   resumeGapMs = RESUME_GAP_MS,
   // annotate(chatId) -> a line the model reads before this message (not shown as the message):
-  // in a Telegram mother chat, what Iris already sent that person and is unanswered (desk.mjs).
+  // in a Telegram mother chat, what the assistant already sent that person and is unanswered (desk.mjs).
   annotate = () => null,
   // notResumable(chat) -> true for a chat nobody waits on after a restart (a consult: the call
   // that waited for its answer is gone), so a cut or crashed run there is not continued.
@@ -940,7 +940,7 @@ export function createRunner({
   }
 
   // The annotate line goes on when the turn starts (not when a message is queued, kept or resumed):
-  // what it says — Iris's unanswered sends — may change while a message waits behind a turn.
+  // what it says — the assistant's unanswered sends — may change while a message waits behind a turn.
   function withNote(chatId, message) {
     let note = null;
     try {
@@ -1824,7 +1824,7 @@ export function createRunner({
     // first checkpointed turn at or after it. null when there is none or the engine cannot (then the
     // rewind only cuts the conversation); { restored } or { error } otherwise. Never throws.
     // ponytail: a turn already running when the event was queued is not rewound (only later turns).
-    // dryRun: a preview { canRewind, changed, insertions, deletions } for the rewind dialog (from Karsara).
+    // dryRun: a preview { canRewind, changed, insertions, deletions } for the rewind dialog.
     async rewindFiles(chat, fromEventId, { dryRun = false } = {}) {
       let mark = null;
       for (const event of store.allEvents(chat.id, Number(fromEventId) - 1)) {

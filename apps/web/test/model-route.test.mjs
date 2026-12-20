@@ -17,7 +17,7 @@ test("the composer asks the server what the chat really runs on and hands it to 
   assert.match(composer, /chatId && String\(model \|\| ""\)\.includes\(":"\)/, "…only for a chat pinned on a model");
   assert.match(composer, /usePolling\(routePath, 60_000\)/, "…once a minute, not on every render");
   const pickers = composer.match(/<ModelPicker\b[^>]*>/g) || [];
-  assert.equal(pickers.length, 3, "the docked, the wide and the nova composer each have one");
+  assert.equal(pickers.length, 2, "the docked and the nova composer each have one");
   for (const p of pickers) assert.match(p, /route=\{route\}/, "each picker gets the real run");
 });
 

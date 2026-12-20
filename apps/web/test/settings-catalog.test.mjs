@@ -49,7 +49,7 @@ test("one click sets exactly the suggested value, and turns on the switch it han
   // Griffin's preset narrates the work log («روایت»); «یک خط» folds it.
   assert.equal(entry(list, "choice:work").current, "inline");
   assert.deepEqual(applyPlan(entry(list, "choice:work"), "fold", list).patch, { flags: { workInline: false, workLogOpen: false } });
-  assert.deepEqual(applyPlan(entry(list, "choice:look"), "karsara", list).patch, { look: "karsara" });
+  assert.deepEqual(applyPlan(entry(list, "choice:look"), "nova", list).patch, { look: "nova" });
 });
 
 test("never in one click: careful, restart, free values, unknown values, the value it already has", () => {

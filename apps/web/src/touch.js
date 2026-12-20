@@ -1,6 +1,6 @@
 import { useSyncExternalStore } from "react";
 
-// A touch-first device: its primary pointer is a finger (from Karsara). Not the composer library's
+// A touch-first device: its primary pointer is a finger. Not the composer library's
 // stricter "(pointer: coarse) and (not (any-pointer: fine))" — a phone that also reports a fine
 // pointer (stylus, paired mouse) fails that test and Enter kept sending the message.
 export const TOUCH_QUERY = "(pointer: coarse)";

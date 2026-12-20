@@ -75,7 +75,7 @@ export function DoctorSection({ bare = false } = {}) {
           ))
         )}
       </Group>
-      {/* `bare` (the Karsara skin's status page): only the live check; the rest is the Health section. */}
+      {/* `bare` (the status page): only the live check; the rest is the Health section. */}
       {bare ? null : <>
       <CapabilitiesGroup initial={report?.capabilities || null} />
       <p className="px-1 text-xs leading-6 text-muted-foreground">

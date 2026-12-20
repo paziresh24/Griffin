@@ -1,5 +1,5 @@
 // A chat's Claude Code process — and every build, test and dev server it starts — runs below the app
-// (Mr. a colleague and Mr. Mohammadi, 2026-11-24: `next build`, `tsc` and Gradle started by chats filled a
+// (`next build`, `tsc` and Gradle started by chats filled a
 // 4-core capsule's CPU and a 16 GB container's memory; the app's own page stalled for up to two minutes
 // and the kernel's OOM killer took the app itself). The bundled binary is started through a tiny
 // wrapper that lowers its CPU priority (nice) and makes it the OOM killer's first choice

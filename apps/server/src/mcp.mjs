@@ -21,25 +21,14 @@ export { MCP_TOOLS };
 
 // Who the peer is talking to. Every MCP client gets it at initialize.
 export const peerGuide = () =>
-  `You are talking to ${PERSONA.latin} (${PERSONA.name}), the assistant of ${ownerSignatureName() || OWNER.name}; ${currentProduct().latin} is the product it runs on, not its name. ` +
-  "Its tools answer to both the griffin_* and the karsara_* names.";
+  `You are talking to ${PERSONA.latin} (${PERSONA.name}), the assistant of ${ownerSignatureName() || OWNER.name}; ${currentProduct().latin} is the product it runs on, not its name.`;
 
 const TOOL_NAMES = MCP_TOOLS.map((t) => t.name);
 
-// The "karsara" product's peer tools are karsara_*; MCP configs (allowed-tool lists, scripts) may call
-// those names. Every install accepts both, and lists them under its product's prefix: an install
-// set to that product (Settings → PRODUCT) shows karsara_send…, a Griffin griffin_send….
-const ALIAS = "karsara_";
-const PRIMARY = "griffin_";
-const toAlias = (text) => String(text).replace(/\bgriffin_(send|wait|reply|cancel|limits|tasks)\b/g, `${ALIAS}$1`);
-// The texts name the assistant this install runs, never «Griffin»; the tool names
-// (griffin_* / karsara_*) stay, colleagues' configs call them.
+// The texts name the assistant this install runs, never «Griffin»; the tool names (griffin_*)
+// stay, colleagues' configs call them.
 const named = (text) => String(text).replace(/\bGRIFFIN\b|\bGriffin\b/g, () => PERSONA.latin);
-export function toolsFor(product = currentProduct()) {
-  const text = named(JSON.stringify(MCP_TOOLS));
-  return JSON.parse(product.id === "karsara" ? toAlias(text) : text);
-}
-export const toolPrefix = (product = currentProduct()) => (product.id === "karsara" ? ALIAS : PRIMARY);
+export const toolsFor = () => JSON.parse(named(JSON.stringify(MCP_TOOLS)));
 
 // Hand-rolled clients (and some frameworks) pass the namespaced name they show the model, e.g.
 // "mcp__griffin__griffin_send" or "griffin.griffin_send". Accept those rather than answering
@@ -48,10 +37,7 @@ export function resolveToolName(name) {
   const raw = String(name || "");
   if (TOOL_NAMES.includes(raw)) return raw;
   const plain = TOOL_NAMES.find((t) => raw.endsWith(t) && /[^a-z0-9]$|__$|\.$/i.test(raw.slice(0, -t.length)));
-  if (plain) return plain;
-  // karsara_send, mcp__karsara__karsara_send, karsara.karsara_send → griffin_send
-  const alias = TOOL_NAMES.map((t) => [t, ALIAS + t.slice(PRIMARY.length)]).find(([, a]) => raw === a || (raw.endsWith(a) && /[^a-z0-9]$|__$|\.$/i.test(raw.slice(0, -a.length))));
-  return alias ? alias[0] : null;
+  return plain || null;
 }
 
 export function createMcpHandler({ tasks, version = "dev", record = () => {}, log = console }) {
@@ -101,10 +87,10 @@ export function createMcpHandler({ tasks, version = "dev", record = () => {}, lo
           capabilities: { tools: { listChanged: false } },
           serverInfo: { name: agentSlug(), version },
           instructions:
-            `${currentProduct().latin} runs long operational tasks. ${toolPrefix()}send starts one and returns quickly; poll ${toolPrefix()}wait until the task ends. ` +
+            `${currentProduct().latin} runs long operational tasks. griffin_send starts one and returns quickly; poll griffin_wait until the task ends. ` +
             "A task in state working is alive — do not treat it as failed. Progress items of kind \"status\" arrive at least " +
             "every 5 minutes with elapsed time and the latest finding; relay them to your human instead of saying nothing.\n\n" +
-            named(currentProduct().id === "karsara" ? toAlias(peerGuide()) : peerGuide()),
+            named(peerGuide()),
         });
       }
       case "ping":

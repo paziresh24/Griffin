@@ -1,7 +1,7 @@
 {
   "id": "telegram-inbox",
   "version": "1.0.0",
-  "title": "تلگرام (صندوق، مثل کارسرا)",
+  "title": "تلگرام (صندوق)",
   "category": "team",
   "settings": { "config": ["TELEGRAM_FILES", "TELEGRAM_INSTRUCTION_GUARD", "PRIVATE_SHARE"], "flags": ["inboxRow"] },
   "choice": "پیام‌های خصوصی همکاران در تلگرام را چه کسی جواب بدهد؟",

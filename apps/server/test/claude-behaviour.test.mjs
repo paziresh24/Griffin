@@ -4,7 +4,7 @@ import { createClaudeEventBridge, limitClosed } from "../src/providers/claude-ev
 import { createClaudeProvider, resultFailure, mcpInitProblem, confirmMcpProblem, askOwnerTool, NO_ANSWER } from "../src/providers/claude.mjs";
 import { firstJson } from "../src/integrations/format.mjs";
 
-// Claude-path behaviour brought over when the Karsara codebase was merged into Griffin.
+// Claude-path behaviour: sessions, limits and account handling.
 
 test("a Griffin tool's result keeps its JSON summary apart from the text meant for the model", () => {
   const bridge = createClaudeEventBridge();

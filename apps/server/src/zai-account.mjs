@@ -1,7 +1,6 @@
 import crypto from "node:crypto";
 
-// Ported from Karsara (apps/server/src/zai-account.mjs). Griffin differences: the two JWTs live in
-// Griffin's secret store (secrets.mjs, "zai/zcode-jwt" and "zai/account-jwt") and the account name
+// The two JWTs live in Griffin's secret store (secrets.mjs, "zai/zcode-jwt" and "zai/account-jwt") and the account name
 // in kv; requests go through fetch so Griffin's proxy settings apply.
 
 // Z.ai account sign-in (OAuth) + coding-plan quota reset. Contract read from the open-source
@@ -86,8 +85,8 @@ export function parseCliPoll(envelope) {
 }
 
 // Success codes follow ZCode's isSuccessfulZaiBusinessCode: 0/200 as number or string, or no
-// code at all — Z.ai's login answers {code:200,...} (seen 2026-10-05, when the owner's sign-in
-// reached Authorization Successful and karsara still reported failure). Failures carry their
+// code at all — Z.ai's login answers {code:200,...} (a sign-in that reached Authorization
+// Successful was otherwise reported as a failure). Failures carry their
 // cause, so a broken sign-in says why instead of one opaque label.
 const businessCodeOk = (code) => code == null || code === 0 || code === 200 || code === "0" || code === "200";
 

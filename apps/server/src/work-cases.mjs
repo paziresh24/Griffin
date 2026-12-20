@@ -1,9 +1,10 @@
 import { randomBytes } from "node:crypto";
 import { inertText, maskText } from "./redact.mjs";
 import { rootChatOf } from "./agents/profiles.mjs";
+import { genv } from "./env.mjs";
 
 // Unified Work Cases (cross-thread convergence across Owner web workspace, Telegram Mother chats,
-// Peer-Agent /mcp tasks, Ops incidents, and Fanoos refs).
+// Peer-Agent /mcp tasks, Ops incidents, and task refs).
 // External updates land in `case_entries` and are injected as fenced ambient context via runner.annotate —
 // NEVER as raw `type='user'` messages into the Owner's workspace chat. An entry written by a chain that is
 // not the owner's own is third-party text: fenced as data, and the chat it reaches is marked third-party
@@ -16,7 +17,15 @@ import { rootChatOf } from "./agents/profiles.mjs";
 const MR_URL_RE = /\/([a-z0-9_.-]+)\/-\/merge_requests\/(\d+)/gi;
 const INC_RE = /\bincident:([0-9a-f]{8})\b/gi;
 const HOST_RE = /\bhttps?:\/\/([a-z0-9.-]+\.[a-z]{2,})(?:\/[^\s)\]"'<>]*)?/gi;
-const IGNORE_HOSTS = new Set(["gitlab.paziresh24.com", "fanoos.paziresh24.com", "iris.p24cloud.ir", "t.me", "ble.ir", "github.com", "google.com"]);
+// Hosts too common to tie two threads together; this install's own host (PUBLIC_URL) too.
+const IGNORE_HOSTS = new Set(["t.me", "ble.ir", "github.com", "gitlab.com", "google.com"]);
+const ownHost = () => {
+  try {
+    return new URL(genv("PUBLIC_URL", "")).hostname.toLowerCase();
+  } catch {
+    return "";
+  }
+};
 const thirdPartyKey = (chatId) => `third-party:${chatId}`; // related.mjs (not imported: it pulls guard.mjs)
 
 export function extractCaseKeys(text, { refs = [], incidentId = null } = {}) {
@@ -30,7 +39,7 @@ export function extractCaseKeys(text, { refs = [], incidentId = null } = {}) {
   }
   for (const m of s.matchAll(HOST_RE)) {
     const host = m[1].toLowerCase();
-    if (!IGNORE_HOSTS.has(host) && !host.endsWith(".p24cloud.ir")) keys.add(`host:${host}`);
+    if (!IGNORE_HOSTS.has(host) && host !== ownHost()) keys.add(`host:${host}`);
   }
   return [...keys].slice(0, 12);
 }

@@ -2,7 +2,7 @@
 // بازش کنه و چنج لاگ‌های فارسی‌ش رو بخونه، بعد اگر خواست دکمه آپدیت رو بزنه»).
 //
 // The host side does the network and the install (deploy/capsule/autoupdate: griffin-pull on each
-// install, griffin-autoupdate on .46). It shares one folder with the app, <data>/update:
+// install, griffin-autoupdate on the host). It shares one folder with the app, <data>/update:
 //   available.json  written by the host: the newest published release {commit, at, changes}
 //   request.json    written here when the owner presses «ری‌استارت و اعمال»: {commit, at}
 //   policy.json     written by the host: {auto, quietSec, gapLeftSec, autoFailed} — when it switches by itself

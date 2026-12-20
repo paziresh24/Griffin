@@ -1,4 +1,4 @@
-// Files in the message box (from Karsara): PDFs and text files reach the agent, the thread shows
+// Files in the message box: PDFs and text files reach the agent, the thread shows
 // their names, and anything else is refused before it reaches an engine.
 import test from "node:test";
 import assert from "node:assert/strict";
@@ -391,7 +391,7 @@ test("SIDE_CHAT off: the chat list says so and POST …/side is refused", async 
   fs.rmSync(dir, { recursive: true, force: true });
 });
 
-// Mr. Nouri, 2026-10-23: a 9 MB file was refused at 5 MB. Any type and size up to 50 MB now reaches
+// 2026-10-23: a 9 MB file was refused at 5 MB. Any type and size up to 50 MB now reaches
 // the agent — past the inline caps it is saved in the chat's folder and named by path, so it never
 // rides the session and cannot break a later turn.
 test("a file past the inline caps or of another type is saved for the agent and named by path, never sent inline", async () => {

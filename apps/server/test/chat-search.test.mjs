@@ -1,4 +1,4 @@
-// The sidebar search finds words inside a chat's messages, not only its title (from Karsara),
+// The sidebar search finds words inside a chat's messages, not only its title,
 // behind CHAT_SEARCH_MESSAGES (off by default, so other installs search titles as before and their
 // database gets no index at all).
 import test from "node:test";

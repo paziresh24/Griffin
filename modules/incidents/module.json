@@ -6,6 +6,6 @@
   "settings": { "config": ["OPS_MODE"] },
   "description": "هشدارها و حادثه‌ها، اتاق عملیات",
   "builtin": true,
-  "presets": ["griffin", "karsara"],
+  "presets": ["griffin"],
   "pages": [{ "id": "main", "title": "حادثه‌ها", "icon": "radar", "kind": "builtin", "route": "/incidents" }]
 }

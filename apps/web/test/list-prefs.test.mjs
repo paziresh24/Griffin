@@ -13,7 +13,7 @@ test("settle: the server's value wins; a server with none takes this browser's c
   assert.deepEqual(settleChoice({ server: "gone", local: "bogus", initial: "updated", valid }), { value: "updated", push: false });
 });
 
-test("both lists keep their sort (and the Karsara list its direction and filter) through the server", () => {
+test("both lists keep their sort (and the one list its direction and filter) through the server", () => {
   const side = fs.readFileSync(new URL("../src/components/Sidebar.jsx", import.meta.url), "utf8");
   const one = fs.readFileSync(new URL("../src/components/SidebarOneList.jsx", import.meta.url), "utf8");
   assert.match(side, /useListChoice\("sort", "griffin\.sidebar\.sort"/);

@@ -10,7 +10,7 @@ import { thirdPartyKey } from "../src/related.mjs";
 import { createIntegrations } from "../src/integrations/manager.mjs";
 import { ensureGlobal } from "../src/integrations/mother.mjs";
 
-// Port of Karsara !79 (owner decision 2026-10-13), TELEGRAM_INSTRUCTION_GUARD (on by default): a chat
+// TELEGRAM_INSTRUCTION_GUARD (on by default): a chat
 // CREATED FROM SOMEONE ELSE'S TELEGRAM MESSAGE may not write the files that feed every session's
 // instructions (~/.claude's CLAUDE.md, settings*.json, memory/, skills/, hooks/, .claude.json, the
 // brain's core.md and hooks, the agent folder's CLAUDE.md and .claude, any .claude/settings*.json in

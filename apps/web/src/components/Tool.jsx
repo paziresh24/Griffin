@@ -192,7 +192,7 @@ const TOOLS = {
   knowledge_edit: { icon: FileText, label: t("ویرایش یادداشت"), subtitle: (a) => a.file },
   knowledge_delete: { icon: FileText, label: t("حذف یادداشت"), subtitle: (a) => a.file },
 
-  // Claude Code's own tools (Karsara Tool.jsx). Griffin's Claude engine runs only griffin MCP tools
+  // Claude Code's own tools. Griffin's Claude engine runs only griffin MCP tools
   // with Bash off, but a stray native call still gets a label and icon instead of a raw-name row.
   Bash: { icon: Terminal, label: t("اجرای دستور"), subtitle: (a) => a.command },
   Edit: { icon: PencilLine, label: t("ویرایش فایل"), subtitle: (a) => a.file_path, open: true },
@@ -337,17 +337,17 @@ const TOOLS = {
   vcenter_customization_specs: { icon: Server, label: t("قالب‌های شخصی‌سازی vCenter") },
 };
 
-// A running step under the Karsara skin: a thin spinning ring instead of a spinner icon.
+// A running step in a flat row: a thin spinning ring instead of a spinner icon.
 const Ring = () => <DotsSpinner label={t("در حال اجرا")} shape="grid" />;
 
 // A tool's state at the end of its row: the running dots turn into ✓ or ✕ with a short spring (the
 // old one swapped in 0ms — audit 12-17 «running→✓/✕»). `quietDone`: a finished row shows nothing
-// (Karsara's flat rows). `cancelled`: «متوقف شد». No motion with reduced motion.
-function StatusMark({ running, isError, cancelled = false, karsara = false, quietDone = karsara, size = "size-4", color }) {
+// (the flat rows). `cancelled`: «متوقف شد». No motion with reduced motion.
+function StatusMark({ running, isError, cancelled = false, flat = false, quietDone = flat, size = "size-4", color }) {
   const reduced = useReducedMotion();
   const state = running ? "run" : cancelled ? "stop" : isError ? "err" : quietDone ? "none" : "ok";
   const mark =
-    state === "run" ? (karsara ? <Ring /> : <Loader2 className={`${size} animate-spin text-muted-foreground`} style={color ? { color } : undefined} />)
+    state === "run" ? (flat ? <Ring /> : <Loader2 className={`${size} animate-spin text-muted-foreground`} style={color ? { color } : undefined} />)
     : state === "stop" ? <span className="text-xs text-muted-foreground">{t("متوقف شد")}</span>
     : state === "err" ? <X className={`${size} text-bad`} aria-label={t("خطا")} />
     : state === "ok" ? <Check className={`${size} text-ok`} aria-label={t("انجام شد")} />
@@ -370,7 +370,7 @@ function StatusMark({ running, isError, cancelled = false, karsara = false, quie
   );
 }
 
-// A file path shortened to its last two segments, so the one-line row stays readable (Karsara).
+// A file path shortened to its last two segments, so the one-line row stays readable.
 // The icon a tool wears (the work log's timeline puts it where the dot was).
 export function toolIcon(name) {
   return (TOOLS[name] || {}).icon || Server;
@@ -436,28 +436,28 @@ function PeerCard({ args = {}, result, isError, status }) {
     : isError
       ? t("{label} · خطا", { label: meta.label })
       : t("{label} · انجام شد", { label: meta.label });
-  // Karsara: the same content in a flat frame (a tool row, the body in its own box).
-  const karsara = ["karsara", "nova"].includes(useLook()); // flat rows, not cards: Karsara and «نوا» (Claude desktop)
+  // «نوا»: the same content in a flat frame (a tool row, the body in its own box).
+  const flat = useLook() === "nova"; // flat rows, not cards: «نوا» (Claude desktop)
 
   return (
     <div
-      className={karsara ? "my-0.5" : `my-2 overflow-hidden rounded-xl border ${isError ? "border-bad/50" : ""}`}
-      style={karsara ? undefined : {
+      className={flat ? "my-0.5" : `my-2 overflow-hidden rounded-xl border ${isError ? "border-bad/50" : ""}`}
+      style={flat ? undefined : {
         borderColor: isError ? undefined : `${meta.color}55`,
         background: `color-mix(in srgb, ${meta.color} 10%, var(--card))`,
       }}
     >
       {/* The row opens the answer; the actions sit beside it, never inside the toggle (a button inside a
           disabled button got no clicks at all while the agent ran — audit 12-17), as icons with a tooltip. */}
-      <div className={karsara ? "flex items-start gap-1" : "flex items-start"}>
+      <div className={flat ? "flex items-start gap-1" : "flex items-start"}>
         <button
           type="button"
           onClick={() => !running && hasBody && setOpen(!expanded)}
-          className={karsara ? "g-tool-head flex min-w-0 flex-1 items-start gap-1.5 rounded-md px-1.5 py-1 text-start text-sm hover:bg-muted disabled:hover:bg-transparent" : "flex min-w-0 flex-1 items-start gap-2.5 px-3 py-2.5 text-start text-sm hover:bg-black/5 disabled:hover:bg-transparent dark:hover:bg-white/5"}
+          className={flat ? "g-tool-head flex min-w-0 flex-1 items-start gap-1.5 rounded-md px-1.5 py-1 text-start text-sm hover:bg-muted disabled:hover:bg-transparent" : "flex min-w-0 flex-1 items-start gap-2.5 px-3 py-2.5 text-start text-sm hover:bg-black/5 disabled:hover:bg-transparent dark:hover:bg-white/5"}
           disabled={running || !hasBody}
           aria-expanded={hasBody ? expanded : undefined}
         >
-          <AgentGlyph id={args.agent} className={karsara ? "mt-0.5 size-4" : "mt-0.5 size-7"} />
+          <AgentGlyph id={args.agent} className={flat ? "mt-0.5 size-4" : "mt-0.5 size-7"} />
           <div className="min-w-0 flex-1 space-y-0.5">
             <p className={`font-medium leading-snug ${running ? "shimmer" : ""}`} dir="auto" style={{ color: meta.color }}>
               {headline}
@@ -470,7 +470,7 @@ function PeerCard({ args = {}, result, isError, status }) {
             ) : null}
           </div>
         </button>
-        <span className={`flex shrink-0 items-center gap-1 ${karsara ? "pt-0.5" : "pe-2 pt-2"}`}>
+        <span className={`flex shrink-0 items-center gap-1 ${flat ? "pt-0.5" : "pe-2 pt-2"}`}>
           {running && liveChild ? (
             <button type="button" onClick={() => navigate(liveChild.id)} className="press inline-flex size-7 items-center justify-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground" title={t("باز کردن چت این ایجنت (زنده)")} aria-label={t("باز کردن چت این ایجنت (زنده)")}>
               <ExternalLink className="size-3.5" />
@@ -486,7 +486,7 @@ function PeerCard({ args = {}, result, isError, status }) {
               <ExternalLink className="size-3.5" />
             </button>
           ) : null}
-          <StatusMark running={running} isError={isError} karsara={karsara} color={meta.color} />
+          <StatusMark running={running} isError={isError} flat={flat} color={meta.color} />
           {!running && hasBody ? (
             <motion.span animate={{ rotate: expanded ? 180 : 0 }} transition={{ duration: 0.2 }} className="flex">
               <ChevronDown className="size-4 text-muted-foreground" />
@@ -504,7 +504,7 @@ function PeerCard({ args = {}, result, isError, status }) {
             transition={{ duration: 0.22, ease: [0.2, 0, 0, 1] }}
             className="overflow-hidden"
           >
-            <div className={karsara ? "g-tool-body my-1 space-y-2 rounded-lg border px-3 py-2.5 text-sm" : "space-y-2 border-t px-3 py-2.5 text-sm"} style={karsara ? undefined : { borderColor: `${meta.color}33` }}>
+            <div className={flat ? "g-tool-body my-1 space-y-2 rounded-lg border px-3 py-2.5 text-sm" : "space-y-2 border-t px-3 py-2.5 text-sm"} style={flat ? undefined : { borderColor: `${meta.color}33` }}>
               {markdown ? <PeerMarkdown text={markdown} /> : null}
               {Array.isArray(envelope?.unknowns) && envelope.unknowns.length ? (
                 <p className="text-xs text-bad" dir="auto">{envelope.unknowns.join(" · ")}</p>
@@ -649,7 +649,7 @@ function TaskCard({ args = {}, result, isError, status, callId }) {
   const toolCount = steps.filter((s) => s?.toolCall).length;
   // Which kind of sub-agent and on which model (Claude's Agent: subagent_type, model).
   const meta = [args.subagent_type, args.model].filter((v) => typeof v === "string" && v.trim()).join(" · ");
-  const karsara = ["karsara", "nova"].includes(useLook()); // flat rows, not cards: Karsara and «نوا» (Claude desktop)
+  const flat = useLook() === "nova"; // flat rows, not cards: «نوا» (Claude desktop)
 
   const openSubchat = async (e) => {
     e.stopPropagation();
@@ -667,8 +667,8 @@ function TaskCard({ args = {}, result, isError, status, callId }) {
   };
 
   return (
-    <div className={karsara ? "my-0.5" : `my-2 overflow-hidden rounded-xl border bg-card ${isError ? "border-bad/50" : ""}`}>
-      <div className={karsara ? "g-tool-head flex w-full items-start gap-1.5 rounded-md px-1.5 py-1 text-sm" : "flex w-full items-start gap-2.5 px-3 py-2.5 text-sm"}>
+    <div className={flat ? "my-0.5" : `my-2 overflow-hidden rounded-xl border bg-card ${isError ? "border-bad/50" : ""}`}>
+      <div className={flat ? "g-tool-head flex w-full items-start gap-1.5 rounded-md px-1.5 py-1 text-sm" : "flex w-full items-start gap-2.5 px-3 py-2.5 text-sm"}>
         <button
           type="button"
           onClick={() => !running && hasBody && setOpen(!open)}
@@ -703,7 +703,7 @@ function TaskCard({ args = {}, result, isError, status, callId }) {
               {t("ساب‌چت")}
             </button>
           ) : null}
-          {running ? (karsara ? <Ring /> : <Loader2 className="size-4 animate-spin text-muted-foreground" />) : isError ? <X className="size-4 text-bad" /> : karsara ? null : <Check className="size-4 text-ok" />}
+          {running ? (flat ? <Ring /> : <Loader2 className="size-4 animate-spin text-muted-foreground" />) : isError ? <X className="size-4 text-bad" /> : flat ? null : <Check className="size-4 text-ok" />}
           {!running && hasBody ? (
             <button type="button" onClick={() => setOpen(!open)} className="rounded p-0.5 hover:bg-muted" aria-label={t("جزئیات")}>
               <motion.span animate={{ rotate: open ? 180 : 0 }} transition={{ duration: 0.2 }} className="flex">
@@ -724,7 +724,7 @@ function TaskCard({ args = {}, result, isError, status, callId }) {
             transition={{ duration: 0.22, ease: [0.2, 0, 0, 1] }}
             className="overflow-hidden"
           >
-            <div className={karsara ? "g-tool-body my-1 space-y-3 rounded-lg border px-3 py-2.5 text-sm" : "space-y-3 border-t px-3 py-2.5 text-sm"}>
+            <div className={flat ? "g-tool-body my-1 space-y-3 rounded-lg border px-3 py-2.5 text-sm" : "space-y-3 border-t px-3 py-2.5 text-sm"}>
               {summary ? <PeerMarkdown text={summary} /> : <p className="text-xs text-muted-foreground">{t("خلاصه‌ای نبود؛ ساب‌چت را باز کن.")}</p>}
             </div>
           </motion.div>
@@ -754,20 +754,20 @@ function WorkersCard({ args = {}, result, isError, status }) {
   const children = useContext(ChatChildrenContext);
   const childOf = (subtask) => (subtask ? children.find((c) => c.id === subtask) : null);
   const failed = isError || Boolean(out?.error);
-  const karsara = ["karsara", "nova"].includes(useLook()); // flat rows, not cards: Karsara and «نوا» (Claude desktop)
+  const flat = useLook() === "nova"; // flat rows, not cards: «نوا» (Claude desktop)
   return (
-    <div className={karsara ? "my-0.5" : `my-2 overflow-hidden rounded-xl border bg-card ${failed ? "border-bad/50" : ""}`}>
-      <div className={karsara ? "g-tool-head flex items-center gap-1.5 rounded-md px-1.5 py-1 text-sm" : "flex items-center gap-2.5 px-3 py-2.5 text-sm"}>
+    <div className={flat ? "my-0.5" : `my-2 overflow-hidden rounded-xl border bg-card ${failed ? "border-bad/50" : ""}`}>
+      <div className={flat ? "g-tool-head flex items-center gap-1.5 rounded-md px-1.5 py-1 text-sm" : "flex items-center gap-2.5 px-3 py-2.5 text-sm"}>
         <Workflow className={`size-4 shrink-0 ${running ? "animate-pulse text-signal" : "text-muted-foreground"}`} />
         <p className={`min-w-0 flex-1 font-medium ${running ? "shimmer" : ""}`}>
           {t("کارگرهای موازی")} · {t("{n} کار", { n: tasks.length.toLocaleString(locale) })}
           {out?.model ? <bdi className="ltr ms-1.5 font-mono text-[11px] text-muted-foreground">{out.model}</bdi> : null}
         </p>
-        {running ? (karsara ? <Ring /> : <Loader2 className="size-4 animate-spin text-muted-foreground" />) : failed ? <X className="size-4 text-bad" /> : null}
+        {running ? (flat ? <Ring /> : <Loader2 className="size-4 animate-spin text-muted-foreground" />) : failed ? <X className="size-4 text-bad" /> : null}
       </div>
       {failed && typeof result === "string" ? <p className="border-t px-3 py-1.5 text-xs text-bad" dir="auto">{result}</p> : null}
       {tasks.length ? (
-        <ul className={karsara ? "g-tool-body my-1 space-y-1 rounded-lg border px-3 py-2 text-xs" : "space-y-1 border-t px-3 py-2 text-xs"}>
+        <ul className={flat ? "g-tool-body my-1 space-y-1 rounded-lg border px-3 py-2 text-xs" : "space-y-1 border-t px-3 py-2 text-xs"}>
           {tasks.map((task) => {
             const id = String(task?.id ?? "");
             const s = started.get(id);
@@ -848,10 +848,10 @@ function GenericToolCard({ toolName, args = {}, result, isError, status, callId 
   const subtitle = plain ? (running || isError ? args.command : "") : safe(() => meta.subtitle?.(args));
   // A row drawn while its tool runs arrived in this turn: «نوا» slides it in. Rows of a chat being opened stay still.
   const [live] = useState(() => Boolean(running));
-  const karsara = ["karsara", "nova"].includes(useLook()); // flat rows, not cards: Karsara and «نوا» (Claude desktop)
+  const flat = useLook() === "nova"; // flat rows, not cards: «نوا» (Claude desktop)
 
-  if (karsara) {
-    // Karsara: no card — a flat row (icon · name · «·» · short target), no ✓ on success, a ring while
+  if (flat) {
+    // Flat: no card — a flat row (icon · name · «·» · short target), no ✓ on success, a ring while
     // running; the opened body is its own box. Claude Code's tools keep their English name.
     const name = /^[A-Z]/.test(toolName || "") && toolName !== "AskUserQuestion" ? toolName : meta.label;
     const target = plain ? "" : subtitle;
@@ -867,7 +867,7 @@ function GenericToolCard({ toolName, args = {}, result, isError, status, callId 
           {target ? (
             <>
               <span aria-hidden>·</span>
-              {karsara ? (
+              {flat ? (
                 <span dir={targetLook(target).dir} className={targetLook(target).className} title={String(target)}>{shortTarget(target)}</span>
               ) : (
                 <span className="ltr min-w-0 truncate font-mono text-xs" title={String(target)}>{shortTarget(target)}</span>
@@ -876,7 +876,7 @@ function GenericToolCard({ toolName, args = {}, result, isError, status, callId 
           ) : null}
           <span className="ms-auto flex shrink-0 items-center gap-2">
             {result?.source ? <SourceBadge source={result.source} attempts={result.attempts} /> : null}
-            <StatusMark running={running} cancelled={Boolean(result?.cancelled)} isError={isError} karsara size="size-3.5" />
+            <StatusMark running={running} cancelled={Boolean(result?.cancelled)} isError={isError} flat size="size-3.5" />
             <ChevronDown className={`size-3.5 transition-transform duration-200 ${expanded ? "rotate-180" : ""}`} />
           </span>
         </button>

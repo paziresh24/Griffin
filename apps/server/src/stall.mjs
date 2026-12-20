@@ -1,5 +1,5 @@
 // Where the server's one thread goes when it stops answering (owner 2026-11-07: a chat opened after
-// 1–6 s on .46 while a 1 KB answer of the same moment waited as long — the loop was busy, not the
+// 1–6 s on a busy install while a 1 KB answer of the same moment waited as long — the loop was busy, not the
 // network). Every stall over STALL_MS is logged with the requests in flight, and the owner can take
 // a short CPU profile of the live process: GET /api/doctor/profile?ms= (index.mjs).
 import { Session } from "node:inspector/promises";

@@ -16,7 +16,7 @@ function setup(t) {
     store.close();
     fs.rmSync(dir, { recursive: true, force: true });
   });
-  const network = { list: () => [{ id: "karsara-kazemi-example-org", name: "یارا", owner: "کاربر یک کاظمی", connected: true }, { id: "off-agent", name: "خاموش", connected: false }] };
+  const network = { list: () => [{ id: "griffin-kazemi-example-org", name: "یارا", owner: "کاربر یک کاظمی", connected: true }, { id: "off-agent", name: "خاموش", connected: false }] };
   return { store, note: createMentionNote({ store, network }) };
 }
 
@@ -43,6 +43,6 @@ test("own agents go to delegate, except the chat's own agent; only connected net
   const out = note(`@${a.label.replace(/\s+/g, "_")} و @${b.label.replace(/\s+/g, "_")} و @یارا و @خاموش`, store.getChat(chat.id));
   assert.match(out, new RegExp(`delegate \\{agent: "${b.id}"\\}`));
   assert.doesNotMatch(out, new RegExp(`agent: "${a.id}"`));
-  assert.match(out, /network_ask \{agent: "karsara-kazemi-example-org"\}/);
+  assert.match(out, /network_ask \{agent: "griffin-kazemi-example-org"\}/);
   assert.doesNotMatch(out, /off-agent/);
 });

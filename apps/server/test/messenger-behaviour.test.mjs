@@ -10,7 +10,7 @@ import { createBotChannel, BotApiError } from "../src/integrations/bots.mjs";
 import { createAccountChannel, createAccountLogin } from "../src/integrations/telegram-account.mjs";
 import { createIntegrations, integrationRoutes } from "../src/integrations/manager.mjs";
 
-// Messenger behaviour brought over when the Karsara codebase was merged into Griffin.
+// Messenger behaviour: delivery, signatures and parts.
 
 test("splitMarkdown: a long code block is closed and reopened, every part fits, no emoji is cut", () => {
   const code = Array.from({ length: 300 }, (_, i) => `line ${i} ${"x".repeat(20)}`).join("\n");

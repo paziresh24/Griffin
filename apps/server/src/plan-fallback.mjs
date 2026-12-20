@@ -1,5 +1,4 @@
-// Plan limit: ask before moving a chat to another engine (port of Karsara !75/!76; Karsara owner
-// decision 2026-10-13: a switch is never silent). PLAN_FALLBACK=auto moves the run to the next usable
+// Plan limit: ask before moving a chat to another engine (a switch is never silent). PLAN_FALLBACK=auto moves the run to the next usable
 // engine account by itself (4cc27dc, d20ed99). With PLAN_FALLBACK=ask (the default since 2026-10-19), an
 // owner's own chat instead gets a question card: go on with <model>, or wait for the reset. No
 // answer, «صبر کن» or a new message: nothing moves and the wait for the reset stands as before.

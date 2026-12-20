@@ -148,7 +148,6 @@ const WORK_ROLES = [
 const SKIN_OPTIONS = [
   { id: "nova", label: () => t("نُوا"), badge: () => t("جدید"), blurb: () => t("چیدمان خلوت و مدرن") },
   { id: "griffin", label: () => t("گریفین"), badge: null, blurb: () => t("کلاسیک با گوشه‌های گرد") },
-  { id: "karsara", label: () => t("کارسرا"), badge: null, blurb: () => t("تخت و فشرده") },
 ];
 
 const PACK_UNIX = "tar -czf claude-history.tgz -C ~/.claude projects";
@@ -550,7 +549,7 @@ function EngineConnectPanel({ engine, ui, onBack, onConnected, onOpenProxy }) {
 
 /** Step 4 (Dedicated Migration Step — Antigravity "Choose setup flow" style). */
 function MigrationStepPanel({ ui, onBack, onNext }) {
-  const [choice, setChoice] = useState("fresh"); // "fresh" | "claude" | "karsara"
+  const [choice, setChoice] = useState("fresh"); // "fresh" | "claude"
   const [info, setInfo] = useState(null);
   const [where, setWhere] = useState("upload");
   const [dir, setDir] = useState("");
@@ -641,11 +640,6 @@ function MigrationStepPanel({ ui, onBack, onNext }) {
       id: "claude",
       title: t("انتقال از Claude Code / دسکتاپ"),
       blurb: t("آوردن جلسات و گفتگوهای قبلی Claude با حافظهٔ کامل"),
-    },
-    {
-      id: "karsara",
-      title: t("انتقال از نصب قبلی کارسرا"),
-      blurb: t("راهنمای انتقال کامل دیتابیس، جاب‌ها و گفتگوهای کارسرا"),
     },
   ];
 
@@ -797,27 +791,6 @@ function MigrationStepPanel({ ui, onBack, onNext }) {
               {t("{imported} گفتگو با موفقیت منتقل شد.", { imported: done.imported })}
             </p>
           ) : null}
-        </div>
-      ) : null}
-
-      {choice === "karsara" ? (
-        <div className={`mt-3.5 space-y-2 rounded-2xl border p-4 text-xs ${ui.card}`}>
-          <p className={ui.muted}>
-            {t("برای انتقال کامل دیتابیس کارسرا، پیش از شروع کار این دستور را روی سرور اجرا کنید:")}
-          </p>
-          <div className="flex items-center gap-2">
-            <pre dir="ltr" className={`min-w-0 flex-1 overflow-x-auto rounded-xl border px-3 py-2 font-mono text-[11.5px] ${ui.iconBox}`}>
-              node apps/server/scripts/from-karsara.mjs karsara.sqlite griffin.sqlite --dry-run
-            </pre>
-            <button
-              type="button"
-              onClick={() => copyCmd("node apps/server/scripts/from-karsara.mjs karsara.sqlite griffin.sqlite --dry-run")}
-              aria-label={t("کپی")}
-              className={`press inline-flex size-8 shrink-0 items-center justify-center rounded-xl border ${ui.iconBox}`}
-            >
-              <Copy className="size-3.5" />
-            </button>
-          </div>
         </div>
       ) : null}
 
@@ -1201,7 +1174,7 @@ export function SetupAwakening({ onClose, theme: propTheme, onTheme }) {
     }
   };
 
-  // Live skin / look toggle («نُوا» / «گریفین» / «کارسرا»)
+  // Live skin / look toggle («نُوا» / «گریفین»)
   const pickSkin = (lookId) => {
     setUiPrefs({ look: lookId });
   };
@@ -1764,12 +1737,12 @@ export function SetupAwakening({ onClose, theme: propTheme, onTheme }) {
                 />
 
                 <div className="space-y-3.5">
-                  {/* 1. Live UI Skin / Look («نُوا» جدید / «گریفین» / «کارسرا») */}
+                  {/* 1. Live UI Skin / Look («نُوا» جدید / «گریفین») */}
                   <div className={`space-y-2 rounded-2xl border p-4 ${ui.card}`}>
                     <span className={`block text-[12.5px] font-medium ${ui.muted}`}>
                       {t("پوستهٔ محیط کار")}
                     </span>
-                    <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+                    <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
                       {SKIN_OPTIONS.map((sk) => {
                         const active = currentLook === sk.id;
                         return (

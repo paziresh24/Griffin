@@ -65,8 +65,8 @@ function patterns() {
   return re;
 }
 
-// A sentence that says the opposite: «نیازی به تصمیم عرفان ندارد», «لازم نیست به عرفان بگویم»,
-// «بدون تأیید عرفان هم انجام شد», «به عرفان نگفتم». Such a line leaves nothing waiting on him.
+// A sentence that says the opposite: «نیازی به تصمیم سارا ندارد», «لازم نیست به سارا بگویم»,
+// «بدون تأیید سارا هم انجام شد», «به سارا نگفتم». Such a line leaves nothing waiting on him.
 const NEGATED = /(?:^|[\s«(])(?:نیازی|لازم\s?نیست|لازم\sنبود|نیاز\sنیست|نیاز\sندار|ندارد|نداره|نمی[‌\s]?خواهد|نمی[‌\s]?خواد|بدون|نگفتم|نپرسیدم|نسپردم|no need|without)/u;
 const sentenceAround = (text, start, end) => {
   const before = text.slice(0, start);
@@ -95,8 +95,8 @@ export function ownerClaim(text) {
   return null;
 }
 
-// «هنوز دست عرفان است», «منتظر تأیید عرفان»: a state that one earlier ask can still back the next day.
-// «به عرفان سپردم», «تصمیمش با عرفان است» are claims about THIS request: only a reach since it began backs them.
+// «هنوز دست سارا است», «منتظر تأیید سارا»: a state that one earlier ask can still back the next day.
+// «به سارا سپردم», «تصمیمش با سارا است» are claims about THIS request: only a reach since it began backs them.
 export const isStandingClaim = (phrase) => /^(?:دست\s|منتظر\s)/u.test(String(phrase || ""));
 
 /** «منتظر شما» in a mother chat's report: it waits there unread, so nothing is really waiting on him. */
@@ -116,7 +116,7 @@ export function markOwnerReached(store, rootChatId, at = new Date()) {
  * writing to that colleague himself.
  */
 // sinceAt (ms or ISO): only a reach after it counts — the start of the request being answered, so one
-// ask two days ago does not back «به عرفان سپردم» about every later request (48h blindness, audit 2026-12).
+// ask two days ago does not back «به سارا سپردم» about every later request (48h blindness, audit 2026-12).
 export function ownerReached(store, rootChatId, { now = Date.now(), ownerWroteAt = null, sinceAt = null } = {}) {
   if (!rootChatId) return false;
   const floor = typeof sinceAt === "string" ? Date.parse(sinceAt) : Number(sinceAt);

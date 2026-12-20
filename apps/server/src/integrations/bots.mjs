@@ -17,8 +17,7 @@ export class BotApiError extends Error {
   }
 }
 
-// apiBase: a Bot API mirror for Telegram (env GRIFFIN_TELEGRAM_BOT_API, from Karsara's
-// KARSARA_TELEGRAM_BOT_API) for a host that cannot reach api.telegram.org directly. Unset (the
+// apiBase: a Bot API mirror for Telegram (env GRIFFIN_TELEGRAM_BOT_API) for a host that cannot reach api.telegram.org directly. Unset (the
 // default) = api.telegram.org as before. Telegram only — Bale keeps its own host.
 export const TELEGRAM_BOT_API_CONFIG = "TELEGRAM_BOT_API";
 const BAD_BASE = "GRIFFIN_TELEGRAM_BOT_API must be an http(s) URL with a host and no query";
@@ -141,7 +140,7 @@ export function createBotChannel({ integration, api, bridge, transcribe = null, 
   // HTML on its own (cutting the HTML could split a tag). `extra` (a question's buttons) rides on
   // the last part only. If Telegram rejects one part's HTML, only THAT part is resent as plain text.
   // A chat that is not paired (a stranger who found the bot) is signed with the assistant's name
-  // only, never a SIGNATURE that names the owner. (Ported from Karsara bots.mjs.)
+  // only, never a SIGNATURE that names the owner.
   async function sendText(chatId, markdown, extra = {}, thread = {}) {
     const html = api.spec.html;
     const footer = paired().has(String(chatId)) ? null : `— ${PERSONA.name}`;
@@ -219,7 +218,6 @@ export function createBotChannel({ integration, api, bridge, transcribe = null, 
     kind: integration.kind,
     status,
 
-    // Called by the bridge when a linked Sokan-Ban chat has something to deliver.
     /** A new forum topic in a group (the bot must be an admin who may manage topics); resolves to its thread id. */
     async createForumTopic(chatId, name) {
       const res = await api.call("createForumTopic", { chat_id: chatId, name: String(name).slice(0, 128) });

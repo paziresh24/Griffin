@@ -1,4 +1,4 @@
-// The diff a file tool shows (diff §7.2), from Karsara (its Tool.jsx buildEditDiff): Claude Code's Edit,
+// The diff a file tool shows (diff §7.2): Claude Code's Edit,
 // MultiEdit and Write carry the text itself in their arguments, so the card shows the change, not raw JSON.
 
 // Edit: old_string → new_string as a line diff; MultiEdit: its edits one after another; Write: every

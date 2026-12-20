@@ -563,7 +563,7 @@ export function indexSearchStep(db, { chunk = 100 } = {}) {
 }
 
 // One step of joining the streamed pieces stored before appendEvent coalesced them (2026-10-29:
-// 6.7M of .46's 7.1M rows were text/thinking pieces of a few characters). In events (cursor, cursor +
+// 6.7M of a busy install's 7.1M rows were text/thinking pieces of a few characters). In events (cursor, cursor +
 // chunk], back-to-back text (or thinking) rows of one chat and run — nothing else of that chat
 // between them, data only { text } — become the first row with their texts joined; the rest go.
 // The fold appends such pieces verbatim and the message search joins a run's text the same way, so
@@ -652,7 +652,7 @@ export function openStore(file, { seedProvider, coalesceMs = Number(process.env.
   // it reads the table once, on the first start after this change.
   db.exec("CREATE INDEX IF NOT EXISTS events_usage_at ON events(at) WHERE type = 'usage'");
   // Routing reads each active chat's last run.started on every pick (lastRunProviders, lastRunProvider).
-  // Without this it walks every event of those chats: on .46's 10M-event log that was ~6 s per pick
+  // Without this it walks every event of those chats: on a busy install's 10M-event log that was ~6 s per pick
   // and, the server being one thread, the page's requests timed out with 504 (2026-12-17). Partial:
   // only run.started rows, so it is small; building it reads the table once, on the first start.
   db.exec("CREATE INDEX IF NOT EXISTS events_run_started ON events(chat_id, id) WHERE type = 'run.started'");
@@ -751,7 +751,7 @@ export function openStore(file, { seedProvider, coalesceMs = Number(process.env.
   if (!db.prepare("PRAGMA table_info(private_shares)").all().some((c) => c.name === "grantee_username")) {
     db.exec("ALTER TABLE private_shares ADD COLUMN grantee_username TEXT");
   }
-  // From Karsara: start of the current code-cap window (codes_sent counts since then — a rolling
+  // Start of the current code-cap window (codes_sent counts since then — a rolling
   // cap, never a lifetime one), and an invite that went pending then failed (removed then, told to
   // the owner once). Each column on its own: a kill between two ALTERs must not leave one missing.
   for (const column of ["codes_window_start", "invite_failed_at", "failure_told_at"]) {
@@ -793,7 +793,7 @@ export function openStore(file, { seedProvider, coalesceMs = Number(process.env.
   )`);
   // Send ledger (telegram-ledger.mjs): which chat sent which Telegram message to which
   // peer through telegram_send, so an answer can be traced back to the chat that asked. Written only
-  // when the install sets TELEGRAM_LEDGER=on. Same shape as Karsara's table, so from-karsara copies it.
+  // when the install sets TELEGRAM_LEDGER=on.
   db.exec(`CREATE TABLE IF NOT EXISTS telegram_sends (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     peer_id TEXT NOT NULL,
@@ -815,7 +815,7 @@ export function openStore(file, { seedProvider, coalesceMs = Number(process.env.
     PRIMARY KEY (chat_id, id)
   )`);
   // Telegram inbox items (telegram-inbox.mjs, config TELEGRAM_DM_MODE=inbox):
-  // pending -> delivered (its run is in flight) -> done | failed. Same shape as Karsara's table.
+  // pending -> delivered (its run is in flight) -> done | failed.
   db.exec(`CREATE TABLE IF NOT EXISTS inbox_items (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     peer_id TEXT NOT NULL,
@@ -828,7 +828,7 @@ export function openStore(file, { seedProvider, coalesceMs = Number(process.env.
     attempts INTEGER NOT NULL DEFAULT 0
   )`);
 
-  // Full-text search over what was said in a chat, not only its title (from Karsara 2496a06): the
+  // Full-text search over what was said in a chat, not only its title: the
   // topic is usually in the messages, not in the auto title. Each row shares the id (rowid) of the
   // event it came from — a user message, or the run.finished of an answer — so a deleted chat or a
   // rewound turn takes its rows with it. Nothing exists until CHAT_SEARCH_MESSAGES is first on
@@ -1003,7 +1003,7 @@ export function openStore(file, { seedProvider, coalesceMs = Number(process.env.
       WHERE c.archived = @archived AND c.user_id IS NULL AND c.side_of IS NULL AND c.sim = 0
         -- A Telegram general issue's thread (integrations/mother.mjs SHARED) is a main-list chat too.
         AND (c.parent_chat_id IS NULL OR EXISTS (SELECT 1 FROM kv WHERE kv.key = 'sharedthread:' || c.id))
-        -- One entry per job (from Karsara: an hourly job filled the list): its last-created run, plus
+        -- One entry per job (an hourly job filled the list): its last-created run, plus
         -- a run the owner pinned or kept and one still running (parked on a question too). Archiving
         -- the newest run clears the job until it runs again; the archive view lists every run.
         AND (@archived = 1 OR c.job_id IS NULL OR c.pinned = 1 OR c.job_kept = 1 OR r.status = 'running'
@@ -1092,7 +1092,7 @@ export function openStore(file, { seedProvider, coalesceMs = Number(process.env.
 
   // In-memory cache of the kv table: point reads and prefix scans sit on almost every request
   // (settings, routing, the chat list's kept: messages, the inbox). Reading and JSON-parsing the
-  // 13.5 MB kept: prefix alone cost ~0.4 s per request on .46 (2026-12-17). Written through on
+  // 13.5 MB kept: prefix alone cost ~0.4 s per request on a busy install (2026-12-17). Written through on
   // set/delete. Cached values are deep-frozen once when they enter the cache, so kvWithPrefix hands
   // the same objects out on every call (no per-call deep copy of the 13.5 MB kept: prefix); a caller
   // that tries to change one gets a TypeError instead of silently changing the cache. getKv still
@@ -1755,7 +1755,7 @@ export function openStore(file, { seedProvider, coalesceMs = Number(process.env.
         .slice(-limit);
     },
 
-    // Streamed text and thinking arrive a few characters per event — 94% of the 7.1M rows on .46
+    // Streamed text and thinking arrive a few characters per event — 94% of the 7.1M rows on a busy install
     // (2026-10-29), folded one by one on every cold open. With coalesceMs, back-to-back pieces of one
     // chat, run and kind become one row (the fold appends them verbatim either way): written when
     // coalesceMs has passed since the first, before any other event of that chat, and before any
@@ -1895,7 +1895,7 @@ export function openStore(file, { seedProvider, coalesceMs = Number(process.env.
     },
     /**
      * Bounded post-boot backfill of `runs.model` / `runs.provider` for historical runs recorded
-     * before those columns existed (on .46, 6,030 runs in the 14-day accounting window had NULL
+     * before those columns existed (on a busy install, 6,030 runs in the 14-day accounting window had NULL
      * `provider`, causing `usageRows` to execute 6,030 synchronous random-I/O `events` lookups on
      * the main thread after every restart — 7-15 s stall). Processes at most `limit` runs per step.
      */
@@ -2104,12 +2104,12 @@ export function openStore(file, { seedProvider, coalesceMs = Number(process.env.
     // The same for several chats at once, in one query: routing asks this on every pick (how many runs
     // each subscription account is carrying), and one statement per chat per pick would be a query
     // storm on the hot path (2026-11-25). Only the partial index events_run_started is walked, never
-    // the chats' other events (on .46 that was 6 s a pick and the cause of the page's 504s, 2026-12-17).
+    // the chats' other events (on a busy install that was 6 s a pick and the cause of the page's 504s, 2026-12-17).
     lastRunProviders(chatIds = []) {
       const ids = [...new Set(chatIds.filter(Boolean))];
       if (!ids.length) return new Map();
       // GROUP BY MAX(id) is one index seek per chat (the window function read every run.started of
-      // the chats: 8 s for 900 chats on .46, 37 ms with this shape).
+      // the chats: 8 s for 900 chats on a busy install, 37 ms with this shape).
       const rows = db
         .prepare(
           `SELECT g.chat_id, json_extract(e.data, '$.provider') AS provider
@@ -3135,7 +3135,7 @@ export function openStore(file, { seedProvider, coalesceMs = Number(process.env.
         }
         store.setKv("migr:settings-suggest", "1");
       }
-      // One-time: consult (from Karsara) goes to the same agents as the chat tools above.
+      // One-time: consult goes to the same agents as the chat tools above.
       if (!store.getKv("migr:consult")) {
         for (const profile of store.listAgentProfiles()) {
           if ((profile.meta?.allTools || profile.meta?.allPlatform) || !Array.isArray(profile.tools) || !profile.tools.includes("chat_suggest") || profile.tools.includes("consult")) continue;
@@ -3143,11 +3143,11 @@ export function openStore(file, { seedProvider, coalesceMs = Number(process.env.
         }
         store.setKv("migr:consult", "1");
       }
-      // One-time: built-in agents written as «every platform tool» (registry tools: null — Iris,
-      // the platform agent) that a tools-only patch had turned into a frozen list get it back. The old
+      // One-time: built-in agents written as «every platform tool» (registry tools: null — the
+      // main agent, the platform agent) that a tools-only patch had turned into a frozen list get it back. The old
       // updateAgentProfile dropped allPlatform on any tools patch (migr:mikrotik-api did exactly
       // that to griffin), so every tool added later (chrome_*, browser_*, preview_*, kube_*…) never
-      // reached Iris (2026-12-02). The tools it had stay on as extras.
+      // reached the main agent. The tools it had stay on as extras.
       if (!store.getKv("migr:restore-all-platform")) {
         for (const [id, def] of Object.entries(AGENTS)) {
           if (def.custom || def.tools !== null) continue;

@@ -108,7 +108,7 @@ import { inboxTool } from "./inbox.mjs";
 import { claudeOneShot, claudeCodeLoginKey, resolveModel, runsFree } from "./providers/claude.mjs";
 import { UPGRADE_TOOL, createUpgrades, upgradeTool } from "./model-upgrade.mjs";
 import { equivalentModel, equivalentTwins, scoreOf, setModelLabeler, setScoreTable } from "./model-tier.mjs";
-import { refreshScores, SCORES_KEY, SHARED_SCORES_URL } from "./model-scores.mjs";
+import { refreshScores, SCORES_KEY } from "./model-scores.mjs";
 import { DEFAULT_EFFORT, clampCandidate, dropMissingModels, heavyKey, isHeavyModel, keepPinnedModel, modelHoldOn, modelOff, parseOffModels } from "./model-policy.mjs";
 const modelHold = () => modelHoldOn(genv("MODEL_HOLD", "off"));
 import { configuredWindow, modelContextWindow, parseContextWindows } from "./model-window.mjs";
@@ -263,7 +263,7 @@ const PORT = Number(env.PORT || 3100);
 const TOOLS = ["read", "grep", "glob", "ls", "edit", "delete", "readLints", "semSearch", "mcp",
   "updateTodos", "readTodos", "webSearch", "webFetch", "task"];
 
-// Key files are read on every routing pick and key check; on .46 the same small file was read
+// Key files are read on every routing pick and key check; on a busy install the same small file was read
 // hundreds of times a second (2026-12-17). One read per second per file is plenty.
 const secretFileCache = new Map();
 function readKeyFile(file) {
@@ -306,7 +306,7 @@ const mcpClientManager = createMcpClientManager({ log: console });
 setInterval(() => mcpOauth.ensureFresh().catch(() => {}), 10 * 60_000).unref();
 const config = createConfig({ store });
 // One-time cleanup of oversized historical events: NEVER scan the whole multi-GB events table
-// synchronously before server.listen (caused 120s+ cold-boot timeouts on .46). Run after boot in
+// synchronously before server.listen (caused 120s+ cold-boot timeouts on a busy install). Run after boot in
 // small id-bounded slices and persist the cursor in kv so each event is checked at most once.
 const LARGE_EVENT_CURSOR_KEY = "compact:large_events_upto";
 function scheduleLargeEventCompaction() {
@@ -339,7 +339,7 @@ scheduleLargeEventCompaction();
 
 // One-time chunked backfill of runs.model / runs.provider from events_run_started, so accounting's
 // 90 s post-boot usageRows() read never has to run thousands of synchronous per-run event lookups
-// on the main thread (7-15 s stall on .46). Cursor is persisted in kv so future restarts do nothing.
+// on the main thread (7-15 s stall on a busy install). Cursor is persisted in kv so future restarts do nothing.
 const RUN_MODELS_CURSOR_KEY = "compact:run_models_upto";
 function scheduleRunModelsBackfill() {
   let cursor = Number(store.getKv(RUN_MODELS_CURSOR_KEY) || 0) || 0;
@@ -446,7 +446,7 @@ const chatTrust = createChatTrust({ store });
 const ownerExecTrust = createOwnerExecTrust({ store, ownerRooted: (id) => chatTrust.ownerRooted(id) });
 // A job whose prompt the owner wrote runs by its own mode (jobs/owner-jobs.mjs): «بدون پرسیدن» with
 // the tools of his attended chats and nothing asking, the asking modes with his tools and gated calls
-// asking him, «محدود» on the scheduler's quota. The Telegram-origin check (Karsara !79) plugs in as
+// asking him, «محدود» on the scheduler's quota. The Telegram-origin check plugs in as
 // writerVerdict when it is ported. Jobs stored before modes keep how they ran (OWNER_JOBS_FULL_TOOLS).
 migrateJobModes(store, { fullToolsFlag: genv(OWNER_JOBS_FLAG) === "1" });
 const ownerJobs = createOwnerJobs({ store, ownerRooted: (id) => chatTrust.ownerRooted(id) });
@@ -483,7 +483,7 @@ approvePendingKnowledge();
 // peers (business-docs.mjs, for shared docs). Off unless GRIFFIN_BUSINESS_DOCS_REPO names a
 // checkout: no tools, no names in any catalog (agent settings, /api/tool-catalog), no prompt line.
 const businessDocs = businessDocsFeature({ config: businessDocsConfig(), store });
-// The owner's git clones (from Karsara): a chat may work on one, in its own worktree and branch
+// The owner's git clones: a chat may work on one, in its own worktree and branch
 // under <REPOS_ROOT>/_wt. The broker and the sandbox see the same path (REPOS_ROOT defined above).
 // The repo a new chat from the web composer starts on (the owner can pick another or none).
 const defaultRepoName = () => {
@@ -1114,7 +1114,7 @@ function defaultEngine() {
   const id = store.getKv("engine-default") || store.getKv("claude-active");
   return id && accounts().some((a) => a.id === id && a.enabled) ? id : null;
 }
-// The Claude login a candidate on the base "claude" account tries before it (Karsara's «active
+// The Claude login a candidate on the base "claude" account tries before it (the «active
 // account», PUT /api/providers/claude/accounts/active); null = the base account itself.
 function activeClaude() {
   const id = defaultEngine();
@@ -1436,12 +1436,12 @@ function reconfigureProviders() {
 // on Cursor and stayed there after the wizard set up Claude: four installs had «ایجنت روی cursor است
 // که کار نمی‌کند» and one had no engine its agent could use (2026-10-21).
 // An account out of credit counts as dead too (it stays so until a new key), but only an account
-// that can answer now takes the agent then (2026-10-21: Mr. Sadr's MR explainer moved from Cursor
-// onto his out-of-credit «claude»).
+// that can answer now takes the agent then (2026-10-21: a colleague's MR explainer moved from Cursor
+// onto an out-of-credit «claude»).
 function rehomeProfiles() {
   if (demo) return;
   // Claude first, then the profile's own kind, then anything: an agent on Claude never lands on GLM
-  // while another Claude account answers (Mr. Sadr's moved to his «openai» first, 2026-10-21).
+  // while another Claude account answers (one moved to «openai» first, 2026-10-21).
   const all = accounts().filter((a) => a.enabled && a.kind !== PROVIDER_CURSOR);
   const pick = (kind, ok) => all.find((a) => a.kind === PROVIDER_CLAUDE && ok(a)) || all.find((a) => a.kind === kind && ok(a)) || all.find(ok);
   for (const profile of store.listAgentProfiles()) {
@@ -1901,7 +1901,7 @@ function logRouteMove(chat, from, to, why) {
   console.error(`[route] chat ${chat?.id} ${why}: ${part(from)} -> ${part(to)}${to?.provider === from?.provider ? "" : equivalentModel(from?.model, to?.model, eff) ? " [equivalent score]" : " [other model]"}`);
 }
 async function syncModelScores(force = false) {
-  const rows = await refreshScores({ store, key: await aaKey(), sharedUrl: genv("MODEL_SCORES_URL", SHARED_SCORES_URL) || null, force, onError: (e) => console.error(`[model-scores] ${String(e?.message || e).slice(0, 120)}`) });
+  const rows = await refreshScores({ store, key: await aaKey(), sharedUrl: genv("MODEL_SCORES_URL", "") || null, force, onError: (e) => console.error(`[model-scores] ${String(e?.message || e).slice(0, 120)}`) });
   setScoreTable(rows);
   console.error(`[model-scores] ${rows.length ? `${rows.length} scored models loaded (${store.getKv(SCORES_KEY)?.from || "Artificial Analysis"})` : "no table: name-pattern tiers only (no key or no reading)"}`);
 }
@@ -2806,7 +2806,7 @@ const runner = createRunner({
       return { nudge: unaskedWaitNudge(waiting), note: `گزارش می‌گفت «${waiting}» ولی چیزی به ${OWNER.nameFa} نرسیده بود؛ یک بار دیگر راهش انداختم تا بپرسد یا آن را بردارد.` };
     }
     const phrase = ownerClaim(tail);
-    // «به عرفان سپردم» is about THIS request: only a reach since its message backs it. «هنوز دست عرفانه»
+    // «به سارا سپردم» is about THIS request: only a reach since its message backs it. «هنوز دست ساراست»
     // may lean on an ask of the last 48 hours (owner-reach.mjs isStandingClaim).
     if (!phrase || ownerReached(store, chat.id, { sinceAt: isStandingClaim(phrase) ? null : requestStartedAt(chat.id) })) return null;
     return { nudge: unbackedAnswerNudge(phrase), note: `جواب می‌گفت «${phrase}» ولی چیزی به ${OWNER.nameFa} نرسیده بود؛ یک بار دیگر راهش انداختم تا بپرسد یا آن جمله را بردارد.` };
@@ -2992,7 +2992,7 @@ const runner = createRunner({
       // A colleague's own conversation may tell an owner chat something (its quota decides).
       ...(isPeerCaller(caller) ? createPeerChatTools({ store, runner, chat, generate: titleText, notify: ringOwner }) : {}),
     };
-    // Per install (TELEGRAM_LEDGER=on, from Karsara): every telegram_send is written to the send
+    // Per install (TELEGRAM_LEDGER=on): every telegram_send is written to the send
     // ledger under this chat, and the owner's own chats can read it back (telegram-ledger.mjs).
     // In inbox mode (TELEGRAM_DM_MODE=inbox) the ledger is always kept, and each send closes that
     // person's waiting burst in the inbox (telegram-inbox.mjs).
@@ -3059,8 +3059,8 @@ const runner = createRunner({
     }
     // A browser for every chat (browser.mjs); a saved login belongs to the owner's chains or to that one caller.
     if (genv("BROWSER", "on") !== "off" && genv("DEMO") !== "1") Object.assign(customTools, browser.tools(chat.id, { scope: access.asOwner ? "owner" : rootCaller }));
-    // chat_list / chat_read / chat_send / notify_owner between the owner's own chats (from Karsara;
-    // owner-chat-tools.mjs). On by default on every install (owner 2026-10-19); OWNER_CHAT_TOOLS=off.
+    // chat_list / chat_read / chat_send / notify_owner between the owner's own chats
+    // (owner-chat-tools.mjs). On by default on every install; OWNER_CHAT_TOOLS=off.
     if (offersOwnerChatTools(store, chat, { enabled: genv(OWNER_CHAT_TOOLS_CONFIG, "on") !== "off", ownerJob })) {
       ownerChatToolkit ??= createOwnerChatToolkit({
         store,
@@ -3265,7 +3265,7 @@ const runner = createRunner({
     }
     // The owner's own chat has no requester but him: ask_requester there only mislabels his question.
     if (caller === "owner" && !chat.parent_chat_id) delete filtered[ASK_REQUESTER_TOOL];
-    // The global chat («🌐 … — همه»): Iris's Telegram desk (integrations/desk.mjs).
+    // The global chat («🌐 … — همه»): the assistant's Telegram desk (integrations/desk.mjs).
     const desk = !mother && caller === "owner" && isGlobalChat(store, chat.id);
     if (desk) Object.assign(filtered, integrations.desk.globalTools());
     if (caller === COVERAGE_CALLER) {
@@ -3416,7 +3416,7 @@ const runner = createRunner({
     else if (readOnlySide && !consultChat) filtered = restrictForReadOnlySide(filtered);
 
     // A colleague's conversation (Telegram or their agent) that reached the owner is marked, so its
-    // «به عرفان سپردم» / «تصمیمش با عرفانه» can be told from one written only in its own report
+    // «به سارا سپردم» / «تصمیمش با ساراست» can be told from one written only in its own report
     // (owner-reach.mjs; desk.mjs send_to_person and the runner check it).
     if (rootCaller !== "owner") filtered = trackOwnerReach(filtered, { store, rootChatId });
     // Outermost: a simulation tree records side effects instead of running them (no approval
@@ -3675,7 +3675,7 @@ const runner = createRunner({
       // message may not write the owner's CLAUDE.md, settings, memory, skills, hooks or core.md
       // (chat-origin.mjs). His own Saved Messages and his own bot chat stay unrestricted.
       ...(instructionPaths ? { instructionPaths } : {}),
-      // Config CLAUDE_BACKGROUND_TASKS (default on, as in Karsara): with full Claude Code in his own chats (not his
+      // Config CLAUDE_BACKGROUND_TASKS (default on): with full Claude Code in his own chats (not his
       // jobs), background shells and agents outlive the turn, each with its own stop (runner.stopTask).
       ...(claudeCode.claudeCode && !ownerJob && genv("CLAUDE_BACKGROUND_TASKS", "on") !== "off" ? { backgroundTasks: true } : {}),
       // Default Claude Code Agent subagents to a fast/light model (haiku) unless SUBAGENT_MODEL=off or the call names a model.
@@ -3685,7 +3685,7 @@ const runner = createRunner({
       })(),
       // Config PLAN_APPROVAL (default on): in his own chats a Claude plan (ExitPlanMode in plan mode)
       // waits on his question card; his approval, or an exact approval word typed in the box or his
-      // Telegram (asks.approvePlanByText), moves the chat to agent mode, as in Karsara.
+      // Telegram (asks.approvePlanByText), moves the chat to agent mode.
       // Root chats only: a child or a consult inherits plan mode, and its plan is its parent's to present.
       ...(fileAccess && genv("PLAN_APPROVAL", "on") === "on" && (store.rootChatId?.(chat.id) ?? chat.id) === chat.id
         ? {
@@ -3965,7 +3965,7 @@ store.bus.on("chats", (change) => {
     .finally(() => cleaning.delete(chat.id));
 });
 // Side chats run in the parent's worktree, so before the tree is checked or removed every side
-// chat is stopped, then the parent (Karsara chat-release.mjs). False when a run did not stop.
+// chat is stopped, then the parent. False when a run did not stop.
 async function releaseChatRuns(chatId) {
   const ids = [...treeBorrowers(store, chatId).map((row) => row.id), chatId];
   for (const id of ids) {
@@ -4032,12 +4032,12 @@ const folderSwitch = {
   // An archived chat whose side chat or fork is still open keeps its tree: they work in it.
   const states = new Map(store.listRepoChats().map((row) => [shortId(row.id), row.archived && !hasLiveBorrower(store, row.id) ? "archived" : "active"]));
   // A tree whose chat this install doesn't know is only "deleted" when it carries this install's own
-  // name. Another app may share the repos folder (Karsara beside a Griffin trial, 2026-10-17: 92 of its
-  // live chats lost their trees and branches because they were taken for deleted Griffin chats).
+  // name. Another app may share the repos folder (its live chats must not lose their trees and branches
+  // because they were taken for deleted Griffin chats).
   // Also never treat worktrees as "deleted" when the DB has zero repo chats (e.g. boot on a stray/empty DB).
   const own = new Set(["griffin", agentSlug(), gitPrefix()]);
   // Off the main thread (worktree-sweep-worker.mjs): the sweep spawns git per tree and held the one
-  // thread long enough to matter on .46 (2026-12-17).
+  // thread long enough to matter on a busy install.
   const sweep = new Worker(new URL("./worktree-sweep-worker.mjs", import.meta.url), {
     workerData: {
       reposRoot: REPOS_ROOT,
@@ -4064,7 +4064,7 @@ const folderSwitch = {
 }
 
 // What a fresh session starts with: the chat's own earlier turns, and for a side chat the main
-// chat's conversation before them (side chats, from Karsara). The message being sent now is added
+// chat's conversation before them (side chats). The message being sent now is added
 // by the provider, so a seed ending in it would say it twice.
 // The install's GitLab user (the broker's token) as a git author, or null. Cached an hour; a miss
 // (no broker, GitLab down) is asked again after five minutes.
@@ -4290,7 +4290,7 @@ const integrations = createIntegrations({
   // A burst of a colleague's messages waits this long after the latest one and becomes one turn.
   burstMs: Number(genv("TG_BURST_SECONDS", "45")) * 1000,
   telegramApp: () => readTelegramApp(DATA),
-  // TELEGRAM_FILES=off: messengers get text only (Karsara's behaviour); read per answer, so it is live.
+  // TELEGRAM_FILES=off: messengers get text only; read per answer, so it is live.
   sendFiles: () => genv("TELEGRAM_FILES", "on") !== "off",
   // /model from the messengers (bots.mjs → manager.mjs modelMenu): the models this chat may run on.
   modelChoices: async (chat) => modelChoices(chat),
@@ -4413,9 +4413,10 @@ const tokenKeeper = createTokenKeeper({
 });
 if (genv("DEMO") !== "1") setInterval(() => tokenKeeper.tick().catch((error) => console.error(`[token-keeper] ${error.message}`)), 30_000).unref();
 
-// Off unless asked (config SELF_HEAL). It moves an agent only off an engine that can never answer (bad
-// key, region, model), not at a plan limit: that is the runner's fallback (owner 2026-10-12).
-if (genv("DEMO") !== "1" && genv("SELF_HEAL") === "on") {
+// On unless turned off (config SELF_HEAL=off). It moves an agent only off an engine that can never answer
+// (bad key, region, model), not at a plan limit: that is the runner's fallback. With no engine yet it only
+// reports that once.
+if (genv("DEMO") !== "1" && genv("SELF_HEAL", "on") !== "off") {
   const heal = () => doctor.heal().catch((error) => console.error(`[doctor] ${error.message}`));
   setTimeout(heal, 60_000).unref();
   setInterval(heal, 15 * 60_000).unref();
@@ -4458,7 +4459,7 @@ jobs.start();
 if (genv("DEMO") !== "1") network.start();
 
 // Central usage accounting (accounting.mjs): this install reports its own usage to the maintainer's
-// install (SUPPORT_AGENT) every 15 minutes; on that install (Iris) the reports of all installs are
+// install (SUPPORT_AGENT) every 15 minutes; on that install (the hub) the reports of all installs are
 // kept, put together per install and per shared Claude account, and watched for alerts.
 const urlHost = (url) => {
   try {
@@ -4910,7 +4911,7 @@ const app = createApp({
   sideChat: () => genv("SIDE_CHAT", "on") !== "off",
   // «@…» in the owner's message: what he tagged, for the chat's agent (mentions.mjs).
   mentionNote: createMentionNote({ store, network }),
-  // Private share of one chat with one person (private-share.mjs; Karsara's, 2026-10-15). Off by
+  // Private share of one chat with one person (private-share.mjs). Off by
   // default: the invite and the code go from the owner's Telegram account, to a PERSON only (a group
   // or channel would hand the chat to everyone in it).
   privateShare: () => genv("PRIVATE_SHARE", "on") === "on",
@@ -5392,7 +5393,7 @@ const app = createApp({
       },
     });
     claudeSigninHolder.current = claudeSignin;
-    // Karsara's account/usage routes (account-routes.mjs) on these same accounts.
+    // The account/usage routes (account-routes.mjs) on these same accounts.
     const zaiKey = () => {
       for (const a of accounts().filter((x) => x.enabled)) {
         const z = (a.kind === PROVIDER_CLAUDE && claudeEndpoint(a.id)?.id === "zai") || (a.kind === PROVIDER_OPENAI && /\bz\.ai\b/.test(providerConfig(a.id).baseUrl ?? (a.id === a.kind ? genv("OPENAI_BASE_URL", "") : "")));
@@ -5419,7 +5420,7 @@ const app = createApp({
         return result;
       },
     };
-    // LIMIT_RESET_OFFER (Iris only for now): a chat waiting for a Claude limit offers that account's
+    // LIMIT_RESET_OFFER (off unless set): a chat waiting for a Claude limit offers that account's
     // reset in its «continues at HH:MM» row, as Claude Code offers /limit-reset at the wall.
     const limitedClaude = (chat) => modelCandidates(chat).map((c) => c.provider).find((id) => kindOf(id) === PROVIDER_CLAUDE && isLimited(id) && resetLogin(id));
     // What this chat runs on now: the model the person pinned, and the account and model the next
@@ -5768,7 +5769,7 @@ const app = createApp({
         return c.json({ error: error.message }, 400);
       }
     });
-    // Karsara's owner switches (its web and settings): the same live config keys under its names.
+    // Owner switches under older names (older clients): the same live config keys.
     const PREFS = { promptSuggestions: "PROMPT_SUGGESTIONS", autoContinue: "AUTO_CONTINUE" };
     const prefs = () => Object.fromEntries(Object.entries(PREFS).map(([name, key]) => [name, genv(key, "on") !== "off"]));
     listPrefsRoutes(api, { store });
@@ -6552,7 +6553,7 @@ app.use("*", async (c, next) => {
     c.res.headers.set("cdn-cache-control", "no-store");
   }
 });
-// Per-install look (owner 2026-10-16: a Griffin built for someone else showed Iris's logo): the repo
+// Per-install look (a Griffin built for someone else must not show another install's logo): the repo
 // ships Griffin's mark and colours; <data>/brand/icon.svg and brand.css override them on one install.
 const BRAND_DIR = path.join(DATA, "brand");
 for (const route of ["/icon.svg", "/agents/griffin.svg"]) {
@@ -6606,7 +6607,7 @@ setTimeout(() => {
     const recent = store.listChatsBySource({ archived: false }).sort((a, b) => String(b.updated_at).localeCompare(String(a.updated_at)));
     // Only warm what a boot can afford: a chat whose snapshot is huge (parsing 50 MB of JSON on the
     // one thread) or whose snapshot is far behind (folding tens of thousands of events) is left for
-    // its own first open. On .46 warming those stalled requests for minutes after every restart
+    // its own first open. on a busy install warming those stalled requests for minutes after every restart
     // (2026-12-17). Small chats without a snapshot are cheap and still warmed.
     const affordable = (chat) => {
       const snap = (store.getTimelineSnapMeta || store.getTimelineSnap)?.(chat.id);
@@ -6614,7 +6615,7 @@ setTimeout(() => {
       if (Number(snap.json_bytes) > 12 * 1024 * 1024) return false;
       return !store.countEventsAfter || store.countEventsAfter(chat.id, snap.last_event_id, 1500) < 1500;
     };
-    // Only the WARM_CHATS most recent affordable ones: the whole list (hundreds of chats on .46)
+    // Only the WARM_CHATS most recent affordable ones: the whole list (hundreds of chats on a busy install)
     // filled the memory budget and kept the thread busy after every boot (audit 2026-12).
     const warmable = [];
     for (const chat of recent) {
@@ -6635,7 +6636,7 @@ setTimeout(() => {
 for (const a of accounts()) if (!a.removed && planAccount(a.id)) syncConnectedLabel(a.id);
 warmModels(15_000);
 
-// Errors go to Sentry only where GRIFFIN_SENTRY_DSN is set (Infisical erfan-khanizadeh/prod/sentry/SENTRY_DSN_GRIFFIN).
+// Errors go to Sentry only where GRIFFIN_SENTRY_DSN is set.
 installSentryHandlers(initSentry({ dsn: genv("SENTRY_DSN", ""), release: BUILD_COMMIT || undefined, install: (() => { try { return new URL(String(genv("PUBLIC_URL", ""))).host || undefined; } catch { return undefined; } })() }));
 
 let shuttingDown = false;

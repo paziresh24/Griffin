@@ -24,14 +24,6 @@ const SKINS = [
     dark: { bg: "oklch(0.16 0.012 255)", card: "oklch(0.2 0.014 255)", bubble: "color-mix(in oklch, var(--brand) 25%, oklch(0.2 0.014 255))", line: "oklch(0.3 0.015 255)", primary: "var(--brand)", text: "oklch(0.93 0.008 250)" },
   },
   {
-    id: "karsara",
-    label: t("کارسرا"),
-    note: t("پوستهٔ دوم: تخت و ساده، آبی"),
-    font: '"iran-sans-x", "Vazirmatn Variable", sans-serif',
-    radius: 12,
-    light: { bg: "#f2f3f5", card: "#fff", bubble: "#e2e8f0", line: "#cbd5e1", primary: "#2b4dcc", text: "#2b2f33" },
-    dark: { bg: "#121218", card: "#1a1a2a", bubble: "#2a2a3c", line: "#3a3a50", primary: "#7b92f0", text: "#f1f5f9" },
-  },  {
     id: "nova",
     label: t("نُوا"),
     note: t("چیدمان خلوت، فضای کار چندپنلی و تجربهٔ روان موبایل"),
@@ -154,7 +146,7 @@ export function AppearanceSection({ onSection, theme, onTheme, focus }) {
         <SettingRow
           id="layout"
           title={t("نقطهٔ شروع")}
-          help={<Help title={t("نقطهٔ شروع")}><p>{t("همهٔ گزینه‌های چیدمان را یک‌جا مثل گریفین یا کارسرا می‌کند؛ رنگ و فونت از کارت‌های بالا جدا انتخاب می‌شوند. هر چیزی را بعدش جدا عوض کنید، «سفارشی» می‌شود.")}</p></Help>}
+          help={<Help title={t("نقطهٔ شروع")}><p>{t("همهٔ گزینه‌های چیدمان را یک‌جا به پیش‌فرض گریفین برمی‌گرداند؛ رنگ و فونت از کارت‌های بالا جدا انتخاب می‌شوند. هر چیزی را بعدش جدا عوض کنید، «سفارشی» می‌شود.")}</p></Help>}
           note={layout === "custom" ? t("{n} گزینه با پیش‌فرض این نصب فرق دارد", { n: num(changed) }) : null}
           control={<Choice label={t("نقطهٔ شروع")} value={layout} onChange={(id) => id !== "custom" && set(presetOf(id).flags)} options={[...LAYOUT_LOOKS.map((l) => ({ id: l.id, label: l.label })), ...(layout === "custom" ? [{ id: "custom", label: t("سفارشی") }] : [])]} />}
         />

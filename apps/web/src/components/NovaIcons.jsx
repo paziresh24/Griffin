@@ -77,7 +77,6 @@ export const NOVA_SECTION_GLYPHS = {
   incidents: "\ue0b4",
   peers: "\ue0f2",
   workbench: "\ue04f",
-  fanoos: "\ue0c9",
   tickets: "\ue100",
   ticketing: "\ue100",
   store: "\ue100",

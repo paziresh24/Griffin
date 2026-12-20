@@ -1,4 +1,4 @@
-// Plan approval (config PLAN_APPROVAL, from Karsara): in plan mode Claude Code's ExitPlanMode waits on
+// Plan approval (config PLAN_APPROVAL): in plan mode Claude Code's ExitPlanMode waits on
 // the owner's question card; his approval — or an exact approval word typed in his Telegram — moves
 // the chat to agent mode. Without the setting nothing changes: no permission handler at all.
 import test from "node:test";

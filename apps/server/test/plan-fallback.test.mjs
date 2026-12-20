@@ -1,4 +1,4 @@
-// Plan limit with PLAN_FALLBACK=ask (port of Karsara !75/!76): the owner is asked on a card before
+// Plan limit with PLAN_FALLBACK=ask: the owner is asked on a card before
 // the chat moves to another engine; the card survives a restart, a stale one is refused, what the
 // stopped run did is listed, the answer is labelled, and switching back resumes the old session.
 // Also: a 429, an overload or an unknown model is not a plan limit (both modes).

@@ -5,12 +5,12 @@
 // turn ended «منتظر مالک», and when it finished nothing woke his chat: a bridge has no follow. The
 // network's network_ask follows a task that outlives its wait and wakes the asking chat with the answer.)
 //
-// This PreToolUse check refuses the bridge's work-starting calls — send and reply, under the griffin_* or
-// the karsara_* name, on any MCP server but this install's own — and says which tool to use instead. Its
+// This PreToolUse check refuses the bridge's work-starting calls — send and reply, under the griffin_*
+// name, on any MCP server but this install's own — and says which tool to use instead. Its
 // read-only calls (wait, tasks, limits, cancel) still pass, so a task already started can be read to its
 // end. Config PEER_BRIDGE_GUARD=off turns it off.
 
-const BRIDGED = /^mcp__(.+?)__(?:griffin|karsara)_(send|reply)$/;
+const BRIDGED = /^mcp__(.+?)__griffin_(send|reply)$/;
 
 /** The refusal for a call to another Griffin's /mcp through a hand-made bridge, else null. own = this install's MCP server name. */
 export function peerBridgeRefusal(toolName, own) {

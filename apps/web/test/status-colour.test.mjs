@@ -10,7 +10,7 @@ const src = (path) => readFileSync(fileURLToPath(new URL(`../src/${path}`, impor
 
 test("--signal is defined in light and dark and never by the palette picker", () => {
   const css = src("styles.css");
-  assert.equal((css.match(/^\s*--signal:/gm) || []).length, 6, "light + dark, and the Karsara and «نوا» looks keep their own in both");
+  assert.equal((css.match(/^\s*--signal:/gm) || []).length, 4, "light + dark, and the «نوا» look keeps its own in both");
   assert.doesNotMatch(src("components/BrandPicker.jsx"), /--signal/);
   assert.doesNotMatch(src("brand-presets.js"), /signal/);
 });
@@ -20,8 +20,8 @@ test("the unread dots and badges use the signal colour, not the palette's primar
   const dot = side.split("\n").find((line) => /title=\{?(?:t\()?"محتوای دیده‌نشده"/.test(line));
   assert.match(dot, /bg-signal/);
   assert.doesNotMatch(dot, /primary/);
-  assert.match(src("karsara.css"), /\.kc-unread \{[^}]*var\(--signal\)/);
-  assert.doesNotMatch(src("karsara.css"), /\.kc-unread \{[^}]*var\(--kc-accent\)/);
+  assert.match(src("compact.css"), /\.kc-unread \{[^}]*var\(--signal\)/);
+  assert.doesNotMatch(src("compact.css"), /\.kc-unread \{[^}]*var\(--kc-accent\)/);
   assert.match(src("components/Board.jsx"), /\? "bg-signal"/);
 });
 
@@ -52,7 +52,7 @@ test("the agent logos beside a chat are a flag, on in both presets", () => {
   // read as text: ui-prefs.js imports react, which the test run does not need to load
   const line = src("ui-flags.js").split("\n").find((l) => l.includes('key: "agentLogos"'));
   assert.ok(line, "agentLogos flag");
-  assert.match(line, /griffin: true, karsara: true/);
+  assert.match(line, /griffin: true \}/);
   assert.match(src("components/Sidebar.jsx"), /logos \? <ChatAgentGlyphs/);
   assert.match(src("components/Board.jsx"), /logos \? <AgentGlyph/);
 });

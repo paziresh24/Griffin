@@ -4,7 +4,7 @@ import { peerBridgeRefusal } from "../src/providers/peer-bridge-guard.mjs";
 
 // 2026-11-09: a colleague's agent asked another install through a repo's stdio bridge; its late answer never reached his chat.
 test("a hand-made bridge to another install may not start or continue work; network_ask is named instead", () => {
-  for (const name of ["mcp__griffin__griffin_send", "mcp__griffin__griffin_reply", "mcp__karsara__karsara_send", "mcp__bridge__griffin_send"]) {
+  for (const name of ["mcp__griffin__griffin_send", "mcp__griffin__griffin_reply", "mcp__bridge__griffin_send"]) {
     const why = peerBridgeRefusal(name, "other");
     assert.ok(why, name);
     assert.match(why, /mcp__other__network_ask/);

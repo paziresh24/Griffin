@@ -174,7 +174,7 @@ const logout = () =>
   api("/api/auth/logout", { method: "POST" }).finally(() => {
     try {
       for (const key of Object.keys(localStorage)) {
-        if (/^(griffin|sokan)\.(chats|polled|seen|brand|profile|network\.chats|alerts)/.test(key) || /^griffin:(draft|quotes):/.test(key)) {
+        if (/^griffin\.(chats|polled|seen|brand|profile|network\.chats|alerts)/.test(key) || /^griffin:(draft|quotes):/.test(key)) {
           localStorage.removeItem(key);
         }
       }

@@ -274,7 +274,7 @@ export function createPeers({
   function allDelegates() {
     // Prefix range read (kvWithPrefix), not LIKE: LIKE cannot use the key index and scanned all
     // 45k kv rows on every call (pendingWork / the agents list), ~45k SQLite page reads each time
-    // on .46 and a steady stream of half-second stalls (2026-12-17).
+    // on a busy install and a steady stream of half-second stalls (2026-12-17).
     const entries = store.kvWithPrefix
       ? store.kvWithPrefix(DELEGATE_KV)
       : new Map(store.db.prepare("SELECT key, value FROM kv WHERE key >= ? AND key < ?").all(DELEGATE_KV, `${DELEGATE_KV.slice(0, -1)};`).map((row) => [row.key, JSON.parse(row.value)]));

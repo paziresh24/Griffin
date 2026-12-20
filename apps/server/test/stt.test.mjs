@@ -55,7 +55,6 @@ test("no key, a non-audio body, an empty body and a service error are refused wi
   assert.doesNotMatch(await bad.text(), /k-123/);
 });
 
-// Ported from Karsara 79be00d + 57bf7a7 (2026-10-11).
 const answering = (body, log = {}) => {
   const api = new Hono();
   sttRoutes(api, { getKey: () => "k-123", config: { baseUrl: "https://stt.example/v1", model: "google/gemini-2.5-flash", language: "fa" }, fetchFn: async () => Response.json(body), log });

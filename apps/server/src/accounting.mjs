@@ -1,8 +1,7 @@
-// Central usage accounting (owner 2026-10-19: «یه بخش به گریفین اضافه کن که اکانتینگ ادمین رو روی
-// آیریس ارائه بده (برای بقیه در دسترس نباشه)… از دیتابیس‌های گریفین مصارف همه رو دربیاره و بگه هر
-// اینستنس چقدر مصرف داشته و آلرت بده. shared accounts»).
+// Central usage accounting: on the maintainer's install only (the hub), the usage of every install is
+// read from its own database, shown per install, and alerted on; shared accounts are found.
 //
-// PULL (owner 2026-12-06: «از پوش به پول تغییر بده»): the hub asks every install for its report itself, every 15
+// PULL: the hub asks every install for its report itself, every 15
 // minutes and on «تازه کردن» (POST /api/public/network/usage-pull, with the token the install gave the hub), so
 // a member whose own token to the hub broke (seven installs, six days) no longer goes silent. The same call carries
 // the hub's answer back (company accounts, announcement). An install that hears the hub keeps quiet; one the hub
@@ -24,6 +23,7 @@ import { agentId } from "./network.mjs";
 import { usageParts } from "./token-usage.mjs";
 import { costOf, priceOf } from "./pricing.mjs";
 import { genv } from "./env.mjs";
+import { PERSONA } from "./persona.mjs";
 
 export const REPORT_DAYS = 14;
 const ACCOUNT_MODELS = 12;
@@ -1299,7 +1299,7 @@ export function formatCompanyCompact(fleet, history, { now = new Date(), people 
   // icon, number and the two windows written right beside it, then its own small table of people.
   const lines = [title];
   for (const g of groups) {
-    // Each limit with the moment it opens again (Mr. Sajedi 2026-12-10: «لیمیت پنج ساعته و هفتگی»): the 5-hour one by the clock,
+    // Each limit with the moment it opens again : the 5-hour one by the clock,
     // the weekly one by weekday and clock, both Tehran time; a reset already past is left out.
     const resetIn = (iso, withDay) => {
       const t = iso ? Date.parse(iso) : NaN;
@@ -1414,7 +1414,7 @@ export function formatCompanyDigest(fleet, history, { now = new Date(), topN = 5
  * network: createNetwork's { list, post }; isHub(): this is the maintainer's install;
  * notify(text): the owner's Telegram (hub only).
  */
-export function createAccounting({ store, usageHistory = null, usageRows = null, firstUsageAt = () => null, network = null, supportHost = () => "", selfHost = () => "", collect, notify = null, notifyChat = null, createTopic = null, notifyPremium = null, thresholds = () => ({}), log = console, now = () => new Date() }) {
+export function createAccounting({ store, usageHistory = null, usageRows = null, firstUsageAt = () => null, network = null, supportHost = () => "", selfHost = () => "", collect, notify = null, notifyChat = null, createTopic = null, notifyPremium = null, thresholds = () => ({}), botLink = () => genv("ACCOUNTING_BOT_LINK", ""), log = console, now = () => new Date() }) {
   const isHub = () => {
     const hub = String(supportHost() || "").toLowerCase();
     return Boolean(hub) && hub === String(selfHost() || "").toLowerCase();
@@ -1622,10 +1622,10 @@ export function createAccounting({ store, usageHistory = null, usageRows = null,
 
   const history = () => kv(KV_HISTORY, []);
   const hourlyState = () => kv(KV_HOURLY, { enabled: true, lastHourKey: null, lastAt: null, lastText: null });
-  // Each colleague gets the usage of his own group(s) from the bot (owner 2026-12-14). state.members maps an install to its owner's
+  // Each colleague gets the usage of his own group(s) from the bot. state.members maps an install to its owner's
   // Telegram: {id, user}. A bot cannot open a chat with someone who never pressed Start: then the owner's own account asks him,
-  // once a day and at most three times, to open the bot; after he does, the next digest arrives by itself.
-  const BOT_LINK = "https://t.me/GriffinAgent_Bot";
+  // once a day and at most three times, to open the bot (its t.me link: ACCOUNTING_BOT_LINK; unset = no invite);
+  // after he does, the next digest arrives by itself.
   let memberRun = null;
   // One run at a time: two overlapping runs (the hourly tick and a manual send) both saw «not invited yet» and asked everyone twice
   // 15 seconds apart (2026-12-14). A second caller gets the run already going.
@@ -1667,9 +1667,10 @@ export function createAccounting({ store, usageHistory = null, usageRows = null,
         }
       }
       const prev = invited[id];
-      if (!notifyPremium || (prev && (prev.n >= 3 || tNow.getTime() - Date.parse(prev.at) < DAY))) continue;
+      const link = String(botLink() || "").trim();
+      if (!notifyPremium || !link || (prev && (prev.n >= 3 || tNow.getTime() - Date.parse(prev.at) < DAY))) continue;
       try {
-        const invite = `سلام وقت بخیر. از این به بعد گزارش مصرف اکانت Claude گروه شما، با سهم هر نفر و باز شدن لیمیت‌ها، هر چند ساعت از بات گریفین برایتان می‌آید. فقط یک بار این لینک را باز کنید و Start را بزنید:\n${BOT_LINK}\n\n— آیریس`;
+        const invite = `سلام وقت بخیر. از این به بعد گزارش مصرف اکانت Claude گروه شما، با سهم هر نفر و باز شدن لیمیت‌ها، هر چند ساعت از بات گریفین برایتان می‌آید. فقط یک بار این لینک را باز کنید و Start را بزنید:\n${link}\n\n— ${PERSONA.name}`;
         if (await notifyPremium(invite, who.user || id)) {
           invited[id] = { at: tNow.toISOString(), n: (prev?.n || 0) + 1 };
           saveInvited();

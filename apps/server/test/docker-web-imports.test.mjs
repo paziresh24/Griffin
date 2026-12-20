@@ -9,7 +9,7 @@ const MODULES = path.join(ROOT, "modules");
 
 test("the runtime image copies every apps/web/src file the server or a module's server side imports", () => {
   // modules/*/server.mjs import ./web/view.js, which imports from apps/web/src; the image ships only
-  // the files the Dockerfile copies (2026-10-29: tickets imported mcp.js → «Cannot find module» on .46).
+  // the files the Dockerfile copies (2026-10-29: tickets imported mcp.js → «Cannot find module» on a busy install).
   const docker = fs.readFileSync(path.join(ROOT, "Dockerfile"), "utf8");
   const seen = new Set();
   const walk = (file) => {

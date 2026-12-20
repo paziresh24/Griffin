@@ -65,7 +65,7 @@ test("the last-run reads walk only the run.started index, never a chat's whole e
       .all(chat.id)
       .map((r) => r.detail)
       .join(" ");
-  // On .46's 10M-event log, walking every event of the active chats was ~6 s per routing pick, and
+  // On a busy install's 10M-event log, walking every event of the active chats was ~6 s per routing pick, and
   // the single server thread stalled long enough for the page's requests to end in 504 (2026-12-17).
   assert.match(
     plan("SELECT json_extract(data, '$.provider') AS provider FROM events WHERE chat_id = ? AND type = 'run.started' ORDER BY id DESC LIMIT 1"),

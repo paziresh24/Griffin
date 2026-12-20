@@ -107,7 +107,7 @@ test("feedback is kept with its details, masked, and sent to the maintainer's ag
   fs.rmSync(dir, { recursive: true });
 });
 
-test("the maintainer's inbox: a network member's report with its picture; support also reaches the owner's Telegram, marked for Iris to ignore", async () => {
+test("the maintainer's inbox: a network member's report with its picture; support also reaches the owner's Telegram, marked for the assistant to ignore", async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "inbox-"));
   const told = [];
   const fb = createFeedback({ dataDir: dir, notifyOwner: async (text, shot) => told.push({ text, shot }), log: { error() {} } });
@@ -130,7 +130,7 @@ test("the maintainer's inbox: a network member's report with its picture; suppor
   // The public route takes only a member of the agents' network.
   const { Hono } = await import("hono");
   const app = new Hono();
-  const peerAuth = { authenticate: (h) => (h === "Bearer net" ? { userId: "net-node-3", label: "یارا" } : h === "Bearer colleague" ? { userId: "sadr", label: "x" } : { error: "invalid token", status: 401 }) };
+  const peerAuth = { authenticate: (h) => (h === "Bearer net" ? { userId: "net-node-3", label: "یارا" } : h === "Bearer colleague" ? { userId: "nik", label: "x" } : { error: "invalid token", status: 401 }) };
   fb.routes(app, peerAuth);
   const call = (auth) => app.request("/api/public/network/feedback", { method: "POST", headers: { authorization: auth, "content-type": "application/json" }, body: JSON.stringify({ report: { ...report, kind: "feedback" } }) });
   assert.equal((await call("Bearer nope")).status, 401);
