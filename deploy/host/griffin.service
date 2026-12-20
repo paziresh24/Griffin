@@ -1,0 +1,45 @@
+# Griffin, host install: runs on the machine itself as the owner's own user, outside Docker.
+# Template: replace @USER@, @HOME@, @SRC@ (the code: @HOME@/griffin/current when griffin-update manages
+# it, see README «Updates») and @NODE@ (node >= 24), then
+#   sudo install -m 0644 griffin.service /etc/systemd/system/griffin.service
+# See README.md in this folder for install, updates and rollback.
+
+[Unit]
+Description=Griffin (host install) - the owner's assistant, running as @USER@
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=@USER@
+WorkingDirectory=@SRC@
+EnvironmentFile=@HOME@/.griffin/griffin.env
+# Written by griffin-update (GRIFFIN_VERSION=<commit>); read after griffin.env, so /healthz reports
+# the commit that runs. Optional: the leading - lets the unit start without it.
+EnvironmentFile=-@HOME@/.griffin/version.env
+# EnvironmentFile wins over Environment=, so griffin.env must not set HOME or PATH.
+# HOME is the user's real home: Claude Code's Bash sees their ssh, kubectl, git credentials and repos.
+Environment=HOME=@HOME@
+Environment=PATH=@HOME@/.local/bin:@HOME@/.npm-global/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+ExecStart=@NODE@ apps/server/src/index.mjs
+Restart=always
+RestartSec=5
+
+# Memory. Every Claude Code process, its Bash and anything that Bash starts (builds, test suites)
+# live in this one cgroup. MemoryHigh throttles and reclaims before the hard cap; at MemoryMax
+# the kernel OOM-kills the largest process in the cgroup, which is almost always one runaway
+# child, not Griffin itself.
+MemoryHigh=5G
+MemoryMax=6G
+# The systemd default (stop) stops the WHOLE unit when any one process is OOM-killed, which ends
+# every running chat for one bad build. continue keeps the service up: only the killed child's
+# turn fails. If the kernel does pick Griffin's own process, Restart=always brings it back.
+OOMPolicy=continue
+CPUQuota=400%
+TasksMax=4096
+# Stopping the service ends every child it started (background Bash and agents included); the default, spelled out.
+KillMode=control-group
+TimeoutStopSec=30
+
+[Install]
+WantedBy=multi-user.target

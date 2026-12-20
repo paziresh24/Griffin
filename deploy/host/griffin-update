@@ -1,0 +1,405 @@
+#!/bin/bash
+# Griffin host install: update to the newest commit of a branch, beside the running version.
+#
+#   griffin-update                 build the branch head, wait for idle chats, switch, check, keep the old one
+#   griffin-update --auto          the same, but only when GRIFFIN_AUTO_UPDATE=on (what the timer runs)
+#   griffin-update --ref <commit>  install that commit instead of the branch head
+#   griffin-update --check         print the running and the target commit; exit 10 when an update is waiting,
+#                                  11 while an update runs
+#   griffin-update --rollback      switch back to the previous version; its database stays as it is now
+#   griffin-update --rollback --restore-db   also put back the database copy taken by the update from the
+#                                  previous version to this one (refused otherwise); today's database is saved first
+#   griffin-update --force         do not wait for running chats
+#   Exit 11: another update holds the lock. A run killed between the stop and its outcome leaves
+#   $GRIFFIN_ROOT/switching; the next run (the timer too, even with automatic update off) puts the
+#   version and the database copy from before that switch back first.
+#
+# Layout (README.md in this folder, «Updates»): $GRIFFIN_ROOT/versions/<commit>-<time> each hold a built
+# tree; $GRIFFIN_ROOT/current points at the running one and is the unit's WorkingDirectory. An update
+# builds the new tree first while the old one serves, waits until no chat is running (at most
+# GRIFFIN_UPDATE_WAIT_IDLE seconds, then goes ahead: a cut chat continues by itself after the restart),
+# stops the unit, copies the database, switches `current`, starts the unit and proves the new tree is
+# the one answering /healthz. Anything else puts the previous tree and the database copy back.
+# The running version and the one before it are kept; older ones are removed.
+#
+# Settings: environment, or KEY=VALUE lines in $GRIFFIN_HOME_DIR/update.env (default ~/.griffin):
+#   GRIFFIN_ROOT              install folder (default ~/griffin)
+#   GRIFFIN_UPDATE_REMOTE     git URL (default https://github.com/paziresh24/Griffin.git)
+#   GRIFFIN_UPDATE_BRANCH     branch to follow (default main)
+#   GRIFFIN_UNIT              systemd unit name (default griffin)
+#   GRIFFIN_UNIT_SCOPE        system (default: stop/start through `sudo -n`, see griffin-update.sudoers)
+#                             or user (a `systemctl --user` unit; no sudo at all)
+#   GRIFFIN_UPDATE_WAIT_IDLE  seconds to wait for running chats (default 1800)
+#   GRIFFIN_UPDATE_HEALTH_WAIT  seconds for the new version to answer (default 90)
+#   GRIFFIN_UPDATE_SETTLE     seconds it must stay up after its first good answer (default 15)
+#   GRIFFIN_UPDATE_BUILD      build command, run inside the new tree (default npm ci + npm run build)
+#   GRIFFIN_AUTO_UPDATE       on = `--auto` (the timer) installs; anything else = the timer does nothing
+#   GRIFFIN_ENV               the unit's env file (default ~/.griffin/griffin.env): PORT, HOST, GRIFFIN_DATA
+set -euo pipefail
+
+HD=${GRIFFIN_HOME_DIR:-$HOME/.griffin}
+if [ -f "$HD/update.env" ]; then
+  while IFS='=' read -r k v; do
+    case "$k" in GRIFFIN_*) [ -n "${!k+x}" ] || export "$k=$v";; esac   # the environment wins over the file
+  done < <(grep -E '^GRIFFIN_[A-Z0-9_]+=' "$HD/update.env")
+fi
+R=${GRIFFIN_ROOT:-$HOME/griffin}
+REMOTE=${GRIFFIN_UPDATE_REMOTE:-https://github.com/paziresh24/Griffin.git}
+BRANCH=${GRIFFIN_UPDATE_BRANCH:-main}
+UNIT=${GRIFFIN_UNIT:-griffin}
+ENVF=${GRIFFIN_ENV:-$HD/griffin.env}
+VERF=$HD/version.env
+WAIT_IDLE=${GRIFFIN_UPDATE_WAIT_IDLE:-1800}
+HEALTH_WAIT=${GRIFFIN_UPDATE_HEALTH_WAIT:-90}
+POLL=${GRIFFIN_UPDATE_POLL:-10}
+SETTLE=${GRIFFIN_UPDATE_SETTLE:-15}
+BUILD=${GRIFFIN_UPDATE_BUILD:-npm ci --no-audit --no-fund && npm run build}
+case "${GRIFFIN_UNIT_SCOPE:-system}" in
+  user) SCTL=(systemctl --user); PRIV=(systemctl --user);;
+  system) SCTL=(systemctl); PRIV=(sudo -n systemctl);;
+  *) echo "GRIFFIN_UNIT_SCOPE must be system or user" >&2; exit 2;;
+esac
+# Tests replace systemctl with a stand-in.
+if [ -n "${GRIFFIN_SYSTEMCTL:-}" ]; then read -r -a SCTL <<<"$GRIFFIN_SYSTEMCTL"; PRIV=("${SCTL[@]}"); fi
+
+ARGS=("$@") # the re-run in its own unit below needs them; the loop shifts them away
+MODE=update; REF=""; FORCE=0; RESTORE_DB=0
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --auto) MODE=auto;; --check) MODE=check;; --rollback) MODE=rollback;; --force) FORCE=1;; --restore-db) RESTORE_DB=1;;
+    --ref) REF=${2:?--ref needs a commit}; shift;;
+    --branch) BRANCH=${2:?--branch needs a name}; shift;;
+    *) echo "unknown option: $1" >&2; exit 2;;
+  esac
+  shift
+done
+
+say() { printf '%s %s\n' "$(date -u +%FT%TZ)" "$*"; }
+KEEP_COPIES=3
+db_copies() { # the database copies a rollback (db-at-rollback-*), a restore (.before-restore-*) or a
+  # broken switch (db-before-update.new-*, or db-before-update.new from an older updater) left:
+  # the newest KEEP_COPIES of each kind stay, older ones are removed; prints those kept.
+  # Age is the timestamp that ends every name (a name without one counts as oldest), never the
+  # commit in it; the copy this run is using ($NEWDB) is never removed.
+  local g x
+  for g in "$R/db-at-rollback-" "$R/db-before-update.new" ${DBF:+"$(dirname "$DBF")/.before-restore-"}; do
+    by_age "$g" | head -n -"$KEEP_COPIES" | while IFS= read -r x; do [ "$x" = "${NEWDB:-}" ] || rm_copy "$x"; done
+    by_age "$g"
+  done
+  true
+}
+by_age() { # bash, not awk: mawk (stock Ubuntu/Debian) has no {n} in its regexes
+  local x k
+  for x in "$1"*; do
+    [ -e "$x" ] || continue
+    k=${x##*-}; [[ $k =~ ^[0-9]{14}$ ]] || k=0
+    printf '%s\t%s\n' "$k" "$x"
+  done | sort | cut -f2-
+}
+rm_copy() { rm -f -- "$1/.ok"; rm -rf -- "$1"; }  # .ok first: a cut-off delete never leaves a copy that looks whole
+status() { # state message — the last outcome, for a person or a monitor
+  mkdir -p "$R"
+  local kept; kept=$(db_copies | sed 's/"/'"'"'/g; s/.*/"&"/' | paste -sd, -) || true
+  printf '{"state":"%s","at":"%s","message":"%s","dbCopies":[%s]}\n' "$1" "$(date -u +%FT%TZ)" "${2//\"/\'}" "$kept" >"$R/update-status.json.tmp"
+  mv -f "$R/update-status.json.tmp" "$R/update-status.json"
+  say "$1: $2"
+}
+# $R/switching names what to put back if this run dies between the stop and its outcome. A run that
+# reaches an outcome removes it; only the run that wrote it (or took over its repair) may.
+SWITCHING=0
+end_switch() { [ "$SWITCHING" = 0 ] || rm -f "$R/switching"; }
+mark_switch() { # TREE-TO-PUT-BACK NEW-TREE DATABASE-COPY COMMIT; written whole or not at all
+  printf '%s %s %s %s\n' "$@" >"$R/.switching.tmp" && mv -f "$R/.switching.tmp" "$R/switching" && SWITCHING=1
+}
+die() { status failed "$1"; end_switch; exit 1; }
+skip() { echo "$1" >"$R/skip-commit"; }  # the timer leaves this commit alone
+broken() { status broken "$1"; end_switch; exit 1; }  # Griffin is not serving; a person must look
+envget() { [ -f "$ENVF" ] && sed -n "s/^$1=//p" "$ENVF" | tail -1 | tr -d '"'"'"; true; }
+
+if [ "$MODE" = auto ] && [ "${GRIFFIN_AUTO_UPDATE:-off}" != on ]; then
+  # An interrupted switch is repaired even where automatic update is off: Griffin may be down.
+  [ -f "$R/switching" ] || { say "automatic update is off for this install (GRIFFIN_AUTO_UPDATE=on turns it on)"; exit 0; }
+  MODE=repair
+fi
+
+# Stopping the unit kills every process in its cgroup, this script included when a chat started it.
+# Run from there, start again as a transient unit of its own.
+if grep -q "/$UNIT.service" /proc/self/cgroup 2>/dev/null; then
+  if [ -z "${GRIFFIN_UPDATE_REEXEC:-}" ] && command -v systemd-run >/dev/null; then
+    export XDG_RUNTIME_DIR=${XDG_RUNTIME_DIR:-/run/user/$(id -u)}
+    exec systemd-run --user --collect --quiet --unit "$UNIT-update-$(date +%s)" \
+      --setenv=GRIFFIN_UPDATE_REEXEC=1 --setenv=HOME="$HOME" --setenv=PATH="$PATH" "$0" "${ARGS[@]}"
+  fi
+  echo "griffin-update runs inside $UNIT.service and would kill itself at the restart; run it from a shell or the timer" >&2
+  exit 1
+fi
+
+
+mkdir -p "$R/versions"
+
+genv() { envget "GRIFFIN_$1"; }
+PORT=$(envget PORT); HOST=$(envget HOST); DATA=$(genv DATA); DATA=${DATA:-/data}
+[ -n "$PORT" ] || die "PORT is not set in $ENVF"
+case "$HOST" in 0.0.0.0|""|::) PROBE=127.0.0.1;; *:*) PROBE="[$HOST]";; *) PROBE=$HOST;; esac
+HEALTH=http://$PROBE:$PORT/healthz
+# The database file, resolved like apps/server/src/env.mjs (data default /data): GRIFFIN_DB, else
+# <data>/griffin.sqlite. Relative paths are relative to the unit's WorkingDirectory, i.e. $R/current.
+DBF=$(genv DB); DBF=${DBF:-$DATA/griffin.sqlite}
+
+case "$DBF" in /*) ;; *) DBF=$R/current/$DBF;; esac
+
+healthz() { curl -fsS -m 3 --noproxy '*' "$HEALTH" 2>/dev/null; }
+main_pid() { local p; p=$("${SCTL[@]}" show -p MainPID --value "$UNIT" 2>/dev/null) || p=0; echo "${p:-0}"; }
+busy_runs() { # chats doing work (workingRuns; a chat parked on a question is not cut by waiting longer),
+  # "stopped" when the unit has no process, "unknown" when it runs but does not answer
+  local h n
+  if ! h=$(healthz); then [ "$(main_pid)" = 0 ] && echo stopped || echo unknown; return; fi
+  n=$(printf '%s' "$h" | sed -n 's/.*"workingRuns":\([0-9]*\).*/\1/p')
+  [ -n "$n" ] || n=$(printf '%s' "$h" | sed -n 's/.*"activeRuns":\([0-9]*\).*/\1/p')
+  echo "${n:-unknown}"
+}
+running_tree() { readlink "$R/current" 2>/dev/null || true; }
+commit_of() { [ -n "$1" ] && cat "$R/$1/.griffin-commit" 2>/dev/null || true; }
+link() { ln -sfn "$1" "$R/.current.tmp" && mv -Tf "$R/.current.tmp" "$R/current"; }
+set_version() { # the unit reads it after griffin.env, so /healthz reports the commit that runs
+  mkdir -p "$HD"; printf 'GRIFFIN_VERSION=%s\n' "$1" >"$VERF.tmp" && mv -f "$VERF.tmp" "$VERF"
+}
+healthy() { # $1 = tree [$2 = settle seconds]: the process answering is that tree, reports its version, and stays up
+  local want pid cwd h ver settle=${2:-$SETTLE}
+  want=$(readlink -f "$R/$1"); ver=$(commit_of "$1"); ver=${ver:0:12}
+  ok_now() {
+    pid=$(main_pid); [ "$pid" != 0 ] || return 1
+    cwd=$(readlink -f "/proc/$pid/cwd" 2>/dev/null) || return 1
+    [ "$cwd" = "$want" ] && h=$(healthz) && [[ "$h" == *'"ok":true'* ]] \
+      && { [ -z "$ver" ] || [[ "$h" == *"\"version\":\"$ver\""* ]]; }
+  }
+  for _ in $(seq 1 "$HEALTH_WAIT"); do
+    if ok_now; then
+      local first=$pid; sleep "$settle"
+      ok_now && [ "$pid" = "$first" ] && return 0
+    fi
+    sleep 1
+  done
+  return 1
+}
+DBNAMES() { [ -n "$DBF" ] && printf '%s\n' "$DBF" "$DBF-wal" "$DBF-shm"; }
+db_copy() { # $1 = folder; the unit is stopped. Copies the database with its -wal/-shm, all or nothing.
+  rm_copy "$1"; mkdir -p "$1" || return 1
+  local f
+  for f in $(DBNAMES); do [ -e "$f" ] && { cp -p "$f" "$1/" || return 1; }; done
+  # .ok, written last, lists the files the copy must hold: a copy whose files are gone is not whole
+  { for f in $(DBNAMES); do [ -e "$f" ] && basename "$f"; done; true; } >"$1/.ok.tmp" && mv -f "$1/.ok.tmp" "$1/.ok"
+}
+copy_whole() { # $1 = folder made by db_copy: finished, and every file it lists still there
+  [ -f "$1/.ok" ] || return 1
+  local n; while IFS= read -r n; do [ -z "$n" ] || [ -e "$1/$n" ] || return 1; done <"$1/.ok"
+}
+db_restore() { # $1 = folder made by db_copy. All or nothing: nothing live changes until every copy is made.
+  copy_whole "$1" || return 1
+  [ -n "$DBF" ] || return 0
+  local d f n aside
+  d=$(dirname "$DBF")
+  for f in "$1"/*; do
+    [ -e "$f" ] || continue
+    cp -p "$f" "$d/.restore.$(basename "$f")" || { rm -f "$d"/.restore.*; return 1; }
+  done
+  # Live files are moved aside, never deleted: a WAL from the failed run must not meet the old main file.
+  aside=$d/.before-restore-$(date -u +%Y%m%d%H%M%S)
+  mkdir -p "$aside" || return 1
+  for f in $(DBNAMES); do [ -e "$f" ] && { mv -f "$f" "$aside/" || return 1; }; done
+  for f in "$1"/*; do
+    [ -e "$f" ] || continue
+    n=$(basename "$f"); mv -f "$d/.restore.$n" "$d/$n" || return 1
+  done
+}
+check_unit() { # the unit must run from $R/current, or switching the link changes nothing
+  local wd; wd=$("${SCTL[@]}" show -p WorkingDirectory --value "$UNIT" 2>/dev/null || true)
+  [ "$wd" = "$R/current" ] || die "$UNIT runs from '${wd:-?}', not $R/current; install the unit from deploy/host/griffin.service first (README «Updates»)"
+  if [ -z "${GRIFFIN_SYSTEMCTL:-}" ] && [ "${PRIV[0]}" = sudo ]; then
+    sudo -n -l systemctl stop "$UNIT" >/dev/null 2>&1 && sudo -n -l systemctl start "$UNIT" >/dev/null 2>&1 \
+      || die "sudo does not allow 'systemctl stop/start $UNIT' without a password; install griffin-update.sudoers for this unit"
+  fi
+}
+# fd 9 holds the update lock; nothing started from here may inherit it (a fetch may leave a detached
+# `git gc --auto` running after this script has ended).
+git() { command git "$@" 9>&-; }
+start_unit() { "${PRIV[@]}" start "$UNIT" 9>&-; }
+stop_unit() { "${PRIV[@]}" stop "$UNIT" 9>&- && [ "$(main_pid)" = 0 ]; }  # stopped means no process left
+journal() { journalctl --no-pager -n 30 $([ "${GRIFFIN_UNIT_SCOPE:-system}" = user ] && echo --user-unit || echo -u) "$UNIT" 2>/dev/null || true; }
+# back_to TREE DBCOPY WHY: the unit is stopped; put the database copy and TREE back, start, prove it.
+back_to() {
+  [ "$(main_pid)" = 0 ] || broken "$3; $UNIT did not stop, so the database was not touched; stop it and run griffin-update --rollback"
+  if [ -n "$2" ] && ! db_restore "$2"; then
+    broken "$3; restoring the database copy in $2 failed, so $UNIT is left stopped (the copy is intact)"
+  fi
+  [ -n "$1" ] && [ -d "$R/$1" ] || broken "$3; there is no previous version to go back to, $UNIT is left stopped"
+  link "$1" && set_version "$(commit_of "$1" | cut -c1-12)" || broken "$3; cannot point current back at $1"
+  start_unit || true
+  healthy "$1" || broken "$3; the previous version ($1) was started but did not come up healthy either, see journalctl -u $UNIT"
+}
+
+fetch() {
+  if [ ! -d "$R/repo.git" ]; then
+    git clone -q --bare --single-branch -b "$BRANCH" "$REMOTE" "$R/repo.git"
+  else
+    git -C "$R/repo.git" remote set-url origin "$REMOTE"
+    git -C "$R/repo.git" fetch -q origin "+refs/heads/$BRANCH:refs/heads/$BRANCH"
+  fi
+}
+
+if [ "$MODE" = check ]; then # read-only: no lock, no log
+  flock -n "$R/update.lock" true 2>/dev/null || { say "an update is running now"; exit 11; }
+  fetch || { say "cannot fetch $BRANCH from $REMOTE"; exit 1; }
+  SHA=$(git -C "$R/repo.git" rev-parse --verify -q "${REF:-refs/heads/$BRANCH}^{commit}") || { say "no commit ${REF:-$BRANCH}"; exit 1; }
+  CUR=$(running_tree); CURSHA=$(commit_of "$CUR")
+  say "running ${CURSHA:-unknown} (${CUR:-none}), target $SHA ($BRANCH)"
+  [ "$CURSHA" = "$SHA" ] && exit 0 || exit 10
+fi
+
+exec 9>"$R/update.lock"
+flock -n 9 || { say "another update is running"; exit 11; }
+exec > >(exec tee -a "$R/update.log" 9>&-) 2>&1
+rm -rf "$R"/versions/.build-*   # left by a run that died mid-build
+
+# Signals cannot stop a switch half done (the script ignores them from the stop on), but a kill can.
+# The marker reads: TREE-TO-PUT-BACK NEW-TREE DATABASE-COPY COMMIT ("-" for none).
+recover() {
+  local tree vdir copy sha dbnote
+  read -r tree vdir copy sha <"$R/switching" || true
+  NEWDB=$copy   # status() must not prune the copy this repair may put back
+  check_unit
+  trap '' HUP INT TERM PIPE; set +e
+  [ -n "$tree" ] && [ "$tree" != - ] \
+    || { SWITCHING=1; broken "an earlier run was cut off while installing ${sha:0:12}, with no previous version to go back to; start $UNIT by hand, or install another commit with --ref"; }
+  say "an earlier run was cut off while switching from $tree to ${sha:0:12}; putting $tree back"
+  # An unfinished copy means the database was not touched yet: it stays as it is.
+  # The copy path is unique to that switch, so a finished copy is that switch's own.
+  copy_whole "$copy" || copy=""
+  # The marker stays when the stop fails: the switch is still half done.
+  stop_unit || broken "repairing a cut-off switch to ${sha:0:12}: cannot stop $UNIT; nothing was changed, check it by hand"
+  SWITCHING=1
+  back_to "$tree" "$copy" "repairing a cut-off switch to ${sha:0:12}"
+  end_switch
+  [ "$vdir" = - ] || [ "$vdir" = "$tree" ] || rm -rf "${R:?}/$vdir"
+  dbnote="the database was not changed"
+  [ -n "$copy" ] && dbnote="the database is back as it was before that switch"
+  case "$copy" in "$R"/db-before-update.new-*) rm_copy "$copy";; esac
+  status rolled_back "a run was cut off while switching to ${sha:0:12}; back on $(commit_of "$tree" | cut -c1-12), $dbnote"
+  exit 1
+}
+[ -f "$R/switching" ] && recover
+[ "$MODE" = repair ] && { say "nothing to repair"; exit 0; }
+
+if [ "$MODE" = rollback ]; then
+  check_unit
+  CUR=$(running_tree); CURSHA=$(commit_of "$CUR")
+  PREV=$(cat "$R/previous" 2>/dev/null || true)   # written at the last proven switch
+  [ -n "$PREV" ] && [ "$PREV" != "$CUR" ] && [ -f "$R/$PREV/.griffin-commit" ] || die "no previous version is kept"
+  PREVSHA=$(commit_of "$PREV")
+  if [ "$RESTORE_DB" = 1 ]; then
+    # Only the copy taken by the update from PREV to CUR belongs to PREV.
+    [ "$(cat "$R/db-before-update/.between" 2>/dev/null)" = "$PREVSHA $CURSHA" ] \
+      || die "the kept database copy was not taken between ${PREVSHA:0:12} and ${CURSHA:0:12}; nothing was changed"
+  fi
+  healthy "$CUR" 0 || die "the running version does not answer as $CUR on $HEALTH; nothing was changed"
+  skip "$CURSHA"
+  NOWDB=""; [ "$RESTORE_DB" = 1 ] && NOWDB=$R/db-at-rollback-$(date -u +%Y%m%d%H%M%S)
+  trap '' HUP INT TERM PIPE   # from the stop on, the rollback completes or puts CUR back
+  mark_switch "$CUR" - "${NOWDB:--}" "$CURSHA" || die "cannot write $R/switching (disk full?); nothing was changed"
+  stop_unit || broken "cannot stop $UNIT; nothing was changed, check it by hand"
+  set +e
+  if [ "$RESTORE_DB" = 1 ]; then
+    if ! db_copy "$NOWDB"; then
+      rm_copy "$NOWDB"; start_unit; healthy "$CUR" || broken "cannot save today's database, and $CUR did not come back up"
+      die "cannot save today's database first; nothing was changed"
+    fi
+    if ! db_restore "$R/db-before-update"; then back_to "$CUR" "$NOWDB" "rollback: restoring the database failed"; die "rollback: restoring the database failed; ${CURSHA:0:12} and today's database are back"; fi
+  fi
+  if link "$PREV" && set_version "${PREVSHA:0:12}" && { start_unit; healthy "$PREV"; }; then
+    end_switch
+    kept=""; [ -n "$NOWDB" ] && kept="; the database as it was before this rollback is kept in $NOWDB"
+    echo "$CUR" >"$R/previous"
+    status rolled_back "back on ${PREVSHA:0:12} by request$kept"; exit 0
+  fi
+  journal; stop_unit || true
+  back_to "$CUR" "$NOWDB" "rollback to ${PREVSHA:0:12} did not come up healthy"
+  die "rollback to ${PREVSHA:0:12} did not come up healthy; ${CURSHA:0:12} is back"
+fi
+
+fetch || die "cannot fetch $BRANCH from $REMOTE"
+SHA=$(git -C "$R/repo.git" rev-parse --verify -q "${REF:-refs/heads/$BRANCH}^{commit}") || die "no commit ${REF:-$BRANCH}"
+CUR=$(running_tree); CURSHA=$(commit_of "$CUR")
+# "Nothing to do" is a success only while the running version answers as itself.
+serving() { [ "$(main_pid)" != 0 ] && healthy "$CUR" 0; }
+if [ "$CURSHA" = "$SHA" ]; then
+  serving || broken "already on ${SHA:0:12}, but $UNIT is not serving it (stopped, or not answering as it on $HEALTH); see journalctl -u $UNIT"
+  say "already on $SHA"; exit 0
+fi
+# A commit that did not come up healthy, or that was rolled back by hand, is not retried by the timer;
+# a new commit on the branch, or a run by hand, clears it. A failed build is retried (often the network).
+if [ "$MODE" = auto ] && [ "$(cat "$R/skip-commit" 2>/dev/null)" = "$SHA" ]; then
+  serving || broken "skipping ${SHA:0:12} (it failed or was rolled back), and $UNIT is not serving ${CURSHA:0:12} either; see journalctl -u $UNIT"
+  say "skipping $SHA: it failed or was rolled back; waiting for a newer commit"; exit 0
+fi
+check_unit
+if [ -n "$CUR" ]; then
+  [ -e "$DBF" ] || die "no database at '$DBF' (from GRIFFIN_DATA/GRIFFIN_DB in $ENVF); nothing was changed"
+  [ "$(main_pid)" != 0 ] || [ "$FORCE" = 1 ] || die "$UNIT is stopped; start it first (or --force to update a stopped install)"
+  [ "$(main_pid)" = 0 ] || healthy "$CUR" 0 || die "the running version does not answer as $CUR on $HEALTH, so a switch could not be checked; nothing was changed"
+fi
+
+# --- build beside the running version -------------------------------------------------------------
+VDIR=versions/${SHA:0:12}-$(date -u +%Y%m%d%H%M%S)
+B=$R/versions/.build-${SHA:0:12}
+rm -rf "$B"; mkdir -p "$B"
+status building "building ${SHA:0:12} from $BRANCH"
+git -C "$R/repo.git" archive "$SHA" | tar -x -C "$B" || { rm -rf "$B"; die "cannot unpack $SHA"; }
+echo "$SHA" >"$B/.griffin-commit"
+echo "$SHA" >"$B/apps/server/BUILD_COMMIT"   # /healthz commit (apps/server/src/build-commit.mjs)
+if ! (cd "$B" && bash -c "$BUILD" 9>&-); then rm -rf "$B"; die "build of ${SHA:0:12} failed; nothing was changed"; fi
+
+# --- wait for idle chats (at most WAIT_IDLE, then go ahead) ----------------------------------------
+waited=0
+while [ "$FORCE" != 1 ]; do
+  n=$(busy_runs)
+  { [ "$n" = 0 ] || [ "$n" = stopped ]; } && break
+  if [ "$waited" -ge "$WAIT_IDLE" ]; then say "still $n working chat(s) after ${WAIT_IDLE}s; updating anyway, cut chats continue after the restart"; break; fi
+  [ $((waited % 60)) -lt "$POLL" ] && status waiting "$n working chat(s); waiting before the switch"
+  sleep "$POLL"; waited=$((waited + POLL))
+done
+
+# --- switch: from the stop on, every step is checked by hand, never left to set -e ------------------
+status installing "installing ${SHA:0:12}"
+NEWDB=$R/db-before-update.new-${VDIR##*/}   # unique: a copy left by an earlier switch is never taken for this one's
+trap '' HUP INT TERM PIPE   # from the stop on, the switch completes or rolls back
+mark_switch "${CUR:--}" "$VDIR" "$NEWDB" "$SHA" || die "cannot write $R/switching (disk full?); nothing was changed"
+stop_unit || broken "cannot stop $UNIT (or a process is left); nothing was switched, check it by hand"
+set +e
+mv -T "$B" "$R/$VDIR" || { rm -rf "$B"; start_unit; die "cannot move the built tree into place; nothing was changed"; }
+if ! db_copy "$NEWDB"; then
+  rm_copy "$NEWDB"; rm -rf "${R:?}/$VDIR"; start_unit
+  [ -z "$CUR" ] || healthy "$CUR" || broken "cannot copy the database, and $CUR did not come back up; see journalctl -u $UNIT"
+  die "cannot copy the database (disk full?); nothing was changed and the running version is back"
+fi
+if link "$VDIR" && set_version "${SHA:0:12}" && { start_unit; healthy "$VDIR"; }; then
+  end_switch   # first: from here on the new version is the one to keep
+  # Proven: the copy becomes the one --rollback --restore-db may use, labelled with what it lies between.
+  rm_copy "$R/db-before-update"; mv -T "$NEWDB" "$R/db-before-update"; echo "$CURSHA $SHA" >"$R/db-before-update/.between"
+  for v in "$R"/versions/*; do   # keep the running version and the one before it
+    case "versions/$(basename "$v")" in "$VDIR"|"$CUR") ;; *) rm -rf "$v";; esac
+  done
+  # The timer runs a copy outside the code it replaces; refresh it from the version that now runs.
+  if [ -f "$R/$VDIR/deploy/host/griffin-update" ] && [ -f "$HD/griffin-update" ]; then
+    cp -p "$R/$VDIR/deploy/host/griffin-update" "$HD/.griffin-update.tmp" && mv -f "$HD/.griffin-update.tmp" "$HD/griffin-update"
+  fi
+  [ -n "$CUR" ] && echo "$CUR" >"$R/previous"
+  rm -f "$R/skip-commit"
+  status installed "running ${SHA:0:12} ($BRANCH); previous: ${CURSHA:0:12}"
+  exit 0
+fi
+skip "$SHA"
+say "the new version did not come up healthy; last log lines:"; journal
+stop_unit || true
+back_to "$CUR" "$NEWDB" "${SHA:0:12} did not come up healthy"
+rm_copy "$NEWDB"; rm -rf "${R:?}/$VDIR"
+die "${SHA:0:12} did not come up healthy; the previous version and its database are back"

@@ -1,0 +1,28 @@
+# Griffin host install: one update run (deploy/host/griffin-update). Started by griffin-update.timer,
+# or by hand: `sudo systemctl start griffin-update` (system scope) / `systemctl --user start griffin-update`.
+# It runs in its own unit, never inside griffin.service: stopping griffin kills everything in its cgroup.
+# Template: replace @USER@, @HOME@ and @SRC@ like griffin.service. For a user-scope install
+# (GRIFFIN_UNIT_SCOPE=user) delete the User= line and install it under ~/.config/systemd/user/.
+[Unit]
+Description=Griffin update (newest commit of the chosen branch, health-checked, rolls back)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=@USER@
+Environment=HOME=@HOME@
+Environment=PATH=@HOME@/.local/bin:@HOME@/.npm-global/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+# The script is copied out of the code it replaces, so an update never runs from a tree it deletes.
+ExecStart=@HOME@/.griffin/griffin-update --auto
+# A build plus up to 30 minutes of waiting for idle chats.
+TimeoutStartSec=3h
+# A stop (or shutdown) mid-switch: TERM goes to the script only, which ignores it from the stop of
+# griffin on and finishes the switch or the rollback (usually under a minute; with the default
+# health waits the worst case is longer than this timeout). The kill that ends a longer one is
+# repaired by the next run. 11 = another update held the lock.
+KillMode=mixed
+TimeoutStopSec=10min
+SuccessExitStatus=11
+Nice=10
+MemoryMax=4G
