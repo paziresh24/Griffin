@@ -864,6 +864,9 @@ summary() {
   line "Uninstall" "curl -fsSL $INSTALL_URL | sh -s -- --uninstall   ${DIM}(keeps your data)$R0"
   line "Logs" "${_sudo}docker logs -f $NAME"
   printf '  %s%s%s\n\n' "$GRN" "$BOT" "$R0"
+  if [ "$ACCESS" = local ] && [ -z "$PUBLIC_URL" ] && [ "$BIND" = 127.0.0.1 ] && [ -n "$PUBLIC_IP" ]; then
+    note "Griffin answers only on this machine. To open it from anywhere with HTTPS: … | sh -s -- --reconfigure"
+  fi
   rm -f "$LOG"
 }
 
