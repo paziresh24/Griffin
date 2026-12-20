@@ -8,7 +8,8 @@ import { isRtl, t } from "../i18n.js";
 
 // The enabled modules' buttons on a chat's header (module.json chatActions). Each opens that
 // module's own screen in a dialog with the chat — its id, title and recent messages (chatDigest).
-// The screen does the rest through its module's actions; closing the dialog does nothing.
+// The screen does the rest through its module's actions; closing the dialog does nothing. `messages`
+// may be a function: read when the dialog opens, so a streaming chat does not redraw the buttons.
 export function ModuleChatActions({ modules, chat, messages }) {
   const [open, setOpen] = useState(null); // { module, action }
   const items = moduleChatActions(modules).filter(({ module, action }) => moduleView(module.id, action.view));
@@ -23,7 +24,7 @@ export function ModuleChatActions({ modules, chat, messages }) {
           </button>
         );
       })}
-      <ModuleActionDialog open={open} props={open ? { chat: { id: chat.id, title: chat.title || "", messages: chatDigest(messages) } } : null} onClose={() => setOpen(null)} />
+      <ModuleActionDialog open={open} props={open ? { chat: { id: chat.id, title: chat.title || "", messages: chatDigest(typeof messages === "function" ? messages() : messages) } } : null} onClose={() => setOpen(null)} />
     </>
   );
 }

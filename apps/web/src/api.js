@@ -1,6 +1,6 @@
 import { setNextStepReturns } from "./assist.js";
 import { setEnterKey } from "./touch.js";
-import { startTransition, useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { startTransition, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { emptyTimeline } from "@griffin/timeline";
 import { createTimelineMemo } from "./timeline-memo.js";
 import { lang } from "./i18n.js";
@@ -254,11 +254,37 @@ export { catchUpTimeline };
 // for events after the last one it holds, and the server replays only newer ones, so nothing is
 // duplicated or lost; a stream the browser gave up on is reopened. A chat opened before in this
 // tab is shown from memory at once (timeline-memo.js) while the server is asked for anything newer.
-export function useTimeline(chatId) {
-  const [state, setState] = useState({ chatId: null, timeline: EMPTY, connection: "idle" });
+//
+// The events themselves go through `source` ({ get, subscribe }), not React state: App holds this
+// hook, and a state change per streamed frame redrew the whole page — header, composer, pickers,
+// every closed popover — ~50 times in 12 s of streaming. Only what reads the source (the runtime,
+// useTimeline) follows the stream; the hook's own state changes with the connection and `earlier`.
+export function useTimelineSource(chatId) {
+  const [state, setState] = useState({ chatId: null, connection: "idle", earlier: 0 });
   const [reloadKey, setReloadKey] = useState(0);
   const reloaded = useRef(0);
   const openRef = useRef(null);
+  const wanted = useRef(chatId);
+  wanted.current = chatId;
+  const live = useRef(null);
+  live.current ||= { chatId: null, timeline: EMPTY, listeners: new Set() };
+  const source = useMemo(
+    () => ({
+      subscribe: (fn) => {
+        live.current.listeners.add(fn);
+        return () => live.current.listeners.delete(fn);
+      },
+      // Until the stream of a newly chosen chat has shown, the held copy belongs to the previous one:
+      // show the remembered copy (or nothing), never another chat's thread.
+      get: () => {
+        const id = wanted.current;
+        if (!id) return EMPTY;
+        if (live.current.chatId === id) return live.current.timeline;
+        return memo.recall(id)?.timeline || EMPTY;
+      },
+    }),
+    [],
+  );
   const reconnect = useCallback(() => openRef.current?.retryNow(), []);
   const loadOlder = useCallback(() => openRef.current?.loadOlder() ?? Promise.resolve(false), []);
 
@@ -286,7 +312,14 @@ export function useTimeline(chatId) {
       onShow: ({ timeline, rev, connection }) => {
         if (!alive) return;
         memo.remember(chatId, timeline, rev);
-        startTransition(() => setState({ chatId, timeline, connection }));
+        const held = live.current;
+        if (held.chatId !== chatId || held.timeline !== timeline) {
+          held.chatId = chatId;
+          held.timeline = timeline;
+          for (const fn of held.listeners) fn();
+        }
+        const earlier = timeline.earlier || 0;
+        startTransition(() => setState((s) => (s.chatId === chatId && s.connection === connection && s.earlier === earlier ? s : { chatId, connection, earlier })));
       },
     });
     return () => {
@@ -298,12 +331,17 @@ export function useTimeline(chatId) {
     };
   }, [chatId, reloadKey]);
 
-  // Until the effect for a newly chosen chat has run, state still belongs to the previous one:
-  // show the remembered copy (or nothing), never another chat's thread.
-  if (!chatId) return { timeline: EMPTY, connection: "idle", reconnect, loadOlder };
-  if (state.chatId === chatId) return { timeline: state.timeline, connection: state.connection, reconnect, loadOlder };
+  if (!chatId) return { source, connection: "idle", earlier: 0, reconnect, loadOlder };
+  if (state.chatId === chatId) return { source, connection: state.connection, earlier: state.earlier, reconnect, loadOlder };
   const remembered = memo.recall(chatId);
-  return { timeline: remembered?.timeline || EMPTY, connection: remembered ? "refreshing" : "loading", reconnect, loadOlder };
+  return { source, connection: remembered ? "refreshing" : "loading", earlier: remembered?.timeline.earlier || 0, reconnect, loadOlder };
+}
+
+/** The timeline as React state: the component re-renders with every streamed frame. */
+export function useTimeline(chatId) {
+  const held = useTimelineSource(chatId);
+  const timeline = useSyncExternalStore(held.source.subscribe, held.source.get, held.source.get);
+  return { ...held, timeline };
 }
 
 // The last answer per path, for the whole page. The composer is mounted anew for every chat: its repo

@@ -1,10 +1,10 @@
 import { useAuthMe } from "./auth-me.js";
-import { Suspense, lazy, memo, startTransition, useCallback, useEffect, useMemo, useReducer, useRef, useState } from "react";
+import { Suspense, lazy, memo, startTransition, useCallback, useEffect, useMemo, useReducer, useRef, useState, useSyncExternalStore } from "react";
 import { Archive, ArrowUpLeft, ChevronDown, ChevronLeft, ChevronRight, Coins, GitCompare, Globe, ListChecks, Loader2, Menu, MessagesSquare, Network, PanelRightOpen, Pencil, Pin, PinOff, RotateCw, Share2, Square, SquareTerminal, Trash2, Wifi, WifiOff, Zap } from "lucide-react";
 import { AnimatePresence, motion } from "motion/react";
 import { Dialog, Popover } from "radix-ui";
 import { humanModelName } from "./model-names.js";
-import { api, navigate, preloadPolls, usePolling, useBrowserRoute, useChats, usePageRoute, useRoute, useServerLink, useTelegramPerson, useTimeline } from "./api.js";
+import { api, navigate, preloadPolls, usePolling, useBrowserRoute, useChats, usePageRoute, useRoute, useServerLink, useTelegramPerson, useTimelineSource } from "./api.js";
 import { connectionNotice } from "./timeline-memo.js";
 import { lastRun } from "@griffin/timeline";
 import { tabTitle } from "./tab-title.js";
@@ -300,7 +300,8 @@ export default function App() {
   useEffect(() => { preloadPolls(); prefetchPages(); }, []);
   useEffect(() => startClicks({ section: () => (window.location.hash.startsWith("#/settings") ? linkedSection(window.location.hash) || readSetting("griffin.settings.section", "") : "") }), []);
   const { chats, archived, groups, looseAt, sideChat, privateShare, loading: chatsLoading, failed: chatsFailed, retry: retryChats } = useChats();
-  const { timeline, connection, reconnect, loadOlder } = useTimeline(chatId);
+  // The stream reaches the runtime through a source, not App's state: see useTimelineSource.
+  const { source: timelineSource, connection, earlier, reconnect, loadOlder } = useTimelineSource(chatId);
   const notice = connectionNotice(connection);
   const listed = useMemo(() => [...chats, ...archived].find((c) => c.id === chatId) || null, [chats, archived, chatId]);
   const [fetchedChat, setFetchedChat] = useState(null);
@@ -659,7 +660,7 @@ export default function App() {
   const { plan: chatPlan, act: planAct } = useChatPlan(paneChat ? chatId : null, chat?.runStatus === "running");
   const planInfo = planSummary(chatPlan);
   // The chat's work floats beside the thread (WorkFloat.jsx): small while the pane is open or he minimized it.
-  const runTodos = useRunTodos(timeline);
+  const runTodos = useRunTodos(timelineSource);
   const todoDone = (runTodos || []).filter(todoClosed).length;
   // What waits for him (a proposal, a suggestion) stays above the chat box; only what runs floats.
   const showPlan = paneChat && planInfo.active && !planInfo.finished;
@@ -861,7 +862,7 @@ export default function App() {
                 </header>
                 <PageLoading />
               </div>
-            ) : <GriffinRuntime key={runtimeKeyRef.current.key} chatId={chatId} timeline={timeline} settings={settings} kept={chat?.kept || []} onError={onError}>
+            ) : <GriffinRuntime key={runtimeKeyRef.current.key} chatId={chatId} source={timelineSource} settings={settings} kept={chat?.kept || []} onError={onError}>
               <ChatChildrenContext.Provider value={chat?.children || NO_CHILDREN}>
               <ChatRecord.Provider value={chat}>
               <Thread
@@ -957,7 +958,7 @@ export default function App() {
                     <div className="g-head-tools flex shrink-0 items-center gap-1">
                     {paneChat ? <span className={nova ? "hidden sm:inline-flex" : "inline-flex"}><PaneButton pane={pane} dispatch={paneDispatch} summary={planInfo} available={paneAvailable} counts={{ plan: planInfo.active ? `${num(planInfo.done)}/${num(planInfo.total)}` : "", side: side.sides.length ? num(side.sides.length) : "" }} layout={novaLayout} setLayout={setNovaLayout} terminalOpen={novaTermOpen} onToggleTerminal={nova ? () => setNovaTermOpen((v) => !v) : null} /></span> : null}
                     {chat?.parentChatId && chat.runStatus === "running" ? <StopChatButton id={chat.id} /> : null}
-                    {chatId ? <ModuleChatActions modules={moduleList} chat={chat ? { ...chat, id: chatId } : { id: chatId }} messages={timeline?.messages} /> : null}
+                    {chatId ? <ModuleChatActions modules={moduleList} chat={chat ? { ...chat, id: chatId } : { id: chatId }} messages={() => timelineSource.get().messages} /> : null}
                     <span className={nova ? "hidden sm:inline-flex" : "inline-flex"}><ShareButton chatId={chatId} privateShare={privateShare} /></span>
                     {nova && chatId ? (
                       <button type="button" onClick={() => newChatIn()} className="g-nova-mob-btn inline-flex size-9 shrink-0 items-center justify-center rounded-xl text-muted-foreground hover:bg-muted hover:text-foreground md:hidden" aria-label={t("گفتگوی جدید")} title={t("گفتگوی جدید")}>
@@ -1009,7 +1010,7 @@ export default function App() {
                 agent={settings.agent}
                 fresh={!chatId}
                 loading={Boolean(chatId) && connection === "loading"}
-                earlier={timeline.earlier || 0}
+                earlier={earlier}
                 onLoadEarlier={loadOlder}
                 board={board}
                 recentTitles={recentTitles}
@@ -1055,10 +1056,10 @@ export default function App() {
           {!page && chat?.mother ? <MotherPanel key={chat.id} chat={chat} sheet={panelSheet} onCloseSheet={() => setPanelSheet(false)} /> : null}
           {!page && chat?.global ? <GlobalPanel key={chat.id} chat={chat} sheet={panelSheet} onCloseSheet={() => setPanelSheet(false)} /> : null}
           {!page && paneChat && chatId && pane.open ? (
-            <ChatPane
+            <LiveMessages source={timelineSource}>{(messages) => <ChatPane
               chatId={chatId}
               chat={chat}
-              messages={timeline?.messages}
+              messages={messages}
               pane={pane}
               dispatch={paneDispatch}
               available={paneAvailable}
@@ -1073,7 +1074,7 @@ export default function App() {
               terminalOpen={novaTermOpen}
               onToggleTerminal={() => setNovaTermOpen((v) => !v)}
               onDockTerminal={() => { paneDispatch({ type: "removeTab", id: "terminal" }); setNovaTermOpen(true); }}
-            />
+            />}</LiveMessages>
           ) : null}
           {/* «جای بخش‌ها: نوار کناری» (SectionNav.jsx): the far edge of the screen; nothing otherwise. */}
           <NavRail />
@@ -1284,25 +1285,43 @@ function NovaTitleMenu({ chat, privateShare = false, onDeleted, paneViews = [], 
 
 const todoClosed = (todo) => /complete|done|cancel/i.test(todo.status);
 
-// The engine's own steps of the run in progress (TodoWrite, updateTodos, todo_write), or null.
-function useRunTodos(timeline) {
-  return useMemo(() => {
-    // The whole run: a steered message splits it, and the list may sit in an earlier piece.
-    const message = lastRun(timeline.messages);
-    if (!message || message.status !== "running") return null;
-    for (let j = message.parts.length - 1; j >= 0; j -= 1) {
-      const part = message.parts[j];
-      // Cursor's updateTodos, Claude's TodoWrite, the openai engine's todo_write.
-      if (part.type === "tool" && /^(updateTodos|TodoWrite|todo_write)$/.test(part.name)) {
-        const { result, isError } = unwrapResult(part);
-        // A call the engine refused set no steps; an earlier one may have.
-        if (isError) continue;
-        const list = todoList(result?.todos);
-        return list.length ? list : todoList(part.args?.todos);
-      }
+// What reads the open chat's messages as they stream (the pane, a module's chat action): only it redraws.
+function LiveMessages({ source, children }) {
+  return children(useSyncExternalStore(source.subscribe, source.get, source.get).messages);
+}
+
+// The engine's own steps of the run in progress (TodoWrite, updateTodos, todo_write), or null. App
+// redraws when the list itself changes, not with every streamed piece of the run.
+function useRunTodos(source) {
+  const last = useRef({ timeline: null, todos: null, key: "null" });
+  const read = () => {
+    const timeline = source.get();
+    const held = last.current;
+    if (held.timeline === timeline) return held.todos;
+    const todos = runTodosOf(timeline);
+    const key = JSON.stringify(todos);
+    last.current = { timeline, todos: key === held.key ? held.todos : todos, key };
+    return last.current.todos;
+  };
+  return useSyncExternalStore(source.subscribe, read, read);
+}
+
+function runTodosOf(timeline) {
+  // The whole run: a steered message splits it, and the list may sit in an earlier piece.
+  const message = lastRun(timeline.messages);
+  if (!message || message.status !== "running") return null;
+  for (let j = message.parts.length - 1; j >= 0; j -= 1) {
+    const part = message.parts[j];
+    // Cursor's updateTodos, Claude's TodoWrite, the openai engine's todo_write.
+    if (part.type === "tool" && /^(updateTodos|TodoWrite|todo_write)$/.test(part.name)) {
+      const { result, isError } = unwrapResult(part);
+      // A call the engine refused set no steps; an earlier one may have.
+      if (isError) continue;
+      const list = todoList(result?.todos);
+      return list.length ? list : todoList(part.args?.todos);
     }
-    return null;
-  }, [timeline]);
+  }
+  return null;
 }
 
 function TodoProgress({ todos }) {
