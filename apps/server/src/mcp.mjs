@@ -17,8 +17,6 @@ const HEARTBEAT_MS = 5_000;
 export const WAIT_CAP_JSON = 12;
 export const WAIT_CAP_SSE = 55;
 
-export { MCP_TOOLS };
-
 // Who the peer is talking to. Every MCP client gets it at initialize.
 export const peerGuide = () =>
   `You are talking to ${PERSONA.latin} (${PERSONA.name}), the assistant of ${ownerSignatureName() || OWNER.name}; ${currentProduct().latin} is the product it runs on, not its name.`;

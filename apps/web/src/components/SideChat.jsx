@@ -1,50 +1,19 @@
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
-import { ArrowUp, History, PanelLeft, PanelRight, X } from "lucide-react";
+import { ArrowUp, History, X } from "lucide-react";
 import { api, useTimeline } from "../api.js";
 import { textDir } from "../dir.js";
 import { sideQuoteKey, sidePaths } from "../side.js";
 import { quoteStore, withQuotes } from "../quotes.js";
 import { QuoteList } from "./QuoteChip.jsx";
 import { GriffinRuntime } from "../runtime.jsx";
-import { isRtl, num, t } from "../i18n.js";
+import { isRtl, t } from "../i18n.js";
 import { Thread } from "./Thread.jsx";
 import { shiftEnterSends, submitMode, useTouchPrimary } from "../touch.js";
 import { useFlag } from "../ui-prefs.js";
 
-// The side panel sits on the reading end's far side: left in RTL, right in LTR.
-const SideIcon = isRtl ? PanelLeft : PanelRight;
-
 // Side chat: a separate question next to a chat, without adding to it. It starts
 // with that chat's conversation as context (server: seedTurns). A panel beside the thread on a
 // desktop, a full-screen sheet on a phone; closing only hides it.
-
-/** Header button that opens the side chat of the current chat; count = this chat's side chats. */
-export function SideChatButton({ open, onClick, count = 0 }) {
-  // The "headerCounts" flag (ui-prefs.js): the compact chip.
-  const compact = useFlag("headerCounts");
-  if (compact) {
-    return (
-      <button type="button" onClick={onClick} className="kc-chip" data-state={open ? "open" : undefined} aria-pressed={open} aria-label={t("چت کناری")} title={t("چت کناری: یک سؤال جدا، بدون به‌هم‌زدن این گفتگو")}>
-        <SideIcon />
-        <span className="kc-chip-label">{t("چت کناری")}</span>
-        {count ? <span className="opacity-70">{num(count)}</span> : null}
-      </button>
-    );
-  }
-  return (
-    <button
-      type="button"
-      onClick={onClick}
-      aria-pressed={open}
-      className={`g-chip flex items-center gap-1 rounded-lg px-2 py-1 text-xs hover:bg-muted ${open ? "bg-muted text-foreground" : "text-muted-foreground"}`}
-      title={count ? t("چت کناری ({n}): یک سؤال جدا، بدون به‌هم‌زدن این گفتگو", { n: num(count) }) : t("چت کناری: یک سؤال جدا، بدون به‌هم‌زدن این گفتگو")}
-    >
-      <SideIcon className="size-4" />
-      <span className="hidden sm:inline">{t("چت کناری")}</span>
-      {count ? <span className="tabular-nums opacity-70">{num(count)}</span> : null}
-    </button>
-  );
-}
 
 // Loaded with the parent (not only when open) so the top button can show how many there are.
 export function useSideChats(parentId, dispatch, again) {

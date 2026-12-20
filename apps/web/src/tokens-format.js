@@ -190,25 +190,6 @@ export function formatReset(iso, now = new Date()) {
   return t("بازنشانی {day} {clock} {half}", { day: DAYS[at.getDay()], clock: `${hh % 12 || 12}:${String(at.getMinutes()).padStart(2, "0")}`, half: hh < 12 ? t("صبح") : t("عصر") });
 }
 
-const PLANS = { ultra: "Ultra", max: "Max", pro: "Pro", team: "Team", enterprise: "Enterprise" };
-export const planName = (plan) => (plan ? PLANS[plan] || plan : "");
-
-export function limitLabel(row) {
-  if (row.label === "session") return t("محدودیت ۵ ساعته");
-  if (row.label === "weekly") return t("هفتگی · همهٔ مدل‌ها");
-  return t("هفتگی · {model}", { model: row.model || "" });
-}
-
-// Why the plan limits are missing, in the owner's words (the server's reason is English).
-export function limitsProblem(reason) {
-  const r = String(reason || "");
-  if (/do not apply/.test(r)) return t("این ورود سقف اشتراک ندارد (کلید API یا سرویس دیگر)؛ با اشتراک Claude وارد شو تا سقف‌ها دیده شوند.");
-  if (/could not answer/.test(r)) return t("Claude Code جواب نداد؛ چند دقیقه بعد دوباره باز کن.");
-  if (/no limit windows/.test(r)) return t("Claude Code عددی برنگرداند؛ بعد از اولین گفتگو با Claude دوباره ببین.");
-  if (/not configured/.test(r)) return t("حساب Claude وصل نیست؛ در «موتورها» واردش شو.");
-  return t("در دسترس نیست؛ کمی بعد دوباره باز کن.");
-}
-
 // ---- Daily per-chat breakdown (GET /api/usage/tokens?date=YYYY-MM-DD) ----
 
 export const formatUsd = (n) => `$${Number(n || 0).toFixed(n >= 100 ? 0 : n >= 10 ? 1 : 2)}`;

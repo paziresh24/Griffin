@@ -27,11 +27,6 @@ export const MODES = [
   { value: "agent", label: t("بدون پرسیدن"), icon: InfinityIcon, hint: t("هیچ محدودیتی ندارد: بدون بازبین، بدون کارت تأیید، بدون گارد؛ فقط وقتی منظورتان روشن نیست می‌پرسد") },
 ];
 
-const PROVIDERS = [
-  { value: "cursor", label: "Cursor", hint: t("ایجنت Cursor (مدل‌های حساب Cursor)") },
-  { value: "claude", label: "Claude", hint: t("Claude Agent SDK مستقیم از Anthropic") },
-];
-
 // The doctor's report, shared by every composer and the new-chat card. It makes a real call per
 // engine, so it is asked at most once per 15 minutes per page.
 let doctorCache = { at: 0, promise: null };
@@ -337,67 +332,6 @@ export function AgentPicker({ agent, onChange, onAdd = null, locked = false, cla
               </button>
             ) : null}
           </Command>
-        </Popover.Content>
-      </Popover.Portal>
-    </Popover.Root>
-  );
-}
-
-export function ProviderPicker({ provider = "cursor", onChange, compact = false, icons = false }) {
-  const [open, setOpen] = useState(false);
-  const meta = PROVIDER_META[provider] || PROVIDER_META.cursor;
-  const label = meta.label;
-  const showLabel = !icons || open;
-
-  return (
-    <Popover.Root open={open} onOpenChange={setOpen}>
-      <Popover.Trigger asChild>
-        <button
-          type="button"
-          aria-label={t("موتور: {label}", { label })}
-          title={label}
-          className={`press flex h-8 shrink-0 items-center justify-center rounded-full bg-muted text-muted-foreground transition-colors hover:text-foreground data-[state=open]:bg-accent data-[state=open]:text-foreground ${
-            icons
-              ? showLabel
-                ? "max-w-36 gap-1 px-2.5 text-[11px]"
-                : "w-8"
-              : compact
-                ? "h-auto max-w-36 gap-1.5 px-2.5 py-1 text-[11px]"
-                : "h-auto max-w-40 gap-1.5 px-3 py-1.5 text-xs"
-          }`}
-        >
-          <Bot className="size-3.5 shrink-0 text-primary" />
-          {showLabel ? (
-            <>
-              <span className="truncate ltr">{label}</span>
-              <ChevronsUpDown className="size-3 shrink-0 opacity-60" />
-            </>
-          ) : null}
-        </button>
-      </Popover.Trigger>
-      <Popover.Portal>
-        <Popover.Content align="end" side="top" sideOffset={8} className="pop z-50 w-64 overflow-hidden rounded-xl border bg-card p-1 shadow-xl">
-          {PROVIDERS.map((p) => {
-            const selected = provider === p.value;
-            return (
-              <button
-                key={p.value}
-                type="button"
-                onClick={() => {
-                  onChange(p.value);
-                  setOpen(false);
-                }}
-                className="flex w-full cursor-pointer items-start gap-2 rounded-lg px-2.5 py-2 text-start text-sm hover:bg-muted data-[selected=true]:bg-muted"
-                data-selected={selected}
-              >
-                <span className="min-w-0 flex-1">
-                  <span className="block truncate font-medium ltr">{p.label}</span>
-                  <span className="block text-xs text-muted-foreground">{p.hint}</span>
-                </span>
-                {selected ? <Check className="mt-0.5 size-4 shrink-0 text-primary" /> : null}
-              </button>
-            );
-          })}
         </Popover.Content>
       </Popover.Portal>
     </Popover.Root>

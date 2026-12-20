@@ -101,6 +101,3 @@ function cascade(manifests, next, turnOff) {
     }
   }
 }
-
-/** The ids that fill a slot among the modules on. */
-export const providersOf = (manifests, on, slot) => [...on].filter((id) => manifests.get(id)?.provides.includes(slot));

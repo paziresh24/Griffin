@@ -14,7 +14,6 @@ import { fetchPublic } from "./media.mjs";
 
 export const WEB_SEARCH_TOOL = "web_search";
 export const WEB_FETCH_TOOL = "web_fetch";
-export const WEB_TOOL_NAMES = Object.freeze([WEB_SEARCH_TOOL, WEB_FETCH_TOOL]);
 
 const UA = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36";
 const MAX_BODY_BYTES = 3 * 1024 * 1024;

@@ -34,12 +34,6 @@ export function groupOrder(groups, looseAt) {
   return [...ids.slice(0, at), LOOSE, ...ids.slice(at)];
 }
 
-/** Which half of a row the pointer is in: true when it is the lower half (drop after). */
-export const dropAfter = (event) => {
-  const box = event.currentTarget.getBoundingClientRect();
-  return event.clientY > box.top + box.height / 2;
-};
-
 /**
  * The change a chat dropped on a section makes: into a group, out of every group («بدون گروه» or the
  * plain recent list), or pinned. null when nothing would change (its own section, or a drop zone that

@@ -46,7 +46,6 @@ export const NovaHelpIcon = make("\ue088", 16);
 export const NovaFolderPlusIcon = make("\ue074", 15);
 export const NovaShareIcon = make("\ue0d9", 16);
 export const NovaListChecksIcon = make("\ue040", 16);
-export const NovaMessageIcon = make("\ue031", 16);
 
 // Exact Anthropicons mapping for Settings modal navigation icons (by PAGE_ICONS key)
 export const NOVA_SETTINGS_GLYPHS = {
@@ -68,7 +67,6 @@ export const NOVA_SETTINGS_GLYPHS = {
 };
 
 export const NovaCopyIcon = make("\ue056", 15);
-export const NovaGitBranchIcon = make("\ue07a", 15);
 
 // Exact Anthropicons mapping for Sidebar navigation sections (built-in & module sections)
 export const NOVA_SECTION_GLYPHS = {
