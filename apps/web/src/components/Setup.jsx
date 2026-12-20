@@ -1742,7 +1742,7 @@ export function TelegramStep({ onNext, optional, onPaired = null }) {
           )}
         </div>
       )}
-      <button type="button" onClick={onNext} className="press rounded-lg border px-4 py-2 text-sm">{done ? t("بعدی") : optional ? t("فعلاً نه") : t("رد شدن")}</button>
+      {onNext ? <button type="button" onClick={onNext} className="press rounded-lg border px-4 py-2 text-sm">{done ? t("بعدی") : optional ? t("فعلاً نه") : t("رد شدن")}</button> : null}
     </div>
   );
 }

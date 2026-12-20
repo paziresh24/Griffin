@@ -4,7 +4,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import {
-  connectionLine, initialOf, isNoReply, isSystemText, legacyThreads, messageAuthor, motherName, noteLine, noteMessage, othersThreads, peopleSections, personChip, pollStore,
+  accountConnected, connectionLine, initialOf, isNoReply, isSystemText, legacyThreads, messageAuthor, motherName, noteLine, noteMessage, othersThreads, peopleSections, personChip, pollStore,
   sentStatus, stateChip, reminderFrame, stripSender, threadState, userSide, waitingKind, waitingSend, watchHint,
 } from "../src/telegram.js";
 
@@ -333,4 +333,12 @@ test("telegram chat view: mode, folders, sources and grouped rows", async () => 
   assert.deepEqual(msgs.map((r) => [r.first, r.last]), [[true, false], [false, true], [true, true], [true, true]]);
   assert.equal(msgs[2].replyTo.id, "10");
   assert.equal(msgs[3].replyTo.id, "1700");
+});
+
+test("an account to answer from: missing or «none» is not connected", () => {
+  assert.equal(accountConnected(null), false);
+  assert.equal(accountConnected({ account: null }), false);
+  assert.equal(accountConnected({ account: { state: "none" } }), false);
+  assert.equal(accountConnected({ account: { state: "error" } }), true);
+  assert.equal(accountConnected({ account: { state: "polling" } }), true);
 });

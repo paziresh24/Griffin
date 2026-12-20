@@ -1,18 +1,19 @@
-import { useEffect, useState, useSyncExternalStore } from "react";
+import { lazy, Suspense, useEffect, useState, useSyncExternalStore } from "react";
 import { Popover } from "radix-ui";
 import { Switch as UiSwitch } from "./Switch.jsx";
-import { ChevronDown, Loader2, Network, Pencil, Square, X } from "lucide-react";
+import { ArrowRight, ChevronDown, Loader2, Network, Pencil, Square } from "lucide-react";
 import { toast } from "sonner";
 import { api, navigate } from "../api.js";
 import { BRAND, readSetting, writeSetting } from "../brand.js";
 import { uiFlag, uiPrefsReady, useFlag } from "../ui-prefs.js";
 import { TelegramFolders } from "./TelegramChat.jsx";
+import { NovaSheet, useIsMobile } from "./NovaSheet.jsx";
 import { ago } from "../chat-list.js";
 import { isRtlText } from "../dir.js";
 import { exactTime } from "../elapsed.js";
 import { isRtl, locale, num, t } from "../i18n.js";
 import {
-  PICKUPS, clock, connectionLine, initialOf, legacyThreads, messageAuthor, motherName, noteLine, othersThreads, peopleSections, personChip, pollStore, stateChip, threadState,
+  PICKUPS, accountConnected, clock, connectionLine, initialOf, legacyThreads, messageAuthor, motherName, noteLine, othersThreads, peopleSections, personChip, pollStore, stateChip, threadState,
   waitingKind, waitingSend, watchHint,
 } from "../telegram.js";
 import { useAction, useKeyedAction } from "../action.js";
@@ -102,11 +103,43 @@ export async function openGlobal(replace = false) {
   }
 }
 
+// The wizard's connect cards (Setup.jsx, loaded only here).
+const TelegramStep = lazy(() => import("./Setup.jsx").then((m) => ({ default: m.TelegramStep })));
+const openDeskIfConnected = () => api(FEED).then((feed) => (accountConnected(feed) ? openGlobal(true) : refreshTelegram()), () => {});
+
+// No Telegram account yet: the three ways to connect, not a desk chat that can do nothing (UX review 12-20).
+function TelegramConnect() {
+  return (
+    <div className="scrollbar-thin h-full overflow-y-auto">
+      <header className="flex items-center gap-1 border-b px-2 py-1.5">
+        <button type="button" onClick={() => navigate(null)} className="press flex size-11 items-center justify-center rounded-full hover:bg-muted" aria-label={t("بازگشت")}>
+          <ArrowRight className="rtl-mirror size-4" />
+        </button>
+        <h1 className="text-base font-semibold">{t("تلگرام")}</h1>
+      </header>
+      <div className="mx-auto max-w-lg space-y-4 px-4 py-6">
+        <p className="text-sm leading-6 text-muted-foreground">{t("{name} می‌تواند از طرف شما در تلگرام به همکاران جواب بدهد. اول یک راه اتصال انتخاب کنید:", { name: BRAND.name })}</p>
+        <Suspense fallback={<Loader2 className="mx-auto size-5 animate-spin text-muted-foreground" />}>
+          <TelegramStep onPaired={openDeskIfConnected} />
+        </Suspense>
+      </div>
+    </div>
+  );
+}
+
 // #/telegram and #/telegram/<person>: the person's mother chat when the watcher is on, else the
-// desk. replace(): Back must not land on this redirect again.
+// desk — or, with no account connected, the ways to connect one. replace(): Back must not land on
+// this redirect again.
 export function TelegramRedirect({ personId }) {
+  const [connect, setConnect] = useState(false);
   useEffect(() => {
-    if (!personId) return void openGlobal(true);
+    if (!personId) {
+      let alive = true;
+      api(FEED).then((feed) => alive && (accountConnected(feed) ? openGlobal(true) : setConnect(true)), () => alive && openGlobal(true));
+      return () => {
+        alive = false;
+      };
+    }
     let alive = true;
     // «تلگرام مثل خود تلگرام» draws this address itself (App.jsx): wait for the flags before leaving it.
     uiPrefsReady.then(() => {
@@ -123,6 +156,7 @@ export function TelegramRedirect({ personId }) {
       alive = false;
     };
   }, [personId]);
+  if (connect) return <TelegramConnect />;
   return <p className="py-10 text-center text-sm text-muted-foreground">{t("در حال باز کردن…")}</p>;
 }
 
@@ -353,24 +387,17 @@ export function WatchPill({ personId }) {
 
 // ---------- the side panel (beside the chat on a wide screen, a bottom sheet on a phone) ----------
 
+// A phone gets a real sheet (Radix: Esc, focus trap, Back closes it) instead of a hand-made overlay.
 function PanelShell({ sheet, onCloseSheet, children }) {
-  return (
-    <>
-      {sheet ? <div className="fixed inset-0 z-40 bg-black/40 md:hidden" onClick={onCloseSheet} /> : null}
-      <aside
-        className={`scrollbar-thin overflow-y-auto bg-card p-3 md:static md:z-auto md:block md:max-h-none md:w-72 md:shrink-0 md:rounded-none md:border-s md:border-t-0 md:bg-card/50 md:pb-3 md:shadow-none ${
-          sheet ? "fixed inset-x-0 bottom-0 z-50 max-h-[80dvh] rounded-t-2xl border-t pb-[max(env(safe-area-inset-bottom),0.75rem)] shadow-xl" : "hidden"
-        }`}
-      >
-        {sheet ? (
-          <button type="button" onClick={onCloseSheet} className="float-end rounded-lg p-1.5 text-muted-foreground hover:bg-muted md:hidden" aria-label={t("بستن")}>
-            <X className="size-4" />
-          </button>
-        ) : null}
-        {children}
-      </aside>
-    </>
-  );
+  const mobile = useIsMobile();
+  if (mobile) {
+    return (
+      <NovaSheet open={sheet} onOpenChange={(open) => !open && onCloseSheet()} title={t("تلگرام")}>
+        <div className="px-1 pb-2">{children}</div>
+      </NovaSheet>
+    );
+  }
+  return <aside className="scrollbar-thin w-72 shrink-0 overflow-y-auto border-s bg-card/50 p-3">{children}</aside>;
 }
 
 const Heading = ({ children }) => <h3 className="mb-1.5 mt-5 px-1 text-xs font-medium text-muted-foreground first:mt-0">{children}</h3>;
@@ -399,6 +426,7 @@ export function GlobalPanel({ chat, sheet, onCloseSheet }) {
   });
   const act = (item, action) => runAct(`${item.id}:${action}`, item, action);
   if (!chat) return null;
+  const connected = accountConnected(feed);
   const waiting = feed?.waiting || [];
   const threads = feed?.threads || [];
   return (
@@ -406,16 +434,21 @@ export function GlobalPanel({ chat, sheet, onCloseSheet }) {
       <details open={help} onToggle={(e) => toggleHelp(e.currentTarget.open)} className="g-box rounded-xl border bg-card px-3 py-2 text-xs leading-6">
         <summary className="cursor-pointer font-medium">{t("این بخش چطور کار می‌کند؟")}</summary>
         <p className="mt-1 text-muted-foreground">
-          {t("{name} از طرف شما در تلگرام جواب همکاران را می‌دهد. هر کسی که پاسخ خودکارش روشن است یک چت مادر دارد: پیام‌هایش آنجا می‌آید و هر کار واقعی‌اش یک ترد کنار همان چت می‌شود. در «🌐 {name} — همه» گزارش همه را می‌بینید و چیزهایی که منتظر شماست. آنچه اینجا می‌نویسید فقط به {name} می‌رسد، نه به همکار؛ هر پیامی که به همکار می‌رود یک کارت «📤 فرستاد» دارد.", { name: BRAND.name })}
+          {t("{name} از طرف شما در تلگرام به همکاران جواب می‌دهد. اینجا می‌بینید چه کرده و چه چیزی منتظر شماست. آنچه اینجا می‌نویسید فقط به {name} می‌رسد، نه به همکار.", { name: BRAND.name })}
         </p>
       </details>
 
+      {/* The switch tells the truth: with no account there is nothing to turn on, so it says so and offers the way to connect. */}
       <label className="mt-3 flex items-center justify-between gap-3 rounded-xl border px-3 py-2">
         <span className="text-xs">
-          {t("{name} در تلگرام:", { name: BRAND.name })} <b className={feed?.paused ? "text-muted-foreground" : "text-ok"}>{feed?.paused ? t("متوقف") : t("روشن")}</b>
+          {t("{name} در تلگرام:", { name: BRAND.name })}{" "}
+          <b className={!connected ? "text-bad" : feed.paused ? "text-muted-foreground" : "text-ok"}>{!connected ? t("وصل نیست") : feed.paused ? t("متوقف") : t("روشن")}</b>
         </span>
-        <Toggle checked={Boolean(feed) && !feed.paused} disabled={!feed} busy={pausing} onChange={(on) => pause(!on)} label={t("{name} در تلگرام", { name: BRAND.name })} title={t("متوقف: به هیچ پیامی جواب نمی‌دهد؛ پیام‌ها فقط ثبت می‌شوند")} />
+        <Toggle checked={connected && !feed.paused} disabled={!connected} busy={pausing} onChange={(on) => pause(!on)} label={t("{name} در تلگرام", { name: BRAND.name })} title={t("متوقف: به هیچ پیامی جواب نمی‌دهد؛ پیام‌ها فقط ثبت می‌شوند")} />
       </label>
+      {feed && !connected ? (
+        <button type="button" onClick={() => { window.location.hash = "/telegram"; }} className="press mt-2 w-full rounded-xl bg-primary px-3 py-2 text-sm font-medium text-primary-foreground">{t("وصل کردن تلگرام")}</button>
+      ) : null}
 
       <Heading>{t("منتظر شما ({n})", { n: num(waiting.length) })}</Heading>
       {waiting.length ? (

@@ -128,5 +128,8 @@
   "تبدیل به متن": "Transcribe",
   "در حال تبدیل…": "Transcribing…",
   "چیزی در پیام صوتی شنیده نشد.": "No speech detected in voice message.",
-  "دانلود صدا": "Download audio"
+  "دانلود صدا": "Download audio",
+  "{name} می‌تواند از طرف شما در تلگرام به همکاران جواب بدهد. اول یک راه اتصال انتخاب کنید:": "{name} can answer your colleagues on Telegram for you. First pick a way to connect:",
+  "{name} از طرف شما در تلگرام به همکاران جواب می‌دهد. اینجا می‌بینید چه کرده و چه چیزی منتظر شماست. آنچه اینجا می‌نویسید فقط به {name} می‌رسد، نه به همکار.": "{name} answers your colleagues on Telegram for you. Here you see what it did and what is waiting for you. What you type here reaches only {name}, never the colleague.",
+  "وصل کردن تلگرام": "Connect Telegram"
 }
