@@ -73,5 +73,9 @@
   "ساخته‌شده": "custom",
   "فکر کردن": "Thinking",
   "موتور را صفحهٔ «موتورها» تعیین می‌کند: هر ایجنت با اولین موتور آماده کار می‌کند و اگر خطا بدهد خودش به بعدی می‌رود.": "The Engines page decides the engine: every agent runs on the first ready engine and moves to the next on an error.",
-  "هر ایجنت نام، کار، دستور کار و ابزارهای خودش را دارد. برای دیدن و ویرایش روی کارت بزنید؛ ایجنت تازه را هم از همین‌جا بسازید.": "Each agent has its own name, job, instructions and tools. Tap a card to see and edit it; make a new agent here too."
+  "هر ایجنت نام، کار، دستور کار و ابزارهای خودش را دارد. برای دیدن و ویرایش روی کارت بزنید؛ ایجنت تازه را هم از همین‌جا بسازید.": "Each agent has its own name, job, instructions and tools. Tap a card to see and edit it; make a new agent here too.",
+  "چه کسی صدایش می‌زند": "Who may call it",
+  "همهٔ ابزارهایش": "all of its tools",
+  "هیچ ابزاری": "no tools",
+  "هر کسی که اینجا نیست (ایجنت دیگر، زمان‌بند…) هیچ ابزاری از این ایجنت نمی‌گیرد.": "Anyone not listed here (another agent, the scheduler…) gets none of this agent’s tools."
 }

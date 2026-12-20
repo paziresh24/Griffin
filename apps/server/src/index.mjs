@@ -17,7 +17,7 @@ import { createDualServer, loadTls, parseTrustedProxies } from "./listen.mjs";
 import { ASK_REQUESTER_TOOL, ASK_TOOL, createAsks } from "./asks.mjs";
 import { isStandingClaim, ownerClaim, ownerReached, trackOwnerReach, unaskedWaitNudge, unbackedAnswerNudge, waitingOnOwner } from "./owner-reach.mjs";
 import { ASK_AGENT_TOOL, CONSULT_TOOL, DELEGATE_TOOL, RUN_WORKERS_TOOL, SUBTASKS_TOOL, CONSULT_MAX_TURNS, CONSULT_WITHHELD, WRITE_LANE_TOOLS, consultCandidates, consultOf, createPeers, resolveConsultAccounts } from "./peers.mjs";
-import { approvePendingNotes, createKnowledge, createKnowledgeTouchGate, deleteNote, knowledgeAutoApprove, editNote, injectableNotes, listAgentNotes, listTrash, purgeNote, playbookIndex, readAudit, relevantNotes, restoreNote, reviewedRunbooks, setNoteReviewed } from "./knowledge.mjs";
+import { approvePendingNotes, createKnowledge, createKnowledgeTouchGate, createNote, deleteNote, knowledgeAutoApprove, editNote, injectableNotes, listAgentNotes, listTrash, purgeNote, playbookIndex, readAudit, relevantNotes, restoreNote, reviewedRunbooks, setNoteReviewed } from "./knowledge.mjs";
 import { createChatTrust } from "./knowledge-trust.mjs";
 import { createOwnerExecTrust, markOwnerExec } from "./owner-exec.mjs";
 import { DEFAULT_TZ } from "./jobs/cron.mjs";
@@ -135,7 +135,7 @@ import { createSourceTools, INCIDENT_SUGGEST } from "./incidents/tools.mjs";
 import { startSuggestedChat } from "./suggest-start.mjs";
 import { createBusinessSource } from "./incidents/business.mjs";
 import { bindChatTools, createAgentSettingsTools } from "./agents/settings-tools.mjs";
-import { createCustomAgent, customCallers, MAX_INSTRUCTIONS } from "./agents/create.mjs";
+import { callersAfterToolChange, createCustomAgent, explicitCallers, MAX_INSTRUCTIONS } from "./agents/create.mjs";
 import { agentCwd, prepareAgentWorkspaces } from "./agents/workspaces.mjs";
 import {
   ACCOUNT_KINDS,
@@ -6141,6 +6141,15 @@ const app = createApp({
       if (out.error) return c.json({ error: out.error }, /^no such note|not in the trash/.test(out.error) ? 404 : 400);
       return c.json({ ok: true, notes: listAgentNotes(KNOWLEDGE_ROOT, agent).map(withAutoTrust(agent)), ...extra });
     };
+    // Owner-only: a new note (title, body, optional file name; reviewed:true puts it in prompts at once).
+    api.post("/api/knowledge/:agent/note", async (c) => {
+      const agent = c.req.param("agent");
+      if (!store.getAgentProfile(agent)) return c.json({ error: "unknown agent" }, 404);
+      const body = await c.req.json().catch(() => ({}));
+      const out = createNote(KNOWLEDGE_ROOT, agent, { file: body.file || null, title: body.title, body: body.body, reviewed: body.reviewed === true }, { by: { kind: "owner" } });
+      if (out.error) return c.json({ error: out.error }, /^note exists/.test(out.error) ? 409 : 400);
+      return c.json({ ok: true, file: out.file, notes: listAgentNotes(KNOWLEDGE_ROOT, agent).map(withAutoTrust(agent)) }, 201);
+    });
     api.put("/api/knowledge/:agent/note", async (c) => {
       const agent = c.req.param("agent");
       if (!store.getAgentProfile(agent)) return c.json({ error: "unknown agent" }, 404);
@@ -6302,7 +6311,7 @@ const app = createApp({
       // instructions on top of its written rules (prompt.mjs buildRules).
       if (typeof body.instructions === "string") {
         if (body.instructions.length > MAX_INSTRUCTIONS) return c.json({ error: `دستور حداکثر ${MAX_INSTRUCTIONS} نویسه است` }, 400);
-        patch.meta = { ...(patch.meta || {}), instructions: body.instructions.trim() };
+        patch.instructions = body.instructions.trim();
       }
       if (typeof body.provider === "string" && kindOf(body.provider)) patch.provider = body.provider;
       if (typeof body.model === "string") patch.model = body.model.trim() || null;
@@ -6325,6 +6334,7 @@ const app = createApp({
           patch.model = first.model;
         }
       }
+      const before = store.getAgentProfile(id);
       if (Array.isArray(body.enable)) {
         store.enableAgentTools(id, body.enable);
       }
@@ -6332,9 +6342,12 @@ const app = createApp({
         store.disableAgentTools(id, body.disable);
       }
       let updated = Object.keys(patch).length ? store.updateAgentProfile(id, patch) : store.getAgentProfile(id);
-      // A made agent's quotas follow its tool list (the built-in ones keep theirs).
-      if (!updated.built_in && (Array.isArray(body.enable) || Array.isArray(body.disable))) {
-        updated = store.updateAgentProfile(id, { meta: { callers: customCallers(updated.tools) } });
+      // A made agent's quotas: rows the owner sent, else rows that follow its tool list (the built-in
+      // ones keep theirs). A row never names a tool the agent does not have.
+      if (!updated.built_in) {
+        const toolsChanged = Array.isArray(body.tools) || Array.isArray(body.enable) || Array.isArray(body.disable);
+        if (body.callers && typeof body.callers === "object") updated = store.updateAgentProfile(id, { meta: { callers: explicitCallers(body.callers, updated.tools) } });
+        else if (toolsChanged) updated = store.updateAgentProfile(id, { meta: { callers: callersAfterToolChange(before.meta?.callers, before.tools, updated.tools) } });
       }
       if (id === "griffin" && patch.label) renameAssistant(store, patch.label);
       return c.json({ agent: publicProfile(updated) });

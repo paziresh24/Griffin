@@ -1,7 +1,7 @@
 import { agentNameError } from "../identity.mjs";
 import { renameAssistant } from "../persona.mjs";
 import { thirdPartyKey } from "../related.mjs";
-import { createCustomAgent } from "./create.mjs";
+import { createCustomAgent, MAX_INSTRUCTIONS } from "./create.mjs";
 import { publicProfile, resolveEnabledTools, SELF_MGMT_TOOLS, unique } from "./profiles.mjs";
 import { normalizeProvider, PROVIDERS } from "../providers/index.mjs";
 
@@ -73,7 +73,7 @@ export function createAgentSettingsTools({ store, catalogNames, mayRename = (cha
       description:
         "Make a new specialist agent. The owner is asked first (it hands out tools), so state clearly what it is for. " +
         "label: its name (no punctuation, ≤32 chars). domain: one line on its line of work. instructions: how it should work " +
-        "(plain text, ≤6000 chars). tools: names from the tool catalog (agent_tools_list shows them); omit for a safe default " +
+        `(plain text, ≤${MAX_INSTRUCTIONS} chars). tools: names from the tool catalog (agent_tools_list shows them); omit for a safe default ` +
         "(ask, look up, report). It cannot be given agent-editing tools. No agent has an engine of its own: every agent runs on " +
         "the first ready engine of the Engines page (provider/model/models are ignored). The new agent's id is returned; call it with ask_agent/delegate.",
       inputSchema: {
@@ -311,7 +311,7 @@ export function createAgentSettingsTools({ store, catalogNames, mayRename = (cha
           label: { type: "string" },
           domain: { type: "string" },
           blurb: { type: "string" },
-          instructions: { type: "string", description: "Custom agent instructions (plain text, ≤6000 chars; custom agents only)" },
+          instructions: { type: "string", description: `Custom agent instructions (plain text, ≤${MAX_INSTRUCTIONS} chars; custom agents only)` },
         },
         additionalProperties: false,
       },
@@ -333,7 +333,7 @@ export function createAgentSettingsTools({ store, catalogNames, mayRename = (cha
         if (typeof args?.instructions === "string") {
           if (!isCustom(profile)) return refuse("instructions can only be edited on custom agents created with agent_create");
           const text = args.instructions.trim();
-          if (text.length > 6000) return refuse("instructions must be at most 6000 characters");
+          if (text.length > MAX_INSTRUCTIONS) return refuse(`instructions must be at most ${MAX_INSTRUCTIONS} characters`);
           patch.meta = { ...(profile.meta || {}), instructions: text };
         }
         if (!Object.keys(patch).length) {

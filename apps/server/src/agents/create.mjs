@@ -1,6 +1,7 @@
 import crypto from "node:crypto";
 import { agentNameError } from "../identity.mjs";
-import { agentIdError } from "./registry.mjs";
+import { agentIdError, MAX_INSTRUCTIONS } from "./registry.mjs";
+import { normalizeCallers } from "./import.mjs";
 import { SELF_MGMT_TOOLS, unique } from "./profiles.mjs";
 import { BROWSER_TOOL_NAMES } from "../browser-names.mjs";
 
@@ -8,7 +9,7 @@ import { BROWSER_TOOL_NAMES } from "../browser-names.mjs";
 // mother agent). An agent is a row: name, line of work, instructions, engine/model, tools. It is
 // never code, and it never gets the tools that edit agents.
 
-export const MAX_INSTRUCTIONS = 6000;
+export { MAX_INSTRUCTIONS };
 // What a new agent can do when nothing else is asked: think with the owner, look things up, report.
 const BASE_TOOLS = ["ask_owner", "ask_agent", "knowledge_list", "visualize", "show_media", "web_search", "web_fetch", "dns_lookup", "http_check", ...BROWSER_TOOL_NAMES];
 
@@ -19,6 +20,23 @@ const fail = (message) => Object.assign(new Error(message), { code: "invalid" })
 export function customCallers(tools) {
   const unattended = tools.filter((name) => !["ask_owner", "ask_requester", "end_agent"].includes(name));
   return { owner: { tools: "*" }, griffin: { tools: [...tools] }, scheduler: { tools: unattended }, team: { tools: [...tools] } };
+}
+
+/** Caller rows the owner wrote (POST/PATCH `callers`): each row only a subset of the agent's tools. */
+export function explicitCallers(raw, tools) {
+  const own = new Set(tools);
+  const out = {};
+  for (const [caller, quota] of Object.entries(normalizeCallers(raw))) {
+    out[caller] = quota.tools === "*" ? quota : { tools: quota.tools.filter((name) => own.has(name)) };
+  }
+  return out;
+}
+
+// The agent's tool list changed (enable/disable/tools). Rows still as customCallers made them follow
+// the new list; rows the owner wrote keep their choice and only lose the tools the agent lost.
+export function callersAfterToolChange(callers, before, after) {
+  if (JSON.stringify(callers || {}) === JSON.stringify(customCallers(before))) return customCallers(after);
+  return explicitCallers(callers, after);
 }
 
 /** A readable id from a Latin name; a random one when the name has no Latin letters. */
@@ -39,7 +57,7 @@ export function suggestAgentId(label, taken = () => false) {
 
 /**
  * Validate and save a new agent. `input`: { id?, label, domain, blurb?, instructions?, tools?,
- * provider?, model?, models? }. Throws an Error with code "invalid" and a message fit to show.
+ * callers?, provider?, model?, models? }. Throws an Error with code "invalid" and a message fit to show.
  */
 export function createCustomAgent({ store, catalogNames = [], input = {}, isEngine = () => true, splitModel = () => null, defaultProvider = "cursor" }) {
   const label = String(input.label ?? "").trim();
@@ -80,11 +98,11 @@ export function createCustomAgent({ store, catalogNames = [], input = {}, isEngi
   }
   if (!provider) provider = defaultProvider;
 
-  // The mother agent and the owner use it with everything it has; a job or a colleague's thread gets
-  // it without the questions only a person at the desk can answer.
+  // `callers` when given (docs/agents.md); otherwise the mother agent and the owner use it with
+  // everything it has, and a job or a colleague's thread without the desk-only questions.
   const meta = {
     instructions,
-    callers: customCallers(tools),
+    callers: input.callers && typeof input.callers === "object" ? explicitCallers(input.callers, tools) : customCallers(tools),
     ...(models.length ? { models } : {}),
   };
   return store.upsertAgentProfile({ id, label, domain, blurb: String(input.blurb ?? "").trim().slice(0, 500), instructions, provider, model, tools, meta, builtIn: false });

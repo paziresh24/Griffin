@@ -9,6 +9,8 @@ import { accountLabel } from "./Providers.jsx";
 import { t, isRtl } from "../i18n.js";
 import { askConfirm } from "../dialog.jsx";
 
+// The server's limit (agents/registry.mjs MAX_INSTRUCTIONS).
+const MAX_INSTRUCTIONS = 20_000;
 const fieldClass = "w-full rounded-xl border bg-background px-3 py-2 text-sm";
 
 // Make an agent: a name, its line of work and how it should work. Engine and tools start at the
@@ -31,7 +33,7 @@ function NewAgentForm({ busy, onCreate, onCancel }) {
       </label>
       <label className="block text-xs text-muted-foreground">
         {t("چطور کار کند؟ (اختیاری)")}
-        <textarea className={`${fieldClass} mt-1 min-h-28 leading-6`} value={instructions} maxLength={6000} onChange={(e) => setInstructions(e.target.value)} placeholder={t("لحن، قدم‌ها، چیزهایی که نباید بکند…")} />
+        <textarea className={`${fieldClass} mt-1 min-h-28 leading-6`} value={instructions} maxLength={MAX_INSTRUCTIONS} onChange={(e) => setInstructions(e.target.value)} placeholder={t("لحن، قدم‌ها، چیزهایی که نباید بکند…")} />
       </label>
       <div className="flex gap-2">
         <button type="button" disabled={busy || !ready} onClick={() => onCreate({ label: label.trim(), domain: domain.trim(), instructions: instructions.trim() })} className="press inline-flex items-center gap-1 rounded-lg bg-primary px-3 py-1.5 text-xs font-medium text-primary-foreground disabled:opacity-40">
@@ -72,7 +74,7 @@ function ProfileEditor({ agent, busy, onSave, onDelete }) {
       </label>
       <label className="block text-xs text-muted-foreground">
         {agent.builtIn ? t("دستور اضافه (روی قواعد خود این ایجنت اضافه می‌شود)") : t("چطور کار کند؟")}
-        <textarea className={`${fieldClass} mt-1 min-h-32 leading-6`} dir={textDir(form.instructions)} value={form.instructions} maxLength={6000} onChange={set("instructions")} placeholder={agent.builtIn ? t("مثلاً جواب‌ها کوتاه‌تر باشد؛ قبل از هر تغییر روی X بپرسد…") : t("لحن، قدم‌ها، چیزهایی که نباید بکند…")} />
+        <textarea className={`${fieldClass} mt-1 min-h-32 leading-6`} dir={textDir(form.instructions)} value={form.instructions} maxLength={MAX_INSTRUCTIONS} onChange={set("instructions")} placeholder={agent.builtIn ? t("مثلاً جواب‌ها کوتاه‌تر باشد؛ قبل از هر تغییر روی X بپرسد…") : t("لحن، قدم‌ها، چیزهایی که نباید بکند…")} />
       </label>
       <div className="flex flex-wrap items-center gap-2">
         <button type="button" disabled={busy || !changed.length || !form.label.trim() || !form.domain.trim()} onClick={save} className="press inline-flex items-center gap-1 rounded-lg bg-primary px-3 py-1.5 text-xs font-medium text-primary-foreground disabled:opacity-40">
@@ -299,6 +301,21 @@ export function AgentsPage({ onBack, embedded = false }) {
             <p className="text-xs text-muted-foreground" dir={isRtl ? "rtl" : "ltr"}>
               {t("ایجنت هم می‌تواند با agent_tools_enable / disable خودش را مدیریت کند. تغییر از چت بعدی اعمال می‌شود.")}
             </p>
+          </section>
+
+          {/* Who may call it and with which of its tools (meta.callers; set with the API's `callers`). */}
+          <section className="mt-6 space-y-2 rounded-2xl border bg-card p-4">
+            <h2 className="text-sm font-medium">{t("چه کسی صدایش می‌زند")}</h2>
+            <ul className="space-y-1.5">
+              {(detail.callers || []).map((row) => (
+                <li key={row.id} className="text-xs leading-6">
+                  <span className="font-medium" dir="auto">{row.label}</span>
+                  <span className="text-muted-foreground"> — </span>
+                  <span className="ltr text-muted-foreground">{row.tools === "*" ? t("همهٔ ابزارهایش") : row.tools.length ? row.tools.join(", ") : t("هیچ ابزاری")}</span>
+                </li>
+              ))}
+            </ul>
+            <p className="text-[11px] text-muted-foreground">{t("هر کسی که اینجا نیست (ایجنت دیگر، زمان‌بند…) هیچ ابزاری از این ایجنت نمی‌گیرد.")}</p>
           </section>
         </div>
       </div>

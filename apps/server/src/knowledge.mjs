@@ -22,7 +22,7 @@ const LIST_PAGE = 200;
 // none may sit in a title, or the title could forge a frontmatter line (`reviewed:`, `chat:`).
 const LINE_BREAKS = /[\u0000-\u001f\u007f\u0085\u2028\u2029]/g;
 const SECRET_RE =
-  /(?:-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----)|(?:\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\b)|(?:\b(?:sk|pk|api)[_-]?[a-z0-9]{20,}\b)|(?:\b(?:ghp|gho|glpat|xox[baprs])-[A-Za-z0-9_-]{20,}\b)|(?:\bAKIA[0-9A-Z]{16}\b)/i;
+  /(?:-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----)|(?:\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\b)|(?:\b(?:sk|pk|api)[_-]?[a-z0-9]{20,}\b)|(?:\b(?:ghp|gho|ghs|github_pat|glpat|xox[baprs])[_-][A-Za-z0-9_-]{20,}\b)|(?:\bAKIA[0-9A-Z]{16}\b)/i;
 
 // ---- One read per changed file ------------------------------------------------------------------
 // A run read every note file four times (auto-approve sweep, the rules, the manifest, knowledge_list —
@@ -805,6 +805,31 @@ export function editNote(root, agentId, file, { title, body } = {}, { by = { kin
   appendAudit(root, { action: "edit", agent: agentId, file, by, wasReviewed, reviewed, title: wantTitle != null, body: wantBody != null });
   const committed = commit(root, git, `knowledge: edit ${agentId}/${file} (${whoLabel(by)})`);
   return { ok: true, text: next, wasReviewed, reviewed, committed };
+}
+
+// The owner writes a new note (POST /api/knowledge/:agent/note): same checks as knowledge_write, a
+// name of his choosing (or one from the title), never over an existing note (PUT edits those).
+export function createNote(root, agentId, { file, title, body, reviewed = false } = {}, { by = { kind: "owner" }, git = true } = {}) {
+  const wantTitle = String(title ?? "").replace(LINE_BREAKS, " ").trim().slice(0, 120);
+  const wantBody = String(body ?? "").trim();
+  if (!wantTitle) return { error: "title required" };
+  if (!wantBody) return { error: "body required" };
+  if (wantBody.length > MAX_BODY) return { error: "body too long" };
+  if (SECRET_RE.test(wantBody) || SECRET_RE.test(wantTitle)) return { error: "text looks like it contains a secret/token/JWT — refused" };
+  const name = file ? String(file) : `${wantTitle.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 48) || `note-${Date.now().toString(36)}`}.md`;
+  // setNoteReviewed's own pattern: a note the owner cannot review later is no use.
+  if (!/^[a-z0-9][a-z0-9-]{0,63}\.md$/.test(name)) return { error: `bad note file name: ${name} (lowercase letters, digits, dashes, .md)` };
+  const dir = path.join(root, "agents", agentId, "knowledge");
+  const full = path.join(dir, name);
+  if (fs.existsSync(full)) return { error: `note exists: ${name} (PUT edits it)` };
+  fs.mkdirSync(dir, { recursive: true });
+  const at = new Date().toISOString();
+  const front = ["---", `title: ${JSON.stringify(wantTitle)}`, `agent: ${agentId}`, `at: ${at}`, `reviewed: ${reviewed ? "true" : "false"}`, ...(reviewed ? ["approved_by: owner"] : []), "---", "", wantBody, ""];
+  fs.writeFileSync(full, front.join("\n"), "utf8");
+  appendAudit(root, { action: "create", agent: agentId, file: name, by, reviewed: Boolean(reviewed) });
+  writeDirectory(root);
+  const committed = commit(root, git, `knowledge: create ${agentId}/${name} (${whoLabel(by)})`);
+  return { ok: true, file: name, reviewed: Boolean(reviewed), committed };
 }
 
 export function deleteNote(root, agentId, file, { by = { kind: "owner" }, git = true } = {}) {
