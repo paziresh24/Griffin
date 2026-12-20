@@ -233,12 +233,13 @@ test("the worker's message is the same bytes for every task up to the request, a
   assert.ok(a.endsWith("اولی"));
 });
 
-test("run_workers is wired into the server behind GRIFFIN_ORCHESTRATOR, kept away from workers, with a read-only filter and a static note", () => {
+test("run_workers is wired into the server behind GRIFFIN_ORCHESTRATOR, kept away from workers, inheriting the chat's tools and a static note", () => {
   const index = fs.readFileSync(new URL("../src/index.mjs", import.meta.url), "utf8");
   assert.equal(RUN_WORKERS_TOOL, "run_workers");
   assert.match(index, /orchestratorOn\(\) && !store\.getKv\(`\$\{WORKER_NOTE_KEY\}\$\{chat\.id\}`\)/);
-  assert.match(index, /if \(workerChat\) filtered = writeLane \? .*WRITE_LANE_TOOLS.* : readOnlyWorkerTools\(filtered\)/);
-  assert.match(index, /readOnlySide = sideIsReadOnly\(store, chat\) \|\| \(workerChat && !writeLane\) \|\| consultChat/);
+  assert.match(index, /if \(workerChat\) for \(const name of WORKER_WITHHELD\) delete filtered\[name\]/);
+  assert.match(index, /readOnlySide = sideIsReadOnly\(store, chat\) \|\| consultChat/);
+  assert.ok(!index.includes("readOnlyWorkerTools(filtered)"), "a worker inherits the asking chat's tools, not a name-based read-only list");
   assert.match(index, /RUN_WORKERS_TOOL in filtered \? ORCHESTRATOR_NOTE/);
   assert.match(index, /workerChoice: \(parent, \{ tier, model \} = \{\}\) =>/);
   assert.match(index, /engines: workerEngineList\(\)/, "workers pick from every account that runs a chat, plan accounts included");

@@ -33,7 +33,7 @@ export const BUCKET_INFO = {
 };
 const BUCKET_ORDER = Object.keys(BUCKET_INFO);
 
-const time = (iso) => (iso ? new Date(iso).toLocaleString("fa-IR", { dateStyle: "short", timeStyle: "short" }) : "—");
+const time = (iso) => (iso ? new Date(iso).toLocaleString(locale, { dateStyle: "short", timeStyle: "short" }) : "—");
 const ago = (iso) => (iso ? clockLabel(iso) : "—");
 const input = "w-full rounded-lg border bg-background px-3 py-2 text-sm outline-none focus:border-primary";
 const chip = (on) => `press rounded-full px-3 py-1 text-sm ${on ? "bg-primary text-primary-foreground" : "hover:bg-muted"}`;

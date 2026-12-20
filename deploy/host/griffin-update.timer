@@ -1,0 +1,17 @@
+# Griffin host install: look for a new commit every 15 minutes. Off until an install opts in:
+#   1. GRIFFIN_AUTO_UPDATE=on (and GRIFFIN_UPDATE_BRANCH) in ~/.griffin/update.env;
+#   2. sudo systemctl enable --now griffin-update.timer   (user scope: systemctl --user enable --now …)
+# Without step 1 a timer run only logs that automatic update is off.
+[Unit]
+Description=Griffin: check the chosen branch for a new version
+
+[Timer]
+OnBootSec=10min
+# Counted from the end of the last run, failed runs included (checked on systemd 249: a unit that
+# exits 1 every time is started again on schedule).
+OnUnitInactiveSec=15min
+RandomizedDelaySec=2min
+Persistent=false
+
+[Install]
+WantedBy=timers.target

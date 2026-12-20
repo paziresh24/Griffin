@@ -86,6 +86,10 @@ curl -sX POST localhost:3100/api/agents -H 'content-type: application/json' \
 They are examples, not defaults: import them only if they fit your world, and edit the instructions
 to match it.
 
+The two CDN agents are the exception: when the broker publishes the `arvan_` or `nsin_` tool pack
+(`"tools": { "arvan": true }` / `{ "nsin": true }` in the site config), the matching agent is
+imported once by itself. Delete it and it stays deleted; `GRIFFIN_SPECIALISTS=off` turns this off.
+
 ## Writing instructions that hold up
 
 The core rules already cover honesty, using tools instead of memory, delegating, and asking before

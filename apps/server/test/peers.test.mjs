@@ -427,3 +427,21 @@ test("a follow-up ask_agent to the same peer continues the idle child chat", asy
   store.close();
   fs.rmSync(dir, { recursive: true, force: true });
 });
+
+// 2026-12-20: a tiered self-child (ask_agent to yourself on another model) had no callers.<agent>
+// quota row on the owner install, so it ran with only the 13 post-filter app tools (no ssh_exec).
+test("a tiered self-child inherits the asking chat's caller quota", async () => {
+  const { SELF_HOP_KEY } = await import("../src/peers.mjs");
+  const { store, dir } = tempStore();
+  const parent = store.createChat({ title: "root", agent: "griffin", caller: "owner", model: "claude-2:sonnet", provider: "claude-2" });
+  const workerChoice = () => ({ provider: "openai-codex", model: "gpt-6.3-astra", effort: "low", via: "asked-model" });
+  const runner = { send: async (chatId) => ({ runId: store.startRun(chatId) }), cancel: async () => ({ status: "ok" }), isActive: () => true };
+  const peers = createPeers({ store, runner, timeoutMs: 1000, workerChoice });
+  const out = JSON.parse((await peers.delegateTool(parent.id).execute({ agent: "griffin", request: "فقط بخوان", tier: "cheap" })).content[0].text);
+  const child = store.getChat(out.subtask);
+  assert.equal(child.agent, "griffin");
+  assert.equal(child.caller, "griffin", "the child still records which agent made the call");
+  assert.deepEqual(store.getKv(`${SELF_HOP_KEY}${child.id}`), { parent: parent.id, quotaCaller: "owner" });
+  store.close();
+  fs.rmSync(dir, { recursive: true, force: true });
+});

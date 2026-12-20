@@ -1,4 +1,4 @@
-import { t } from "./i18n.js";
+import { locale, t } from "./i18n.js";
 // Modules (modules/<id>/, docs/modules.md): the web side is generic (the hooks are in module-hooks.js). The server says which modules
 // are on and what their pages look like (module.json); this file and ModulePage.jsx draw them. A
 // module adds a page without a line of React.
@@ -123,7 +123,7 @@ export function cellText(field, row) {
   if (value === null || value === undefined || value === "") return "—";
   if (field.type === "time") {
     const at = new Date(value);
-    return Number.isNaN(at.getTime()) ? String(value) : at.toLocaleString("fa-IR", { dateStyle: "short", timeStyle: "short" });
+    return Number.isNaN(at.getTime()) ? String(value) : at.toLocaleString(locale, { dateStyle: "short", timeStyle: "short" });
   }
   return String(value);
 }
@@ -275,8 +275,8 @@ export function moduleTags(mod) {
   const pages = (mod.adds?.pages || []).filter((p) => p && !String(mod.title || "").startsWith(p));
   if (pages.length) tags.push(t("صفحهٔ «{join}»", { join: pages.join(t("»، «")) }));
   if (mod.adds?.agents?.length) tags.push(t("ایجنت «{join}»", { join: mod.adds.agents.join(t("»، «")) }));
-  if (mod.adds?.tools) tags.push(t("{toLocaleString} ابزار", { toLocaleString: Number(mod.adds.tools).toLocaleString("fa-IR") }));
-  if (mod.chats) tags.push(t("{toLocaleString} گفتگو", { toLocaleString: Number(mod.chats).toLocaleString("fa-IR") }));
+  if (mod.adds?.tools) tags.push(t("{toLocaleString} ابزار", { toLocaleString: Number(mod.adds.tools).toLocaleString(locale) }));
+  if (mod.chats) tags.push(t("{toLocaleString} گفتگو", { toLocaleString: Number(mod.chats).toLocaleString(locale) }));
   return tags;
 }
 

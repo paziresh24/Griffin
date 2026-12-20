@@ -156,6 +156,8 @@ COPY apps/server/assets apps/server/assets
 COPY apps/server/scripts apps/server/scripts
 # Modules (modules/<id>/, docs/modules.md): loaded from /app/modules by the module host.
 COPY modules modules
+# Ready-made agent profiles: the CDN agents join by themselves when their tool pack is on (agents/import.mjs).
+COPY examples/agents examples/agents
 # modules/*/web/view.js is shared with the server and imports from here: t() (Persian fallback in node)
 # and the MCP presets (tickets' setup prompt). test/docker-web-imports.test.mjs checks every such import is copied.
 COPY apps/web/src/i18n.js apps/web/src/i18n.js

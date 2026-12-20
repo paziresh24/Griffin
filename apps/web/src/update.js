@@ -1,4 +1,4 @@
-import { t } from "./i18n.js";
+import { locale, t } from "./i18n.js";
 // The update offer at the bottom of the sidebar (UpdateNotice.jsx): the host publishes the newest
 // release with what it changes and fetches it right away; the owner reads the Persian lines and
 // presses «ری‌استارت و اعمال», which only switches to what is already downloaded.
@@ -19,7 +19,7 @@ export function offerState(update, pressedAt = 0, now = Date.now()) {
   return "offered";
 }
 
-const fa = (n, opts) => Number(n).toLocaleString("fa-IR", opts);
+const fa = (n, opts) => Number(n).toLocaleString(locale, opts);
 const minutes = (sec) => t("{fa} دقیقه", { fa: fa(Math.max(1, Math.ceil(sec / 60))) });
 
 /** When this install switches by itself, in one Persian sentence, from the host's policy and what is going on now. */
@@ -84,7 +84,7 @@ export function byDay(changes) {
   const out = [];
   for (const c of changes || []) {
     const d = c.at ? new Date(c.at) : null;
-    const day = d && !Number.isNaN(d.getTime()) ? d.toLocaleDateString("fa-IR", { weekday: "long", day: "numeric", month: "long" }) : t("بدون تاریخ");
+    const day = d && !Number.isNaN(d.getTime()) ? d.toLocaleDateString(locale, { weekday: "long", day: "numeric", month: "long" }) : t("بدون تاریخ");
     if (out.at(-1)?.day === day) out.at(-1).items.push(c);
     else out.push({ day, items: [c] });
   }
@@ -94,5 +94,5 @@ export function byDay(changes) {
 export function formatWhen(iso) {
   const d = iso ? new Date(iso) : null;
   if (!d || Number.isNaN(d.getTime())) return "";
-  return d.toLocaleString("fa-IR", { day: "numeric", month: "long", hour: "2-digit", minute: "2-digit" });
+  return d.toLocaleString(locale, { day: "numeric", month: "long", hour: "2-digit", minute: "2-digit" });
 }

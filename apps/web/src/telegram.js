@@ -323,7 +323,7 @@ export function lineSource(message) {
 
 const DAY = (at) => {
   const t = new Date(at);
-  return Number.isNaN(t.getTime()) ? "" : t.toLocaleDateString("fa-IR", { weekday: "long", day: "numeric", month: "long" });
+  return Number.isNaN(t.getTime()) ? "" : t.toLocaleDateString(locale, { weekday: "long", day: "numeric", month: "long" });
 };
 
 // A person's history as the page draws it: day separators, runs of one sender's lines grouped (first

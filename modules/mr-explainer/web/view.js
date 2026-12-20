@@ -1,8 +1,8 @@
-import { t } from "../../../apps/web/src/i18n.js";
+import { locale, t } from "../../../apps/web/src/i18n.js";
 // The MR board's words and order, kept apart from React so they are tested on their own (board.jsx
 // draws what this returns). The rows come from server.mjs (categorize.mjs put each on a shelf).
 
-const fa = (n) => Number(n).toLocaleString("fa-IR");
+const fa = (n) => Number(n).toLocaleString(locale);
 
 // The shelves the board shows for open MRs, in the order the eye should go: what needs a hand first,
 // then what can be merged, then what is only waiting.

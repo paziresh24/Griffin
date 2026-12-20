@@ -1,6 +1,6 @@
-import { t } from "./i18n.js";
+import { locale, t } from "./i18n.js";
 // What the login page says after a failed try — plain Persian, with the exact wait or tries left.
-const fa = (n) => Number(n).toLocaleString("fa-IR");
+const fa = (n) => Number(n).toLocaleString(locale);
 
 export function waitText(seconds) {
   const s = Math.max(1, Math.ceil(Number(seconds) || 0));

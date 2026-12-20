@@ -852,6 +852,17 @@ function EngineCard({ p, groupSiblings = 0, presets, claudeEndpoints, editing, o
             transition={{ duration: 0.18 }}
             className="overflow-hidden px-4 pb-3"
           >
+            {p.limitedPools && p.state !== "limited" && (
+              <div className="mb-2 flex items-center gap-2 rounded-xl border border-warn/30 bg-warn/10 px-3 py-2 text-xs text-warn">
+                <AlertCircle className="size-4 shrink-0" />
+                <span>
+                  {Object.entries(p.limitedPools)
+                    .map(([pool, until]) => t("سقف مدل‌های {pool} پر است (تا {time}).", { pool: pool === "claude" ? t("Claude و GPT") : "Gemini", time: formatTehranTime(until) }))
+                    .join(" ")}{" "}
+                  {t("مدل‌های بقیهٔ خانواده‌ها همچنان کار می‌کنند.")}
+                </span>
+              </div>
+            )}
             {probe && !probe.ok ? (
               <ProbeResult result={probe} />
             ) : p.state === "limited" ? (

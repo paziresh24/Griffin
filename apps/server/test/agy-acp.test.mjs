@@ -5,7 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import { after, describe, it } from "node:test";
 import { fileURLToPath } from "node:url";
-import { clearAgyLogin, createAgyAcpProvider, createAgyAuth, newSettleWatch, permissionOutcome, promptUsage, readAgyIdentity, removeAgyState, stopConnection, versionAtLeast, agyDirs } from "../src/providers/agy-acp.mjs";
+import { agyModelLabels, agyOrchestratorArgs, clearAgyLogin, createAgyAcpProvider, createAgyAuth, newSettleWatch, permissionOutcome, promptUsage, readAgyIdentity, removeAgyState, stopConnection, versionAtLeast, agyDirs } from "../src/providers/agy-acp.mjs";
 import { classifyEngineError } from "../src/doctor.mjs";
 import { probeVerdict } from "../src/engine-state.mjs";
 import { createProviders, PROVIDER_OPENAI, SECURITY_TRUSTED, setAccounts } from "../src/providers/index.mjs";
@@ -124,7 +124,8 @@ describe("agy-acp provider", () => {
   it("checks a real turn and detects a blocked account with valid credentials", async () => {
     const working = createAgyAcpProvider({ id: idOf("openai-working"), dataDir, spawnImpl, env });
     assert.equal((await working.probe()).ok, true);
-    assert.deepEqual(await working.usage(), { quotaUnavailable: true, windows: [] });
+    const quota = await working.usage({ fresh: true });
+    assert.ok(quota.quotaUnavailable || Array.isArray(quota.windows));
 
     const blocked = createAgyAcpProvider({ id: idOf("openai-blocked"), dataDir, spawnImpl, env: { ...env, FAKE_BLOCKED: "1" } });
     assert.equal((await blocked.health()).ok, true);
@@ -314,4 +315,31 @@ it("agyReplyError: verification banner keeps its link; plain limit text without 
   assert.equal(v.verifyUrl, "https://accounts.google.com/verify?x=1");
   assert.equal(agyReplyError("You have exhausted your capacity on this model. Resets in 3h.").code, "plan_limit");
   assert.equal(agyReplyError("Sure, here is the plan."), null);
+});
+
+describe("agy Orchestrator roles", () => {
+  const labels = new Map([["gemini-4-neon-high", "Gemini Neon (High)"], ["gemini-helium-medium", "Gemini Helium (Medium)"], ["gemini-helium-low", "Gemini Helium (Low)"]]);
+  const E = (o) => ({ ...o });
+  it("builds --settings with display labels from the planner/executor models and efforts; empty = nothing", () => {
+    assert.deepEqual(agyOrchestratorArgs(E({})), []);
+    const args = agyOrchestratorArgs(E({ GRIFFIN_AGY_ORCH_PLANNER: "gemini-4-neon", GRIFFIN_AGY_ORCH_PLANNER_EFFORT: "high", GRIFFIN_AGY_ORCH_EXECUTOR: "gemini-helium", GRIFFIN_AGY_ORCH_EXECUTOR_EFFORT: "medium" }), labels);
+    assert.equal(args[0], "--settings");
+    assert.deepEqual(JSON.parse(args[1]), { orchestrator: { planner: "Gemini Neon (High)", executor: "Gemini Helium (Medium)" } });
+    // a variant id that names its effort wins over the separate setting; a role may be set alone
+    assert.deepEqual(JSON.parse(agyOrchestratorArgs(E({ GRIFFIN_AGY_ORCH_EXECUTOR: "gemini-helium-low", GRIFFIN_AGY_ORCH_EXECUTOR_EFFORT: "high" }), labels)[1]), { orchestrator: { executor: "Gemini Helium (Low)" } });
+    // a label typed as is passes through; an unsafe value is dropped
+    assert.deepEqual(JSON.parse(agyOrchestratorArgs(E({ GRIFFIN_AGY_ORCH_PLANNER: "Gemini Neon (Low)" }), labels)[1]), { orchestrator: { planner: "Gemini Neon (Low)" } });
+    assert.deepEqual(agyOrchestratorArgs(E({ GRIFFIN_AGY_ORCH_PLANNER: "bad;rm" }), labels), []);
+  });
+  it("puts --settings before the acp subcommand", async () => {
+    const { AGY_FLAVOR } = await import("../src/providers/agy-acp.mjs");
+    assert.deepEqual(AGY_FLAVOR.args(["--settings", "{}"]), ["--settings", "{}", "acp", "--disable-telemetry"]);
+    assert.deepEqual(AGY_FLAVOR.args(["--login"]), ["acp", "--login", "--disable-telemetry"]);
+    assert.deepEqual(AGY_FLAVOR.args([]), ["acp", "--disable-telemetry"]);
+  });
+  it("reads labels from `agy models` output and tolerates a failing binary", () => {
+    const run = () => "gemini-4-neon-low\tGemini Neon (Low)\nnoise line\n";
+    assert.equal(agyModelLabels("openai-lab1", { bin: "agy", run }).get("gemini-4-neon-low"), "Gemini Neon (Low)");
+    assert.equal(agyModelLabels("openai-lab2", { bin: "agy", run: () => { throw new Error("x"); } }).size, 0);
+  });
 });

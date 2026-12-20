@@ -18,6 +18,11 @@ COMPOSE_PROFILES=tools,infra docker compose -f deploy/compose.yaml up -d # + its
 The app alone is a complete install. The agent has no shell tool; live operations go through the
 broker's typed tools, and those only exist once `config/site.json` describes something.
 
+Without Docker: `deploy/host/` runs Griffin under systemd as the owner's own Unix user (full Claude
+Code with their ssh, kubectl and repos), with `griffin-update`, a self-updater that builds the new
+commit beside the running one, waits for idle chats and rolls back on a failed health check. See
+`deploy/host/README.md`.
+
 ## Prepare the host
 
 ```

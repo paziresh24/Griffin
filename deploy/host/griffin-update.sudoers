@@ -1,0 +1,5 @@
+# Griffin host install (system scope): lets @USER@ stop and start the griffin unit for an update,
+# and nothing else. Install once: sudo install -m 0440 griffin-update.sudoers /etc/sudoers.d/griffin-update
+# then `sudo visudo -cf /etc/sudoers.d/griffin-update`. A user-scope install (GRIFFIN_UNIT_SCOPE=user)
+# needs no sudo at all. The paths are Ubuntu's; check `command -v systemctl`.
+@USER@ ALL=(root) NOPASSWD: /usr/bin/systemctl stop griffin, /usr/bin/systemctl start griffin

@@ -5,7 +5,7 @@ import { toast } from "sonner";
 import { api, navigate } from "../api.js";
 import { TASKS_LABEL, childEndedLabel, childModel, childRole, endedLabel, pollMs, recentChildren, recentEnded, roleLabel, runningChildren, runningFor, taskKind, taskTitle, visibleTasks } from "../tasks-peek.js";
 import { ChatChildrenContext } from "./Tool.jsx";
-import { t } from "../i18n.js";
+import { locale, t } from "../i18n.js";
 import { askConfirm } from "../dialog.jsx";
 
 const plainBtn = "press rounded-md border px-2 py-1 text-xs hover:bg-muted disabled:opacity-50";
@@ -137,7 +137,7 @@ export function TasksPeek({ chatId }) {
             {running ? <Loader2 className="size-3.5 shrink-0 animate-spin text-primary" /> : <CheckCircle2 className="size-3.5 shrink-0 text-ok" />}
             <span className="shrink-0 text-foreground">{headLabel}</span>
             <span className="min-w-0 flex-1 truncate" dir="auto">{first.title || taskTitle(first)}</span>
-            {more > 0 ? <span className="g-tag shrink-0 tabular-nums" dir="ltr">+{more.toLocaleString("fa-IR")}</span> : null}
+            {more > 0 ? <span className="g-tag shrink-0 tabular-nums" dir="ltr">+{more.toLocaleString(locale)}</span> : null}
             <ChevronDown className={`size-3.5 shrink-0 transition-transform duration-200 ${open ? "" : "rotate-180"}`} />
           </button>
           <AnimatePresence initial={false}>

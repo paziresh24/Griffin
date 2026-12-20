@@ -1,7 +1,7 @@
 // The browser tab names where the owner is — the open chat's title or the page (and settings
 // section) — with the brand last, so several tabs tell apart.
 import { BRAND } from "./brand.js";
-import { t } from "./i18n.js";
+import { locale, t } from "./i18n.js";
 
 const PAGE_TITLES = {
   settings: t("تنظیمات"),
@@ -27,5 +27,5 @@ export function tabTitle({ page = null, section = "", chatId = null, chat = null
     parts.push(String(chat.title || "").trim() || t("گفتگوی جدید"));
   }
   const title = [...parts.filter(Boolean), BRAND.title].join(" · ");
-  return `${needs > 0 ? `(${needs.toLocaleString("fa-IR")}) ` : ""}${running ? "● " : ""}${title}`;
+  return `${needs > 0 ? `(${needs.toLocaleString(locale)}) ` : ""}${running ? "● " : ""}${title}`;
 }

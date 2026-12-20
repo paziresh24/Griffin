@@ -10,7 +10,7 @@ import { readSetting, writeSetting } from "../brand.js";
 import { FLAGS, NAV_ITEMS, setUiPrefs, useUiPrefs } from "../ui-prefs.js";
 import { MODULE_ICONS } from "./ModulePage.jsx";
 import { ConfigFields, useConfigData } from "./Config.jsx";
-import { t, isRtl } from "../i18n.js";
+import { isRtl, locale, t } from "../i18n.js";
 
 // Settings → «بازارچه» (owner 2026-10-20: «طراحی و دسته‌بندی خوبی نداره» → «اسمش بشه بازارچه؛
 // تنظیماتش یکپارچه بشه»): the modules on shelves by what they are for, a card each, and modules that
@@ -108,7 +108,7 @@ export function ModulesSection() {
         <div className="inline-flex rounded-lg border bg-card p-0.5" role="tablist" aria-label={t("نمایش")}>
           {SHOW.map((s) => (
             <button key={s.key} type="button" role="tab" aria-selected={show === s.key} onClick={() => setShow(s.key)} className={`rounded-md px-3 py-1 text-sm ${show === s.key ? "bg-primary text-primary-foreground" : "text-muted-foreground hover:text-foreground"}`}>
-              {s.label} <span className="tabular-nums opacity-75">{view.counts[s.key].toLocaleString("fa-IR")}</span>
+              {s.label} <span className="tabular-nums opacity-75">{view.counts[s.key].toLocaleString(locale)}</span>
             </button>
           ))}
         </div>
@@ -242,7 +242,7 @@ function ModuleSettings({ mod, settings, config, onOwnSaved, head = null, under 
       <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
         {n ? (
           <button type="button" onClick={() => setOpen(!open)} aria-expanded={open} className="inline-flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground">
-            <SlidersHorizontal className="size-3.5" />{t("تنظیمات")}<span className="tabular-nums opacity-70">{n.toLocaleString("fa-IR")}</span>
+            <SlidersHorizontal className="size-3.5" />{t("تنظیمات")}<span className="tabular-nums opacity-70">{n.toLocaleString(locale)}</span>
             <ChevronDown className={`size-3 transition-transform ${open ? "rotate-180" : ""}`} />
           </button>
         ) : null}

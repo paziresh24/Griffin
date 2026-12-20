@@ -1,11 +1,19 @@
-// What a worker may call (2026-12-06, phase 4 of the token-efficiency upgrade). An orchestrator's
-// worker (peers.mjs run_workers) only reads, searches and analyses: anything that changes something,
-// sends something, asks a person, reaches a secret, drives the owner's browser or starts more agents
-// stays with the orchestrator, which holds the approvals. It decides by NAME (tools here are named
-// <system>_<action>), on top of the guards the tools already carry; a name that is not clearly a read
-// is left out. Pure: no I/O.
+// Read-only classification for tools (MCP bridge annotations, Codex approvals; drop-in for callers
+// that want only clearly-read calls). An orchestrator's worker no longer filters by this list: it
+// inherits the asking chat's tools and removes only WORKER_WITHHELD (2026-12-20). Pure: no I/O.
 
 export const WORKER_NOTE_KEY = "worker:"; // kv worker:<chatId> -> { parent, task, via, model }
+
+// A worker inherits the asking chat's tools and file access (the same agent on a cheaper model).
+// What stays with the orchestrator: starting more agents
+// (a loop/cost fence, not a read fence) and blocking on a person.
+export const WORKER_WITHHELD = new Set([
+  "ask_agent", "delegate", "subtasks", "consult", "run_workers",
+  "ask_owner", "ask_requester", "owner_task", "build_tool",
+  "network_ask", "network_reply", "network_connect", "network_send_file", "network_cancel",
+  "team_ask", "team_reply",
+  "chat_send", "related_chat_send", "forward_to_chat",
+]);
 
 // Never, whatever the name ends with: writes, sends, questions, secrets, the owner's browser, his Telegram and
 // other chats (people's private words), more agents.
@@ -18,6 +26,10 @@ const EXTRA = new Set([
   "http_check", "dns_lookup", "tls_check", "metrics_query", "web_fetch", "web_search",
   "list_agents", "knowledge_list", "tool_output_read", "alerts_active", "incidents_list", "network_agents", "inbox_list",
   "show_media", "visualize", "kube_df", "kube_status", "tunnel_route_status",
+  // ssh_exec logs in as the read-only user griffin (no sudo, writes nothing); its name ends in
+  // _exec only because it runs a command. A worker that reads a server (a hostname, a log) must
+  // have it like any other read tool (2026-12-20: run_workers t1 was blocked asking for it).
+  "ssh_exec",
 ]);
 
 // A read word at the end: <system>_get, _list, _read, _search, _query, _status, _logs, _records, …

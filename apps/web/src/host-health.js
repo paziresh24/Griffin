@@ -1,4 +1,4 @@
-import { t } from "./i18n.js";
+import { locale, t } from "./i18n.js";
 // The server's resources read at a glance (GET /api/host) and the engines' state: what is worth a
 // line at the bottom of the sidebar (owner 2026-10-18: «اگر منابع سرور خیلی درگیر بودن اعلام کنه»;
 // later the same day: limits, spent credit, a filling disk there instead of the composer's gauge).
@@ -13,7 +13,7 @@ export function loadLevel(percent) {
 
 // CPU jumps for a moment (a build, a test run): it is said only after this many readings in a row.
 export const CPU_SUSTAIN = 3;
-const fa = (n) => Math.round(Number(n) || 0).toLocaleString("fa-IR");
+const fa = (n) => Math.round(Number(n) || 0).toLocaleString(locale);
 
 // Each alert: a plain headline that names nothing (owner 2026-10-18: a red line naming the account
 // read as «my main account is finished») and its detail, shown only when the alert is opened.
@@ -37,7 +37,7 @@ export function hostAlerts(host, { cpuStreak = 0 } = {}) {
 }
 
 const clock = (at, now) =>
-  new Date(at).toLocaleString("fa-IR", { hour: "2-digit", minute: "2-digit", ...(at - now > 20 * 60 * 60_000 ? { weekday: "long" } : {}) });
+  new Date(at).toLocaleString(locale, { hour: "2-digit", minute: "2-digit", ...(at - now > 20 * 60 * 60_000 ? { weekday: "long" } : {}) });
 
 /** The engines' lines (GET /api/engines/alerts; owner 2026-10-18): a plan limit with when it opens,
  *  a spent credit, and nothing usable at all. meanwhile = the engine that works in the meantime. */

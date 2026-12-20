@@ -198,5 +198,13 @@
   "دامنه‌های شبکهٔ ایجنت‌ها": "Agents' network domains",
   "فقط نصب‌هایی با آدرس https روی این دامنه‌ها عضو شبکه می‌شوند (با ویرگول). خالی: دامنهٔ اصلی آدرس عمومی همین نصب.": "Only installs with an https address on these domains (comma-separated) can join the network. Empty: this install's own domain, from its public address.",
   "نقطهٔ شروع شبکه": "Network seeds",
-  "نصب‌هایی که این نصب در شروع به آن‌ها سلام می‌کند تا به شبکه بپیوندد (آدرس https، با ویرگول). خالی: هیچ‌کدام.": "Installs this one says hello to at start to join the network (https addresses, comma-separated). Empty: none."
+  "نصب‌هایی که این نصب در شروع به آن‌ها سلام می‌کند تا به شبکه بپیوندد (آدرس https، با ویرگول). خالی: هیچ‌کدام.": "Installs this one says hello to at start to join the network (https addresses, comma-separated). Empty: none.",
+  "Antigravity: مدل برنامه‌ریز (Planner)": "Antigravity: Planner model",
+  "برای مدل‌های «Orchestrator» در Antigravity، مدل برنامه‌ریز را مشخص می‌کند؛ مثلاً gemini-4-neon. خالی یعنی پیش‌فرض خود agy. فهرست مدل‌ها با «agy models»؛ با نخستین پیام بعد از تغییر اعمال می‌شود.": "Sets the Planner model for the «Orchestrator» models in Antigravity, e.g. gemini-4-neon. Empty means agy's own default. List models with «agy models»; applies from the first message after the change.",
+  "Antigravity: سطح تلاش Planner": "Antigravity: Planner effort",
+  "میزان تلاش مدل برنامه‌ریز در Orchestrator. خالی یعنی پیش‌فرض agy.": "How much effort the Planner model puts in under the Orchestrator. Empty means agy's default.",
+  "Antigravity: مدل اجراکننده (Executor)": "Antigravity: Executor model",
+  "برای مدل‌های «Orchestrator» در Antigravity، مدل اجراکننده را مشخص می‌کند؛ مثلاً gemini-helium. خالی یعنی پیش‌فرض خود agy.": "Sets the Executor model for the «Orchestrator» models in Antigravity, e.g. gemini-helium. Empty means agy's own default.",
+  "Antigravity: سطح تلاش Executor": "Antigravity: Executor effort",
+  "میزان تلاش مدل اجراکننده در Orchestrator. خالی یعنی پیش‌فرض agy.": "How much effort the Executor model puts in under the Orchestrator. Empty means agy's default."
 }

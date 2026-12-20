@@ -178,7 +178,7 @@ export function createDesk({ store, runner, channelOf, accountChannel = () => nu
     if (lines.length) store.setKv(ownerKey(integrationId, key), { ...current, lines: [] });
     return [
       ...lines.map((l) => ({ at: l.at, text: l.by === "owner" ? threadOwnerPrompt({ name, text: l.text }) : sessionLinePrompt({ name, text: l.text, sent: l.sent !== false }) })),
-      ...items.map((i) => ({ at: i.at ?? now(), text: threadInboundPrompt({ name, text: i.text, id: i.id, lateMin: i.late ? Math.max(1, Math.round((now() - i.at) / 60_000)) : 0 }) })),
+      ...items.map((i) => ({ at: i.at ?? now(), text: threadInboundPrompt({ name, text: i.text, id: i.id, edited: Boolean(i.edited), lateMin: i.late ? Math.max(1, Math.round((now() - i.at) / 60_000)) : 0 }) })),
       ...extra,
     ]
       .sort((a, b) => a.at - b.at)
@@ -227,7 +227,12 @@ export function createDesk({ store, runner, channelOf, accountChannel = () => nu
       Object.assign(batch, { due, opened: now() });
       delete batch.greeting;
     } else if (!greeting) batch.due = Math.max(batch.due || 0, due);
-    batch.items.push(...items.map((i) => ({ id: i.id ?? null, text: i.text, at: i.at ?? now(), ...(i.image ? { image: true } : {}), ...(i.late ? { late: true } : {}) })));
+    for (const i of items) {
+      const nextItem = { id: i.id ?? null, text: i.text, at: i.at ?? now(), ...(i.edited ? { edited: true } : {}), ...(i.image ? { image: true } : {}), ...(i.late ? { late: true } : {}) };
+      const idx = i.edited && nextItem.id != null ? batch.items.findIndex((w) => w.id != null && String(w.id) === String(nextItem.id)) : -1;
+      if (idx >= 0) batch.items[idx] = { ...nextItem, at: batch.items[idx].at ?? nextItem.at };
+      else batch.items.push(nextItem);
+    }
     all[key] = batch;
     store.setKv(PICKUP(integrationId), all);
     if (batch.greeting) setState(person.id, "greeting", GREETING_WHY);
@@ -239,7 +244,7 @@ export function createDesk({ store, runner, channelOf, accountChannel = () => nu
 
   /** A watched person's message (or a group mention). byOwner: the owner's /agent, past every gate.
    *  at: when it was written, for a message caught up after a restart (else now). */
-  async function colleague(integrationId, key, { person, name, text, images = [], files = [], messageId = null, called = false, byOwner = false, at = null }) {
+  async function colleague(integrationId, key, { person, name, text, images = [], files = [], messageId = null, called = false, byOwner = false, edited = false, at = null }) {
     if (!person) return null;
     name = name || person.display_name || String(key);
     // An owner chat of his wrote to them: their answer reaches the mother to be assigned, past the
@@ -255,7 +260,7 @@ export function createDesk({ store, runner, channelOf, accountChannel = () => nu
     // Caught up more than a minute after it was written: it came while we were down (restart, update),
     // so the answer says why it is late (owner 2026-10-24: people thought the assistant was dead).
     const late = at != null && now() - at > LATE_MS;
-    const item = { id: messageId, text, at: at ?? now(), ...(picture && !bareMedia ? { image: true } : {}), ...(late ? { late: true } : {}) };
+    const item = { id: messageId, text, at: at ?? now(), ...(edited ? { edited: true } : {}), ...(picture && !bareMedia ? { image: true } : {}), ...(late ? { late: true } : {}) };
     // The supervisor's same-issue check: what reached the desk, with when it was written.
     if (String(text || "").trim().length >= 15 && now() - item.at < SAME_ISSUE_MS) {
       recentIn = recentIn.filter((m) => now() - m.at < SAME_ISSUE_MS);

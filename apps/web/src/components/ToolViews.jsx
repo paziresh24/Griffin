@@ -13,7 +13,7 @@ import { toast } from "sonner";
 // Purpose-built bodies for the tool cards that were a «key: value» list or a raw dump: a shell step
 // reads like a terminal, a GitLab call like the merge request / pipeline / diff it is about.
 
-const fa = (n) => Number(n).toLocaleString("fa-IR");
+const fa = (n) => Number(n).toLocaleString(locale);
 
 const TONES = {
   ok: "bg-ok/15 text-ok",

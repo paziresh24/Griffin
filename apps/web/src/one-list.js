@@ -1,4 +1,4 @@
-import { t } from "./i18n.js";
+import { locale, t } from "./i18n.js";
 // The one sidebar list (flag oneList) as pure functions: states, filters, sorts and grouping.
 // The default per-section lists keep chat-list.js.
 import { orderSections } from "./drag.js";
@@ -61,7 +61,7 @@ export function chatState(chat, isUnread) {
   else if (unread) id = "unread";
   const label =
     id === "background"
-      ? t("{v}منتظر {v2} است", { v: unread ? t("پیام تازه دارد و ") : "", v2: background > 1 ? t("{toLocaleString} کار پس‌زمینه", { toLocaleString: background.toLocaleString("fa-IR") }) : t("یک کار پس‌زمینه") })
+      ? t("{v}منتظر {v2} است", { v: unread ? t("پیام تازه دارد و ") : "", v2: background > 1 ? t("{toLocaleString} کار پس‌زمینه", { toLocaleString: background.toLocaleString(locale) }) : t("یک کار پس‌زمینه") })
       : STATES[id];
   return { id, label, unread, background };
 }
@@ -174,7 +174,7 @@ export function layoutChats(list, groupBy, { isUnread, groups = [], agentLabel, 
   // background must be impossible to miss.
   const lead = !groupBy || groupBy === "none" ? list.filter((c) => c.runStatus === "running") : [];
   const others = lead.length ? list.filter((c) => c.runStatus !== "running") : list;
-  if (lead.length) sections.push({ key: "running", title: lead.length > 1 ? t("در حال اجرا ({toLocaleString})", { toLocaleString: lead.length.toLocaleString("fa-IR") }) : t("در حال اجرا"), chats: lead, counted: true });
+  if (lead.length) sections.push({ key: "running", title: lead.length > 1 ? t("در حال اجرا ({toLocaleString})", { toLocaleString: lead.length.toLocaleString(locale) }) : t("در حال اجرا"), chats: lead, counted: true });
   const pinned = others.filter((c) => c.pinned);
   const unpinned = others.filter((c) => !c.pinned);
   const rest = unpinned.filter((c) => !known.has(c.groupId));

@@ -15,6 +15,7 @@ import { createAlertTools } from "./alerts.mjs";
 import { EMPTY_SITE } from "./site.mjs";
 import { genv } from "./env.mjs";
 import { STEP_TITLE } from "./step-title.mjs";
+import { resolveHostAlias } from "./ssh.mjs";
 
 // Read-only kinds the agent may list. No secrets, no configmaps.
 const KINDS = {
@@ -613,7 +614,7 @@ export function createTools({
       inputSchema: {
         type: "object",
         properties: {
-          host: { type: "string", pattern: "^[A-Za-z0-9][A-Za-z0-9._-]{0,252}$", description: "hostname or IP, e.g. 203.0.113.57 or app.example.com" },
+          host: { type: "string", pattern: "^[A-Za-z0-9][A-Za-z0-9._-]{0,252}$", description: "hostname or IP, e.g. 203.0.113.57 or app.example.com; a name listed in the install's SSH_HOST_ALIASES (e.g. db-primary) works too" },
           command: { type: "string", minLength: 1, maxLength: 16000 },
           description: STEP_TITLE,
           port: { type: "integer", minimum: 1, maximum: 65535, description: "SSH port (default 22)" },
@@ -627,12 +628,13 @@ export function createTools({
         if (!/^[A-Za-z0-9][A-Za-z0-9._-]{0,252}$/.test(host)) throw new ToolInputError("invalid host");
         const user = args.user ? String(args.user) : sshUser;
         if (!/^[A-Za-z0-9][A-Za-z0-9._-]{0,31}$/.test(user)) throw new ToolInputError("invalid user");
-        const port = Number(args.port) || 22;
+        const resolved = resolveHostAlias(host);
+        const port = Number(args.port) || resolved.port || 22;
         const command = String(args.command || "").trim();
         if (!command) throw new ToolInputError("invalid command: empty");
         if (command.length > 16_000) throw new ToolInputError(`invalid command: ${command.length} chars, the limit is 16000`);
         if (/[\0\r]/.test(command)) throw new ToolInputError("invalid command: contains NUL or CR (\\r) — use plain \\n line endings");
-        const target = { host, port, user, ...(site.ssh?.keySlug ? { keySlug: site.ssh.keySlug } : {}), tofu: true };
+        const target = { host: resolved.host, port, user, ...(site.ssh?.keySlug ? { keySlug: site.ssh.keySlug } : {}), tofu: true };
         // 2026-10-28: colleague installs have no ssh__griffin. Their agents hit this, read it as
         // «no access to my own host», and a one-line curl (the host's egress IP) went to Nova and
         // waited on the owner. The sandbox is on that same host; say so instead of a bare «not set».
@@ -645,7 +647,7 @@ export function createTools({
             "ssh from the sandbox with the user and password your own secret store holds for it (fed to ssh, never printed)."
           );
         });
-        return { host, user, port, stdout, stderr, source: `ssh ${user}@${host}:${port}` };
+        return { host, ...(resolved.host !== host ? { resolvedHost: resolved.host } : {}), user, port, stdout, stderr, source: `ssh ${user}@${resolved.host}:${port}` };
       },
     },
   };

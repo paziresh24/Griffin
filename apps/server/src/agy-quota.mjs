@@ -1,0 +1,93 @@
+// Antigravity keeps two separate quota pools per account: «Gemini Models» and «Claude and GPT models»,
+// each with a five-hour and a weekly window (measured 2026-12-20 with agy 1.5.21 on a Google AI Ultra
+// account). ACP exposes none of it, but `agy -p "/usage"` prints it without calling a model:
+//   Gemini Models\tWeekly Limit Remaining\t100%\t2026-12-27T05:30:48Z
+//   Claude and GPT models\tFive Hour Limit Remaining\t100%\t1970-01-01T00:00:00Z   (1970 = window not started)
+// A spent Gemini pool must not close the Claude models of the same account (owner 2026-12-20), so a plan
+// limit is remembered per pool («family»), not per account.
+
+import { execFile } from "node:child_process";
+
+export const AGY_FAMILIES = ["gemini", "claude"];
+const FAMILY_NAME = { gemini: "Gemini", claude: "Claude و GPT" };
+export const agyFamilyName = (family) => FAMILY_NAME[family] || family;
+
+/** Which pool a model id draws from: Claude and GPT models share one, everything else (Gemini, Orchestrator) the other. */
+export function agyFamilyOf(model) {
+  const m = String(model || "").trim().toLowerCase().replace(/^[^:]+:/, "");
+  if (!m || m === "auto") return "gemini";
+  return /^(claude|gpt|openai|o\d)/.test(m) ? "claude" : "gemini";
+}
+
+const familyOfLabel = (label) => (/claude|gpt/i.test(label) ? "claude" : /gemini/i.test(label) ? "gemini" : null);
+const windowOfLabel = (label) => (/five\s*hour|5\s*h/i.test(label) ? "fiveHour" : /week/i.test(label) ? "weekly" : null);
+
+/** `agy -p "/usage"` text -> { gemini: { fiveHour: {remaining, resetsAt}, weekly }, claude: {...} }; null when nothing parses. */
+export function parseAgyUsage(text) {
+  const out = {};
+  for (const line of String(text || "").split("\n")) {
+    const cells = line.split("\t").map((c) => c.trim());
+    if (cells.length < 3) continue;
+    const family = familyOfLabel(cells[0]);
+    const window = windowOfLabel(cells[1]);
+    const remaining = Number.parseFloat(cells[2]);
+    if (!family || !window || !Number.isFinite(remaining)) continue;
+    const at = cells[3] ? Date.parse(cells[3]) : NaN;
+    // 1970 means the window has not started: nothing to wait for.
+    (out[family] ||= {})[window] = { remaining: Math.max(0, Math.min(100, remaining)), resetsAt: Number.isFinite(at) && at > 86_400_000 ? at : null };
+  }
+  return Object.keys(out).length ? out : null;
+}
+
+/** Rows for the usage panel: used percent per pool and window. */
+export function agyUsageWindows(parsed) {
+  const rows = [];
+  for (const family of AGY_FAMILIES) {
+    for (const [key, label] of [["fiveHour", "۵ ساعته"], ["weekly", "هفتگی"]]) {
+      const w = parsed?.[family]?.[key];
+      if (!w) continue;
+      const used = Math.round((100 - w.remaining) * 10) / 10;
+      rows.push({ label: `${agyFamilyName(family)} · ${label}`, used, limit: 100, remaining: w.remaining, percentage: used, resetAt: w.resetsAt || null, family });
+    }
+  }
+  return rows;
+}
+
+/** Pools with a spent window and when the pool opens again (a spent weekly window outlasts a spent five-hour one). */
+export function agyExhausted(parsed, now = Date.now()) {
+  const out = {};
+  for (const family of AGY_FAMILIES) {
+    const spent = Object.values(parsed?.[family] || {}).filter((w) => w.remaining <= 0);
+    if (!spent.length) continue;
+    const resets = spent.map((w) => w.resetsAt).filter((t) => t && t > now);
+    out[family] = resets.length ? Math.max(...resets) : now + 60 * 60_000;
+  }
+  return out;
+}
+
+const cache = new Map(); // key -> { at, value }
+const failures = new Map(); // key -> why the last reading failed (agy's own line, e.g. the eligibility check)
+export const agyUsageError = (key) => failures.get(key) || null;
+export const agyUsageSeenAt = (key) => cache.get(key)?.at || 0;
+/** Reads one account's pools. `run` is the same signature as child_process.execFile; cached briefly because the engines page polls. */
+export function readAgyUsage({ bin, env, cwd, run = execFile, timeoutMs = 25_000, cacheMs = 16 * 60_000, key = null, now = Date.now() } = {}) {
+  const hit = key && cache.get(key);
+  if (hit && now - hit.at < cacheMs) return Promise.resolve(hit.value);
+  return new Promise((resolve) => {
+    let child;
+    try {
+      child = run(bin, ["-p", "/usage"], { env, cwd, timeout: timeoutMs, encoding: "utf8", maxBuffer: 1 << 20 }, (error, stdout, stderr) => {
+        const parsed = error ? null : parseAgyUsage(stdout);
+        if (key) {
+          if (parsed) { cache.set(key, { at: Date.now(), value: parsed }); failures.delete(key); }
+          else failures.set(key, String(stderr || stdout || error?.message || "").trim().split("\n")[0].slice(0, 200) || "no usage output");
+        }
+        resolve(parsed);
+      });
+      child?.stdin?.end?.();
+    } catch {
+      resolve(null);
+    }
+  });
+}
+export const forgetAgyUsage = (key) => cache.delete(key);

@@ -131,7 +131,7 @@ export function PeersPage({ onBack, onMenu = null }) {
               <PeerRows users={on} onOpen={setOpenId} />
               {off.length ? (
                 <details className="mt-4">
-                  <summary className="cursor-pointer text-sm text-muted-foreground">{t("غیرفعال ({toLocaleString})", { toLocaleString: off.length.toLocaleString("fa-IR") })}</summary>
+                  <summary className="cursor-pointer text-sm text-muted-foreground">{t("غیرفعال ({toLocaleString})", { toLocaleString: off.length.toLocaleString(locale) })}</summary>
                   <div className="mt-2"><PeerRows users={off} onOpen={setOpenId} /></div>
                 </details>
               ) : null}
@@ -236,7 +236,7 @@ function PeerRows({ users, onOpen }) {
               <span className="block truncate text-xs text-muted-foreground">
                 {seen ? <>{t("آخرین فعالیت")} <span title={exactTime(seen)}>{ago(seen)}</span></> : t("هنوز وصل نشده")}
                 {" · "}
-                {devices ? t("{toLocaleString} دستگاه", { toLocaleString: devices.toLocaleString("fa-IR") }) : t("بدون دستگاه فعال")}
+                {devices ? t("{toLocaleString} دستگاه", { toLocaleString: devices.toLocaleString(locale) }) : t("بدون دستگاه فعال")}
               </span>
             </span>
             <ChevronLeft className="rtl-mirror size-4 shrink-0 text-muted-foreground" />
@@ -327,7 +327,7 @@ function PeerDetail({ user, defaults, onChange, onBack }) {
           <h1 className="truncate text-lg font-semibold" dir="auto">{user.label}</h1>
           <p className="truncate text-xs text-muted-foreground">
             {seen ? <>{t("آخرین فعالیت")} <span title={exactTime(seen)}>{ago(seen)}</span></> : t("هنوز وصل نشده")}
-            {t(" · {toLocaleString} دستگاه · {toLocaleString2} ایجنت باز", { toLocaleString: devices.toLocaleString("fa-IR"), toLocaleString2: agents.toLocaleString("fa-IR") })}
+            {t(" · {toLocaleString} دستگاه · {toLocaleString2} ایجنت باز", { toLocaleString: devices.toLocaleString(locale), toLocaleString2: agents.toLocaleString(locale) })}
           </p>
         </div>
         <label className="flex shrink-0 items-center gap-2 text-xs text-muted-foreground">
@@ -399,7 +399,7 @@ function PeerWork({ userId, label }) {
       )}
       {calls?.length ? (
         <details className="mt-4 text-xs">
-          <summary className="cursor-pointer text-muted-foreground">{t("جزئیات فنی: آخرین تماس‌های MCP ({toLocaleString})", { toLocaleString: calls.length.toLocaleString("fa-IR") })}</summary>
+          <summary className="cursor-pointer text-muted-foreground">{t("جزئیات فنی: آخرین تماس‌های MCP ({toLocaleString})", { toLocaleString: calls.length.toLocaleString(locale) })}</summary>
           <div className="mt-2 space-y-1">
             {calls.slice(0, 15).map((c) => (
               <div key={c.id} className="flex items-start gap-2 rounded-lg px-2 py-1.5">

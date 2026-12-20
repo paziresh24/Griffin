@@ -419,3 +419,30 @@ test("ssh_exec without the platform key points the agent at its own sandbox", as
   const other = createTools({ site: { ...TEST_SITE, tools: { ssh: true } }, kube: createKube({ vault, clusters: TEST_SITE.clusters, sshRun }), vault, sshRun: async () => { throw new Error("ssh 1.2.3.4: exit 255"); } });
   await assert.rejects(other.ssh_exec.execute({ host: "1.2.3.4", command: "true" }), /exit 255/);
 });
+
+// ssh_exec accepts an alias from SSH_HOST_ALIASES (a local name only the owner's ssh
+// config knows, e.g. db-primary) while keeping Griffin's own read-only user and key.
+test("ssh_exec resolves a configured host alias and keeps the read-only user", async () => {
+  const { parseHostAliases, resolveHostAlias } = await import("../src/ssh.mjs");
+  assert.deepEqual(
+    [...parseHostAliases("db-primary=10.20.0.69, backup = 10.0.0.5:2222, bad=, =1.2.3.4, x=10.0.0.1:99999").entries()],
+    [["db-primary", { host: "10.20.0.69" }], ["backup", { host: "10.0.0.5", port: 2222 }]],
+  );
+  assert.deepEqual(resolveHostAlias("db-primary", { GRIFFIN_SSH_HOST_ALIASES: "db-primary=10.20.0.69" }), { host: "10.20.0.69" });
+  assert.deepEqual(resolveHostAlias("10.0.0.9", { GRIFFIN_SSH_HOST_ALIASES: "db-primary=10.20.0.69" }), { host: "10.0.0.9" });
+  const seen = [];
+  const sshRun = async (target, command) => { seen.push({ target, command }); return { stdout: "ok\n", stderr: "" }; };
+  const tools = createTools({ site: { ...TEST_SITE, tools: { ssh: true } }, kube: createKube({ vault, sshRun }), vault, sshRun });
+  const prev = process.env.GRIFFIN_SSH_HOST_ALIASES;
+  process.env.GRIFFIN_SSH_HOST_ALIASES = "db-primary=10.20.0.69";
+  try {
+    const out = await tools.ssh_exec.execute({ host: "db-primary", command: "hostname" });
+    assert.equal(out.resolvedHost, "10.20.0.69");
+    assert.equal(out.user, "griffin");
+    assert.equal(seen[0].target.host, "10.20.0.69");
+    assert.equal(seen[0].target.user, "griffin");
+  } finally {
+    if (prev === undefined) delete process.env.GRIFFIN_SSH_HOST_ALIASES;
+    else process.env.GRIFFIN_SSH_HOST_ALIASES = prev;
+  }
+});
