@@ -1,8 +1,8 @@
-import { t } from "./i18n.js";
+import { locale, t } from "./i18n.js";
 // Shell parts for the compact layout flags, as pure functions (relative time, inbox row, connection
 // status). The default sidebar keeps chat-list.js / elapsed.js.
 
-const fa = (n) => n.toLocaleString("fa-IR");
+const fa = (n) => n.toLocaleString(locale);
 
 const stampMs = (stamp) => {
   if (typeof stamp === "number") return stamp < 1e12 ? stamp * 1000 : stamp;

@@ -1,13 +1,13 @@
 import { useEffect, useMemo, useState } from "react";
 import { Loader2, RotateCcw } from "lucide-react";
 import { api } from "../api.js";
-import { t } from "../i18n.js";
+import { locale, t } from "../i18n.js";
 
 // Settings → «نقشهٔ کلیک‌ها» (ui-clicks.mjs, clicks.js): the most clicked controls, the clicks that did
 // nothing, and where on the screen people click — this install's own, or on the maintainer's install
 // every install's together (a colleague 2026-10-24: «هیت‌مپ… دد کلیک‌ها را نمی‌فهمیم»).
 
-const fa = (n) => Number(n || 0).toLocaleString("fa-IR");
+const fa = (n) => Number(n || 0).toLocaleString(locale);
 const AREAS = { sidebar: t("فهرست کنار"), composer: t("کادر پیام"), menu: t("منو"), dialog: t("پنجره"), header: t("سرتیتر"), thread: t("گفتگو"), page: t("صفحه") };
 const ROUTES = { home: t("صفحهٔ اصلی"), chat: t("گفتگو"), settings: t("تنظیمات"), telegram: t("تلگرام"), jobs: t("جاب‌ها"), agents: t("ایجنت‌ها"), peers: t("همکاران"), incidents: t("حادثه‌ها"), inbox: t("صندوق"), workbench: t("میز کار"), setup: t("راه‌اندازی") };
 const routeName = (r) => {

@@ -6,7 +6,7 @@ import { toast } from "sonner";
 import { api } from "../api.js";
 import { Group, Item } from "./SettingsParts.jsx";
 import { TWO_STEP_EVENT } from "../two-step-nudge.js";
-import { t } from "../i18n.js";
+import { locale, t } from "../i18n.js";
 import { askConfirm } from "../dialog.jsx";
 import { copyText } from "../copy.js";
 
@@ -117,7 +117,7 @@ export function TwoStepSection({ required = false, onDone = null }) {
         title={on ? t("روشن است") : t("خاموش است — فقط توکن کافی است")}
         subtitle={
           on
-            ? t("ورود از شبکه: توکن + کد اپ Authenticator · {toLocaleString} کد بازیابی مانده", { toLocaleString: Number(state.recoveryLeft || 0).toLocaleString("fa-IR") })
+            ? t("ورود از شبکه: توکن + کد اپ Authenticator · {toLocaleString} کد بازیابی مانده", { toLocaleString: Number(state.recoveryLeft || 0).toLocaleString(locale) })
             : t("اگر توکن لو برود هر کسی وارد می‌شود؛ روشنش کنید")
         }
         onClick={on || step ? undefined : start}
@@ -235,7 +235,7 @@ function PasskeysSection({ twoStep, onChange }) {
           icon={Fingerprint}
           tint="bg-primary/10 text-primary"
           title={item.name}
-          subtitle={`${item.rpID} · ${item.lastUsedAt ? t("آخرین ورود {toLocaleDateString}", { toLocaleDateString: new Date(item.lastUsedAt).toLocaleDateString("fa-IR") }) : t("هنوز استفاده نشده")}`}
+          subtitle={`${item.rpID} · ${item.lastUsedAt ? t("آخرین ورود {toLocaleDateString}", { toLocaleDateString: new Date(item.lastUsedAt).toLocaleDateString(locale) }) : t("هنوز استفاده نشده")}`}
           trailing={
             <button type="button" onClick={() => remove(item)} className="press flex size-8 items-center justify-center rounded-md text-bad hover:bg-bad/10" aria-label={t("پاک کردن")}>
               <Trash2 className="size-4" />

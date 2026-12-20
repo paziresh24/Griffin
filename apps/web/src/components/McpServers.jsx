@@ -6,7 +6,7 @@ import { MCP_PRESETS, mcpSourceLine, mcpStatus, missingPresets, presetForm, pres
 import { toast } from "sonner";
 import { api } from "../api.js";
 import { Group, Item } from "./SettingsParts.jsx";
-import { t } from "../i18n.js";
+import { locale, t } from "../i18n.js";
 import { askConfirm } from "../dialog.jsx";
 
 // Settings → MCP servers: the owner's user-scope servers in ~/.claude.json on the server
@@ -214,7 +214,7 @@ function McpLive() {
             subtitle={
               <>
                 <span className={TONE[status.tone]}>{status.label}</span>
-                {server.tools != null ? t(" · {toLocaleString} ابزار", { toLocaleString: Number(server.tools).toLocaleString("fa-IR") }) : ""}
+                {server.tools != null ? t(" · {toLocaleString} ابزار", { toLocaleString: Number(server.tools).toLocaleString(locale) }) : ""}
                 {server.error ? <span className="block break-words text-bad" dir="ltr">{server.error}</span> : null}
               </>
             }

@@ -255,7 +255,7 @@ function TelegramListClassic({ query, activeId, activePersonId, onNavigate }) {
           <button type="button" onClick={() => setOffOpen(!offOpen)} aria-expanded={offOpen} className="flex w-full items-center gap-1.5 rounded-md px-3 pb-1 pt-2 text-[11px] font-medium text-muted-foreground hover:text-foreground">
             <ChevronDown className={`size-3 shrink-0 transition-transform ${offOpen ? "" : "-rotate-90 rtl:rotate-90"}`} />
             <span className="flex-1 text-start" title={t("جواب خودکار نمی‌گیرند؛ گفتگوهای شما هنوز می‌توانند برایشان پیام بفرستند")}>{t("پاسخ خودکار خاموش")}</span>
-            <span className="tabular-nums">{sections.off.length.toLocaleString("fa-IR")}</span>
+            <span className="tabular-nums">{sections.off.length.toLocaleString(locale)}</span>
           </button>
           {offOpen || query.trim() ? <ul>{sections.off.map((p) => <OffRow key={p.id} person={p} onNavigate={onNavigate} />)}</ul> : null}
         </div>

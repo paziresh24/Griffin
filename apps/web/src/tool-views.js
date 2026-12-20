@@ -1,9 +1,9 @@
-import { t } from "./i18n.js";
+import { locale, t } from "./i18n.js";
 // Pure helpers for the purpose-built tool cards (ToolViews.jsx): a shell step as a terminal block,
 // GitLab merge requests / pipelines / diffs as what they are instead of «key: value» lists.
 // Owner, 2026-10-20: «خروجی این دو ابزار اصلا مفهوم نیست؛ می‌تونست یک دیزاین مشخص و خوب داشته باشه».
 
-const fa = (n) => Number(n).toLocaleString("fa-IR");
+const fa = (n) => Number(n).toLocaleString(locale);
 
 // A status as one Persian word and a tone (ok / bad / warn / info / muted) for its chip.
 const STATUS = {

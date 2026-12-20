@@ -12,7 +12,7 @@ import {
   PICKUPS, TG_FOLDERS, clock, connectionLine, conversationRows, folderCount, folderPeople, lineSource, personChip, tgMode, waitingKind, waitingSend, watchHint,
 } from "../telegram.js";
 import { Chip, Dots, FEED_PATH, PEOPLE_PATH, PersonAvatar, PersonHeader, Toggle, openGlobal, patchAccess, refreshTelegram, useTelegram } from "./Telegram.jsx";
-import { t, isRtl } from "../i18n.js";
+import { isRtl, locale, t } from "../i18n.js";
 import { NovaSheet } from "./NovaSheet.jsx";
 
 // «تلگرام مثل خود تلگرام» (flag telegramChat; owner 2026-10-24: «بخش چتا واقعا چت نیست»). A person's
@@ -60,7 +60,7 @@ export function TelegramFolders({ query, activeId, activePersonId, onNavigate })
           <span className="block truncate text-sm font-medium">{t("🌐 {name} — همه", { name: BRAND.name })}</span>
           {line ? <span className={`block truncate text-[11px] ${line.tone === "ok" ? "text-ok" : line.tone === "bad" ? "text-bad" : "text-muted-foreground"}`} title={line.title}>{line.text}</span> : null}
         </span>
-        {waiting.length ? <span className="shrink-0 rounded-full bg-bad px-1.5 text-[11px] leading-5 tabular-nums text-white" title={t("منتظر شما")}>{waiting.length.toLocaleString("fa-IR")}</span> : null}
+        {waiting.length ? <span className="shrink-0 rounded-full bg-bad px-1.5 text-[11px] leading-5 tabular-nums text-white" title={t("منتظر شما")}>{waiting.length.toLocaleString(locale)}</span> : null}
       </button>
 
       <nav className="flex gap-0.5" aria-label={t("دسته‌ها")}>
@@ -81,7 +81,7 @@ export function TelegramFolders({ query, activeId, activePersonId, onNavigate })
               <Icon className="size-[18px]" />
               {n ? (
                 <span className={`absolute end-0.5 top-0.5 min-w-4 rounded-full px-1 text-[10px] leading-4 tabular-nums ${f.id === "wait" ? "bg-bad text-white" : on ? "bg-primary text-primary-foreground" : "bg-muted-foreground text-background"}`}>
-                  {n.toLocaleString("fa-IR")}
+                  {n.toLocaleString(locale)}
                 </span>
               ) : null}
             </button>
@@ -437,8 +437,8 @@ function WaitingCard({ item, onDone }) {
 }
 
 const QUICK = ["👍", "❤️", "😂", "😮", "😢", "🙏", "🔥", "👏"];
-const fileSize = (n) => (n == null ? "" : n < 1024 * 1024 ? t("{toLocaleString} کیلوبایت", { toLocaleString: Math.max(1, Math.round(n / 1024)).toLocaleString("fa-IR") }) : t("{toLocaleString} مگابایت", { toLocaleString: (n / 1024 / 1024).toLocaleString("fa-IR", { maximumFractionDigits: 1 }) }));
-const seconds = (s) => (s == null ? "" : `${Math.floor(s / 60).toLocaleString("fa-IR")}:${String(Math.floor(s % 60)).padStart(2, "0").replace(/\d/g, (d) => t("۰۱۲۳۴۵۶۷۸۹")[d])}`);
+const fileSize = (n) => (n == null ? "" : n < 1024 * 1024 ? t("{toLocaleString} کیلوبایت", { toLocaleString: Math.max(1, Math.round(n / 1024)).toLocaleString(locale) }) : t("{toLocaleString} مگابایت", { toLocaleString: (n / 1024 / 1024).toLocaleString(locale, { maximumFractionDigits: 1 }) }));
+const seconds = (s) => (s == null ? "" : `${Math.floor(s / 60).toLocaleString(locale)}:${String(Math.floor(s % 60)).padStart(2, "0").replace(/\d/g, (d) => t("۰۱۲۳۴۵۶۷۸۹")[d])}`);
 
 function VoiceMedia({ m, personId, src }) {
   const media = m.media;
@@ -605,7 +605,7 @@ function Bubble({ row, person, live, personId, flash, onJump, actions, children 
                 onClick={() => actions.react(m, r.emoji)}
                 className={`press rounded-full border px-1.5 text-xs leading-5 ${r.mine ? "border-primary bg-primary/15" : "bg-background/60"}`}
               >
-                {r.emoji} {r.count > 1 || !r.mine ? r.count.toLocaleString("fa-IR") : ""}
+                {r.emoji} {r.count > 1 || !r.mine ? r.count.toLocaleString(locale) : ""}
               </button>
             ))}
           </span>
@@ -855,7 +855,7 @@ function PersonPanel({ person, threads }) {
         <div>
           <button type="button" onClick={() => setThreadsOpen(!threadsOpen)} className="mb-1 flex w-full items-center gap-1 px-1 text-xs font-medium text-muted-foreground">
             <ChevronDown className={`size-3 transition-transform ${threadsOpen ? "" : "-rotate-90 rtl:rotate-90"}`} />
-            {t("کارهای باز ({toLocaleString})", { toLocaleString: open.length.toLocaleString("fa-IR") })}
+            {t("کارهای باز ({toLocaleString})", { toLocaleString: open.length.toLocaleString(locale) })}
           </button>
           {threadsOpen ? (
             <ul className="space-y-0.5">

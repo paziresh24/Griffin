@@ -1,6 +1,6 @@
-import { t } from "./i18n.js";
+import { locale, t } from "./i18n.js";
 // Words for the rewind dialog, from the server's preview (POST /api/chats/:id/rewind, dryRun).
-const fa = (n) => Number(n || 0).toLocaleString("fa-IR");
+const fa = (n) => Number(n || 0).toLocaleString(locale);
 
 // What will happen to files: one plain line.
 export function filesLine(files) {

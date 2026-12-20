@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import { AlertTriangle, CheckCircle2, CircleDashed, Clock, ExternalLink, GitMerge, Loader2, MessageSquareText, PencilLine, RefreshCw, Search, Sparkles, X, XCircle } from "lucide-react";
 import { chatExists, chatsAbout, clockLabel, exactTime, memory, navigate, runAction, textDir, toast, useRows, PAGE_SHELL, PageNavButton } from "@griffin/module-kit";
 import { STATES, SHELVES, board, headline, projectName } from "./view.js";
-import { t } from "../../../apps/web/src/i18n.js";
+import { locale, t } from "../../../apps/web/src/i18n.js";
 
 // The merge requests as a board (owner 2026-10-19: «فرمش خوب نیست… قابل درک نیست»): what wants a
 // hand first, a card per MR that says in words where it stands, one button that explains it. The
@@ -135,7 +135,7 @@ export default function MrBoard({ mod, page, onBack, onMenu = null }) {
             return (
               <button key={s.key} type="button" disabled={!n && !on} onClick={() => setShelf(on ? "" : s.key)} aria-pressed={on} title={s.hint} className={`min-w-[6.5rem] shrink-0 rounded-xl border p-2.5 text-start sm:min-w-0 sm:p-3 transition disabled:opacity-45 ${on ? TONE[s.tone].ring : "bg-card hover:bg-muted/60"}`}>
                 <div className={`flex items-center gap-1.5 text-xs ${n ? TONE[s.tone].text : "text-muted-foreground"}`}><Icon className="size-3.5" />{s.label}</div>
-                <div className="mt-0.5 text-xl sm:mt-1 sm:text-2xl font-semibold tabular-nums">{n.toLocaleString("fa-IR")}</div>
+                <div className="mt-0.5 text-xl sm:mt-1 sm:text-2xl font-semibold tabular-nums">{n.toLocaleString(locale)}</div>
               </button>
             );
           })}
@@ -147,8 +147,8 @@ export default function MrBoard({ mod, page, onBack, onMenu = null }) {
         <label className="flex items-center gap-2 text-xs text-muted-foreground">
           {t("نویسنده:")}
           <select value={author} onChange={(e) => setAuthor(e.target.value)} className="rounded-lg border bg-card px-2 py-1 text-sm text-foreground">
-            <option value="">{t("همه ({toLocaleString} نفر)", { toLocaleString: view.authors.length.toLocaleString("fa-IR") })}</option>
-            {view.authors.map((a) => <option key={a.name} value={a.name}>{a.name} — {a.n.toLocaleString("fa-IR")}</option>)}
+            <option value="">{t("همه ({toLocaleString} نفر)", { toLocaleString: view.authors.length.toLocaleString(locale) })}</option>
+            {view.authors.map((a) => <option key={a.name} value={a.name}>{a.name} — {a.n.toLocaleString(locale)}</option>)}
           </select>
         </label>
       ) : view.authors.length > 1 ? (
@@ -156,14 +156,14 @@ export default function MrBoard({ mod, page, onBack, onMenu = null }) {
           <span className="text-muted-foreground">{t("نویسنده:")}</span>
           <Chip on={!author} onClick={() => setAuthor("")}>{t("همه")}</Chip>
           {view.authors.map((a) => (
-            <Chip key={a.name} on={author === a.name} onClick={() => setAuthor(author === a.name ? "" : a.name)}><span dir="ltr">{a.name}</span> <span className="tabular-nums opacity-70">{a.n.toLocaleString("fa-IR")}</span></Chip>
+            <Chip key={a.name} on={author === a.name} onClick={() => setAuthor(author === a.name ? "" : a.name)}><span dir="ltr">{a.name}</span> <span className="tabular-nums opacity-70">{a.n.toLocaleString(locale)}</span></Chip>
           ))}
         </div>
       ) : null}
 
       {filtered && rows?.length ? (
         <p className="flex items-center gap-2 text-xs text-muted-foreground">
-          {t("{toLocaleString} از {toLocaleString2} مورد", { toLocaleString: view.total.toLocaleString("fa-IR"), toLocaleString2: view.all.toLocaleString("fa-IR") })}
+          {t("{toLocaleString} از {toLocaleString2} مورد", { toLocaleString: view.total.toLocaleString(locale), toLocaleString2: view.all.toLocaleString(locale) })}
           <button type="button" onClick={clear} className="inline-flex items-center gap-1 rounded-full border px-2 py-0.5 hover:bg-muted"><X className="size-3" />{t("پاک کردن فیلترها")}</button>
         </p>
       ) : null}
@@ -194,7 +194,7 @@ export default function MrBoard({ mod, page, onBack, onMenu = null }) {
           {state === "opened" ? (
             <h2 className="flex flex-wrap items-baseline gap-2 text-sm font-medium">
               <span className={`size-2 self-center rounded-full ${TONE[s.tone].dot}`} />{s.label}
-              <span className="text-xs tabular-nums text-muted-foreground">{s.cards.length.toLocaleString("fa-IR")}</span>
+              <span className="text-xs tabular-nums text-muted-foreground">{s.cards.length.toLocaleString(locale)}</span>
               {s.hint ? <span className="text-xs font-normal text-muted-foreground">— {s.hint}</span> : null}
             </h2>
           ) : null}
@@ -205,7 +205,7 @@ export default function MrBoard({ mod, page, onBack, onMenu = null }) {
           </ul>
           {s.cards.length > limitOf(s.key) && shelf !== s.key && !filtered ? (
             <button type="button" onClick={() => setOpened({ ...opened, [s.key]: !opened[s.key] })} className="w-full rounded-lg border border-dashed py-1.5 text-xs text-muted-foreground hover:bg-muted">
-              {opened[s.key] ? t("کمتر") : t("{toLocaleString} مورد دیگر در «{label}»", { toLocaleString: (s.cards.length - limitOf(s.key)).toLocaleString("fa-IR"), label: s.label })}
+              {opened[s.key] ? t("کمتر") : t("{toLocaleString} مورد دیگر در «{label}»", { toLocaleString: (s.cards.length - limitOf(s.key)).toLocaleString(locale), label: s.label })}
             </button>
           ) : null}
         </section>
