@@ -1,6 +1,7 @@
 import { stallMiddleware } from "./stall.mjs";
 import { SCORE_ABOVE, SCORE_BELOW, resolveScore, scoreCeiling, scoreRows } from "./model-tier.mjs";
 import { canUserAccessChat, memberApiGuard, registerUserRoutes, userCaller } from "./users.mjs";
+import { CapError, openTeam, registerTeamRoutes, roleOf } from "./team.mjs";
 import { memberEngines, memberRepos } from "./member-space.mjs";
 import { readBuildCommit, readChangelog } from "./build-commit.mjs";
 import { handoffDismissed } from "./handoff.mjs";
@@ -317,17 +318,29 @@ export function createApp({ store, runner, heldToDefaults = () => false, modelUn
     app.post("/api/auth/logout", (c) => c.json({ ok: true }));
   }
   app.use("/api/*", memberApiGuard());
+  const team = openTeam(store);
+  // A chat shared with this user (team.mjs) is theirs to read: these views only, never its folder,
+  // its tools' settings or anything that writes.
+  const SHARED_READ = /^\/api\/chats\/[^/]+(\/(timeline(\/older)?|events|stream|tool-result|media|charts|sides|tasks(\/[^/]+\/output)?|refs|search))?$/;
+  const canReadChat = (user, chatId) => canUserAccessChat(store, user, chatId) || Boolean(team.shareAccess(user.id, chatId));
   const enforceChatOwner = async (c, next) => {
     const authUser = c.get?.("authUser");
     if (!authUser) return next();
     const id = c.req.param("id");
     if (!id || id === "search" || id === "describe-search" || id === "delete-archived") return next();
-    if (!canUserAccessChat(store, authUser, id)) return c.json({ error: "chat not found" }, 404);
-    return next();
+    const reading = c.req.method === "GET" || c.req.method === "HEAD";
+    if (canUserAccessChat(store, authUser, id)) {
+      // A viewer keeps reading their own chats (a member turned viewer) but changes nothing in them.
+      if (roleOf(authUser) === "viewer" && !reading) return c.json({ error: "نقش «بیننده» فقط می‌خواند." }, 403);
+      return next();
+    }
+    if (reading && SHARED_READ.test(c.req.path) && team.shareAccess(authUser.id, id)) return next();
+    return c.json({ error: "chat not found" }, 404);
   };
   app.use("/api/chats/:id", enforceChatOwner);
   app.use("/api/chats/:id/*", enforceChatOwner);
-  registerUserRoutes(app, { store, readJson, memberSpaces, isValidRepo, security: auth?.memberSecurity || null, isCentral: () => genv("INSTALL_MODE", "") === "central" });
+  registerUserRoutes(app, { store, readJson, memberSpaces, isValidRepo, publicUrl, security: auth?.memberSecurity || null, isCentral: () => genv("INSTALL_MODE", "") === "central" });
+  registerTeamRoutes(app, { store, readJson, isActive: (id) => Boolean(runner.isActive?.(id)), publicChat: (s, chat) => publicChat(s, chat) });
   // The running version and what changed (the web shows the news once after an update).
   let changes;
   app.get("/api/version", (c) => {
@@ -372,7 +385,9 @@ export function createApp({ store, runner, heldToDefaults = () => false, modelUn
       const withChildren = (chat) => publicChat(reads, chat, childrenByParent.get(chat.id));
       if (personId) return { chats: store.listChatsForPerson(personId, { archived }).map(withChildren) };
       const userId = authUser?.id || null;
-      return { chats: store.listChatsBySource({ archived, userId }).map(withChildren), ...(archived ? {} : { archiveStamp: store.archiveStamp?.({ userId }) ?? null }), sideChat: sideChat(), privateShare: authUser ? false : Boolean(privateShare()), nextStepReturns: nextStepReturns() === true, enterKey: enterKey() === "shiftEnter" ? "shiftEnter" : "enter" };
+      // Chats others shared with this user (team.mjs) follow their own, marked with the access given.
+      const shared = userId && !archived ? team.sharedWith(userId).map((chat) => ({ ...withChildren(chat), shared: { access: chat.share_access, by: chat.shared_by } })) : [];
+      return { chats: [...store.listChatsBySource({ archived, userId }).map(withChildren), ...shared], ...(archived ? {} : { archiveStamp: store.archiveStamp?.({ userId }) ?? null }), sideChat: sideChat(), privateShare: authUser ? false : Boolean(privateShare()), nextStepReturns: nextStepReturns() === true, enterKey: enterKey() === "shiftEnter" ? "shiftEnter" : "enter" };
     });
     return c.json(value);
   });
@@ -596,6 +611,8 @@ export function createApp({ store, runner, heldToDefaults = () => false, modelUn
     if (input.error) return c.json({ error: input.error }, 400);
     const settings = newChatSettings(body, { userId: authUser?.id || null });
     if (settings.error) return c.json({ error: settings.error }, 400);
+    // Over a cap: refused before an empty chat is made (the send below checks it again, team.mjs).
+    if (authUser) team.admitUser(authUser.id, { isActive: (id) => Boolean(runner.isActive?.(id)) });
     const chat = createChatWith(settings, typeof body.title === "string" && body.title ? body.title : titleFrom(input.text));
     const sent = await runner.send(chat.id, { ...input, clientId: clientIdOf(body), ownerText: !authUser, note: tagged(input.text, chat) });
     notePdfs(store, chat.id, input.files);
@@ -1507,7 +1524,7 @@ export function createApp({ store, runner, heldToDefaults = () => false, modelUn
   app.get("/api/media/:id", (c) => {
     const media = store.getMedia?.(c.req.param("id"));
     const authUser = c.get?.("authUser") || null;
-    if (!media || (authUser && !canUserAccessChat(store, authUser, media.chat_id))) return c.json({ error: "not found" }, 404);
+    if (!media || (authUser && !canReadChat(authUser, media.chat_id))) return c.json({ error: "not found" }, 404);
     return sendMedia(c, media);
   });
 
@@ -1540,7 +1557,7 @@ export function createApp({ store, runner, heldToDefaults = () => false, modelUn
   app.get("/api/charts/:id", (c) => {
     const chart = store.getChart(c.req.param("id"));
     const authUser = c.get?.("authUser") || null;
-    if (!chart || (authUser && !canUserAccessChat(store, authUser, chart.chat_id))) return c.json({ error: "not found" }, 404);
+    if (!chart || (authUser && !canReadChat(authUser, chart.chat_id))) return c.json({ error: "not found" }, 404);
     return c.json({ chart });
   });
 
@@ -1757,7 +1774,7 @@ export function createApp({ store, runner, heldToDefaults = () => false, modelUn
       const onChats = (evt) => {
         if (authUser) {
           if (evt?.userId && evt.userId !== authUser.id) return;
-          if (evt?.chatId && !canUserAccessChat(store, authUser, evt.chatId)) return;
+          if (evt?.chatId && !canReadChat(authUser, evt.chatId)) return;
         }
         dirtyChats = true;
         wake?.();
@@ -1878,6 +1895,8 @@ export function createApp({ store, runner, heldToDefaults = () => false, modelUn
   });
 
   app.onError((error, c) => {
+    // A person's limit (team.mjs): said to them, in both languages, with what ran out.
+    if (error instanceof CapError) return c.json({ error: error.message, errorEn: error.en, cap: error.kind }, 429);
     console.error("[http]", error);
     return c.json({ error: "internal error" }, 500);
   });

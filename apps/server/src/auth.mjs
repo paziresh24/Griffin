@@ -6,6 +6,8 @@ import { clientAddress, DEFAULT_TRUSTED_PROXIES, fromThisMachine, normalizeIp, t
 import { passkeyRoutes } from "./passkeys.mjs";
 import { newRecoveryCodes, newTotpSecret, otpauthUri, recoveryHash, totpMatch } from "./totp.mjs";
 import { hashUserToken, mintUserToken, publicAppUser } from "./users.mjs";
+import { consumeCode } from "./one-time-codes.mjs";
+import { openTeam } from "./team.mjs";
 
 const COOKIE = "griffin_session";
 // A sign-in lasts 14 days, counted from when it was made: a cookie copied off a device is dead within two weeks, and
@@ -400,6 +402,33 @@ export function createAuth({
         await issue(c);
         if (via !== "local" && !local(c)) tell({ kind: "login", ip, via, userAgent });
         return c.json({ ok: true });
+      });
+
+      // A team invite (users.mjs, one-time-codes.mjs): the link's code works once, before it expires,
+      // and signs the person in with a fresh personal token shown to them once (any older token of
+      // theirs stops working). With their own two-step on, only the token comes back: they sign in with it and their code.
+      app.post("/api/auth/invite", async (c) => {
+        const ip = clientIp(c);
+        const wait = limited(ip);
+        if (wait) {
+          c.header("retry-after", String(wait));
+          return c.json({ error: "too many attempts", retryAfter: wait }, 429);
+        }
+        const body = await c.req.json().catch(() => ({}));
+        const used = consumeCode(store, { purpose: "invite", code: body.code });
+        const row = used ? store.getAppUser?.(used.subject) : null;
+        if (!row || !row.enabled) {
+          recordFailure(ip);
+          return c.json({ error: "این لینک دعوت معتبر نیست، منقضی شده یا قبلاً استفاده شده است." }, 410);
+        }
+        failures.delete(ip);
+        const token = mintUserToken();
+        const fresh = store.updateAppUser(row.id, { tokenHash: hashUserToken(token), bumpSessionVersion: true, lastLoginAt: new Date().toISOString() });
+        openTeam(store).audit({ id: row.id }, "invite.accepted", row.id);
+        c.header("cache-control", "no-store");
+        if (memberTwoStep(row.id)) return c.json({ ok: true, token, needCode: true });
+        await issueUser(c, fresh);
+        return c.json({ ok: true, token, role: fresh.role || "member", user: publicAppUser(fresh), ...(memberSetupRequired(fresh.id) ? { setupRequired: true } : {}) });
       });
 
       // Passkeys (passkeys.mjs): a sign-in with the device itself; adding one needs fresh proof.

@@ -7,6 +7,8 @@ import path from "node:path";
 import { nameOf } from "./profile.mjs";
 import { assistantPatch, enginesFrom, memberEngines, memberPersona, memberRepos } from "./member-space.mjs";
 import { deleteNote, listAgentNotes } from "./knowledge.mjs";
+import { ROLES, checkPolicy, openTeam, policyOf, roleOf } from "./team.mjs";
+import { mintCode, pendingCode, revokeCodes } from "./one-time-codes.mjs";
 
 export const USER_CALLER_PREFIX = "user:";
 const USERNAME_RE = /^[a-z0-9][a-z0-9._-]{1,39}$/;
@@ -43,8 +45,9 @@ export function publicAppUser(row) {
     id: row.id,
     username: row.username,
     displayName: row.display_name,
-    role: row.role || "member",
+    role: ROLES.includes(row.role) ? row.role : "member",
     enabled: Boolean(row.enabled),
+    policy: policyOf(row),
     chatCount: Number(row.chat_count || 0),
     assistant: (({ name, latin, logo }) => ({ name, latin, logo, custom: Boolean(row.assistant_name) }))(memberPersona(row)),
     repos: memberRepos(row),
@@ -95,6 +98,29 @@ function sanitizeProvidersPayload(data) {
 // Module sections a member has of their own on a centralized install (owner's plan 2026-12-06).
 const MEMBER_MODULES = ["jobs"];
 
+// A section the owner or an admin turned off for one person (team.mjs SECTIONS) closes these routes.
+const SECTION_ROUTES = {
+  jobs: /^\/api\/jobs(\/|$)/,
+  notes: /^\/api\/notes(\/|$)/,
+  messengers: /^\/api\/me\/messengers(\/|$)/,
+  knowledge: /^\/api\/me\/knowledge(\/|$)/,
+  share: /^\/api\/(team\/chats\/[^/]+\/shares|chats\/[^/]+\/share)(\/|$)/,
+};
+
+// What a viewer may call: read their own settings and the chats shared with them (app.mjs checks
+// each chat), nothing that starts or changes work.
+function isViewerAllowedRoute(method, path) {
+  if (method === "GET" && (
+    ["/api/health", "/api/version", "/api/brand", "/api/public/brand/info", "/api/announcement", "/api/stream", "/api/models", "/api/providers", "/api/agents", "/api/commands", "/api/chats", "/api/chats/search", "/api/team/me", "/api/team/people", "/api/team/notices", "/api/me/assistant"].includes(path) ||
+    path.startsWith("/api/chats/") ||
+    /^\/api\/(media|charts)\/[^/]+$/.test(path)
+  )) return true;
+  if (["/api/profile", "/api/ui-prefs", "/api/list-prefs", "/api/seen"].includes(path) && ["GET", "PUT"].includes(method)) return true;
+  if (path === "/api/ui-prefs" && method === "DELETE") return true;
+  if ((path === "/api/client-error" || path === "/api/clicks") && method === "POST") return true;
+  return false;
+}
+
 // Routes a signed-in member (`role: "member"`) is allowed to call. Everything else under `/api/*`
 // is denied by default so new administrative endpoints stay owner-only without extra wiring.
 function isMemberAllowedRoute(method, path) {
@@ -109,6 +135,12 @@ function isMemberAllowedRoute(method, path) {
   // Their assistant's notes: read and delete their own.
   if (path === "/api/me/knowledge" && method === "GET") return true;
   if (/^\/api\/me\/knowledge\/[^/]+$/.test(path) && method === "DELETE") return true;
+  // Their own usage and limits, the team's names (to share with), and their chats' shares and
+  // transfers (team.mjs; each handler checks the chat is theirs or shared with them).
+  if (["/api/team/me", "/api/team/people", "/api/team/notices"].includes(path) && method === "GET") return true;
+  if (/^\/api\/team\/chats\/[^/]+\/shares$/.test(path) && (method === "GET" || method === "POST")) return true;
+  if (/^\/api\/team\/chats\/[^/]+\/shares\/[^/]+$/.test(path) && method === "DELETE") return true;
+  if (/^\/api\/team\/chats\/[^/]+\/(transfer|continue)$/.test(path) && method === "POST") return true;
   if (method === "GET" && (
     path === "/api/health" ||
     path === "/api/version" ||
@@ -154,6 +186,25 @@ function isMemberAllowedRoute(method, path) {
   return false;
 }
 
+// An admin's extra routes: the team (users, their roles, limits and invites), everyone's usage and
+// the audit log. The handlers (registerUserRoutes, team routes) keep the owner and other admins out of their reach.
+function isAdminRoute(method, path) {
+  if (path === "/api/users" && (method === "GET" || method === "POST")) return true;
+  if (/^\/api\/users\/[^/]+$/.test(path) && (method === "PATCH" || method === "DELETE")) return true;
+  if (/^\/api\/users\/[^/]+\/(reset-token|invite|transfer-chats)$/.test(path) && method === "POST") return true;
+  if (["/api/team/usage", "/api/team/audit"].includes(path) && method === "GET") return true;
+  if (path === "/api/team/defaults" && (method === "GET" || method === "PUT")) return true;
+  return false;
+}
+
+/** Is `method path` open to an app user of this role with these sections turned off? (Owner: everything.) */
+export function isAllowedRoute(role, method, path, sectionsOff = []) {
+  if (sectionsOff.some((s) => SECTION_ROUTES[s]?.test(path))) return false;
+  if (role === "viewer") return isViewerAllowedRoute(method, path);
+  if (role === "admin" && isAdminRoute(method, path)) return true;
+  return isMemberAllowedRoute(method, path);
+}
+
 /**
  * Default-deny API boundary for non-owner users (`c.get("authUser")`). Also answers shell-wide
  * status polls (modules, inbox, setup, update, usage) with clean member-scoped empty payloads so
@@ -166,15 +217,18 @@ export function memberApiGuard() {
     const path = c.req.path;
     const method = c.req.method;
     if (!path.startsWith("/api/")) return next();
+    const role = roleOf(user);
+    const sectionsOff = user.policy?.sectionsOff || [];
 
     // Shell polls that belong to the owner's install: return harmless empty views for members.
     if (method === "GET") {
       // Only the sections a member has of their own (their jobs); the rest are the owner's.
       if (path === "/api/modules") {
+        if (role === "viewer") return c.json({ modules: [] });
         await next();
         try {
           const body = await c.res.clone().json();
-          const modules = (Array.isArray(body.modules) ? body.modules : []).filter((m) => MEMBER_MODULES.includes(m?.id));
+          const modules = (Array.isArray(body.modules) ? body.modules : []).filter((m) => MEMBER_MODULES.includes(m?.id) && !sectionsOff.includes(m.id));
           c.res = c.json({ modules });
         } catch {
           c.res = c.json({ modules: [] });
@@ -193,8 +247,8 @@ export function memberApiGuard() {
     }
     if (method === "POST" && path === "/api/clicks") return c.json({ ok: true });
 
-    if (!isMemberAllowedRoute(method, path)) {
-      return c.json({ error: "این بخش فقط برای مدیر نصب (Owner) در دسترس است." }, 403);
+    if (!isAllowedRoute(role, method, path, sectionsOff)) {
+      return c.json({ error: role === "viewer" ? "نقش «بیننده» فقط می‌خواند." : "این بخش برای حساب شما باز نیست." }, 403);
     }
 
     await next();
@@ -211,17 +265,54 @@ export function memberApiGuard() {
   };
 }
 
-/** Owner-only CRUD routes for managing team users (`/api/users*`), and a member's own `/api/me/assistant`. */
-export function registerUserRoutes(app, { store, readJson, memberSpaces = null, isValidRepo = () => true, security = null, isCentral = () => false }) {
+const INVITE_TTL_MS = 72 * 3600_000;
+const DEFAULTS_KEY = "team:defaults";
+
+/**
+ * Team users (`/api/users*`) for the owner and admins, and a member's own `/api/me/assistant`. An
+ * admin manages members and viewers; only the owner makes, changes or removes an admin (the owner
+ * is not a row here, so nobody can demote or delete them).
+ */
+export function registerUserRoutes(app, { store, readJson, memberSpaces = null, isValidRepo = () => true, security = null, isCentral = () => false, publicUrl = "" }) {
+  const team = openTeam(store);
   // Each member's sign-in security on the owner's list: second step on, passkeys, still to set up.
   const withSecurity = (user) => (user && security ? { ...user, security: security(user.id) } : user);
-  const ownerOnly = (c) => (c.get("authUser") ? c.json({ error: "owner access required" }, 403) : null);
+  const withInvite = (user) => (user ? { ...user, invitePending: pendingCode(store, { purpose: "invite", subject: user.id })?.expiresAt || null } : user);
+  const actorOf = (c) => c.get("authUser") || null;
+  // null when the request may manage `target` (a row, or null for the team as a whole), else the 403.
+  const denyManage = (c, target = null) => {
+    const actor = actorOf(c);
+    const role = roleOf(actor);
+    if (role === "owner") return null;
+    if (role !== "admin") return c.json({ error: "owner access required" }, 403);
+    if (target && target.role === "admin") return c.json({ error: "فقط مالک نصب می‌تواند مدیرها را تغییر دهد." }, 403);
+    return null;
+  };
+  const inviteFor = (c, row) => {
+    revokeCodes(store, { purpose: "invite", subject: row.id });
+    const { code, expiresAt } = mintCode(store, { purpose: "invite", subject: row.id, ttlMs: INVITE_TTL_MS, by: actorOf(c)?.id || "owner" });
+    const base = (publicUrl || new URL(c.req.url).origin).replace(/\/+$/, "");
+    return { code, expiresAt, url: `${base}/#/invite/${code}` };
+  };
   // The repos the owner gives a member: names that exist under the repos folder, no duplicates.
   const reposFrom = (list) => {
     if (!Array.isArray(list)) return { error: "فهرست ریپوها باید آرایه باشد." };
     const names = [...new Set(list.map((r) => String(r || "").trim()).filter(Boolean))];
     const bad = names.filter((r) => !isValidRepo(r));
     return bad.length ? { error: `این ریپوها روی این نصب نیستند: ${bad.join("، ")}` } : { repos: names };
+  };
+  const defaults = () => checkPolicy(store.getKv(DEFAULTS_KEY) || {}).policy || policyOf(null);
+  // Moves every main chat of `fromId` to `toId` (a user id, or null for the owner): { moved } or { error }.
+  const moveChats = (fromId, to) => {
+    const toId = to === "owner" || to === null ? null : String(to || "");
+    if (toId !== null) {
+      const dest = store.getAppUser(toId);
+      if (!dest || dest.id === fromId) return { error: "گیرندهٔ گفتگوها پیدا نشد." };
+      if (dest.role === "viewer") return { error: "گفتگو را نمی‌شود به «بیننده» داد؛ او کار شروع نمی‌کند." };
+    }
+    const ids = team.rootChatsOf(fromId).filter((id) => team.transferable(store.getChat(id)));
+    for (const id of ids) team.transfer(id, toId);
+    return { moved: ids.length, to: toId };
   };
 
   app.get("/api/me/assistant", (c) => {
@@ -265,17 +356,33 @@ export function registerUserRoutes(app, { store, readJson, memberSpaces = null, 
   });
 
   app.get("/api/users", (c) => {
-    const denied = ownerOnly(c);
+    const denied = denyManage(c);
     if (denied) return denied;
-    return c.json({ users: store.listAppUsers().map(publicAppUser).map(withSecurity) });
+    return c.json({ users: store.listAppUsers().map(publicAppUser).map(withSecurity).map(withInvite), you: roleOf(actorOf(c)) });
+  });
+
+  app.get("/api/team/defaults", (c) => denyManage(c) || c.json({ policy: defaults() }));
+  app.put("/api/team/defaults", async (c) => {
+    const denied = denyManage(c);
+    if (denied) return denied;
+    const checked = checkPolicy(await readJson(c), defaults());
+    if (checked.error) return c.json({ error: checked.error }, 400);
+    store.setKv(DEFAULTS_KEY, checked.policy);
+    team.audit(actorOf(c), "defaults.update", null, { policy: checked.policy });
+    return c.json({ policy: checked.policy });
   });
 
   app.post("/api/users", async (c) => {
-    const denied = ownerOnly(c);
+    const denied = denyManage(c);
     if (denied) return denied;
     const body = await readJson(c);
     const displayName = nameOf(body?.displayName ?? body?.name);
     if (!displayName) return c.json({ error: "نام نمایشی کاربر الزامی است." }, 400);
+    const role = body?.role === undefined ? "member" : body.role;
+    if (!ROLES.includes(role)) return c.json({ error: `نقش باید یکی از ${ROLES.join("، ")} باشد.` }, 400);
+    if (role === "admin" && roleOf(actorOf(c)) !== "owner") return c.json({ error: "فقط مالک نصب می‌تواند مدیر بسازد." }, 403);
+    const policy = checkPolicy(body?.policy || {}, defaults());
+    if (policy.error) return c.json({ error: policy.error }, 400);
     let username = normalizeUsername(body?.username, displayName);
     if (!username) return c.json({ error: "نام کاربری باید ۲ تا ۴۰ نویسه از حروف انگلیسی کوچک، عدد، نقطه یا خط تیره باشد." }, 400);
     if (!body?.username) {
@@ -290,26 +397,29 @@ export function registerUserRoutes(app, { store, readJson, memberSpaces = null, 
     if (checked.error) return c.json({ error: checked.error }, 400);
     const given = body?.repos === undefined ? { repos: [] } : reposFrom(body.repos);
     if (given.error) return c.json({ error: given.error }, 400);
+    const engines = body?.allowedEngines === undefined ? { engines: [] } : enginesFrom(body.allowedEngines);
+    if (engines.error) return c.json({ error: engines.error }, 400);
     const token = mintUserToken();
     const created = store.createAppUser({
       username,
       displayName,
       tokenHash: hashUserToken(token),
-      role: "member",
+      role,
       assistantName: checked.patch.assistantName,
       assistantLatin: checked.patch.assistantLatin,
     });
-    const engines = body?.allowedEngines === undefined ? { engines: [] } : enginesFrom(body.allowedEngines);
-    if (engines.error) return c.json({ error: engines.error }, 400);
-    const extra = { repos: given.repos, allowedEngines: engines.engines, ...(checked.patch.assistantLogo ? { assistantLogo: checked.patch.assistantLogo } : {}) };
-    return c.json({ user: publicAppUser(store.updateAppUser(created.id, extra)), token }, 201);
+    const extra = { repos: given.repos, allowedEngines: engines.engines, policy: policy.policy, ...(checked.patch.assistantLogo ? { assistantLogo: checked.patch.assistantLogo } : {}) };
+    const user = publicAppUser(store.updateAppUser(created.id, extra));
+    team.audit(actorOf(c), "user.create", created.id, { role, username });
+    // The invite link is what to hand over; the token is for scripts (and stops working once the invite is used).
+    return c.json({ user: withInvite(user), token, invite: inviteFor(c, created) }, 201);
   });
 
   app.patch("/api/users/:id", async (c) => {
-    const denied = ownerOnly(c);
-    if (denied) return denied;
     const existing = store.getAppUser(c.req.param("id"));
     if (!existing) return c.json({ error: "کاربر پیدا نشد." }, 404);
+    const denied = denyManage(c, existing);
+    if (denied) return denied;
     const body = await readJson(c);
     const patch = {};
     if ("displayName" in body || "name" in body) {
@@ -323,6 +433,16 @@ export function registerUserRoutes(app, { store, readJson, memberSpaces = null, 
       const conflict = store.getAppUserByUsername(username);
       if (conflict && conflict.id !== existing.id) return c.json({ error: "این نام کاربری قبلاً ثبت شده است." }, 409);
       patch.username = username;
+    }
+    if ("role" in body && body.role !== existing.role) {
+      if (!ROLES.includes(body.role)) return c.json({ error: `نقش باید یکی از ${ROLES.join("، ")} باشد.` }, 400);
+      if (body.role === "admin" && roleOf(actorOf(c)) !== "owner") return c.json({ error: "فقط مالک نصب می‌تواند مدیر بسازد." }, 403);
+      patch.role = body.role;
+    }
+    if ("policy" in body) {
+      const checked = checkPolicy(body.policy, policyOf(existing));
+      if (checked.error) return c.json({ error: checked.error }, 400);
+      patch.policy = checked.policy;
     }
     const checked = assistantPatch(body);
     if (checked.error) return c.json({ error: checked.error }, 400);
@@ -342,31 +462,74 @@ export function registerUserRoutes(app, { store, readJson, memberSpaces = null, 
       if (!body.enabled && existing.enabled) patch.bumpSessionVersion = true;
     }
     const updated = store.updateAppUser(existing.id, patch);
-    return c.json({ user: publicAppUser(updated) });
+    const actor = actorOf(c);
+    if (patch.role) team.audit(actor, "user.role", existing.id, { from: existing.role || "member", to: patch.role });
+    if ("enabled" in patch && Boolean(existing.enabled) !== patch.enabled) team.audit(actor, patch.enabled ? "user.enable" : "user.disable", existing.id);
+    if (patch.policy) team.audit(actor, "user.policy", existing.id, { policy: patch.policy });
+    const rest = Object.keys(patch).filter((k) => !["role", "enabled", "policy", "bumpSessionVersion"].includes(k));
+    if (rest.length) team.audit(actor, "user.update", existing.id, { fields: rest });
+    return c.json({ user: withInvite(publicAppUser(updated)) });
   });
 
   app.post("/api/users/:id/reset-token", (c) => {
-    const denied = ownerOnly(c);
-    if (denied) return denied;
     const existing = store.getAppUser(c.req.param("id"));
     if (!existing) return c.json({ error: "کاربر پیدا نشد." }, 404);
+    const denied = denyManage(c, existing);
+    if (denied) return denied;
     const token = mintUserToken();
     const updated = store.updateAppUser(existing.id, {
       tokenHash: hashUserToken(token),
       bumpSessionVersion: true,
     });
+    team.audit(actorOf(c), "user.reset-token", existing.id);
     return c.json({ user: publicAppUser(updated), token });
   });
 
-  app.delete("/api/users/:id", (c) => {
-    const denied = ownerOnly(c);
-    if (denied) return denied;
+  // A fresh single-use link for this person (the older one stops working): a lost invite, or a new device.
+  app.post("/api/users/:id/invite", (c) => {
     const existing = store.getAppUser(c.req.param("id"));
     if (!existing) return c.json({ error: "کاربر پیدا نشد." }, 404);
-    const deleteChats = c.req.query("deleteChats") === "1" || c.req.query("deleteChats") === "true";
+    const denied = denyManage(c, existing);
+    if (denied) return denied;
+    const invite = inviteFor(c, existing);
+    team.audit(actorOf(c), "user.invite", existing.id, { expiresAt: invite.expiresAt });
+    return c.json({ invite });
+  });
+
+  // All of this person's main chats to someone else ({ to: <user id> | "owner" }), e.g. before they leave.
+  app.post("/api/users/:id/transfer-chats", async (c) => {
+    const existing = store.getAppUser(c.req.param("id"));
+    if (!existing) return c.json({ error: "کاربر پیدا نشد." }, 404);
+    const denied = denyManage(c, existing);
+    if (denied) return denied;
+    const body = await readJson(c);
+    if (body?.to === "owner" && roleOf(actorOf(c)) !== "owner") return c.json({ error: "فقط مالک نصب گفتگوها را به خودش منتقل می‌کند." }, 403);
+    const out = moveChats(existing.id, body?.to);
+    if (out.error) return c.json({ error: out.error }, 400);
+    team.audit(actorOf(c), "chats.transfer-all", existing.id, { to: out.to || "owner", count: out.moved });
+    return c.json({ moved: out.moved });
+  });
+
+  // Delete: ?transferTo=<user id>|owner first moves their chats; else ?deleteChats=1 removes them, or they are kept unlisted.
+  app.delete("/api/users/:id", (c) => {
+    const existing = store.getAppUser(c.req.param("id"));
+    if (!existing) return c.json({ error: "کاربر پیدا نشد." }, 404);
+    const denied = denyManage(c, existing);
+    if (denied) return denied;
+    const transferTo = c.req.query("transferTo");
+    let moved = 0;
+    if (transferTo) {
+      if (transferTo === "owner" && roleOf(actorOf(c)) !== "owner") return c.json({ error: "فقط مالک نصب گفتگوها را به خودش منتقل می‌کند." }, 403);
+      const out = moveChats(existing.id, transferTo);
+      if (out.error) return c.json({ error: out.error }, 400);
+      moved = out.moved;
+    }
+    const deleteChats = !transferTo && (c.req.query("deleteChats") === "1" || c.req.query("deleteChats") === "true");
+    revokeCodes(store, { purpose: "invite", subject: existing.id });
+    team.audit(actorOf(c), "user.delete", existing.id, { username: existing.username, ...(transferTo ? { transferTo, moved } : { deleteChats }) });
     store.deleteAppUser(existing.id, { deleteChats });
     // Their knowledge goes with the chats; kept (with the chats) when the owner keeps the chats.
     if (deleteChats) memberSpaces?.remove(existing.id);
-    return c.json({ ok: true });
+    return c.json({ ok: true, moved });
   });
 }

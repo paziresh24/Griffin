@@ -81,6 +81,7 @@ import { linkSharedMemory, ownerClaudeInstructions, projectSlug, repoMemoryRules
 import { createWorkspaceTools } from "./workspace-tools.mjs";
 import { createLocalTools } from "./providers/local-tools.mjs";
 import { canUserAccessChat, userIdFromCaller } from "./users.mjs";
+import { gateRunner, narrowTools, openTeam, policyOf } from "./team.mjs";
 import { createTeamAsk } from "./team-ask.mjs";
 import { createMemberSpaces, memberEngines, memberPersona, memberRepos, networkMemberFor, networkMembers } from "./member-space.mjs";
 import { createMcpClientManager } from "./mcp-client-tools.mjs";
@@ -3215,6 +3216,8 @@ const runner = createRunner({
     // rules say so, below).
     const quotaCaller = fullGrant || (ownerJob && caller === "scheduler") ? "owner" : caller;
     let filtered = filterToolsByProfile(customTools, profile, { caller: quotaCaller });
+    // The tool classes turned off for this person (team.mjs policy), on top of the member set.
+    if (memberUserId) filtered = narrowTools(filtered, policyOf(memberRowNow));
     // An unattended run never edits agent profiles, even one the owner wrote.
     if (ownerJob) for (const name of SELF_MGMT_TOOLS) delete filtered[name];
     // Irreversible calls in any chain not rooted in the owner need the owner's yes (in code). The
@@ -3717,6 +3720,8 @@ const runner = createRunner({
     };
   },
 });
+// Every send to a team member's chat goes through their limits first (team.mjs: caps, effort ceiling).
+gateRunner(runner, openTeam(store));
 
 // A worker's model is picked by code (worker-pick.mjs): the light model of the orchestrator's own vendor, else the owner's list,
 // else the same model on low effort.

@@ -12,7 +12,11 @@ export function getAuthMe() {
   return current;
 }
 
-export const isMember = () => current?.role === "member";
+// Any app user of the install (admin, member or viewer): the owner has no role here.
+export const isMember = () => Boolean(current?.role);
+export const isViewer = () => current?.role === "viewer";
+/** The install's owner, or an admin: they manage the team (Settings → «تیم»). */
+export const canManageTeam = (me = current) => Boolean(me) && (!me.role || me.role === "admin");
 
 export function useAuthMe() {
   return useSyncExternalStore(

@@ -877,9 +877,21 @@ export function openStore(file, { seedProvider, coalesceMs = Number(process.env.
   // Each member's own assistant on a centralized install (owner's plan 2026-12-06): its name (Persian
   // and Latin), its logo (a small data URL), and the repos the owner gave this member (JSON array).
   const userCols = new Set(db.prepare("PRAGMA table_info(app_users)").all().map((c) => c.name));
-  for (const [name, type] of [["assistant_name", "TEXT"], ["assistant_latin", "TEXT"], ["assistant_logo", "TEXT"], ["repos", "TEXT"], ["allowed_engines", "TEXT"], ["network_visible", "INTEGER NOT NULL DEFAULT 0"]]) {
+  for (const [name, type] of [["assistant_name", "TEXT"], ["assistant_latin", "TEXT"], ["assistant_logo", "TEXT"], ["repos", "TEXT"], ["allowed_engines", "TEXT"], ["network_visible", "INTEGER NOT NULL DEFAULT 0"], ["policy", "TEXT"]]) {
     if (!userCols.has(name)) db.exec(`ALTER TABLE app_users ADD COLUMN ${name} ${type}`);
   }
+  // Whose run it was (team.mjs usage and caps): the app user the chat's chain belongs to, NULL for the
+  // owner's. Stamped at startRun; on the first start after this change, filled once for older runs by
+  // walking each chat up to its root (subtask children and side chats carry no user_id of their own).
+  if (!db.prepare("PRAGMA table_info(runs)").all().some((c) => c.name === "user_id")) {
+    db.exec("ALTER TABLE runs ADD COLUMN user_id TEXT");
+    db.exec(`WITH RECURSIVE own(id, uid) AS (
+        SELECT id, user_id FROM chats WHERE parent_chat_id IS NULL AND side_of IS NULL
+        UNION ALL SELECT c.id, COALESCE(c.user_id, own.uid) FROM chats c JOIN own ON c.parent_chat_id = own.id OR (c.parent_chat_id IS NULL AND c.side_of = own.id)
+      )
+      UPDATE runs SET user_id = (SELECT uid FROM own WHERE own.id = runs.chat_id) WHERE chat_id IN (SELECT id FROM own WHERE uid IS NOT NULL)`);
+  }
+  db.exec("CREATE INDEX IF NOT EXISTS runs_user ON runs(user_id, started_at)");
   // A member's own messenger bot (owner's plan 2026-12-06, step 3): null = the owner's.
   if (!db.prepare("PRAGMA table_info(integrations)").all().some((c) => c.name === "owner_user_id")) {
     db.exec("ALTER TABLE integrations ADD COLUMN owner_user_id TEXT");
@@ -1209,6 +1221,20 @@ export function openStore(file, { seedProvider, coalesceMs = Number(process.env.
       // Peer children stay out of the sidebar (same idea as job chats).
       if (!chat.parentChatId && !chat.sim && !chat.sideOf) bus.emit("chats", { type: "created", chatId: chat.id, userId: chat.userId });
       return store.getChat(chat.id);
+    },
+
+    // The app user a chat belongs to (its own user_id, else its parent's or main chat's, up the
+    // chain); null for the owner's chats.
+    chatUserId(chatId) {
+      const seen = new Set();
+      for (let id = chatId; id && !seen.has(id); ) {
+        seen.add(id);
+        const chat = q.getChat.get(id);
+        if (!chat) return null;
+        if (chat.user_id) return chat.user_id;
+        id = chat.parent_chat_id || chat.side_of || null;
+      }
+      return null;
     },
 
     // Walk parent_chat_id to the owner-facing root (for ask_owner routing).
@@ -1947,6 +1973,8 @@ export function openStore(file, { seedProvider, coalesceMs = Number(process.env.
       const id = randomUUID();
       const at = now();
       q.insertRun.run(id, chatId, at);
+      const userId = store.chatUserId(chatId);
+      if (userId) db.prepare("UPDATE runs SET user_id = ? WHERE id = ?").run(userId, id);
       q.touchChat.run(at, chatId);
       const chat = store.getChat(chatId);
       if (chat?.agent) store.noteAgentWork(chatId, chat.agent);
@@ -2524,6 +2552,8 @@ export function openStore(file, { seedProvider, coalesceMs = Number(process.env.
       if ("repos" in patch) { sets.push("repos = ?"); vals.push(JSON.stringify(Array.isArray(patch.repos) ? patch.repos : [])); }
       if ("allowedEngines" in patch) { sets.push("allowed_engines = ?"); vals.push(JSON.stringify(Array.isArray(patch.allowedEngines) ? patch.allowedEngines : [])); }
       if ("networkVisible" in patch) { sets.push("network_visible = ?"); vals.push(patch.networkVisible ? 1 : 0); }
+      if ("role" in patch && patch.role) { sets.push("role = ?"); vals.push(String(patch.role)); }
+      if ("policy" in patch) { sets.push("policy = ?"); vals.push(patch.policy ? JSON.stringify(patch.policy) : null); }
       if (patch.bumpSessionVersion) sets.push("session_version = session_version + 1");
       if (!sets.length) return current;
       sets.push("updated_at = ?");
