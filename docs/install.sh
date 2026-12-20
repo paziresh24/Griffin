@@ -19,7 +19,9 @@
 #   --domain NAME          GRIFFIN_DOMAIN           e.g. griffin.example.com (domain, proxy)
 #   --email ADDRESS        GRIFFIN_EMAIL            optional, Let's Encrypt's expiry notices
 #   --trusted-proxies L    GRIFFIN_TRUSTED_PROXIES  proxy mode: the CDN's ranges (CIDR,CIDR…) or
-#                                                   cloudflare | arvancloud | any
+#                                                   cloudflare | arvancloud | nsin | any
+#   --cdn-firewall on|off  GRIFFIN_CDN_FIREWALL     proxy mode with known ranges: port 443 answers only
+#                                                   the CDN (default on; refreshed daily)
 #   --proxy URL            GRIFFIN_PROXY            outgoing proxy (http://, https://, socks5://) when
 #                                                   ghcr.io, GitHub or api.anthropic.com are blocked
 #   --auto-update on|off   GRIFFIN_AUTO_UPDATE      nightly update, only while no chat is working
@@ -51,6 +53,7 @@ main() {
   AUTO=0 UNINSTALL=0 PURGE=0 RECONFIGURE=0
   A_ACCESS=${GRIFFIN_ACCESS:-} A_DOMAIN=${GRIFFIN_DOMAIN:-} A_EMAIL=${GRIFFIN_EMAIL:-}
   A_TRUSTED=${GRIFFIN_TRUSTED_PROXIES:-} A_PROXY=${GRIFFIN_PROXY:-} A_AUTO_UPDATE=${GRIFFIN_AUTO_UPDATE:-}
+  A_CDN_FIREWALL=${GRIFFIN_CDN_FIREWALL:-}
   while [ $# -gt 0 ]; do
     case "$1" in
       -y|--yes) YES=1 ;;
@@ -64,6 +67,7 @@ main() {
       --trusted-proxies) A_TRUSTED=${2:-}; shift ;;
       --proxy) A_PROXY=${2:-}; shift ;;
       --auto-update) A_AUTO_UPDATE=${2:-}; shift ;;
+      --cdn-firewall) A_CDN_FIREWALL=${2:-}; shift ;;
       -h|--help) sed -n '2,37p' "$0" 2>/dev/null || echo "Options: https://github.com/paziresh24/Griffin/blob/main/docs/configuration.md#install"; return 0 ;;
       *) echo "Unknown option: $1 (see --help)" >&2; return 2 ;;
     esac
@@ -117,14 +121,14 @@ BANNER
   fi
 
   # Saved answers first; flags and the environment win.
-  ACCESS="" DOMAIN="" EMAIL="" TRUSTED="" PROXY="" AUTO_UPDATE="" PORT="" BIND="" PUBLIC_URL=""
+  ACCESS="" DOMAIN="" EMAIL="" TRUSTED="" CDN="" CDN_FIREWALL="" PROXY="" AUTO_UPDATE="" PORT="" BIND="" PUBLIC_URL=""
   IMAGE="" BROKER_IMAGE="" NAME="" BROKER="" CONFIGURED=0
   if as_root test -f "$ETC/install.conf"; then
     TMPF=$(mktemp); as_root cat "$ETC/install.conf" >"$TMPF"
     while IFS= read -r line; do
       key=${line%%=*} value=${line#*=}
       case "$key" in
-        ACCESS) ACCESS=$value ;; DOMAIN) DOMAIN=$value ;; EMAIL) EMAIL=$value ;; TRUSTED) TRUSTED=$value ;;
+        ACCESS) ACCESS=$value ;; DOMAIN) DOMAIN=$value ;; EMAIL) EMAIL=$value ;; TRUSTED) TRUSTED=$value ;; CDN) CDN=$value ;; CDN_FIREWALL) CDN_FIREWALL=$value ;;
         PROXY) PROXY=$value ;; AUTO_UPDATE) AUTO_UPDATE=$value ;; PORT) PORT=$value ;; BIND) BIND=$value ;;
         PUBLIC_URL) PUBLIC_URL=$value ;; IMAGE) IMAGE=$value ;; BROKER_IMAGE) BROKER_IMAGE=$value ;;
         NAME) NAME=$value ;; BROKER) BROKER=$value ;;
@@ -135,11 +139,14 @@ BANNER
   fi
   # A first-generation install (no ACCESS saved) keeps listening as it did unless someone answers anew.
   if [ "$CONFIGURED" = 1 ] && [ -z "$ACCESS" ] && ! can_ask; then ACCESS=local; fi
-  if [ "$RECONFIGURE" = 1 ]; then ACCESS="" DOMAIN="" TRUSTED=""; fi
+  # Saved before CDN was remembered: a trust-everything list is "any", anything else pasted ranges.
+  if [ "$ACCESS" = proxy ] && [ -z "$CDN" ] && [ -n "$TRUSTED" ]; then case "$TRUSTED" in *0.0.0.0/0*) CDN=any ;; *) CDN=custom ;; esac; fi
+  if [ "$RECONFIGURE" = 1 ]; then ACCESS="" DOMAIN="" TRUSTED="" CDN="" CDN_FIREWALL=""; fi
   [ -z "$A_ACCESS" ] || ACCESS=$A_ACCESS
   [ -z "$A_DOMAIN" ] || DOMAIN=$A_DOMAIN
   [ -z "$A_EMAIL" ] || EMAIL=$A_EMAIL
-  [ -z "$A_TRUSTED" ] || TRUSTED=$A_TRUSTED
+  [ -z "$A_TRUSTED" ] || { TRUSTED=$A_TRUSTED; CDN=""; }
+  [ -z "$A_CDN_FIREWALL" ] || CDN_FIREWALL=$A_CDN_FIREWALL
   [ -z "$A_PROXY" ] || PROXY=$A_PROXY
   [ -z "$A_AUTO_UPDATE" ] || AUTO_UPDATE=$A_AUTO_UPDATE
   PORT=${GRIFFIN_PORT:-${PORT:-3100}}
@@ -285,13 +292,15 @@ BANNER
     update_caddy
   fi
 
+  cdn_firewall
+
   # --- nightly update, and remember ----------------------------------------------------------
   step "Finishing"
   [ "$AUTO" = 1 ] || setup_timer
   OWN_URL=""
   [ "$ACCESS" != local ] || OWN_URL=$PUBLIC_URL
-  printf 'ACCESS=%s\nDOMAIN=%s\nEMAIL=%s\nTRUSTED=%s\nPROXY=%s\nAUTO_UPDATE=%s\nPORT=%s\nBIND=%s\nPUBLIC_URL=%s\nIMAGE=%s\nBROKER_IMAGE=%s\nNAME=%s\nBROKER=%s\n' \
-    "$ACCESS" "$DOMAIN" "$EMAIL" "$TRUSTED" "$PROXY" "$AUTO_UPDATE" "$PORT" "$BIND" \
+  printf 'ACCESS=%s\nDOMAIN=%s\nEMAIL=%s\nTRUSTED=%s\nCDN=%s\nCDN_FIREWALL=%s\nPROXY=%s\nAUTO_UPDATE=%s\nPORT=%s\nBIND=%s\nPUBLIC_URL=%s\nIMAGE=%s\nBROKER_IMAGE=%s\nNAME=%s\nBROKER=%s\n' \
+    "$ACCESS" "$DOMAIN" "$EMAIL" "$TRUSTED" "$CDN" "$CDN_FIREWALL" "$PROXY" "$AUTO_UPDATE" "$PORT" "$BIND" \
     "$OWN_URL" "$IMAGE" "$BROKER_IMAGE" "$NAME" "$BROKER" | put 600 "$ETC/install.conf"
   D image prune -f --filter "label=org.opencontainers.image.source=https://github.com/paziresh24/Griffin" >/dev/null 2>&1 || true
   if [ "$AUTO" = 1 ]; then rm -f "$LOG"; return 0; fi
@@ -438,32 +447,36 @@ choose_access() {
     check_dns
   fi
   if [ "$ACCESS" = proxy ] && [ -z "$TRUSTED" ]; then
-    _cdn=4
+    _cdn=5
     if can_ask; then
       printf '\n    Which CDN or proxy is in front?  %sGriffin needs its addresses to see who really signs in.%s\n' "$DIM" "$R0"
-      printf '    %s1%s  Cloudflare\n    %s2%s  ArvanCloud\n    %s3%s  Another one: I will paste its IP ranges\n    %s4%s  Another one: I do not know its ranges\n\n' "$B" "$R0" "$B" "$R0" "$B" "$R0" "$B" "$R0"
-      ask _cdn "Which one?" "4"
+      printf '    %s1%s  Cloudflare\n    %s2%s  ArvanCloud\n    %s3%s  NSIN\n    %s4%s  Another one: I will paste its IP ranges\n    %s5%s  Another one: I do not know its ranges\n\n' "$B" "$R0" "$B" "$R0" "$B" "$R0" "$B" "$R0" "$B" "$R0"
+      ask _cdn "Which one?" "5"
     fi
     case "$_cdn" in
-      1) TRUSTED=cloudflare ;; 2) TRUSTED=arvancloud ;;
-      3) while [ -z "$TRUSTED" ]; do ask TRUSTED "IP ranges, separated by commas (like 173.245.48.0/20,2400:cb00::/32):" ""; done ;;
+      1) TRUSTED=cloudflare ;; 2) TRUSTED=arvancloud ;; 3) TRUSTED=nsin ;;
+      4) while [ -z "$TRUSTED" ]; do ask TRUSTED "IP ranges, separated by commas (like 173.245.48.0/20,2400:cb00::/32):" ""; done ;;
       *) TRUSTED=any ;;
     esac
   fi
   if [ "$ACCESS" = proxy ]; then
     case "$TRUSTED" in
-      cloudflare)
-        TRUSTED=$( (curl -fsS --max-time 10 https://www.cloudflare.com/ips-v4; echo; curl -fsS --max-time 10 https://www.cloudflare.com/ips-v6) 2>/dev/null | tr -s ' \r\n' ',' | sed 's/^,//; s/,$//' || true)
-        [ -n "$TRUSTED" ] || die "Cloudflare's address list could not be downloaded." "Run again with --trusted-proxies <ranges>, or --trusted-proxies any." ;;
-      arvancloud)
-        TRUSTED=$(curl -fsS --max-time 10 https://www.arvancloud.ir/en/ips.txt 2>/dev/null | tr -s ' \r\n' ',' | sed 's/^,//; s/,$//' || true)
-        [ -n "$TRUSTED" ] || die "ArvanCloud's address list could not be downloaded." "Run again with --trusted-proxies <ranges>, or --trusted-proxies any." ;;
+      cloudflare|arvancloud|nsin)
+        CDN=$TRUSTED
+        TRUSTED=$(cdn_ranges "$(cdn_urls "$CDN")" | tr '\n' ',' | sed 's/,$//')
+        [ -n "$TRUSTED" ] || die "$(cdn_label "$CDN")'s address list could not be downloaded ($(cdn_urls "$CDN"))." "Run again with --trusted-proxies <ranges>, or --trusted-proxies any." ;;
       any)
+        CDN=any
         TRUSTED="0.0.0.0/0,::/0"
         note "Every address may say who the visitor is. Someone who reaches this server directly (not through"
         note "the CDN) could then dodge the per-address sign-in limit; the overall limit still holds. Better:"
         note "allow port 443 only from the CDN in your firewall, or re-run with --trusted-proxies <ranges>." ;;
+      *) [ -n "$CDN" ] || CDN=custom ;;
     esac
+    # Known ranges: port 443 can answer only the CDN (asked once; default yes).
+    if [ "$CDN" != any ] && [ -z "$CDN_FIREWALL" ]; then
+      if can_ask && ! yesno "Let only $(cdn_label "$CDN")'s addresses reach port 443 on this server (recommended)?" Y; then CDN_FIREWALL=off; else CDN_FIREWALL=on; fi
+    fi
   fi
   case "$ACCESS" in
     domain) ok "https://$DOMAIN, with a free Let's Encrypt certificate" ;;
@@ -512,6 +525,20 @@ check_egress() {
     if [ -n "$PROXY" ]; then use_proxy; fi
   fi
   return 0
+}
+
+# A CDN's published address lists, and its name.
+cdn_urls() {
+  case "$1" in
+    cloudflare) echo "https://www.cloudflare.com/ips-v4 https://www.cloudflare.com/ips-v6" ;;
+    arvancloud) echo "https://www.arvancloud.ir/en/ips.txt" ;;
+    nsin) echo "https://nsin.ir/ips.txt" ;;
+  esac
+}
+cdn_label() { case "$1" in cloudflare) echo Cloudflare ;; arvancloud) echo ArvanCloud ;; nsin) echo NSIN ;; *) echo "the CDN" ;; esac; }
+# cdn_ranges "URL…": one CIDR per line, from every list (anything that is not a CIDR is dropped).
+cdn_ranges() {
+  for _u in $1; do curl -fsS --max-time 15 "$_u" 2>/dev/null || true; echo; done | tr -s ' ,\r' '\n' | grep -E '^[0-9a-fA-F.:]+/[0-9]+$' || true
 }
 
 pull_help() {
@@ -809,6 +836,114 @@ open_firewall() {
   return 0
 }
 
+# Behind a CDN with known ranges: port 443 answers only the CDN. A small script (kept in $LIB) builds a
+# GRIFFIN-CDN chain (the ranges RETURN, everything else DROPs) and jumps to it for port 443 only — from
+# DOCKER-USER, since Docker's published ports never pass ufw's rules, or from INPUT when Caddy is on
+# the host network. SSH and every other port are never touched; an empty list is refused. A daily
+# timer refreshes the ranges (a failed download keeps the last good list); it also runs at boot.
+cdn_firewall() {
+  _fw=/etc/systemd/system/griffin-cdn-firewall
+  if [ "$ACCESS" != proxy ] || [ "$CDN_FIREWALL" != on ] || [ "$CDN" = any ]; then
+    if as_root test -f "$LIB/cdn-firewall.sh"; then
+      as_root sh "$LIB/cdn-firewall.sh" remove >>"$LOG" 2>&1 || true
+      if have systemctl; then as_root systemctl disable --now griffin-cdn-firewall.timer griffin-cdn-firewall.service >>"$LOG" 2>&1 || true; fi
+      as_root rm -f "$LIB/cdn-firewall.sh" "$ETC/cdn-firewall.conf" "$ETC/cdn-ranges.txt" "$_fw.service" "$_fw.timer"
+      if have systemctl; then as_root systemctl daemon-reload || true; fi
+      say_ok "Port 443 is no longer limited to the CDN's addresses"
+    fi
+    return 0
+  fi
+  if ! have iptables; then warn "iptables is missing, so port 443 is not limited to the CDN's addresses."; return 0; fi
+  _if=$(ip route show default 2>/dev/null | awk '{for (i = 1; i < NF; i++) if ($i == "dev") {print $(i + 1); exit}}' || true)
+  as_root mkdir -p "$LIB"
+  printf 'URLS="%s"
+IFACE="%s"
+HOSTNET=%s
+' "$(cdn_urls "$CDN")" "$_if" "$HOSTNET" | put 644 "$ETC/cdn-firewall.conf"
+  # The ranges in use now; the script refreshes them from the CDN's list (pasted ranges have none).
+  printf '%s\n' "$TRUSTED" | tr ',' '\n' | put 644 "$ETC/cdn-ranges.txt"
+  put 755 "$LIB/cdn-firewall.sh" <<'FIREWALL'
+#!/bin/sh
+# Griffin: port 443 answers only the CDN in front (written by the Griffin installer).
+#   cdn-firewall.sh apply    refresh the ranges (when the CDN publishes them), then (re)build the rules
+#   cdn-firewall.sh remove   take every rule out
+set -eu
+CONF=/etc/griffin/cdn-firewall.conf LIST=/etc/griffin/cdn-ranges.txt CHAIN=GRIFFIN-CDN
+URLS="" IFACE="" HOSTNET=0
+# shellcheck disable=SC1090
+[ ! -f "$CONF" ] || . "$CONF"
+CIDR='^[0-9a-fA-F.:]+/[0-9]+$'
+# jumps iptables|ip6tables -I|-D|-C HOSTNET: the jumps to our chain for port 443 (TCP, and UDP for
+# HTTP/3) on the internet-facing interface: from DOCKER-USER (Docker's published ports never pass
+# INPUT or ufw), or from INPUT when Caddy runs on the host network.
+jumps() {
+  _in=""
+  [ -z "$IFACE" ] || _in="-i $IFACE"
+  for _p in tcp udp; do
+    if [ "$3" = 1 ]; then
+      # shellcheck disable=SC2086
+      "$1" -w "$2" INPUT $_in -p "$_p" --dport 443 -j "$CHAIN" || return 1
+    else
+      # shellcheck disable=SC2086
+      "$1" -w "$2" DOCKER-USER $_in -p "$_p" -m conntrack --ctorigdstport 443 --ctdir ORIGINAL -j "$CHAIN" || return 1
+    fi
+  done
+}
+unhook() { # every jump of either kind, then the chain
+  for _h in 0 1; do
+    _n=0
+    while [ $_n -lt 20 ] && jumps "$1" -D "$_h" 2>/dev/null; do _n=$((_n + 1)); done
+  done
+  "$1" -w -F "$CHAIN" 2>/dev/null || true
+  "$1" -w -X "$CHAIN" 2>/dev/null || true
+}
+if [ "${1:-}" = remove ]; then
+  for t in iptables ip6tables; do if command -v "$t" >/dev/null 2>&1; then unhook "$t"; fi; done
+  exit 0
+fi
+if [ -n "$URLS" ]; then
+  new=$(for u in $URLS; do curl -fsS --max-time 20 "$u" || exit 1; echo; done | tr -s ' ,\r' '\n' | grep -E "$CIDR" || true)
+  if [ -n "$new" ]; then printf '%s\n' "$new" >"$LIST"; else echo "griffin: the CDN's list could not be downloaded or is empty; keeping the last good one"; fi
+fi
+if ! grep -qE "$CIDR" "$LIST" 2>/dev/null; then
+  echo "griffin: no CDN ranges in $LIST; refusing to limit port 443 (nothing changed)" >&2
+  exit 1
+fi
+for t in iptables ip6tables; do
+  command -v "$t" >/dev/null 2>&1 || continue
+  if [ "$HOSTNET" != 1 ] && ! "$t" -w -S DOCKER-USER >/dev/null 2>&1; then echo "griffin: $t has no DOCKER-USER chain; skipped"; continue; fi
+  if [ "$t" = iptables ]; then fam='\.'; else fam=':'; fi
+  # A mode change (Caddy moved to or from the host network) leaves no stale jump behind.
+  _other=1
+  [ "$HOSTNET" != 1 ] || _other=0
+  while jumps "$t" -D "$_other" 2>/dev/null; do :; done
+  "$t" -w -N "$CHAIN" 2>/dev/null || true
+  "$t" -w -F "$CHAIN"
+  # IPv6 with no v6 ranges: the CDN does not come over IPv6, so nobody does.
+  grep -E "$CIDR" "$LIST" | grep -E "$fam" | while read -r cidr; do "$t" -w -A "$CHAIN" -s "$cidr" -j RETURN; done
+  "$t" -w -A "$CHAIN" -j DROP
+  jumps "$t" -C "$HOSTNET" 2>/dev/null || jumps "$t" -I "$HOSTNET"
+done
+echo "griffin: port 443 answers only the $(grep -cE "$CIDR" "$LIST") CDN ranges in $LIST"
+FIREWALL
+  if ! as_root sh "$LIB/cdn-firewall.sh" apply >>"$LOG" 2>&1; then
+    warn "Port 443 could not be limited to the CDN's addresses (details in $LOG)."
+    return 0
+  fi
+  if have systemctl && [ -d /run/systemd/system ]; then
+    printf '[Unit]\nDescription=Griffin: port 443 answers only the CDN\nAfter=docker.service network-online.target\nWants=network-online.target\n\n[Service]\nType=oneshot\nExecStart=/bin/sh %s/cdn-firewall.sh apply\n\n[Install]\nWantedBy=multi-user.target\n' "$LIB" \
+      | put 644 "$_fw.service"
+    printf '[Unit]\nDescription=Griffin: refresh the CDN address list daily\n\n[Timer]\nOnCalendar=daily\nRandomizedDelaySec=1h\nPersistent=true\n\n[Install]\nWantedBy=timers.target\n' \
+      | put 644 "$_fw.timer"
+    as_root systemctl daemon-reload
+    as_root systemctl enable griffin-cdn-firewall.service >>"$LOG" 2>&1 || true
+    as_root systemctl enable --now griffin-cdn-firewall.timer >>"$LOG" 2>&1 || true
+  else
+    warn "Without systemd the CDN-only rule is not restored after a reboot; run this installer again then."
+  fi
+  say_ok "Port 443 answers only $(cdn_label "$CDN")'s $(as_root grep -cE '/[0-9]+$' "$ETC/cdn-ranges.txt") address ranges (SSH untouched; refreshed daily)"
+}
+
 # A nightly systemd timer runs a saved copy of this installer with --auto: it updates only when a
 # new image exists and no chat is working.
 setup_timer() {
@@ -888,6 +1023,8 @@ uninstall() {
     as_root systemctl daemon-reload || true
     ok "Removed the nightly update"
   fi
+  CDN_FIREWALL=off
+  cdn_firewall
   as_root rm -rf "$LIB"
   if [ "$PURGE" = 1 ]; then
     for _v in griffin-data griffin-workspace griffin-run griffin-broker-data griffin-caddy-data griffin-caddy-config; do

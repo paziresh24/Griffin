@@ -81,7 +81,7 @@
 <p>Griffin is source-available (Elastic License 2.0). Try it with one command:</p>
 <pre><code>docker run -d --name griffin -p 3100:3100 -v griffin-data:/data \
   -e ANTHROPIC_API_KEY=sk-ant-… ghcr.io/paziresh24/griffin:latest
-docker exec griffin cat /data/owner.token   # the token you sign in with</code></pre>
+docker exec griffin griffin login-link      # a one-time sign-in link</code></pre>
 <p>Source and docs: <a href="https://github.com/paziresh24/Griffin">github.com/paziresh24/Griffin</a> · <a href="../agents.html">how agents and callers work</a>.</p>
 <h2>More guides</h2>
 <ul class="plain">
