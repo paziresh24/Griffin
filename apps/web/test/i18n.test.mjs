@@ -47,9 +47,12 @@ test("no Persian UI text outside t()", () => {
   for (const file of uiFiles()) {
     if (file.endsWith(path.join("src", "i18n.js"))) continue;
     const raw = fs.readFileSync(file, "utf8").split("\n");
+    let block = false; // between «i18n-ignore-start» and «i18n-ignore-end» (locale data, a table of patterns)
     withoutComments(raw.join("\n")).split("\n").forEach((line, i) => {
+      if (/i18n-ignore-start/.test(raw[i])) block = true;
+      if (/i18n-ignore-end/.test(raw[i])) block = false;
       const code = line.replace(T_CALL, "t()").replace(/(^|[^:"'`\\])\/\/.*$/, "$1");
-      if (PERSIAN.test(code) && !/i18n-ignore/.test(raw[i])) strays.push(`${rel(file)}:${i + 1}: ${raw[i].trim().slice(0, 90)}`);
+      if (PERSIAN.test(code) && !block && !/i18n-ignore/.test(raw[i])) strays.push(`${rel(file)}:${i + 1}: ${raw[i].trim().slice(0, 90)}`);
     });
   }
   assert.deepEqual(strays, []);

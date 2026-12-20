@@ -498,7 +498,8 @@ function FamilyMark({ logo, account, label }) {
   return <EngineLogo id={logo} iconSrc={engineIconSrc(account)} fallback={initial} className="size-5" bare />;
 }
 
-const EFFORT_SHORT_EN = { low: "Low", medium: "Medium", high: "High", xhigh: "Xhigh", max: "Max" };
+// Claude's own words under the box in English; the Persian UI says them in Persian.
+const EFFORT_SHORT_EN = isRtl ? { low: t("کم"), medium: t("متوسط"), high: t("زیاد"), xhigh: t("بسیار زیاد"), max: t("بیشینه") } : { low: "Low", medium: "Medium", high: "High", xhigh: "Xhigh", max: "Max" };
 const EFFORT_ORDER = ["low", "medium", "high", "xhigh", "max"];
 const isDeepByName = (id) => isHeavyModel(id) || /gpt-?6\.\d+-astra|gpt-?5(?:\.\d+)?-pro|\bo[134]-pro\b|ultra|heavy/i.test(String(id || ""));
 
@@ -567,7 +568,7 @@ function ModelScoreTooltip({ tip, ceiling, sameRank }) {
       {scores?.fixed != null ? (
         <div dir="ltr" className="mt-1.5 flex flex-wrap gap-1">
           <span className="inline-flex items-center gap-1 rounded-md border border-primary/35 bg-primary/15 px-1.5 py-0.5 text-[11px] font-medium text-primary tabular-nums">
-            <span>Fixed</span>
+            <span>{t("ثابت")}</span>
             <span>{scores.fixed}</span>
           </span>
         </div>
@@ -1159,7 +1160,7 @@ export function ModelPicker({ model, onChange, agent = "griffin", compact = fals
 // «سریع‌تر» to «باهوش‌تر». Only the word under the box is English, as Claude writes it (owner,
 // 2026-10-12). Claude takes all five levels; OpenAI-style endpoints (GLM) get low/medium/high; Cursor
 // ignores it. The tick «پیشنهادی» is the model's default; picking what would run anyway stores no override.
-const EFFORT_LABELS = { low: "Low", medium: "Medium", high: "High", xhigh: "Extra high", max: "Max" };
+const EFFORT_LABELS = isRtl ? { low: t("کم"), medium: t("متوسط"), high: t("زیاد"), xhigh: t("بسیار زیاد"), max: t("بیشینه") } : { low: "Low", medium: "Medium", high: "High", xhigh: "Extra high", max: "Max" };
 const EFFORT_FA = { low: t("کم"), medium: t("متوسط"), high: t("زیاد"), xhigh: t("بسیار زیاد"), max: t("بیشینه") };
 const SPRING = { type: "spring", stiffness: 520, damping: 40, mass: 0.9 };
 

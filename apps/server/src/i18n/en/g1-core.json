@@ -201,5 +201,6 @@
   "Mistral Free (ایزوله)": "Mistral Free (isolated)",
   "GitHub Models (رایگان)": "GitHub Models (free)",
   "استخر رایگان OpenAI-Compatible (ایزوله)": "Free OpenAI-compatible pool (isolated)",
-  "در گفتگوی «{title}»": "The chat “{title}”"
+  "در گفتگوی «{title}»": "The chat “{title}”",
+  "کارگزار ابزارها در دسترس نیست ({error})": "Tools broker unreachable ({error})"
 }

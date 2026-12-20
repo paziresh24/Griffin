@@ -5746,7 +5746,7 @@ const app = createApp({
     ];
     const brokerSecrets = (method, body) => brokerRequest(toolSource.socketPath, method, "/secrets", body, 20_000);
     api.get("/api/secrets", async (c) => {
-      const tools = await brokerSecrets("GET").then((r) => (r.status === 200 ? r.body : { error: r.body?.error || `http_${r.status}` })).catch((error) => ({ error: `tools broker unreachable (${error.message})` }));
+      const tools = await brokerSecrets("GET").then((r) => (r.status === 200 ? r.body : { error: r.body?.error || `http_${r.status}` })).catch((error) => ({ error: tr("کارگزار ابزارها در دسترس نیست ({error})", { error: error.message }) }));
       return c.json({
         app: secrets.list(),
         tools: { backend: tools.backend || null, items: tools.items || [], infisical: tools.infisical || null, error: tools.error || null },

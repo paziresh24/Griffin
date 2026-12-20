@@ -89,9 +89,9 @@ export function langMiddleware(c, next) {
 }
 
 const IRAN_TZ = /^(Asia\/Tehran|Iran)$/i;
-/** The server's time zone: TZ, else what the system says. */
+/** The install's time zone: GRIFFIN_TZ (the owner's clock), TZ, else what the system says. */
 export function serverTimeZone(env = process.env) {
-  return env.TZ || Intl.DateTimeFormat().resolvedOptions().timeZone || "";
+  return env.GRIFFIN_TZ || env.TZ || Intl.DateTimeFormat().resolvedOptions().timeZone || "";
 }
 
 /**

@@ -6,7 +6,7 @@ import { DropdownMenu, Popover } from "radix-ui";
 import {
   AlarmClock, Archive, BellRing, ArchiveRestore, ArrowDownAZ, ArrowUpDown, Bot, Check, ChevronDown, ChevronUp,
   ChevronRight, ExternalLink, Filter, FolderInput, FolderPlus, FolderTree, Inbox, LogOut, Mail, MailOpen, MoreHorizontal, Pencil, Pin, PinOff, Search,
-  CircleHelp, Hourglass, Languages, PanelRightClose, Plus, Settings2, Trash2, Users, X, Zap,
+  CircleHelp, Hourglass, PanelRightClose, Plus, Settings2, Trash2, Users, X, Zap,
 } from "lucide-react";
 import { api, navigate, readSetup, usePolling } from "../api.js";
 import { FeedbackBarButton, PROFILE_ITEMS, profileAction } from "./Feedback.jsx";
@@ -29,7 +29,7 @@ import { useUpdateDot } from "./UpdateNotice.jsx";
 import { PaletteKey, SectionMenuFoot, SectionMenuItems } from "./SectionNav.jsx";
 import { groupOrder, sectionDrag } from "../drag.js";
 import { chatDragProps, groupDragProps, useSectionDrop } from "./SidebarDrag.jsx";
-import { isRtl, lang, locale, setLang, t } from "../i18n.js";
+import { isRtl, locale, t } from "../i18n.js";
 import { askAlert, askConfirm, askPrompt } from "../dialog.jsx";
 import { runAction } from "../action.js";
 
@@ -451,7 +451,7 @@ export function UserMenu({ onNavigate }) {
           >
             {/* «جای بخش‌ها: منوی کاربر»: the sections first (SectionNav.jsx); nothing otherwise. */}
             <SectionMenuItems onPick={() => { setOpen(false); onNavigate?.(); }} rowClass="kc-row" iconClass="size-4 kc-muted" />
-            {PROFILE_ITEMS.filter((item) => item.id !== "logout" && (!member || item.id === "profile")).map(({ id, icon, label }) => (
+            {PROFILE_ITEMS.filter((item) => item.id !== "logout" && (!member || item.id === "profile" || item.id === "language")).map(({ id, icon, label }) => (
               <MenuRow key={id} icon={icon} label={label} onClick={() => { setOpen(false); profileAction(id, { editProfile: () => go("/settings", "account") }); }} />
             ))}
             <div className="my-1 border-t" />
@@ -459,8 +459,6 @@ export function UserMenu({ onNavigate }) {
             {/* Griffin keeps token usage in Settings: «مصرف توکن» opens that section. */}
             {member ? null : <MenuRow icon={Zap} label={t("مصرف توکن")} onClick={() => go("/settings", "tokens")} />}
             <MenuRow icon={Settings2} label={updateDot ? t("تنظیمات · نسخهٔ تازه") : t("تنظیمات")} onClick={() => go("/settings", updateDot ? "status" : null)} warn={setupMissing || updateDot} />
-            {/* The other language, named in itself: whoever cannot read this one still finds it. */}
-            <MenuRow icon={Languages} label={lang === "fa" ? "English" : "فارسی"} onClick={() => setLang(lang === "fa" ? "en" : "fa")} />{/* i18n-ignore */}
             <SectionMenuFoot />
             <div className="my-1 border-t" />
             <MenuRow icon={LogOut} label={t("خروج")} onClick={() => { setOpen(false); profileAction("logout", {}); }} />

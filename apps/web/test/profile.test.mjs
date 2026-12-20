@@ -2,9 +2,9 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { ownerView } from "../src/profile.js";
 
-test("no profile (not loaded, or nothing connected): the app icon and «Owner», as before", () => {
+test("no profile (not loaded, or nothing connected): the app icon and «مالک» (Owner in English)", () => {
   for (const profile of [null, undefined, {}, { name: null, photo: null }]) {
-    assert.deepEqual(ownerView(profile), { name: "Owner", photo: "/icon.svg", isPhoto: false });
+    assert.deepEqual(ownerView(profile), { name: "مالک", photo: "/icon.svg", isPhoto: false });
   }
 });
 

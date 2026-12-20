@@ -19,7 +19,7 @@ export const NAMES = [
 ];
 // i18n-ignore-end
 // An English install gets an English name (a Persian name read oddly to an English reader).
-export const EN_NAMES = ["Ava", "Nova", "Iris", "Luna", "Milo", "Theo", "Nora", "Ruby", "Leo", "Ivy", "Cleo", "Finn", "Hazel", "Jasper", "Mira", "Ezra", "Wren", "Atlas", "Sage", "Quinn"];
+export const EN_NAMES = ["Ava", "Nova", "Aria", "Luna", "Milo", "Theo", "Nora", "Ruby", "Leo", "Ivy", "Cleo", "Finn", "Hazel", "Jasper", "Mira", "Ezra", "Wren", "Atlas", "Sage", "Quinn"];
 
 /** A name from the list of the language, never `not` (the shuffle button asks for «another one»). */
 export function randomName(random = Math.random, not = "", lang = "fa") {

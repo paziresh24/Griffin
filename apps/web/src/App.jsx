@@ -1111,7 +1111,7 @@ export default function App() {
       <SectionsPalette chats={chats} onNewChat={() => newChatIn(null)} theme={theme} onTheme={setTheme} />
       <DialogHost />
       <ImageLightboxHost />
-      <Toaster position="top-center" theme={theme} dir={isRtl ? "rtl" : "ltr"} closeButton toastOptions={{ className: "font-sans" }} />
+      <Toaster position="top-center" theme={theme} dir={isRtl ? "rtl" : "ltr"} containerAriaLabel={t("اعلان‌ها")} closeButton toastOptions={{ className: "font-sans" }} />
       <PageConnectionNotice show={Boolean(page) || !chatId} />
       <ServerDown />
       <FeedbackDialogs />

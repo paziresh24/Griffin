@@ -651,7 +651,7 @@ function EngineCard({ p, groupSiblings = 0, presets, claudeEndpoints, editing, o
                 </span>
               ) : p.securityProfile === "isolated" ? (
                 <span className="rounded-full bg-amber-500/12 px-2 py-0.5 text-[11px] font-medium text-amber-600 dark:text-amber-400" title={t("بدون دسترسی به اسرار پروژه و با سانسور خروجی پیش از مدل")}>
-                  Isolated
+                  {t("ایزوله")}
                 </span>
               ) : null}
 
