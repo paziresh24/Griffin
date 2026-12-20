@@ -31,7 +31,7 @@ const TASK_STATE = {
   completed: ["bg-ok", t("تمام")],
   failed: ["bg-bad", t("خطا")],
   canceled: ["bg-muted-foreground", t("لغو")],
-  rejected: ["bg-bad", t("رد")],
+  rejected: ["bg-bad", t("رد", { ctx: "status" })],
 };
 
 const DECISION = {

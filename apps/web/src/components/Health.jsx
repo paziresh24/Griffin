@@ -7,7 +7,7 @@ import { Group, Item } from "./SettingsParts.jsx";
 import { clockLabel } from "../elapsed.js";
 
 const CLUSTER_NAMES = {}; // optional display names per cluster id
-const OPS_MODES = { record: t("فقط ثبت"), shadow: t("سایه (بدون ارسال)"), live: t("فعال"), off: t("خاموش") };
+const OPS_MODES = { record: t("فقط ثبت"), shadow: t("سایه (بدون ارسال)"), live: t("فعال", { ctx: "status" }), off: t("خاموش") };
 
 // A provider with no key/URL is a choice, not an outage: shown muted and not counted as a problem.
 const notConfigured = (check) => /^no .*(api key|base url)/i.test(String(check?.error || ""));
@@ -83,7 +83,7 @@ export function StatusSection() {
               ops.openIncidents ? t("{n} حادثهٔ باز", { n: num(ops.openIncidents) }) : null,
               ops.lastOkAt ? t("آخرین خواندن {when}", { when: ago(ops.lastOkAt) }) : t("هنوز خوانده نشده"),
             ].filter(Boolean).join(" · ")}
-            trailing={<Pill state={ops.mode === "off" ? "none" : opsBad ? "bad" : "ok"} title={ops.error || ""}>{ops.mode === "off" ? t("خاموش") : opsBad ? t("خطا") : t("فعال")}</Pill>}
+            trailing={<Pill state={ops.mode === "off" ? "none" : opsBad ? "bad" : "ok"} title={ops.error || ""}>{ops.mode === "off" ? t("خاموش") : opsBad ? t("خطا") : t("فعال", { ctx: "status" })}</Pill>}
           />
         ) : null}
       </Group>
@@ -168,7 +168,7 @@ function uptime(seconds) {
   const d = Math.floor(seconds / 86400);
   const h = Math.floor((seconds % 86400) / 3600);
   const m = Math.floor((seconds % 3600) / 60);
-  return [d ? t("{n} روز", { n: fa(d) }) : null, h ? t("{n} ساعت", { n: fa(h) }) : null, !d && m ? t("{n} دقیقه", { n: fa(m) }) : null].filter(Boolean).join(t(" و ")) || t("کمتر از یک دقیقه");
+  return [d ? t("{n} روز", { ctx: "short", n: fa(d) }) : null, h ? t("{n} ساعت", { n: fa(h) }) : null, !d && m ? t("{n} دقیقه", { n: fa(m) }) : null].filter(Boolean).join(t(" و ")) || t("کمتر از یک دقیقه");
 }
 
 function Check({ check }) {

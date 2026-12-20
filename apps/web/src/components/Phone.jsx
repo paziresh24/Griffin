@@ -37,7 +37,7 @@ export function PhoneSection() {
           trailing={
             s.status === "on" || s.status === "connecting" ? (
               <button type="button" className="inline-flex items-center gap-1 rounded-lg border px-3 py-1.5 text-sm hover:bg-muted" onClick={disconnectPhone}>
-                <Unplug className="size-4" /> {t("قطع")}
+                <Unplug className="size-4" /> {t("قطع", { ctx: "action" })}
               </button>
             ) : (
               <button type="button" disabled={!usbSupported()} className="rounded-lg bg-primary px-3 py-1.5 text-sm text-primary-foreground disabled:opacity-50" onClick={connectPhone}>

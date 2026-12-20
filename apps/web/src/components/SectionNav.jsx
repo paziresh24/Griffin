@@ -464,14 +464,14 @@ export function SectionsPalette({ chats = [], onNewChat = null, theme = "dark", 
                   {extraHits.map((h) => {
                     const id = h.chatId || h.id;
                     const title = chatTitleOf(id, h.title);
-                    return item(`hit:${id}`, `hit:${id}`, MessageSquare, title, h.snippet ? plain(h.snippet).slice(0, 32) : t("متن"), () => openHit(id));
+                    return item(`hit:${id}`, `hit:${id}`, MessageSquare, title, h.snippet ? plain(h.snippet).slice(0, 32) : t("متن", { ctx: "match" }), () => openHit(id));
                   })}
                 </Command.Group>
               ) : null}
               <Command.Group heading={t("کارها")}>
-                {matches(t("گفتگوی جدید"), "new chat") ? item("new", "new", Plus, t("گفتگوی جدید"), t("کار"), () => (onNewChat ? onNewChat() : navigate(null))) : null}
+                {matches(t("گفتگوی جدید"), "new chat") ? item("new", "new", Plus, t("گفتگوی جدید"), t("کار", { ctx: "action" }), () => (onNewChat ? onNewChat() : navigate(null))) : null}
                 {onTheme && matches(t("تم روشن"), t("تم تیره"), "theme dark light") ? item("theme", "theme", theme === "dark" ? Sun : Moon, theme === "dark" ? t("تغییر به تم روشن") : t("تغییر به تم تیره"), t("ظاهر"), () => onTheme(theme === "dark" ? "light" : "dark")) : null}
-                {matches(t("تنظیمات"), "settings") ? item("settings", "settings", Settings2, t("تنظیمات"), t("کار"), () => goTo("/settings")) : null}
+                {matches(t("تنظیمات"), "settings") ? item("settings", "settings", Settings2, t("تنظیمات"), t("کار", { ctx: "action" }), () => goTo("/settings")) : null}
               </Command.Group>
               <Command.Group heading={t("بخش‌ها")}>
                 {items.filter((s) => matches(s.label, s.id)).map((s) => item(s.id, `section:${s.id}`, s.icon, s.label, t("بخش"), () => goTo(s.path)))}

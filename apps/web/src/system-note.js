@@ -38,7 +38,7 @@ export function statusLabel(status) {
     case "stopped":
       return t("متوقف شد");
     case "rejected":
-      return t("رد شد");
+      return t("رد شد", { ctx: "rejected" });
     case "submitted":
     case "working":
     case "running":

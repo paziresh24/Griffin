@@ -794,7 +794,7 @@ function IntegrationRow({ integration, onChange, base = "/api/integrations" }) {
                         <li key={p.id} className="flex items-center gap-2">
                           <Check className="size-3.5 text-ok" />
                           <span dir="auto">{p.name}</span>
-                          <button type="button" onClick={() => patch({ unpair: p.id })} className="press ms-auto rounded-md px-2 py-1 text-xs text-muted-foreground hover:bg-muted hover:text-bad">{t("قطع")}</button>
+                          <button type="button" onClick={() => patch({ unpair: p.id })} className="press ms-auto rounded-md px-2 py-1 text-xs text-muted-foreground hover:bg-muted hover:text-bad">{t("قطع", { ctx: "action" })}</button>
                         </li>
                       ))}
                     </ul>

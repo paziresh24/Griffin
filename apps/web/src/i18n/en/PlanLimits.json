@@ -27,7 +27,7 @@
   "شمارش فرصت‌ها خوانده نشد ({error})؛ کمی بعد دوباره باز کن.": "Couldn't read the reset count ({error}); reopen in a bit.",
   "اندپوینت ذخیره شد": "Endpoint saved",
   "سرویس سازگار با Anthropic (مثل یک پراکسی یا سرور خودت): Claude Code با همهٔ ابزارهایش روی آن کار می‌کند.": "An Anthropic-compatible service (a proxy or your own server): Claude Code runs on it with all its tools.",
-  "تنظیم": "Configure",
+  "تنظیم": "Set up",
   "افزودن": "Add",
   "خالی بگذار تا همان کلید بماند": "Leave empty to keep the current key",
   "کلید API": "API key",

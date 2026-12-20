@@ -52,7 +52,7 @@ function Preview({ mode, palette, logoSrc, name }) {
       <div className="flex items-center gap-2">
         <img src={logoSrc} alt="" className="size-8 rounded-lg" />
         <span className="text-sm font-semibold">{name}</span>
-        <span className="ms-auto text-[10px]" style={{ color: page.muted }}>{mode === "light" ? t("روشن") : t("تیره")}</span>
+        <span className="ms-auto text-[10px]" style={{ color: page.muted }}>{mode === "light" ? t("روشن", { ctx: "theme" }) : t("تیره")}</span>
       </div>
       <div className="w-fit max-w-[90%] rounded-2xl px-3 py-1.5 text-xs" style={{ background: c.accent }}>{t("سلام، امروز چه خبر؟")}</div>
       <div className="text-xs leading-5" style={{ color: page.muted }}>{t("همه‌چیز آماده است.")}</div>

@@ -13,10 +13,11 @@
   "جستجو در گفتگوها و بخش‌ها…": "Search chats and sections…",
   "نتایج گفتگوها": "Matching chats",
   "گفتگوهای اخیر": "Recent chats",
-  "متن": "Match",
-  "تم روشن": "Light mode",
-  "تم تیره": "Dark mode",
+  "متن|match": "Match",
+  "تم روشن": "Light theme",
+  "تم تیره": "Dark theme",
   "تغییر به تم روشن": "Switch to light mode",
   "تغییر به تم تیره": "Switch to dark mode",
-  "ظاهر": "Theme"
+  "ظاهر": "Appearance",
+  "کار|action": "Action"
 }

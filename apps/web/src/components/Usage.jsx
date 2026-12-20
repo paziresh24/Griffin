@@ -30,7 +30,7 @@ function statusBadge(p) {
   if (maxPct >= 95) return { label: t("سقف پر"), cls: "bg-red-500/15 text-red-500" };
   if (maxPct >= 80) return { label: t("نزدیک سقف"), cls: "bg-amber-500/15 text-amber-500" };
   if (p.plan === "antigravity" && !p.checked) return { label: t("وارد شده، در انتظار تست"), cls: "bg-muted text-muted-foreground" };
-  return { label: t("فعال"), cls: "bg-emerald-500/15 text-emerald-500" };
+  return { label: t("فعال", { ctx: "status" }), cls: "bg-emerald-500/15 text-emerald-500" };
 }
 
 function barTone(p) {
@@ -169,7 +169,7 @@ export function UsageBadge({ open: alwaysOpen = false } = {}) {
                 <div className="text-[11px] text-muted-foreground">{t("مصرف ۵ ساعت اخیر")}</div>
                 <div className="mt-0.5 text-base font-semibold tabular-nums">
                   <bdi className="ltr">{fmt(fresh(last5h))}</bdi>{" "}
-                  <span className="text-xs font-normal text-muted-foreground">{t("تازه")}</span>
+                  <span className="text-xs font-normal text-muted-foreground">{t("تازه", { ctx: "tokens" })}</span>
                 </div>
                 <div className="mt-0.5 text-[11px] text-muted-foreground">
                   {t("کل با کش")}: <bdi className="ltr">{fmt(last5h.total)}</bdi>
@@ -179,7 +179,7 @@ export function UsageBadge({ open: alwaysOpen = false } = {}) {
                 <div className="text-[11px] text-muted-foreground">{t("مصرف ۷ روز اخیر")}</div>
                 <div className="mt-0.5 text-base font-semibold tabular-nums">
                   <bdi className="ltr">{fmt(fresh(last7d))}</bdi>{" "}
-                  <span className="text-xs font-normal text-muted-foreground">{t("تازه")}</span>
+                  <span className="text-xs font-normal text-muted-foreground">{t("تازه", { ctx: "tokens" })}</span>
                 </div>
                 <div className="mt-0.5 text-[11px] text-muted-foreground">
                   {t("کل با کش")}: <bdi className="ltr">{fmt(last7d.total)}</bdi>

@@ -296,7 +296,7 @@ function AccountCard({ account, companyOrgs, onSaved }) {
         <div className="space-y-2 border-t border-border/60 pt-2.5 text-[11px]">
           <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-muted-foreground">
             <span>
-              {t("تازه")}: <bdi className="ltr text-foreground">{formatTokens(fresh(account.last7d))}</bdi>
+              {t("تازه", { ctx: "tokens" })}: <bdi className="ltr text-foreground">{formatTokens(fresh(account.last7d))}</bdi>
             </span>
             <span>
               {t("با کش")}: <bdi className="ltr text-foreground">{formatTokens(account.last7d?.total)}</bdi>

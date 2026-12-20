@@ -22,18 +22,18 @@ const rel = (file) => (file.startsWith(src) ? path.relative(src, file) : path.re
 // Comments are notes for developers, not UI: /* … */ (and JSX {/* … */}) are blanked, keeping the line count.
 const withoutComments = (text) => text.replace(/\/\*[\s\S]*?\*\//g, (c) => c.replace(/[^\n]/g, " "));
 
-const en = Object.assign({}, ...fs.readdirSync(path.join(src, "i18n", "en")).map((f) =>
-  JSON.parse(fs.readFileSync(path.join(src, "i18n", "en", f), "utf8"))));
+const enFiles = fs.readdirSync(path.join(src, "i18n", "en")).map((f) => [f, JSON.parse(fs.readFileSync(path.join(src, "i18n", "en", f), "utf8"))]);
+const en = Object.assign({}, ...enFiles.map(([, map]) => map));
 
-// String literals passed as the first argument of t(…): "…", '…' or `…` without ${}.
-const T_CALL = /\bt\(\s*("(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|`[^`$]*`)/g;
+// String literals passed as the first argument of t(…): "…", '…' or `…` without ${}; group 2 is a { ctx: "…" }.
+const T_CALL = /\bt\(\s*("(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|`[^`$]*`)(?:\s*,\s*\{\s*ctx:\s*"(\w+)")?/g;
 const unquote = (lit) => (lit[0] === "`" ? lit.slice(1, -1) : JSON.parse(lit[0] === "'" ? `"${lit.slice(1, -1).replace(/"/g, '\\"')}"` : lit));
 
 test("every translated key has English text", () => {
   const missing = [];
   for (const file of uiFiles()) {
-    for (const [, lit] of fs.readFileSync(file, "utf8").matchAll(T_CALL)) {
-      const key = unquote(lit);
+    for (const [, lit, ctx] of fs.readFileSync(file, "utf8").matchAll(T_CALL)) {
+      const key = unquote(lit) + (ctx ? `|${ctx}` : "");
       if (PERSIAN.test(key) && !en[key]) missing.push(`${rel(file)}: ${key}`);
     }
   }
@@ -53,4 +53,20 @@ test("no Persian UI text outside t()", () => {
     });
   }
   assert.deepEqual(strays, []);
+});
+
+// The en/*.json files merge into one flat map, so one Persian key with two English values silently
+// takes whichever file loads last («ادامه» became "Resume" on every wizard Continue). A word that really
+// means two things gets a context key instead: t("روشن", { ctx: "theme" }) → "روشن|theme".
+test("no Persian key has two different English values", () => {
+  const seen = new Map();
+  const clashes = [];
+  for (const [file, map] of enFiles) {
+    for (const [key, value] of Object.entries(map)) {
+      const prev = seen.get(key);
+      if (prev && prev.value !== value) clashes.push(`${key}: ${prev.file} "${prev.value}" ≠ ${file} "${value}"`);
+      else if (!prev) seen.set(key, { file, value });
+    }
+  }
+  assert.deepEqual(clashes, []);
 });

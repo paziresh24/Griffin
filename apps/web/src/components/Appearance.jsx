@@ -124,7 +124,7 @@ export function AppearanceSection({ onSection, theme, onTheme, focus }) {
             id="theme"
             icon={dark ? Moon : Sun}
             title={t("حالت رنگ")}
-            control={<Choice label={t("حالت رنگ")} value={theme} onChange={onTheme} options={[{ id: "light", label: t("روشن") }, { id: "dark", label: t("تیره") }]} />}
+            control={<Choice label={t("حالت رنگ")} value={theme} onChange={onTheme} options={[{ id: "light", label: t("روشن", { ctx: "theme" }) }, { id: "dark", label: t("تیره") }]} />}
           />
         ) : null}
         <Item

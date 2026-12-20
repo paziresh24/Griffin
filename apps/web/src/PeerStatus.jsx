@@ -11,7 +11,7 @@ const STATE = {
   completed: { label: t("انجام شد"), cls: "bg-ok/15 text-ok" },
   failed: { label: t("ناموفق"), cls: "bg-bad/15 text-bad" },
   canceled: { label: t("لغو شد"), cls: "bg-muted text-muted-foreground" },
-  rejected: { label: t("رد شد"), cls: "bg-bad/15 text-bad" },
+  rejected: { label: t("رد شد", { ctx: "rejected" }), cls: "bg-bad/15 text-bad" },
   working: { label: t("در جریان"), cls: "bg-warn/15 text-warn" },
   submitted: { label: t("در صف"), cls: "bg-muted text-muted-foreground" },
   "input-required": { label: t("منتظر جواب شما"), cls: "bg-warn/15 text-warn" },

@@ -49,7 +49,7 @@
   "ربات وصل شد": "Bot connected",
   "بعد از زدن Start، هر پیامت به ربات یک چت با دستیار است.": "After you press Start, every message you send the bot is a chat with the assistant.",
   "تلگرام": "Telegram",
-  "بله": "Bale",
+  "بله|messenger": "Bale",
   "وصل کن": "Connect",
   "فعلاً نه": "Not now",
   "رد شدن": "Skip",

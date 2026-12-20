@@ -1,7 +1,7 @@
 {
   "فقط ثبت": "Record only",
   "سایه (بدون ارسال)": "Shadow (no sending)",
-  "فعال": "Active",
+  "فعال|status": "Active",
   "خاموش": "Off",
   "در حال بررسی…": "Checking…",
   "اتصال به سرور قطع است": "Disconnected from server",
@@ -39,7 +39,7 @@
   "روشن از": "Up since",
   "سرور {name}: {started} · خود ماشین: {uptime}": "{name} server: {started} · machine: {uptime}",
   "{n} گیگ": "{n} GiB",
-  "{n} روز": "{n} d",
+  "{n} روز|short": "{n} d",
   "{n} ساعت": "{n} h",
   "{n} دقیقه": "{n} min",
   " و ": " ",

@@ -139,8 +139,8 @@ function CodeStep({ base, grantee, moved, onDone }) {
       <h1 className="text-base font-medium">{moved ? t("این لینک روی دستگاه دیگری باز شده") : t("گفتگویی با شما به اشتراک گذاشته شده")}</h1>
       <p className="max-w-sm text-sm leading-6 text-muted-foreground">
         {moved
-          ? t("با کدی که به تلگرامِ {who} می‌رود، روی همین دستگاه باز می‌شود و روی دستگاه قبلی بسته.", { who: grantee || t("شما") })
-          : t("برای باز کردن آن، کدی به تلگرامِ {who} فرستاده می‌شود. بعد از ورودِ کد، این لینک فقط روی همین دستگاه باز می‌شود.", { who: grantee || t("شما") })}
+          ? t("با کدی که به تلگرامِ {who} می‌رود، روی همین دستگاه باز می‌شود و روی دستگاه قبلی بسته.", { who: grantee || t("شما", { ctx: "object" }) })
+          : t("برای باز کردن آن، کدی به تلگرامِ {who} فرستاده می‌شود. بعد از ورودِ کد، این لینک فقط روی همین دستگاه باز می‌شود.", { who: grantee || t("شما", { ctx: "object" }) })}
       </p>
       {sent ? (
         <form onSubmit={claim} className="flex w-full max-w-xs flex-col gap-2">

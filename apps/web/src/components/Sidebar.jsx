@@ -589,7 +589,7 @@ function NovaListMenu({
   const active = showArchived || filter !== "all" || activityRange !== "all";
   const SubChevron = isRtl ? NovaChevronLeft : NovaChevronRight;
   const typeLabel = showArchived ? t("بایگانی") : t("همه");
-  const statusLabel = filter === "all" ? t("فعال") : (FILTERS.find((f) => f.id === filter)?.label || filter);
+  const statusLabel = filter === "all" ? t("فعال", { ctx: "status" }) : (FILTERS.find((f) => f.id === filter)?.label || filter);
   const activityOptions = [
     { id: "all", label: t("همه") },
     { id: "today", label: t("امروز") },
@@ -651,7 +651,7 @@ function NovaListMenu({
             <div className="space-y-0.5">
               {FILTERS.map((f) => (
                 <button key={f.id} type="button" onClick={() => { onFilter(f.id); closeSheet(); }} className={pickCls}>
-                  <span className="flex-1">{f.id === "all" ? t("فعال") : f.label}</span>
+                  <span className="flex-1">{f.id === "all" ? t("فعال", { ctx: "status" }) : f.label}</span>
                   {filter === f.id ? <Check className="size-4 text-primary" /> : null}
                 </button>
               ))}
@@ -751,7 +751,7 @@ function NovaListMenu({
               <DropdownMenu.SubContent sideOffset={6} collisionPadding={8} className={subContentCls}>
                 {FILTERS.map((f) => (
                   <DropdownMenu.Item key={f.id} onSelect={() => onFilter(f.id)} className={itemCls}>
-                    <span className="flex-1">{f.id === "all" ? t("فعال") : f.label}</span>
+                    <span className="flex-1">{f.id === "all" ? t("فعال", { ctx: "status" }) : f.label}</span>
                     {filter === f.id ? <NovaCheckIcon size={14} className="text-primary" /> : null}
                   </DropdownMenu.Item>
                 ))}
@@ -1021,7 +1021,7 @@ function UserBar({ onNavigate, nova = false, theme = "dark", onTheme = null }) {
                 <span className="text-sm font-medium text-muted-foreground">{t("پوستهٔ رنگ")}</span>
                 <div className="g-nova-seg" role="radiogroup" aria-label={t("تغییر تم")}>
                   <button type="button" role="radio" aria-checked={theme === "light"} onClick={() => onTheme("light")} className={theme === "light" ? "is-active" : ""}>
-                    <NovaSunIcon size={14} /><span>{t("روشن")}</span>
+                    <NovaSunIcon size={14} /><span>{t("روشن", { ctx: "theme" })}</span>
                   </button>
                   <button type="button" role="radio" aria-checked={theme === "dark"} onClick={() => onTheme("dark")} className={theme === "dark" ? "is-active" : ""}>
                     <NovaMoonIcon size={14} /><span>{t("تیره")}</span>
@@ -1090,7 +1090,7 @@ function UserBar({ onNavigate, nova = false, theme = "dark", onTheme = null }) {
                     <div className="g-nova-seg" role="radiogroup" aria-label={t("تغییر تم")}>
                       <button type="button" role="radio" aria-checked={theme === "light"} onClick={() => onTheme("light")} className={theme === "light" ? "is-active" : ""}>
                         <NovaSunIcon size={14} />
-                        <span>{t("روشن")}</span>
+                        <span>{t("روشن", { ctx: "theme" })}</span>
                       </button>
                       <button type="button" role="radio" aria-checked={theme === "dark"} onClick={() => onTheme("dark")} className={theme === "dark" ? "is-active" : ""}>
                         <NovaMoonIcon size={14} />

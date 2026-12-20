@@ -1,7 +1,7 @@
 {
   "{duration} کار": "Worked {duration}",
   "در حال کار": "Working",
-  "کار": "Work",
+  "کار|work": "Work",
   "{n} ابزار": "{n} tools",
   "{n} فکر": "{n} thoughts",
   "{day}، {time}": "{day}, {time}",

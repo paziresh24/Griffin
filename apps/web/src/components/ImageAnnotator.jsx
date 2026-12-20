@@ -119,7 +119,7 @@ export function ImageAnnotator({ src, name, replaceId = null, onClose, onAttache
           <button key={c} type="button" onClick={() => setColor(c)} className={`size-5 rounded-full border ${color === c ? "border-white ring-2 ring-white/60" : "border-white/40"}`} style={{ background: c }} aria-label={c} aria-pressed={color === c} />
         ))}
         <span className="mx-0.5 h-4 w-px bg-white/20" aria-hidden="true" />
-        <button type="button" onClick={() => setShapes((l) => l.slice(0, -1))} disabled={!shapes.length} className={btn} title={t("برگرداندن")} aria-label={t("برگرداندن")}><Undo2 className="size-4" /></button>
+        <button type="button" onClick={() => setShapes((l) => l.slice(0, -1))} disabled={!shapes.length} className={btn} title={t("برگرداندن", { ctx: "undo" })} aria-label={t("برگرداندن", { ctx: "undo" })}><Undo2 className="size-4" /></button>
         <button type="button" onClick={download} disabled={!ready} className={btn} title={t("دانلود")} aria-label={t("دانلود")}><Download className="size-4" /></button>
         <button type="button" onClick={attach} disabled={!ready} className="flex h-8 items-center gap-1 rounded-full bg-white/20 px-3 text-xs text-white hover:bg-white/30 disabled:opacity-35"><Paperclip className="size-3.5" />{t("پیوست به پیام")}</button>
         <button type="button" onClick={onClose} className={btn} title={t("بستن علامت‌گذاری")} aria-label={t("بستن علامت‌گذاری")}><X className="size-4" /></button>

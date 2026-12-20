@@ -1675,7 +1675,7 @@ export function TelegramStep({ onNext, optional, onPaired = null }) {
       setBot(r.integration);
       if (r.integration?.paired?.length) onPaired?.();
     } catch (e) {
-      toast.error(t("{message} — توکن را دوباره از BotFather کپی کن؛ اگر درست است، احتمالاً سرور به {v} نمی‌رسد (قدم پراکسی).", { message: e.message, v: kind === "bale_bot" ? t("بله") : t("تلگرام") }));
+      toast.error(t("{message} — توکن را دوباره از BotFather کپی کن؛ اگر درست است، احتمالاً سرور به {v} نمی‌رسد (قدم پراکسی).", { message: e.message, v: kind === "bale_bot" ? t("بله", { ctx: "messenger" }) : t("تلگرام") }));
     }
     setBusy(false);
   };

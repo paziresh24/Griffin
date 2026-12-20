@@ -531,7 +531,7 @@ export function ChatPane({ chatId, chat = null, messages = null, pane, dispatch,
                           <PanelBottom className="size-3" />
                         </button>
                       ) : null}
-                      <button type="button" className="flex size-5 items-center justify-center rounded text-muted-foreground hover:bg-muted hover:text-foreground" onClick={() => { dispatch({ type: "tab", id }); setLayout("tabs"); }} title={t("بزرگ‌نمایی")} aria-label={t("بزرگ‌نمایی")}>
+                      <button type="button" className="flex size-5 items-center justify-center rounded text-muted-foreground hover:bg-muted hover:text-foreground" onClick={() => { dispatch({ type: "tab", id }); setLayout("tabs"); }} title={t("بزرگ‌نمایی", { ctx: "panel" })} aria-label={t("بزرگ‌نمایی", { ctx: "panel" })}>
                         <Maximize2 className="size-3" />
                       </button>
                       <button type="button" className="flex size-5 items-center justify-center rounded text-muted-foreground hover:bg-muted hover:text-foreground" onClick={() => dispatch({ type: "removeTab", id })} title={t("بستن این پنل")} aria-label={t("بستن تب {name}", { name: meta.label() })}>

@@ -167,7 +167,7 @@ export function ImageLightboxHost() {
                 type="button"
                 onClick={(e) => { e.stopPropagation(); step(-1); }}
                 className="fixed start-3 top-1/2 z-10 flex size-10 -translate-y-1/2 items-center justify-center rounded-full bg-black/55 text-white backdrop-blur hover:bg-black/80"
-                aria-label={t("قبلی")}
+                aria-label={t("قبلی", { ctx: "image" })}
               >
                 {isRtl ? <ChevronRight className="size-5" /> : <ChevronLeft className="size-5" />}
               </button>

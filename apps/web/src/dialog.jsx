@@ -64,7 +64,7 @@ export function DialogHost() {
                 answer(true);
               }}
             >
-              <Dialog.Title className="sr-only">{item.kind === "alert" ? t("پیام") : t("تأیید")}</Dialog.Title>
+              <Dialog.Title className="sr-only">{item.kind === "alert" ? t("پیام") : t("تأیید", { ctx: "dialog" })}</Dialog.Title>
               <Dialog.Description className="flex items-start gap-2 whitespace-pre-line text-sm leading-6">
                 {item.danger ? <AlertTriangle className="mt-1 size-4 shrink-0 text-bad" /> : null}
                 <span>{item.text}</span>
