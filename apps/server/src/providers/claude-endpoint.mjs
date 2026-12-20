@@ -7,6 +7,7 @@
 // account. An account without it is a plain Claude account, exactly as before.
 
 import { parseSyntheticQuota, syntheticQuotaFetch } from "../synthetic-usage.mjs";
+import { engineEnv } from "./isolation.mjs";
 
 export const CLAUDE_ENDPOINTS = [
   {
@@ -178,9 +179,7 @@ const windowOf = (endpoint, model) =>
 export function endpointEnv(endpoint, key, model, base = process.env) {
   // A custom account with no base URL must never fall through to Anthropic with the vendor's key.
   if (!endpoint.baseUrl) throw new Error(`${endpoint.label}: no base URL set for this account`);
-  const env = { ...base };
-  delete env.ANTHROPIC_API_KEY;
-  delete env.CLAUDE_CODE_OAUTH_TOKEN;
+  const env = engineEnv(base); // no server secret, no inherited Anthropic login (isolation.mjs)
   for (const name of Object.keys(env)) if (ENDPOINT_ENV_VARS.includes(name) || /^ANTHROPIC_DEFAULT_[A-Z0-9_]*_MODEL$/.test(name)) delete env[name];
   const small = endpoint.smallModel || model;
   const window = windowOf(endpoint, model);

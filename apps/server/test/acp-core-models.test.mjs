@@ -12,7 +12,9 @@ import { PROVIDER_OPENAI, SECURITY_TRUSTED } from "../src/providers/ids.mjs";
 // session/new answer as configOptions[category=model], and the core must read them from there.
 const fake = fileURLToPath(new URL("./fixtures/fake-acp-models.js", import.meta.url));
 const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), "acp-models-test-"));
-const spawnImpl = (_bin, args, opts) => spawn(process.execPath, [fake, ...args], opts);
+// The fake's switches ride on the spawn: the engine env keeps only the machine's part (isolation.mjs engineEnv).
+const spawnWith = (knobs) => (_bin, args, opts) => spawn(process.execPath, [fake, ...args], { ...opts, env: { ...opts.env, ...knobs } });
+const spawnImpl = spawnWith({  });
 const env = { ...process.env, GRIFFIN_DATA: dataDir };
 const ids = [];
 after(() => {
@@ -65,8 +67,8 @@ describe("acp-core model list", () => {
       id,
       binary: fake,
       dataDir,
-      spawnImpl,
-      env: { ...env, FAKE_ACP_AUTH_REQUIRED: "1" },
+      spawnImpl: spawnWith({ FAKE_ACP_AUTH_REQUIRED: "1" }),
+      env,
     });
     assert.deepEqual(await p.listModels(), []);
   });

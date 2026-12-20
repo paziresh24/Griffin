@@ -9,6 +9,10 @@ import { splitModel, kindOf } from "../src/providers/ids.mjs";
 // GLM (Z.ai) inside Claude Code: a claude-* account whose settings name an
 // endpoint runs the same Claude Code — Bash, skills, hooks, MCP — with only the env of its query()
 // changed. A fake Claude Code records the options it was started with and answers with `answer`.
+// Claude Code's own switches a developer's shell may export pass through to a run (isolation.mjs
+// engineEnv); the defaults asserted below must not depend on them.
+for (const k of Object.keys(process.env)) if (/^(CLAUDE_CODE_|ANTHROPIC_)|^API_TIMEOUT_MS$/.test(k)) delete process.env[k];
+
 const ZAI = CLAUDE_ENDPOINTS.find((e) => e.id === "zai");
 function fakeClaude(answer = { subtype: "success", is_error: false, result: "ok" }) {
   const calls = [];

@@ -6,7 +6,7 @@ import path from "node:path";
 import readline from "node:readline";
 import { PROVIDER_OPENAI, SECURITY_TRUSTED } from "./ids.mjs";
 import { openMcpTurn } from "./mcp-bridge.mjs";
-import { applyIsolatedToolPolicy } from "./isolation.mjs";
+import { applyIsolatedToolPolicy, engineEnv } from "./isolation.mjs";
 import { genv } from "../env.mjs";
 import { hardenedEnv } from "../claude-safety.mjs";
 import { accountEgressEnv } from "../account-egress.mjs";
@@ -74,10 +74,10 @@ export function resolveAcpBinary(flavor, { customBin = "", env = process.env } =
   return b.name || flavor.key;
 }
 
-// Per-account HOME, pinned exit and clock, telemetry off.
+// Per-account HOME, pinned exit and clock, telemetry off; no server secret (isolation.mjs engineEnv).
 export function acpEnv(flavor, id, egress = null, env = process.env) {
   const d = acpDirs(flavor, id, env);
-  return hardenedEnv(accountEgressEnv({ ...env, HOME: d.home, ...(flavor.env || {}) }, egress), { telemetry: false });
+  return hardenedEnv(accountEgressEnv({ ...engineEnv(env), HOME: d.home, ...(flavor.env || {}) }, egress), { telemetry: false });
 }
 
 export const versionAtLeast = (version, min) => {

@@ -8,6 +8,7 @@ import { openMcpTurn } from "./mcp-bridge.mjs";
 import { toolReadOnly } from "../worker-tools.mjs";
 import { genv } from "../env.mjs";
 import { hardenedEnv } from "../claude-safety.mjs";
+import { engineEnv } from "./isolation.mjs";
 import { accountEgressEnv } from "../account-egress.mjs";
 import { maskText } from "../redact.mjs";
 import { createTurnGate, gateAgent, maxTurnsFromEnv } from "./turn-gate.mjs";
@@ -54,8 +55,7 @@ export function resolveCodexBinary({ customBin = "", env = process.env } = {}) {
 // The account's env: its own CODEX_HOME, its pinned exit and clock, telemetry off. A key in the env would
 // make codex use the API instead of the subscription, so none passes.
 export function codexEnv(id, egress = null, env = process.env, apiKey = "") {
-  const out = { ...env, CODEX_HOME: codexHomeDir(id, env) };
-  for (const k of ["OPENAI_API_KEY", "CODEX_API_KEY", "OPENAI_BASE_URL"]) delete out[k];
+  const out = { ...engineEnv(env), CODEX_HOME: codexHomeDir(id, env) }; // no server secret (isolation.mjs)
   const hardened = hardenedEnv(accountEgressEnv(out, egress), { telemetry: false });
   // A key account (a site that sells OpenAI-compatible access only to Codex): the key reaches the binary
   // through the env var its config.toml names, never through a file.

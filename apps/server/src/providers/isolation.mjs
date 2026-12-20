@@ -172,6 +172,32 @@ export function buildIsolatedProcessEnv({ base = process.env, extra = {} } = {})
   return env;
 }
 
+// What an engine's process (Claude Code, codex, an ACP agent, the qoder daemon, a non-Claude engine's
+// Bash) takes from the server's own environment: the machine (PATH, HOME, locale, proxies, CA certs,
+// toolchains) and Claude Code's own switches — the same families host-spawn.mjs forwards to the host.
+// Never GRIFFIN_*, bot tokens, engine keys of other accounts, DB/broker settings: the engine's own
+// login (and anything else Griffin sets on purpose) is added by the caller after this.
+const ENGINE_ENV_KEYS = new Set([
+  ...SAFE_ENV_KEYS,
+  ...["HOME", "USER", "LOGNAME", "SHELL", "LANGUAGE", "COLORTERM", "ALL_PROXY", "all_proxy", "NODE_USE_ENV_PROXY", "CLAUDE_CONFIG_DIR"],
+  // A host install: the owner's ssh agent and desktop, and the toolchains his builds use.
+  ...["SSH_AUTH_SOCK", "DISPLAY", "WAYLAND_DISPLAY", "DBUS_SESSION_BUS_ADDRESS"],
+  ...["JAVA_HOME", "GOPATH", "GOROOT", "CARGO_HOME", "RUSTUP_HOME", "NVM_DIR", "PYENV_ROOT", "VIRTUAL_ENV", "PNPM_HOME", "BUN_INSTALL", "DENO_DIR", "ANDROID_HOME", "ANDROID_SDK_ROOT"],
+]);
+const ENGINE_ENV_FAMILY = /^(LC_|XDG_|ANTHROPIC_|CLAUDE_|MCP_|DISABLE_|ENABLE_|MAX_|BASH_|RTK_)/;
+// A family member that names a credential (ANTHROPIC_API_KEY, CLAUDE_CODE_OAUTH_TOKEN…) stays out;
+// a count of tokens (CLAUDE_CODE_MAX_OUTPUT_TOKENS, MAX_THINKING_TOKENS) is a switch.
+const SECRET_ENV_NAME = /(TOKEN(?!S)|SECRET|PASSW(OR)?D|PASS$|_PASS_|API_?KEY|PRIVATE|CREDENTIAL|COOKIE|SESSION|_KEY$|^KEY$|AUTH)/i;
+
+export function engineEnv(base = process.env, extra = {}) {
+  const env = {};
+  for (const [key, val] of Object.entries(base || {})) {
+    if (typeof val !== "string") continue;
+    if (ENGINE_ENV_KEYS.has(key) || (ENGINE_ENV_FAMILY.test(key) && !SECRET_ENV_NAME.test(key))) env[key] = val;
+  }
+  return { ...env, ...extra };
+}
+
 /**
  * Whether a run on this engine is fenced to the tools Griffin hands it when the run has no file access:
  * Claude (its built-ins are switched off per run), an HTTP engine (no tool but ours) and an ACP agent (its

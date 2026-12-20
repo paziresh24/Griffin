@@ -6,6 +6,7 @@ import { makeAgent } from "./claude.mjs";
 import { PROVIDER_QODER } from "./ids.mjs";
 import { genv } from "../env.mjs";
 import { hardenedEnv } from "../claude-safety.mjs";
+import { engineEnv } from "./isolation.mjs";
 import { accountEgressEnv } from "../account-egress.mjs";
 import { parseQoderOAuthGrant, refreshQoderGrant } from "../oauth-mint.mjs";
 
@@ -50,8 +51,7 @@ export const qoderConfigDir = (id, env = process.env) => path.join(genv("DATA", 
 // The env of the account's daemon: its own config folder, its pinned exit and clock, telemetry off.
 // The PAT itself never goes in env — startDaemon gets it as an auth payload (a 0600 temp file).
 export function qoderDaemonEnv(id, egress = null, env = process.env, site = "qoder") {
-  const out = { ...env, QODER_CONFIG_DIR: qoderConfigDir(id, env) };
-  delete out.QODER_PERSONAL_ACCESS_TOKEN;
+  const out = { ...engineEnv(env), QODER_CONFIG_DIR: qoderConfigDir(id, env) }; // no server secret (isolation.mjs)
   if (site === "qoder-cn") out.QODER_VPC_ENDPOINT = "https://openapi.qoder.com.cn";
   return hardenedEnv(accountEgressEnv(out, egress), { telemetry: false });
 }

@@ -81,7 +81,8 @@ export function createAcpRegistryProvider({
   const prepare = () =>
     (preparing ||= (async () => {
       const { flavor } = await prepareFlavor(agentId, { dataDir, prefer, env, loadRegistryImpl, installImpl, fetchImpl });
-      inner = createAcpProvider(flavor, { id, defaultModel: defaultModel || flavor.defaultModel, binary, dataDir, egress, securityProfile, spawnImpl, env: { ...env, ...cleanEnv(extraEnv) }, ...(settle ? { settle } : {}) });
+      // The account's own names ride on the flavor: acpEnv keeps only the machine's part of `env`.
+      inner = createAcpProvider({ ...flavor, env: { ...cleanEnv(extraEnv), ...flavor.env } }, { id, defaultModel: defaultModel || flavor.defaultModel, binary, dataDir, egress, securityProfile, spawnImpl, env, ...(settle ? { settle } : {}) });
       return inner;
     })().catch((error) => {
       preparing = null; // the next call tries again (a network that came back)

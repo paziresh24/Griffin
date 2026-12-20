@@ -10,7 +10,9 @@ import { createProviders, PROVIDER_OPENAI, SECURITY_ISOLATED, setAccounts } from
 
 const fake = fileURLToPath(new URL("./fixtures/fake-codex-app-server.js", import.meta.url));
 const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), "codex-cli-test-"));
-const spawnImpl = (_bin, args, opts) => spawn(process.execPath, [fake, ...args], opts);
+// The fake's switches ride on the spawn: the engine env keeps only the machine's part (isolation.mjs engineEnv).
+const spawnWith = (knobs) => (_bin, args, opts) => spawn(process.execPath, [fake, ...args], { ...opts, env: { ...opts.env, ...knobs } });
+const spawnImpl = spawnWith({  });
 const env = { ...process.env, GRIFFIN_DATA: dataDir };
 const ids = [];
 const idOf = (n) => (ids.push(n), n);
@@ -53,7 +55,7 @@ describe("codex-cli provider", () => {
   });
 
   it("retires an app-server that never answers a thread start, and the next turn gets a fresh one", async () => {
-    const wedged = createCodexCliProvider({ id: idOf("openai-t8"), dataDir, spawnImpl, env: { ...env, FAKE_WEDGE: "1" }, setupDeadlineMs: 2500 });
+    const wedged = createCodexCliProvider({ id: idOf("openai-t8"), dataDir, spawnImpl: spawnWith({ FAKE_WEDGE: "1" }), env, setupDeadlineMs: 2500 });
     const res = await (await wedged.create({ cwd: dataDir }).send("hello")).wait();
     assert.equal(res.status, "error");
     assert.equal(res.error.code, "engine_unavailable");
@@ -61,7 +63,7 @@ describe("codex-cli provider", () => {
   });
 
   it("accepts «Already initialized» and gives each thread T3's settings", async () => {
-    const p = createCodexCliProvider({ id: idOf("openai-t9"), dataDir, spawnImpl, env: { ...env, FAKE_ALREADY_INIT: "1", FAKE_CHECK_CONFIG: "1" } });
+    const p = createCodexCliProvider({ id: idOf("openai-t9"), dataDir, spawnImpl: spawnWith({ FAKE_ALREADY_INIT: "1", FAKE_CHECK_CONFIG: "1" }), env });
     const res = await (await p.create({ cwd: dataDir }).send("hello")).wait();
     assert.deepEqual(res, { status: "finished" });
   });
