@@ -78,6 +78,8 @@ export function useChats() {
     let againAfter = false;
     let lastLoad = 0;
     let archiveStamp = null; // the archive as last read (active list's archiveStamp); null: not read yet
+    let loaded = false; // the first list is in (the inbox store reads its own first copy: inbox.js)
+    let streamOpened = false;
     const load = async () => {
       clearTimeout(retryTimer);
       // A change while a read is on its way: one more read when it lands, not two lists racing.
@@ -105,7 +107,8 @@ export function useChats() {
           const privateShare = active.privateShare === true;
           return chats === s.chats && sideChat === s.sideChat && privateShare === s.privateShare && !s.loading && !s.failed ? s : { ...s, chats, sideChat, privateShare, loading: false, failed: false };
         });
-        window.dispatchEvent(new Event(INBOX_EVENT));
+        if (loaded) window.dispatchEvent(new Event(INBOX_EVENT));
+        loaded = true;
         freshenRemembered(active.chats);
         // The archive is ~900 KB of JSON on busy installs and rarely changes: settle groups right away
         // and load archived chats in the background unless the open #/c/<id> may live in the archive.
@@ -173,7 +176,15 @@ export function useChats() {
         source.addEventListener("prefs", (ev) => window.dispatchEvent(new CustomEvent("griffin:settings-changed", { detail: { kind: ev.data || "all" } })));
         return source;
       },
-      onOpen: load,
+      // A reconnect reads the list again (what changed while it was down). The first open does not
+      // when the first read is still on its way: that read already answers for this moment, and a
+      // second one doubled /api/chats, /api/groups and the inbox on every page load. ponytail: a change
+      // the server made between answering that read and opening the stream waits for the next event.
+      onOpen: () => {
+        const first = !streamOpened;
+        streamOpened = true;
+        if (!first || !inFlight) load();
+      },
       onState: (state) => setServerLink(state, () => keeper.retryNow()),
     });
     return () => {
@@ -404,6 +415,11 @@ const PRELOADED = ["/api/providers"];
 /** The last answer for a path, or null: a page draws this first, then asks again. */
 export function peekPolled(path) {
   return polledEntry(path).data;
+}
+/** The answer for a path if one came in the last `maxAgeMs`, else ask (shared with one in flight). */
+export function readPolled(path, maxAgeMs = POLL_FRESH_MS) {
+  const entry = polledEntry(path);
+  return entry.data && Date.now() - entry.at < maxAgeMs ? Promise.resolve(entry.data) : askPolled(path);
 }
 /** Ask now (shared with any request already in flight) and remember the answer for the next page. */
 export function refreshPolled(path) {
