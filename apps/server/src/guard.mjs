@@ -2,6 +2,7 @@ import { ASK_TOOL } from "./asks.mjs";
 import { maskText, redactArgs, redactResult } from "./redact.mjs";
 import { OWNER, PERSONA } from "./persona.mjs";
 import { escalateReason, POD_READ_HINT, podReadOnly } from "./handoff.mjs";
+import { consentText, normalizeConsent, readConsent } from "./consent-text.mjs";
 
 // Code-level gate for irreversible tool calls. Applies to every run whose chain is not rooted
 // in the owner (teammate coverage, scheduler, ops room, and — later — external peers): the
@@ -309,30 +310,22 @@ export function routerApiReadOnly(command, args = []) {
   return true;
 }
 
-// Persian answers make ASCII \b useless (word chars are [A-Za-z0-9_] only), so word ends are
-// expressed with a Unicode lookahead: "بله، بساز" is a yes, "بساز ولی جدا" too, "none" is not a no.
-const YES_RE = /^(بله|آره|باشه|برو|بزن|انجام|تأیید|تایید|yes|y|ok|۱|1)(?![\p{L}\p{N}])/iu;
-// «صبر کن», «فعلاً», «لغو», «بعداً», «وایسا», «دست نگه دار» are holds, not a go: anything-not-a-no
-// used to count them as consent (audit 2026-12, بخش ۲ High-6).
-const NO_RE = /^(نه|خیر|نرو|نکن|انصراف|لغو|کنسل|صبر|فعلا|فعلاً|فعلن|بعدا|بعداً|بعدن|وایسا|وایستا|دست ?نگه|نگه ?دار|هنوز ?نه|الان ?نه|منتظر|cancel|no|n|wait|stop|hold|later|not ?yet)(?![\p{L}\p{N}])/iu;
-// Negations the owner slips mid-sentence («مرج نکن», «فعلاً لازم نیست») — an anchored ^ can't see these.
-// توقف also matches متوقف (substring); متوفقف is the owner's live typo of متوقف (2026-09-29: the answer
-// «متوفقف شو» to an approval card meant STOP, and anything-not-a-no would have counted it as consent).
-const NEG_ANYWHERE = /نکن|نزن|نشه|نمی ?خوام|نمی ?خواهم|بی ?خیال|لازم نیست|رد شود|نخواستم|توقف|متوفقف|بس کن|ولش کن|کافیه|لغو|صبر کن|دست نگه|فعلاً نه|فعلا نه|بعداً|بعدا(?!\p{L})/iu;
+// Every typed answer is read by consent-text.mjs (Persian and English, letter variants, emoji):
+// yes / no / other, plus whether it asks something back. A hold («صبر کن», «فعلاً», «wait», «not yet»)
+// is a no (audit 2026-12, بخش ۲ High-6), and so is «متوفقف شو» — the owner's live typo of «stop»
+// (2026-09-29).
+
+// A typed reply that is a question or «I don't understand» is not a «no» (2026-12-01: a colleague answered
+// «نفهمیدم چی میگی؟» / «نمی فهمم یعنی چی» to jargon cards and the step stayed closed for good).
+export function isClarification(reply) {
+  const r = readConsent(reply);
+  return r.kind !== "no" && r.question;
+}
 
 // Consent on a yes/no card in the owner's own words: anything that is not a no counts — owners
 // answer «مرج کن», «تأیید — مرج شود», «دوباره تأیید می‌کنم» and none of those matched the literal
-// yes-list (2026-09-29: one merge approval was therefore re-asked seven times). An answer that is
-// itself a question blesses nothing.
-// A typed reply that is a question or «I don't understand» is not a «no» (2026-12-01: a colleague answered
-// «نفهمیدم چی میگی؟» / «نمی فهمم یعنی چی» to jargon cards and the step stayed closed for good).
-const CONFUSED_RE = /نفهم|نمی ?فهم|یعنی چی|یعنی چه|چه نیازی|چرا |برای چی|چی میگی|متوجه نشد/;
-export function isClarification(reply) {
-  const r = String(reply || "").trim();
-  if (!r || NO_RE.test(r) || NEG_ANYWHERE.test(r)) return false;
-  return /[؟?]/.test(r) || CONFUSED_RE.test(r);
-}
-
+// yes-list (2026-09-29: one merge approval was therefore re-asked seven times). It answers that one
+// card only. An answer that is itself a question, or only quotes someone, blesses nothing.
 export function consentOf(conf) {
   if (typeof conf === "string") conf = { answered: true, answer: conf };
   // Only a real answer can consent: an unanswered or cancelled question (answered:false) is never
@@ -341,18 +334,21 @@ export function consentOf(conf) {
   const s = String(conf.answer || "").trim();
   const selected = Array.isArray(conf.selected) ? conf.selected : [];
   if (!s && !selected.length) return false;
-  if (NO_RE.test(s) || NEG_ANYWHERE.test(s) || selected.some((x) => NO_RE.test(String(x).trim()))) return false;
-  if (selected.some((x) => YES_RE.test(String(x).trim()))) return true;
+  const typed = readConsent(s);
+  if (typed.kind === "no" || selected.some((x) => consentText(x) === "no")) return false;
+  if (selected.some((x) => consentText(x) === "yes")) return true;
   if (!s) return false;
-  return /[؟?]/.test(s) && !YES_RE.test(s) ? false : true;
+  return typed.kind === "yes" || (!typed.question && Boolean(typed.text));
 }
 
+/** A strict yes: a yes button or a clear typed consent — never «anything not a no». */
 export function isYes(answer) {
   const s = String(answer?.answer || answer || "").trim();
   if (!s) return false;
-  if (NO_RE.test(s)) return false;
-  if (Array.isArray(answer?.selected) && answer.selected.some((x) => YES_RE.test(String(x).trim()))) return true;
-  return YES_RE.test(s);
+  const kind = consentText(s);
+  if (kind === "no") return false;
+  if (Array.isArray(answer?.selected) && answer.selected.some((x) => consentText(x) === "yes")) return true;
+  return kind === "yes";
 }
 
 // Questions the guard itself sends. A yes to one of them is the decision for THAT scope only; it
@@ -448,33 +444,49 @@ function peerTrust(store, chatId) {
 function approvalShaped(options) {
   const labels = (Array.isArray(options) ? options : []).map((o) => String(o?.label ?? o ?? "").trim());
   if (!labels.length || labels.length > 3) return false;
-  return labels.some((label) => NO_RE.test(label));
+  return labels.some((label) => consentText(label) === "no");
 }
 
 // The owner typing an order in a chain he did not start (a colleague's or a peer's chat) is his yes:
 // «دسترسی بهش بده» and «میشه دسترسی بدی بهشون؟» were followed by approval cards and the reviewers
-// called it «ادعای نقل‌شده» (2026-10-21, 8e1ce443). For 30 minutes the chain's gated calls run, each
-// recorded as owner-ordered and learned like a yes. A question about the work («چرا…؟») is not an order.
+// called it «ادعای نقل‌شده» (2026-10-21, 8e1ce443). For 30 minutes the chain's gated calls of the
+// first kind it covers run, each recorded as owner-ordered and learned like a yes. It was every gated
+// call of the chain, so a «بله» typed for one change also ran an unrelated merge or DNS write; now the
+// first gated tool after the order claims it, and another tool asks as usual.
+// An order is a clear consent (consent-text.mjs, Persian or English) or an action verb; a question
+// counts only as a polite request («میشه … بدی؟», "can you merge it?"), never «بله؟» or «مرجش کردی؟»;
+// a bare «بله» inside a longer message is not one.
 const ORDER_MS = 30 * 60 * 1000;
-const orders = new Map(); // rootChatId -> { until, text }
-const ORDER_RE = /(?<![\p{L}])(بده|بدی|بدید|بکن|بکنی|بکنید|بزن|بزنی|بزنید|بساز|بسازی|بسازید|انجام|اعمال|مرج|مرجش|مرج کن|ادامه بده|حلش کن|درستش کن|ببرش|برو جلو|اوکیه|موافقم|بله|آره)(?![\p{L}])/u;
+const orders = new Map(); // rootChatId -> { until, text, tool }
+const ORDER_RE = /(?<![\p{L}])(بده|بدی|بدید|بکن|بکنی|بکنید|بزن|بزنی|بزنید|بساز|بسازی|بسازید|انجام|اعمال|مرج|مرجش|مرج کن|ادامه بده|حلش کن|درستش کن|ببرش|برو جلو)(?![\p{L}])/u;
+const EN_ORDER_RE = /^(?:(?:can|could|would|will) you\s+)?(?:please\s+)?(?:go ahead|do it|give|grant|merge|deploy|apply|run|fix|build|create|add|push|proceed|continue|approve|restart|install|enable|set up)\b/;
+const POLITE_RE = /^(?:می\s*شه|می\s*تونی|می\s*تونید|لطفا|(?:can|could|would|will) you\b)/u;
 export function isOwnerOrder(text) {
-  const s = String(text || "").trim();
-  if (!s || NO_RE.test(s) || NEG_ANYWHERE.test(s) || !ORDER_RE.test(s)) return false;
-  return !/^(چرا|چی|کجا|کی|آیا)\b/.test(s);
+  const r = readConsent(text);
+  if (r.kind !== "other") return r.kind === "yes";
+  const n = normalizeConsent(r.text);
+  if (r.question && !POLITE_RE.test(n)) return false;
+  return ORDER_RE.test(n) || EN_ORDER_RE.test(n);
 }
 export function noteOwnerOrder(store, chatId, text) {
   const s = String(text || "").trim();
-  if (!isOwnerOrder(s)) return false;
   const root = store?.rootChatId?.(chatId) || chatId;
-  orders.set(root, { until: Date.now() + ORDER_MS, text: s.slice(0, 300) });
+  if (consentText(s) === "no") orders.delete(root); // «stop», «نکن» takes a live order back
+  if (!isOwnerOrder(s)) return false;
+  orders.set(root, { until: Date.now() + ORDER_MS, text: s.slice(0, 300), tool: null });
   vetoes.delete(root);
   return true;
 }
-export function ownerOrder(store, chatId) {
+/** The owner's live order in this chain for `tool`; the first tool to ask for it claims it. */
+export function ownerOrder(store, chatId, tool = null) {
   const root = store?.rootChatId?.(chatId) || chatId;
   const o = orders.get(root);
-  return o && Date.now() < o.until ? o : null;
+  if (!o || Date.now() >= o.until) return null;
+  if (tool) {
+    if (o.tool && o.tool !== tool) return null;
+    o.tool = tool;
+  }
+  return o;
 }
 
 /** Call when the owner settles an ask in a chat (wired from asks.onSettled). */
@@ -857,7 +869,7 @@ export function guardTools(tools, { chatId, asks, store = null, caller = "?", ex
             store?.recordApproval?.({ chatId, caller, tool: name, args: redactArgs(name, args), decision: "learned", approver: "owner", detail: `قبلاً برای همین شخص و همین محدوده «بله» گفته شده (${learned.at})` });
             return redactResult(name, await inner(args));
           }
-          const order = ownerOrder(store, chatId);
+          const order = ownerOrder(store, chatId, name);
           if (order) {
             learnGrant(store, chatId, name, args, order.text);
             store?.recordApproval?.({ chatId, caller, tool: name, args: redactArgs(name, args), decision: "owner-ordered", approver: "owner", detail: `${OWNER.nameFa} خودش در همین گفتگو نوشت: «${order.text}»` });
@@ -932,7 +944,7 @@ export function guardTools(tools, { chatId, asks, store = null, caller = "?", ex
             "Owner تازه به درخواست مرتبطِ همین زنجیره پاسخ «نه» داده؛ همین کار را دوباره نپرس — نتیجه را به درخواست‌کننده گزارش کن",
           );
         }
-        const order = ownerOrder(store, chatId);
+        const order = ownerOrder(store, chatId, name);
         if (order) {
           learnGrant(store, chatId, name, args, order.text);
           store?.recordApproval?.({ chatId, caller, tool: name, args: redactArgs(name, args), decision: "owner-ordered", approver: "owner", detail: `${OWNER.nameFa} خودش در همین گفتگو نوشت: «${order.text}»` });
