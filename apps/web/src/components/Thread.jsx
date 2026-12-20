@@ -2243,7 +2243,8 @@ function Composer({ agentLabel, variant = "dock", mode = "agent", model = "", ag
   }
   return (
     <>
-    {top ? <div className={chatId && !hero && !flags.repoChipsAlways ? "g-repo-top" : undefined}>{top}</div> : null}
+    {/* Solid: the footer's gradient is transparent up here, so the chips printed over the rows behind them. */}
+    {top ? <div className={`bg-background ${chatId && !hero && !flags.repoChipsAlways ? "g-repo-top" : ""}`}>{top}</div> : null}
     {flags.scheduledPeek ? <ScheduledPeek chatId={chatId} /> : null}
     <QueuePeek chatId={chatId} onEdit={takeBack} />
     <TasksPeek chatId={chatId} />
