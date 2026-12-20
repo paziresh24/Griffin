@@ -57,8 +57,12 @@ export function handsToGriffin(text) {
 
 /** A colleague's message; its Telegram id (#…) lets the mother reply to or react on that one.
  *  lateMin: it came while Griffin was down (restart, update) and is answered that many minutes late. */
-export function threadInboundPrompt({ name, text, id = null, lateMin = 0 }) {
-  const notes = [id != null ? `#${id}` : "", lateMin > 0 ? `${lateMin} دقیقه پیش وقتی در حال آپدیت بودی رسید` : ""].filter(Boolean);
+export function threadInboundPrompt({ name, text, id = null, lateMin = 0, edited = false }) {
+  const notes = [
+    id != null ? `#${id}` : "",
+    edited ? "ویرایش‌شده" : "",
+    lateMin > 0 ? `${lateMin} دقیقه پیش وقتی در حال آپدیت بودی رسید` : "",
+  ].filter(Boolean);
   return `«${name || "همکار"}»${notes.length ? ` (${notes.join("، ")})` : ""}: ${String(text || "").trim()}`;
 }
 

@@ -758,10 +758,10 @@ export function createAccountChannel({ integration, bridge, proxy, transcribe = 
             const sender = message.isGroup && !message.out ? await message.getSender?.().catch(() => null) : null;
             const replyTo = Number(message.replyTo?.replyToMsgId) || null;
             if (person) bridge.addPersonMessage?.(person.id, { externalMessageId: message.id, direction: message.out ? "out" : "in", text, data: { chatId: key, ...(edited ? { edited: true, editDate: Number(message.editDate) } : {}), ...(message.out ? { by: "owner" } : {}), ...(sender ? { from: entityName(sender, "") } : {}), ...(replyTo ? { replyTo } : {}) } });
-            rememberText(msgKey, bodyKey);
-            if (edited) rememberEdit(editKey);
             if (person && entity) wantPhoto(person.id, entity);
           }
+          rememberText(msgKey, bodyKey);
+          if (edited) rememberEdit(editKey);
           // ——— Saved Messages: call word + answers to Owner asks from coverage ———
           if (inSaved) {
             let savedText = text;
@@ -823,7 +823,7 @@ export function createAccountChannel({ integration, bridge, proxy, transcribe = 
             const focus = await focusFromReply(message);
             const sender = who?.firstName || who?.title || "یکی از اعضا";
             const said = `${sender}${focus ? ` در پاسخ به «${focus.text.slice(0, 600)}»` : ""}: ${text}`;
-            await desk.colleague(integration.id, key, { person, name: person.display_name, text: said, images: message.media ? await mediaImages(client, message) : [], files: message.media ? await mediaFiles(client, message) : [], messageId: message.id ?? null, called: true });
+            await desk.colleague(integration.id, key, { person, name: person.display_name, text: said, images: message.media ? await mediaImages(client, message) : [], files: message.media ? await mediaFiles(client, message) : [], messageId: message.id ?? null, called: true, edited });
             return;
           }
 
@@ -832,11 +832,11 @@ export function createAccountChannel({ integration, bridge, proxy, transcribe = 
           // TELEGRAM_DM_MODE=inbox (telegram-inbox.mjs, read now — a switch needs no restart): the DM
           // goes to the dispatcher chat only. The assistant, the mother chat's run and the per-colleague
           // auto-reply below never see it. In assistant mode this only moves the peer's seen mark.
-          if (dm && bridge.inboxIncoming?.(integration.id, key, { person, text, message: { id: message.id ?? null }, entityKnown: Boolean(entity) })) return;
+          if (dm && bridge.inboxIncoming?.(integration.id, key, { person, text, message: { id: message.id ?? null, edited }, entityKnown: Boolean(entity) })) return;
           // One of the owner's own chats wrote to them (desk.mjs askedBy): the mother hears it to assign
           // it, even with the watcher off.
           if (dm && (watching(person) || desk?.hasAskers?.(integration.id, key)) && person.access?.enabled !== false) {
-            await desk.colleague(integration.id, key, { person, name: person.display_name, text, images: message.media ? await mediaImages(client, message) : [], files: message.media ? await mediaFiles(client, message) : [], messageId: message.id ?? null, at: caughtUp && message.date ? message.date * 1000 : null });
+            await desk.colleague(integration.id, key, { person, name: person.display_name, text, images: message.media ? await mediaImages(client, message) : [], files: message.media ? await mediaFiles(client, message) : [], messageId: message.id ?? null, edited, at: caughtUp && message.date ? message.date * 1000 : null });
             return;
           }
 

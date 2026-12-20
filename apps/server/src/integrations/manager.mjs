@@ -492,7 +492,8 @@ export function createIntegrations({ store, runner, timelines = null, asks, netw
       const took = inbox.onIncoming({ peerId: String(key), name, isUser: true, isBot: !entityKnown, isSelf: false, unrouted }, message);
       if (took) {
         const mother = motherChatId(store, integrationId, key);
-        if (mother) store.appendEvent(mother, null, "note", { text: `📥 ${String(name).slice(0, 60)} (صندوق تلگرام، بدون پاسخ ${PERSONA.name}): ${String(text).slice(0, 1500)}` });
+        const editTag = message?.edited ? `ویرایش پیام${message?.id != null ? ` #${message.id}` : ""}، ` : "";
+        if (mother) store.appendEvent(mother, null, "note", { text: `📥 ${String(name).slice(0, 60)} (صندوق تلگرام، ${editTag}بدون پاسخ ${PERSONA.name}): ${String(text).slice(0, 1500)}` });
       }
       return took;
     },
