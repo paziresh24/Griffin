@@ -6,7 +6,7 @@ import { clientAddress, DEFAULT_TRUSTED_PROXIES, fromThisMachine, normalizeIp, t
 import { passkeyRoutes } from "./passkeys.mjs";
 import { newRecoveryCodes, newTotpSecret, otpauthUri, recoveryHash, totpMatch } from "./totp.mjs";
 import { hashUserToken, mintUserToken, publicAppUser } from "./users.mjs";
-import { consumeCode } from "./one-time-codes.mjs";
+import { consumeCode, mintCode, revokeCodes } from "./one-time-codes.mjs";
 import { openTeam } from "./team.mjs";
 
 const COOKIE = "griffin_session";
@@ -429,6 +429,41 @@ export function createAuth({
         if (memberTwoStep(row.id)) return c.json({ ok: true, token, needCode: true });
         await issueUser(c, fresh);
         return c.json({ ok: true, token, role: fresh.role || "member", user: publicAppUser(fresh), ...(memberSetupRequired(fresh.id) ? { setupRequired: true } : {}) });
+      });
+
+      // The owner's one-time sign-in link (the installer's first login, `griffin login-link` later), a
+      // one-time code (one-time-codes.mjs) of purpose "owner-login". Minted only from this machine with
+      // the owner token, so it is no more than what the shell holding the data folder already has;
+      // a new one voids the older ones.
+      app.post("/api/auth/login-link", async (c) => {
+        const header = c.req.header("authorization") || "";
+        if (!(local(c) && header.startsWith("Bearer ") && isOwnerToken(header.slice(7).trim()))) return c.json({ error: "only from the server itself, with the owner token" }, 403);
+        const body = await c.req.json().catch(() => ({}));
+        const minutes = Math.min(Math.max(Number(body.minutes) || 60, 1), 24 * 60);
+        revokeCodes(store, { purpose: "owner-login", subject: "owner" });
+        const { code, expiresAt } = mintCode(store, { purpose: "owner-login", subject: "owner", ttlMs: minutes * 60_000, by: "owner" });
+        const base = publicOrigin || new URL(c.req.url).origin;
+        c.header("cache-control", "no-store");
+        return c.json({ url: `${base}/#login=${code}`, expiresAt });
+      });
+      // Use: the login page posts the code from the link's fragment (never sent in a URL, so link
+      // previews and proxy logs never see or spend it). Rate-limited like the token.
+      app.post("/api/auth/login-link/use", async (c) => {
+        const ip = clientIp(c);
+        const wait = limited(ip);
+        if (wait) {
+          c.header("retry-after", String(wait));
+          return c.json({ error: "too many attempts", retryAfter: wait }, 429);
+        }
+        const body = await c.req.json().catch(() => ({}));
+        if (!consumeCode(store, { purpose: "owner-login", code: body.code })) {
+          recordFailure(ip);
+          return c.json({ error: "this sign-in link is used or expired" }, 401);
+        }
+        failures.delete(ip);
+        await issue(c);
+        tell({ kind: "login", ip, via: "link", userAgent: String(c.req.header("user-agent") || "").slice(0, 160) });
+        return c.json({ ok: true });
       });
 
       // Passkeys (passkeys.mjs): a sign-in with the device itself; adding one needs fresh proof.

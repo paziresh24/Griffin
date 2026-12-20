@@ -13,6 +13,7 @@ import readline from "node:readline";
 //   griffin health                          what this install can reach
 //   griffin doctor [fix <id> | heal]        live self-check, and its fixes
 //   griffin secrets / engines / config      credentials, engine accounts, runtime settings
+//   griffin login-link [--minutes N]        a one-time sign-in link for the browser (on the server)
 //
 // It talks to a running Griffin over HTTP with the owner token, which it finds by itself:
 // GRIFFIN_TOKEN, or <data dir>/owner.token when it runs on the same machine.
@@ -40,9 +41,11 @@ function usage(code = 0) {
                                       engine accounts (KIND: cursor, claude, openai)
   griffin config [list | set KEY VALUE | restart]
                                       runtime settings (Settings → Configuration)
+  griffin login-link [--minutes N]    a one-time sign-in link (default 60 minutes, at most 24 hours);
+                                      only on the server itself: docker exec griffin griffin login-link
 
 Options
-  --url <url>        Griffin base url (default $GRIFFIN_URL or http://127.0.0.1:3100)
+  --url <url>        Griffin base url (default $GRIFFIN_URL or http://127.0.0.1:$PORT, port 3100)
   --data <dir>       where owner.token lives (default $GRIFFIN_DATA or ./data)
   --agent <id>       which agent answers (default: the install's default agent)
   --chat <id>        continue an existing chat
@@ -55,7 +58,7 @@ For "agents new": --label, --domain, --instructions (or --instructions-file), --
 }
 
 function parseArgs(argv) {
-  const options = { url: process.env.GRIFFIN_URL || "http://127.0.0.1:3100", data: process.env.GRIFFIN_DATA || "./data" };
+  const options = { url: process.env.GRIFFIN_URL || `http://127.0.0.1:${process.env.PORT || 3100}`, data: process.env.GRIFFIN_DATA || "./data" };
   const rest = [];
   for (let i = 0; i < argv.length; i += 1) {
     const arg = argv[i];
@@ -68,6 +71,7 @@ function parseArgs(argv) {
     else if (arg === "--data") options.data = take();
     else if (arg === "--agent") options.agent = take();
     else if (arg === "--chat") options.chat = take();
+    else if (arg === "--minutes") options.minutes = Number(take());
     else if (arg === "--label") options.label = take();
     else if (arg === "--domain") options.domain = take();
     else if (arg === "--instructions") options.instructions = take();
@@ -372,6 +376,11 @@ try {
   else if (command === "secrets") await secrets(options, rest.slice(1));
   else if (command === "engines") await engines(options, rest.slice(1));
   else if (command === "config") await config(options, rest.slice(1));
+  else if (command === "login-link") {
+    const link = await call(options, "POST", "/api/auth/login-link", { minutes: options.minutes || 60 });
+    if (options.json) process.stdout.write(`${JSON.stringify(link)}\n`);
+    else process.stdout.write(`${link.url}\n${paint(DIM, `one use, valid until ${link.expiresAt}`)}\n`);
+  }
   else if (options.interactive) await interactive(options);
   else if (rest.length) await ask(options, rest.join(" "));
   else usage(1);

@@ -4832,7 +4832,7 @@ const mcp = createMcpHandler({
 // a right token with a wrong code means the token is out — say what to do.
 function authNotice({ kind, ip, via, name, userAgent }) {
   const where = `از ${ip || "?"}${userAgent ? ` (${userAgent.slice(0, 80)})` : ""}`;
-  if (kind === "login") return `🔐 ورود تازه به گریفین ${where}${via === "recovery" ? " با کد بازیابی" : via === "passkey" ? ` با passkey «${name || ""}»` : via === "token" ? " — فقط با توکن؛ ورود دومرحله‌ای خاموش است (تنظیمات ← نشست‌ها)" : ""}. اگر شما نبودید: تنظیمات ← نشست‌ها ← ریست توکن.`;
+  if (kind === "login") return `🔐 ورود تازه به گریفین ${where}${via === "recovery" ? " با کد بازیابی" : via === "link" ? " با لینک یک‌بارمصرف ورود" : via === "passkey" ? ` با passkey «${name || ""}»` : via === "token" ? " — فقط با توکن؛ ورود دومرحله‌ای خاموش است (تنظیمات ← نشست‌ها)" : ""}. اگر شما نبودید: تنظیمات ← نشست‌ها ← ریست توکن.`;
   if (kind === "passkey-added") return `🔑 passkey تازه «${name || ""}» به گریفین اضافه شد ${where}. اگر شما نبودید، از تنظیمات ← حساب پاکش کنید و توکن را ریست کنید.`;
   if (kind === "passkey-removed") return `🔑 passkey «${name || ""}» از گریفین پاک شد ${where}.`;
   if (kind === "code-miss") return `⚠️ کسی با توکن درستِ گریفین ولی کد اشتباه ${where} خواست وارد شود. توکن لو رفته: تنظیمات ← نشست‌ها ← ریست توکن.`;

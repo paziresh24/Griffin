@@ -44,8 +44,8 @@
 <h2>1. Start Griffin</h2>
 <pre><code>docker run -d --name griffin -p 3100:3100 -v griffin-data:/data \
   -e ANTHROPIC_API_KEY=sk-ant-… ghcr.io/paziresh24/griffin:latest
-docker exec griffin cat /data/owner.token   # the token you sign in with</code></pre>
-<p>Open <code>http://your-server:3100</code> and sign in with the token. Put Griffin behind HTTPS (a reverse proxy such as Caddy or nginx) before you expose it to the internet.</p>
+docker exec griffin griffin login-link      # a one-time sign-in link</code></pre>
+<p>Open the link it prints (on another machine, put your server's address in place of <code>127.0.0.1</code>): it signs you in once. Before you expose Griffin to the internet, put it behind HTTPS. The one-line installer, <code>curl -fsSL https://griffin.paziresh24.com/install.sh | sh</code>, does that for you with a free certificate.</p>
 
 <h2>2. Create a Telegram bot</h2>
 <p>In Telegram, open <strong>@BotFather</strong>, send <code>/newbot</code>, choose a name and a username, and copy the token it gives you.</p>

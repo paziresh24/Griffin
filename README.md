@@ -49,23 +49,28 @@ colleagues can message, an MCP backend for Claude Code, or an operations agent w
 <!-- The Quick start section is maintained together with the installer (docs/install.sh). -->
 ## Quick start
 
-**On a Linux server**, one command checks the machine, installs Docker if it is missing, pulls the
-image and starts Griffin:
+**On a Linux server**, one command, nothing else to type afterwards:
 
 ```bash
 curl -fsSL https://griffin.paziresh24.com/install.sh | sh
 ```
 
-It prints the address to open and how to sign in. Run the same line again to update: the new version
-replaces the old one only once it is healthy, and your data stays in Docker volumes. Options and
-defaults are listed at the top of [`docs/install.sh`](docs/install.sh).
+It asks how people will open Griffin (your own domain, no domain yet with a free
+`https://<your-ip>.sslip.io` name, a domain behind a CDN such as Cloudflare, ArvanCloud or NSIN, or
+only this computer), installs Docker if it is missing, puts Griffin behind HTTPS with a free Let's
+Encrypt certificate that renews itself, and ends with the address and a **one-click sign-in link**.
+Run the same line again to update: your answers are kept, the database is copied aside first, and a
+version that does not come up healthy is rolled back together with its database. Nightly updates are
+offered and only run while nobody is using Griffin. `… | sh -s -- --uninstall` removes Griffin and
+keeps your data. Every option and access mode is in
+[Install and update](docs/configuration.md#install-and-update).
 
 **With Docker you already have:**
 
 ```bash
 docker run -d --name griffin --restart unless-stopped -p 3100:3100 \
   -v griffin-data:/data -v griffin-workspace:/workspace ghcr.io/paziresh24/griffin:latest
-docker exec griffin cat /data/owner.token   # the token you sign in with
+docker exec griffin griffin login-link      # a one-time sign-in link (or: docker exec griffin cat /data/owner.token)
 ```
 
 **From source:**
@@ -77,11 +82,11 @@ mkdir -p data workspace
 GRIFFIN_DATA=./data GRIFFIN_WORKSPACE=./workspace PORT=3100 node apps/server/src/index.mjs
 ```
 
-Open `http://127.0.0.1:3100`, sign in with the token from `data/owner.token`, and the **setup wizard**
+Open the link (from source: `http://127.0.0.1:3100` with the token in `data/owner.token`), and the **setup wizard**
 walks you through the rest: connect an engine (each one is tested with a real call, and a failure says
 why in plain words), name your assistant, choose personal or team mode, and optionally connect Telegram
 or Bale. Behind a firewall or in a blocked region, set an outgoing proxy in the wizard or with
-`GRIFFIN_PROXY=http://host:port`.
+`--proxy http://host:port` on the installer.
 
 **No key yet?** `GRIFFIN_DEMO=1 GRIFFIN_AUTH=off …` replaces the model with a scripted stand-in so you
 can look around. Every screenshot in this README comes from that demo.

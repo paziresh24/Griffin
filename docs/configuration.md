@@ -12,6 +12,95 @@ are what the optional broker adds, and they appear only once you describe that i
 | Inventory — clusters, routers, GitLab, object storage, shell hosts | `config/site.json` (shape: `config/site.example.json`) | broker |
 | Credentials | **Settings → Secrets** (or `griffin secrets`): encrypted boxes in the app and the broker; OpenBao optional. Never files in this repo | app / broker |
 
+## Install and update
+
+```bash
+curl -fsSL https://griffin.paziresh24.com/install.sh | sh
+```
+
+The installer ([`docs/install.sh`](install.sh), POSIX `sh`, root or sudo) asks how people will open
+Griffin, installs Docker if needed, starts Griffin (`griffin`), the broker (`griffin-broker`) and, for
+HTTPS, [Caddy](https://caddyserver.com) (`griffin-caddy`), then prints the address and a one-time
+sign-in link. Questions are read from the terminal even under `curl | sh`; with no terminal, or with
+`--yes`, it takes the saved answers or the defaults. Answers are kept in `/etc/griffin/install.conf`,
+the container's environment in `/etc/griffin/griffin.env` (mode 600; add your own `KEY=value` lines
+there, the installer keeps them).
+
+### Access modes
+
+| Mode | Address | HTTPS | Use when |
+|---|---|---|---|
+| `domain` | `https://<your domain>` | Let's Encrypt, renewed by Caddy | the domain's A record points at this server. The installer checks that first, and offers `proxy` when it points elsewhere |
+| `ip` (default with a public IP) | `https://<ip-with-dashes>.sslip.io` | Let's Encrypt | no domain yet; [sslip.io](https://sslip.io) resolves the name to your IP |
+| `proxy` | `https://<your domain>` | the CDN's, to visitors; Caddy's own (`tls internal`) between the CDN and this server | the domain is proxied by Cloudflare, ArvanCloud, NSIN or another reverse proxy. Point the CDN at this server's IP, **port 443, HTTPS, origin certificate not verified** (Cloudflare: SSL "Full") |
+| `local` (default without a public IP) | `http://127.0.0.1:3100` | none | a laptop, or your own web server in front (`GRIFFIN_PUBLIC_URL=https://…`, and `GRIFFIN_BIND=0.0.0.0` for a LAN) |
+
+In `domain`, `ip` and `proxy` Griffin publishes no port of its own: only Caddy listens, on 80 and 443
+(opened in ufw or firewalld when one is active — a cloud provider's own firewall you open yourself).
+Caddy streams responses as they come (`flush_interval -1`), so chats, SSE and uploads are not
+buffered. The installer sets `GRIFFIN_PUBLIC_URL` (sign-in cookies, Web Push, links in messengers,
+MCP sign-in) and `GRIFFIN_TRUSTED_PROXIES`: Caddy's Docker network, plus — in `proxy` mode — the
+CDN's address ranges, so the sign-in limit counts real visitors and not the CDN's edges. Choose
+Cloudflare, ArvanCloud or NSIN and their published ranges are downloaded
+(`cloudflare.com/ips-v4` + `ips-v6`, `arvancloud.ir/en/ips.txt`, `nsin.ir/ips.txt`); paste another CDN's
+ranges; or choose "I do not know its ranges" (`any`).
+
+With a known list the installer also offers (default yes) to let **only the CDN reach port 443**, so
+nobody can bypass it by calling the server's IP. Docker's published ports never pass ufw's rules, so
+this is an iptables chain, `GRIFFIN-CDN`, reached from `DOCKER-USER` (or from `INPUT` when Caddy runs
+on the host network) for port 443 only — SSH and every other port are never touched, and an empty list
+is refused. `griffin-cdn-firewall.timer` refreshes the ranges daily (a failed download keeps the last
+good list) and `griffin-cdn-firewall.service` rebuilds the rules at boot; the script is
+`/usr/local/lib/griffin/cdn-firewall.sh apply|remove`. `--reconfigure` to another mode, `--cdn-firewall
+off` and `--uninstall` take it out. With `any`, nothing is restricted: then anyone who reaches the
+server directly could dodge the per-address sign-in limit (the overall limit still holds).
+
+### First sign-in, and later
+
+The summary ends with a link like `https://griffin.example.com/#login=…`: one click signs the owner in.
+It works once, for 60 minutes, and only its hash is stored. The code travels in the `#` part, which
+browsers never send to a server, so link previews and proxy logs cannot spend it. A new one, any time,
+on the server (the old one stops working):
+
+```bash
+docker exec griffin griffin login-link              # --minutes 1440 for up to a day
+```
+
+The owner token (`docker exec griffin cat /data/owner.token`) still works as before; after the first
+sign-in, turn on two-step sign-in in Settings → Account.
+
+### Updates
+
+Run the install command again: it pulls the images, waits until no chat is working (`workingRuns` in
+`/healthz`; `GRIFFIN_FORCE=1` does not wait), copies `griffin.sqlite*` aside, starts the new version
+and checks it answers before it replaces the broker. If it does not come up, the previous container
+and the database copy are put back. Nightly updates (asked once; `--auto-update on|off`) are a
+systemd timer (`griffin-update.timer`, around 03:00) running a saved copy of the installer with
+`--auto`: it updates only when there is a new image and nobody is mid-conversation.
+
+### Options
+
+| Flag (after `sh -s --`) | Variable (before `sh`) | Meaning |
+|---|---|---|
+| `--yes` | `GRIFFIN_YES=1` | no questions |
+| `--access MODE` | `GRIFFIN_ACCESS` | `domain`, `ip`, `proxy` or `local` |
+| `--domain NAME` | `GRIFFIN_DOMAIN` | the domain (`domain`, `proxy`) |
+| `--email ADDRESS` | `GRIFFIN_EMAIL` | optional; Let's Encrypt's expiry notices |
+| `--trusted-proxies LIST` | `GRIFFIN_TRUSTED_PROXIES` | `proxy` mode: CIDRs (`a,b,c`), `cloudflare`, `arvancloud`, `nsin` or `any` |
+| `--cdn-firewall on\|off` | `GRIFFIN_CDN_FIREWALL` | `proxy` mode with known ranges: only the CDN reaches port 443 (default on) |
+| `--proxy URL` | `GRIFFIN_PROXY` | outgoing proxy (`http://`, `https://`, `socks5://`) for Docker's downloads and Griffin's own traffic, when ghcr.io, GitHub or api.anthropic.com are blocked. A proxy on this machine's loopback runs the containers on the host network |
+| `--auto-update on\|off` | `GRIFFIN_AUTO_UPDATE` | nightly updates |
+| `--reconfigure` | | ask the questions again |
+| `--uninstall` | | remove the containers, network, timers and the port-443 rule; **keep** the data volumes and `/etc/griffin` |
+| `--purge` | | uninstall and delete all data (asks you to type DELETE unless `--yes`) |
+| | `GRIFFIN_PORT`, `GRIFFIN_BIND` | `local` mode: port and address (`127.0.0.1:3100`) |
+| | `GRIFFIN_TAG`, `GRIFFIN_IMAGE`, `GRIFFIN_BROKER_IMAGE`, `GRIFFIN_CADDY_IMAGE` | other images, e.g. a test build (an image that exists only on this machine is used as it is) |
+| | `GRIFFIN_BROKER=off` | no broker |
+| | `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `CURSOR_API_KEY` | an engine key up front; otherwise the setup wizard asks |
+
+Examples: `curl -fsSL https://griffin.paziresh24.com/install.sh | sh -s -- --yes --access proxy --domain griffin.example.com --trusted-proxies nsin`;
+uninstall: `curl -fsSL https://griffin.paziresh24.com/install.sh | sh -s -- --uninstall`.
+
 ## Do I need the broker?
 
 No, unless you want the credential-holding tools. The app treats it as absent when its socket is
@@ -121,8 +210,9 @@ policy brings it back. Paths, ports, the broker socket, `OWNER_NAME` and `TZ` st
 | `GRIFFIN_BROKER_SOCKET` | unix socket shared by app and broker |
 | `GRIFFIN_BAO_URL`, `GRIFFIN_BAO_TOKEN_AGE`, `GRIFFIN_AGE_IDENTITY` | optional OpenBao access (broker only) |
 | `GRIFFIN_BROKER_DATA` | the broker's own encrypted secret box (default `/broker-data`) |
-| `GRIFFIN_PUBLIC_URL` | absolute URL used in chart/file links sent to messengers |
-| `GRIFFIN_PROXY`, `CURSOR_PROXY`, `GRIFFIN_TELEGRAM_SOCKS` | egress (see `deploy/xray/`); without them, the proxy set in the setup wizard (`<data>/proxy.json`) is used |
+| `GRIFFIN_PUBLIC_URL` | the public https address: chart/file links in messengers, Secure cookies, Web Push, MCP sign-in (the installer sets it) |
+| `GRIFFIN_TRUSTED_PROXIES` | CIDRs of the proxies in front whose `X-Forwarded-For` is believed (the installer sets it; default loopback only) |
+| `HTTPS_PROXY`, `CURSOR_PROXY`, `GRIFFIN_TELEGRAM_SOCKS` | egress (see `deploy/xray/`); without them, the proxy set in the setup wizard (`<data>/proxy.json`) is used |
 | `GRIFFIN_TG_BURST_SECONDS` | a burst of one colleague's Telegram messages waits this long after the latest one and becomes one turn (default `45`) |
 | `GRIFFIN_OPS_MODE` | incident ops room: `shadow` (default: LLM triage, nothing reaches you), `critical`, `record` (group and show only), `off`. Without an alert source it does nothing |
 | `GRIFFIN_BUSINESS_SIGNAL` | optional JSON: the SQL table where your own job records business drops |

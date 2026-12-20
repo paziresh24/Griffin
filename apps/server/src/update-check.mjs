@@ -8,7 +8,7 @@ import fs from "node:fs";
 import path from "node:path";
 
 const SHA = /^[0-9a-f]{40}$/;
-export const UPDATE_COMMAND = "curl -fsSL https://griffin.paziresh24.com/install.sh | bash";
+export const UPDATE_COMMAND = "curl -fsSL https://griffin.paziresh24.com/install.sh | sh";
 
 const firstLine = (message) => String(message || "").split("\n")[0].trim().slice(0, 300);
 const skip = (text) => !text || /^Merge /i.test(text) || /^docs\(handoff\)/i.test(text);
