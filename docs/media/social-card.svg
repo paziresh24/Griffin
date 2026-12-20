@@ -19,7 +19,7 @@
     <circle cx="15" cy="43" r="5.1" fill="#f0a35a"/>
   </g>
   <text x="380" y="272" font-family="DejaVu Sans, Verdana, sans-serif" font-size="92" font-weight="700" fill="#f4ece4">Griffin</text>
-  <text x="384" y="330" font-family="DejaVu Sans, Verdana, sans-serif" font-size="30" fill="#c9b8a8">A self-hosted shell for a small team of agents</text>
-  <text x="384" y="374" font-family="DejaVu Sans, Verdana, sans-serif" font-size="30" fill="#c9b8a8">that work for you.</text>
-  <text x="384" y="446" font-family="DejaVu Sans, Verdana, sans-serif" font-size="24" fill="#8c7a68">Your agents · your tools · your box · MIT</text>
+  <text x="384" y="330" font-family="DejaVu Sans, Verdana, sans-serif" font-size="30" fill="#c9b8a8">Your own team of AI agents,</text>
+  <text x="384" y="374" font-family="DejaVu Sans, Verdana, sans-serif" font-size="30" fill="#c9b8a8">on your own server.</text>
+  <text x="384" y="446" font-family="DejaVu Sans, Verdana, sans-serif" font-size="24" fill="#8c7a68">Source-available · self-hosted · Elastic License 2.0</text>
 </svg>

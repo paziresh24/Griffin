@@ -1,22 +1,160 @@
 <!doctype html>
 <html lang="en" dir="ltr">
 <head>
-  <meta charset="utf-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>Griffin — The AI teammate that actually finishes the work</title>
-  <meta name="description" content="Source-available AI assistant on your own server. Works in Telegram, your real browser, and the tools your team already uses — with one-tap approvals and zero secrets in the LLM." />
-  <link rel="canonical" href="https://griffin.paziresh24.com/" />
-  <link rel="alternate" hreflang="en" href="https://griffin.paziresh24.com/" />
-  <link rel="alternate" hreflang="fa" href="https://griffin.paziresh24.com/fa/" />
-  <link rel="icon" type="image/svg+xml" href="./media/griffin-mark.svg" />
-  <link rel="preconnect" href="https://fonts.googleapis.com" />
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800;900&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet" />
-  <script type="module" crossorigin src="./assets/en-DncEOcXz.js"></script>
-  <link rel="modulepreload" crossorigin href="./assets/App-BkrqZ6ch.js">
-  <link rel="stylesheet" crossorigin href="./assets/App-DDd0m5Mz.css">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Griffin: a self-hosted team of AI agents, on your own server</title>
+<meta name="description" content="Griffin is a source-available, self-hosted platform for a small team of AI agents. Run them on Claude, Codex, Cursor or any OpenAI-compatible model, talk to them from the web, Telegram, Bale or MCP, and approve risky actions with one tap.">
+<link rel="canonical" href="https://griffin.paziresh24.com/">
+<link rel="alternate" hreflang="en" href="https://griffin.paziresh24.com/">
+<link rel="alternate" hreflang="fa" href="https://griffin.paziresh24.com/fa/">
+<link rel="alternate" hreflang="x-default" href="https://griffin.paziresh24.com/">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="Griffin">
+<meta property="og:locale" content="en_US">
+<meta property="og:title" content="Griffin: a self-hosted team of AI agents, on your own server">
+<meta property="og:description" content="Griffin is a source-available, self-hosted platform for a small team of AI agents. Run them on Claude, Codex, Cursor or any OpenAI-compatible model, talk to them from the web, Telegram, Bale or MCP, and approve risky actions with one tap.">
+<meta property="og:url" content="https://griffin.paziresh24.com/">
+<meta property="og:image" content="https://griffin.paziresh24.com/media/social-card.png">
+<meta property="og:image:width" content="1280">
+<meta property="og:image:height" content="640">
+<meta property="og:image:alt" content="Griffin: your own team of AI agents, on your own server">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="theme-color" content="#0b0c0f">
+<meta name="color-scheme" content="dark">
+<link rel="icon" type="image/svg+xml" href="./media/griffin-mark.svg">
+<link rel="stylesheet" href="./site.css?v=MTE5MTB7">
+<link rel="preload" as="image" href="./media/shots/en-chat.webp" fetchpriority="high">
+<script type="application/ld+json">{"@context":"https://schema.org","@type":"SoftwareApplication","name":"Griffin","applicationCategory":"DeveloperApplication","operatingSystem":"Linux","url":"https://griffin.paziresh24.com/","inLanguage":"en","description":"Griffin is a source-available, self-hosted platform for a small team of AI agents. Run them on Claude, Codex, Cursor or any OpenAI-compatible model, talk to them from the web, Telegram, Bale or MCP, and approve risky actions with one tap.","license":"https://github.com/paziresh24/Griffin/blob/main/LICENSE","codeRepository":"https://github.com/paziresh24/Griffin","offers":{"@type":"Offer","price":"0","priceCurrency":"USD"}}</script>
 </head>
 <body>
-  <div id="root"></div>
+<a class="skip" href="#main">Skip to content</a>
+<header class="nav">
+  <div class="wrap nav-in">
+    <a class="brand" href="./" aria-label="Griffin"><svg class="mark" viewBox="0 0 64 64" width="28" height="28" aria-hidden="true"><rect width="64" height="64" rx="15" fill="#17100b"/><g stroke="#e8873a" stroke-width="2.3" stroke-linecap="round" opacity=".5"><path d="M32 26V16.6"/><path d="M36.9 35.1 46 40.4"/><path d="M27.1 35.1 18 40.4"/></g><circle cx="32" cy="32" r="8.6" fill="#ee9447"/><circle cx="32" cy="13" r="5.1" fill="#34d399"/><circle cx="49" cy="43" r="5.1" fill="#2dd4bf"/><circle cx="15" cy="43" r="5.1" fill="#f0a35a"/></svg><span>Griffin</span></a>
+    <nav class="nav-links" aria-label="Sections"><a href="#how">How it works</a><a href="#features">Features</a><a href="#security">Security</a><a href="#docs">Docs</a><a href="#faq">FAQ</a></nav>
+    <div class="nav-end">
+      <a class="lang" href="fa/" hreflang="fa" lang="fa">فارسی</a>
+      <a class="btn btn-ghost btn-sm" href="https://github.com/paziresh24/Griffin" rel="noopener"><svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><path fill="currentColor" d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0 0 16 8c0-4.42-3.58-8-8-8z"/></svg><span>GitHub</span><span class="stars" data-stars hidden></span></a>
+    </div>
+  </div>
+</header>
+<main id="main">
+<section class="hero">
+  <div class="wrap">
+    <p class="eyebrow">Source-available · Self-hosted · Elastic License 2.0</p>
+    <h1>Your own team of AI agents, <span class="accent">on your own server.</span></h1>
+    <p class="lead">Griffin runs a small team of AI agents on a machine you control. Bring the model you already pay for and talk to them from the web, Telegram, Bale or Claude Code. When a job, a colleague or another agent wants to do something irreversible, it waits for your one-tap approval.</p>
+    <div class="install" id="install">
+      <p class="install-label">Install on a Linux server</p>
+      <div class="cmd" dir="ltr"><span class="prompt" aria-hidden="true">$</span><code id="cmd">curl -fsSL https://griffin.paziresh24.com/install.sh | sh</code><button type="button" class="copy" data-copy="cmd" data-done="Copied">Copy</button></div>
+      <p class="install-note">Checks the machine, installs Docker if it is missing, and starts Griffin. Prefer Docker or source? See the <a href="https://github.com/paziresh24/Griffin#quick-start">quick start</a>.</p>
+    </div>
+    <div class="cta">
+      <a class="btn btn-primary" href="#docs">Read the docs</a>
+      <a class="btn btn-ghost" href="https://github.com/paziresh24/Griffin" rel="noopener"><svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><path fill="currentColor" d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0 0 16 8c0-4.42-3.58-8-8-8z"/></svg>View on GitHub</a>
+    </div>
+  </div>
+  <figure class="wrap shot hero-shot">
+    <div class="frame"><div class="frame-bar" aria-hidden="true"><i></i><i></i><i></i><span dir="ltr">griffin.example.com</span></div>
+      <img src="./media/shots/en-chat.webp" width="2880" height="1800" alt="Griffin's web panel: the assistant answers a question with a table of what it can do, after checking its saved notes and scheduled jobs" fetchpriority="high"></div>
+    <figcaption>The real Griffin UI, running in demo mode with sample data.</figcaption>
+  </figure>
+</section>
+<section class="strip" aria-label="Works with">
+  <div class="wrap strip-in">
+    <div><h2 class="strip-h">Works with</h2><ul class="chips"><li>Claude (subscription or API key)</li><li>ChatGPT / Codex</li><li>Cursor</li><li>Antigravity</li><li>OpenRouter</li><li>Ollama</li><li>Any OpenAI-compatible API</li></ul></div>
+    <div><h2 class="strip-h">Talk to it from</h2><ul class="chips"><li>Web panel & phone</li><li>Telegram bot</li><li>Your Telegram account</li><li>Bale bot</li><li>Claude Code & other MCP clients</li><li>Terminal</li></ul></div>
+  </div>
+</section>
+<section class="sec" id="how">
+  <div class="wrap">
+    <p class="kicker">How it works</p><h2>From an empty server to a working assistant in three steps</h2>
+    <div class="how">
+      <ol class="steps"><li><span class="n" aria-hidden="true">01</span><div><h3>Run one command</h3><p>On a Linux server, the installer checks the machine, installs Docker if needed, pulls the image and starts Griffin with its secrets broker. Run the same line again to update: the new version only replaces the old one once it is healthy.</p></div></li><li><span class="n" aria-hidden="true">02</span><div><h3>Follow the setup wizard</h3><p>Sign in with your Claude or ChatGPT subscription, or paste an API key. Each engine is tested with a real call on the spot, and a failure says why in plain words. Then name your assistant and, if you like, connect Telegram or Bale.</p></div></li><li><span class="n" aria-hidden="true">03</span><div><h3>Hand it work</h3><p>Chat in the panel or a messenger, schedule jobs, add specialist agents, and let colleagues or other agents call it, each with only the tools you allow.</p></div></li></ol>
+      <figure class="shot"><div class="frame"><img src="./media/shots/en-setup.webp" width="2880" height="1800" alt="Griffin's first-run setup wizard: sign in with an AI subscription, or use an API key or a local model" loading="lazy" decoding="async"></div></figure>
+    </div>
+  </div>
+</section>
+<section class="sec" id="features">
+  <div class="wrap">
+    <p class="kicker">Features</p><h2>What you get</h2>
+    <ul class="grid"><li class="card"><h3>Agents that delegate</h3><p>Agents are rows in a table, not code. Each has its own instructions, engine and tools, and hands subtasks to the others without blocking your chat.</p></li><li class="card"><h3>Permissions per caller</h3><p>Decide who may call which tool: you, another agent, a scheduled job, a colleague on a messenger or an MCP client. A tool a caller was not given does not exist for that run.</p></li><li class="card"><h3>One-tap approvals</h3><p>Irreversible actions in runs you did not start, such as destructive SQL, a git push or a CDN change, stop and ask you with buttons in the panel or Telegram. Unattended runs refuse instead of guessing.</p></li><li class="card"><h3>Secrets out of the prompt</h3><p>A separate broker process keeps credentials encrypted and exposes typed tools. The process that runs the model has no shell and no infrastructure credentials.</p></li><li class="card"><h3>Telegram and Bale</h3><p>Talk to your assistant through Telegram or Bale bots, or let it answer from your own Telegram account. An inbox mode sends nothing without you.</p></li><li class="card"><h3>Scheduled jobs</h3><p>A job is a prompt with a trigger (a schedule, a button or a webhook). It runs in its own chat and delivers the answer, charts included, where you want it.</p></li><li class="card"><h3>Charts, tables and files</h3><p>Agents draw Vega-Lite charts from real rows, and images, PDF, Markdown and CSV show inline. The same chart goes to Telegram as an image.</p></li><li class="card"><h3>MCP both ways</h3><p>Claude Code, Cursor or any MCP client can hand Griffin a task and follow it to the end. Griffin can also use your own MCP servers.</p></li><li class="card"><h3>Built for a small team</h3><p>Team mode adds member accounts with personal tokens, passkeys and two-step sign-in. Each member gets their own assistant name, notes and messenger bot.</p></li></ul>
+    <p class="more">Also included: failover between several accounts when one hits its limit, a sandboxed browser with saved logins, web search for every engine, voice input, token usage by chat, scheduled backups and a health check that repairs what it safely can.</p>
+  </div>
+</section>
+<section class="sec" aria-labelledby="spot-h">
+  <div class="wrap">
+    <p class="kicker">See it</p><h2 id="spot-h">Real screens, not mockups</h2>
+    <div class="spot spot-approve">
+      <div class="spot-copy"><h3>It asks before it acts</h3><p>When a decision is yours, Griffin stops and asks in one card, with suggested answers and room for your own. The same card arrives as buttons in Telegram.</p></div>
+      <figure class="shot"><div class="frame"><img src="./media/shots/en-approve.webp" width="2236" height="1040" alt="A question card in a Griffin chat: who should the weekly summary go to, with two suggested answers" loading="lazy" decoding="async"></div></figure>
+    </div>
+    <div class="spot spot-chart">
+      <div class="spot-copy"><h3>Answers you can use</h3><p>Ask for numbers and you get a chart drawn from the actual rows, with a table view and a download, not a paragraph of guesses.</p></div>
+      <figure class="shot"><div class="frame"><img src="./media/shots/en-chart.webp" width="2236" height="1440" alt="A line chart of activity over 24 hours, drawn by the agent inside the chat and labelled as demo data" loading="lazy" decoding="async"></div></figure>
+    </div>
+    <div class="spot spot-phone">
+      <div class="spot-copy"><h3>In your pocket</h3><p>The panel works on a phone and installs as an app. Or skip the panel and use Telegram or Bale.</p></div>
+      <figure class="shot"><div class="frame phone"><img src="./media/shots/en-phone.webp" width="780" height="1688" alt="The same chart conversation on a phone screen" loading="lazy" decoding="async"></div></figure>
+    </div>
+  </div>
+</section>
+<section class="sec sec-alt" id="security">
+  <div class="wrap">
+    <p class="kicker">Security and self-hosting</p><h2>The model does the thinking. You keep the keys.</h2>
+    <ul class="grid grid-2"><li class="card"><h3>Your server, your data</h3><p>Chats, files, notes and browser sessions stay in Docker volumes on your machine. There is no SaaS control plane and no per-seat fee.</p></li><li class="card"><h3>Credentials stay in the broker</h3><p>Tools that use a credential (a cluster, a router, a CDN) never hand it to the model. They are encrypted at rest (AES-256-GCM), or kept in OpenBao or Infisical.</p></li><li class="card"><h3>Guards in code, not in prompts</h3><p>Tool access is filtered per caller before the model sees it. Write tools are narrow by design, and every approval answer is recorded.</p></li><li class="card"><h3>Honest limits</h3><p>Tools whose job is to read a secret (for example <code>infisical_get</code>) do return the value; remove them from a caller if that caller should never see one. Sign-in is a local token, passkey or two-step code, so put the panel behind TLS you control.</p></li></ul>
+    <p class="more"><a href="https://github.com/paziresh24/Griffin/blob/main/SECURITY.md" rel="noopener">Read the security policy →</a></p>
+  </div>
+</section>
+<section class="sec" id="compare">
+  <div class="wrap">
+    <p class="kicker">Why Griffin</p><h2>How it compares</h2>
+    <div class="table-wrap" tabindex="0" role="region" aria-label="How it compares"><table>
+      <thead><tr><td></td><th scope="col" class="us">Griffin</th><th scope="col">Hosted AI assistant</th><th scope="col">Your own scripts and bots</th></tr></thead>
+      <tbody><tr><th scope="row">Runs on your server</th><td class="us yes">Yes</td><td>No</td><td>Yes</td></tr><tr><th scope="row">Use the model subscription you already have</th><td class="us">Claude, ChatGPT, Cursor, local</td><td>Their model</td><td>If you wire it</td></tr><tr><th scope="row">Approval before irreversible actions</th><td class="us yes">Built in</td><td>Varies</td><td>Build it yourself</td></tr><tr><th scope="row">Tool permissions per caller</th><td class="us yes">Built in</td><td>Rarely</td><td>Build it yourself</td></tr><tr><th scope="row">Web, Telegram, Bale and MCP</th><td class="us yes">Built in</td><td>Some</td><td>One integration at a time</td></tr><tr><th scope="row">Cost</th><td class="us">Free to self-host</td><td>Per seat, per month</td><td>Your time</td></tr></tbody>
+    </table></div>
+  </div>
+</section>
+<section class="sec sec-alt" id="docs">
+  <div class="wrap">
+    <p class="kicker">Docs</p><h2>Go deeper</h2>
+    <ul class="grid grid-4"><li><a class="card link" href="https://github.com/paziresh24/Griffin#quick-start" rel="noopener"><h3>Quick start <span aria-hidden="true">→</span></h3><p>Install with one command, Docker or from source.</p></a></li><li><a class="card link" href="architecture.html"><h3>Architecture <span aria-hidden="true">→</span></h3><p>Two processes and one socket: why the model never holds a credential.</p></a></li><li><a class="card link" href="agents.html"><h3>Agents <span aria-hidden="true">→</span></h3><p>What an agent is made of, and who may call it with which tools.</p></a></li><li><a class="card link" href="configuration.html"><h3>Configuration <span aria-hidden="true">→</span></h3><p>Environment variables, engines, the broker and your own systems.</p></a></li><li><a class="card link" href="interfaces.html"><h3>Interfaces <span aria-hidden="true">→</span></h3><p>Web, terminal, HTTP API, MCP, messengers and jobs.</p></a></li><li><a class="card link" href="mcp-server.html"><h3>Use as an MCP server <span aria-hidden="true">→</span></h3><p>Let Claude Code or Cursor delegate tasks to Griffin.</p></a></li><li><a class="card link" href="guides/"><h3>Guides <span aria-hidden="true">→</span></h3><p>Telegram assistants, local LLMs, tool permissions.</p></a></li><li><a class="card link" href="https://github.com/paziresh24/Griffin/blob/main/CONTRIBUTING.md" rel="noopener"><h3>Contributing <span aria-hidden="true">→</span></h3><p>Run it locally, where things live, how to send a PR.</p></a></li></ul>
+  </div>
+</section>
+<section class="sec" id="license">
+  <div class="wrap narrow">
+    <p class="kicker">License</p><h2>Source-available, free to self-host</h2>
+    <p class="body">Griffin is released under the <a href="https://github.com/paziresh24/Griffin/blob/main/LICENSE">Elastic License 2.0</a>. You may use, change and run it for yourself or your own organization, for free. What you may not do is sell Griffin to others as a hosted or managed service. Because of that one limit, Griffin is source-available rather than open source.</p>
+  </div>
+</section>
+<section class="sec" id="faq">
+  <div class="wrap narrow">
+    <p class="kicker">FAQ</p><h2>Questions</h2>
+    <div class="faq"><details><summary>What do I need to run it?</summary><p>A Linux server with 1 GB of RAM or more and 3 GB of free disk. The installer adds Docker if it is missing. x86_64 servers pull a ready image; on arm64 the installer builds it from source, which takes longer.</p></details><details><summary>Which AI models can it use?</summary><p>Claude through a subscription sign-in or an API key, ChatGPT/Codex, Cursor, Antigravity, OpenRouter, a local Ollama, or any OpenAI-compatible endpoint. Each agent picks its own engine and model, and you can add several accounts so work moves on when one hits its limit.</p></details><details><summary>Is it open source?</summary><p>Not by the formal definition. The code is public and you may use, change and self-host it for free, but the Elastic License 2.0 does not allow offering Griffin to third parties as a hosted service. That makes it source-available.</p></details><details><summary>Can my team use one Griffin?</summary><p>Yes. Choose Team mode in the setup wizard and invite members. The owner manages the install; members sign in with their own token or passkey and get their own assistant name, notes and messenger bot.</p></details><details><summary>How do I reach the panel after installing?</summary><p>The installer prints the address to open and how to get your sign-in token. For a team, put Griffin behind your own domain with HTTPS.</p></details><details><summary>How do I update?</summary><p>Run the install command again. The new version replaces the old one only once it passes a health check, and your data stays in its Docker volumes. Griffin also shows a notice in the sidebar when a new version is out.</p></details><details><summary>Can I try it without an API key?</summary><p>Yes. Start it with <code>GRIFFIN_DEMO=1</code> and a scripted stand-in replaces the model. Every screenshot on this page comes from that demo.</p></details></div>
+    <div class="install install-end">
+      <p class="install-label">Install on a Linux server</p>
+      <div class="cmd" dir="ltr"><span class="prompt" aria-hidden="true">$</span><code id="cmd2">curl -fsSL https://griffin.paziresh24.com/install.sh | sh</code><button type="button" class="copy" data-copy="cmd2" data-done="Copied">Copy</button></div>
+    </div>
+  </div>
+</section>
+</main>
+<footer class="foot">
+  <div class="wrap foot-in">
+    <div><a class="brand" href="./"><svg class="mark" viewBox="0 0 64 64" width="28" height="28" aria-hidden="true"><rect width="64" height="64" rx="15" fill="#17100b"/><g stroke="#e8873a" stroke-width="2.3" stroke-linecap="round" opacity=".5"><path d="M32 26V16.6"/><path d="M36.9 35.1 46 40.4"/><path d="M27.1 35.1 18 40.4"/></g><circle cx="32" cy="32" r="8.6" fill="#ee9447"/><circle cx="32" cy="13" r="5.1" fill="#34d399"/><circle cx="49" cy="43" r="5.1" fill="#2dd4bf"/><circle cx="15" cy="43" r="5.1" fill="#f0a35a"/></svg><span>Griffin</span></a><p>A self-hosted team of AI agents.</p></div>
+    <nav aria-label="Footer"><a href="https://github.com/paziresh24/Griffin" rel="noopener">GitHub</a><a href="https://github.com/paziresh24/Griffin/releases" rel="noopener">Releases</a><a href="https://github.com/paziresh24/Griffin/blob/main/SECURITY.md" rel="noopener">Security</a><a href="https://github.com/paziresh24/Griffin/blob/main/LICENSE" rel="noopener">License</a><a href="guides/">Guides</a><a href="fa/" hreflang="fa" lang="fa">فارسی</a></nav>
+  </div>
+  <p class="wrap legal">Griffin is source-available under the Elastic License 2.0. Built by Paziresh24.</p>
+</footer>
+<script>
+for (const b of document.querySelectorAll("[data-copy]")) { const l = b.textContent; b.onclick = async () => {
+  try { await navigator.clipboard.writeText(document.getElementById(b.dataset.copy).textContent); b.textContent = b.dataset.done; }
+  catch { getSelection().selectAllChildren(document.getElementById(b.dataset.copy)); }
+  setTimeout(() => (b.textContent = l), 1600); }; }
+fetch("https://api.github.com/repos/paziresh24/Griffin").then((r) => r.json()).then((d) => {
+  if (typeof d.stargazers_count !== "number") return;
+  for (const s of document.querySelectorAll("[data-stars]")) { s.textContent = "★ " + d.stargazers_count.toLocaleString(document.documentElement.lang); s.hidden = false; }
+}).catch(() => {});
+</script>
 </body>
 </html>
