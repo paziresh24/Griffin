@@ -3,8 +3,7 @@
 // it, and the top button of the chat shows it. Kept on this device, the same for every chat.
 
 export const PANE_VIEWS = ["plan", "changes", "terminal", "browser", "side"];
-export const EXTRA_PANE_VIEWS = ["backlog"];
-const ALL_VIEWS = [...PANE_VIEWS, ...EXTRA_PANE_VIEWS];
+const ALL_VIEWS = PANE_VIEWS;
 export const emptyPane = () => ({ open: false, tabs: ["plan"], tab: "plan", pinned: "plan" });
 
 export function cleanPane(value) {

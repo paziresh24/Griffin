@@ -92,7 +92,7 @@ const errorText = (error) => (error instanceof Error ? error.message : typeof er
 
 // What a Griffin tool returned, in a shape the Cursor SDK carries intact. The SDK passes a content block's text
 // and a thrown non-Error through String(): a tool answering { content: [{ type: "text", text: {…} }] } or throwing
-// a plain object reached the model as «[object Object]» (fanoos_comments 68/68, chat_list 19/19).
+// a plain object reached the model as «[object Object]» (every such call failed).
 export function cursorToolResult(result) {
   if (result && typeof result === "object" && !Array.isArray(result) && Array.isArray(result.content)) {
     const content = result.content.map((block) => {

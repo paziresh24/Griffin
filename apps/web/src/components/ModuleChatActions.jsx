@@ -11,10 +11,7 @@ import { isRtl, t } from "../i18n.js";
 // The screen does the rest through its module's actions; closing the dialog does nothing.
 export function ModuleChatActions({ modules, chat, messages }) {
   const [open, setOpen] = useState(null); // { module, action }
-  // Fanoos «ببر به بک‌لاگ» now lives cleanly inside the Backlog pane & header task chip.
-  const items = moduleChatActions(modules).filter(
-    ({ module, action }) => !(module.id === "fanoos" && action.id === "to_backlog") && moduleView(module.id, action.view),
-  );
+  const items = moduleChatActions(modules).filter(({ module, action }) => moduleView(module.id, action.view));
   if (!chat?.id || !items.length) return null;
   return (
     <>
