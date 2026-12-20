@@ -28,6 +28,9 @@ jobs:
         run: sh scripts/leak-check.sh
       - run: npm test
       - run: npm run build
+      # What every visit downloads before the page can draw (apps/web/scripts/bundle-budget.mjs).
+      - name: First-load budget
+        run: node apps/web/scripts/bundle-budget.mjs
       # The README quick start, on a clean machine: the server must come up and serve the UI.
       - name: Quick start smoke test
         run: |
