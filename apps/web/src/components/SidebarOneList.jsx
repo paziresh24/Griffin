@@ -2,7 +2,7 @@ import { isMember } from "../auth-me.js";
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useGradual } from "../gradual.js";
 import { readProfileCache, writeProfileCache } from "../profile.js";
-import { Popover } from "radix-ui";
+import { DropdownMenu, Popover } from "radix-ui";
 import {
   AlarmClock, Archive, BellRing, ArchiveRestore, ArrowDownAZ, ArrowUpDown, Bot, Check, ChevronDown, ChevronUp,
   ChevronRight, ExternalLink, Filter, FolderInput, FolderPlus, FolderTree, Inbox, LogOut, Mail, MailOpen, MoreHorizontal, Pencil, Pin, PinOff, Search,
@@ -29,7 +29,7 @@ import { useUpdateDot } from "./UpdateNotice.jsx";
 import { PaletteKey, SectionMenuFoot, SectionMenuItems } from "./SectionNav.jsx";
 import { groupOrder, sectionDrag } from "../drag.js";
 import { chatDragProps, groupDragProps, useSectionDrop } from "./SidebarDrag.jsx";
-import { locale, t } from "../i18n.js";
+import { isRtl, locale, t } from "../i18n.js";
 import { askAlert, askConfirm, askPrompt } from "../dialog.jsx";
 import { runAction } from "../action.js";
 
@@ -665,24 +665,24 @@ function Section({ title, group = null, repo = null, chats, groups, activeId, on
               <Plus className="!size-3.5" />
             </button>
           ) : null}
-          <button
-            type="button"
-            onClick={() => setMenu(!menu)}
-          data-no-drag=""
-            className="kc-icon-btn !h-7 !w-7 md:opacity-0 md:group-hover:opacity-100 md:focus-visible:opacity-100"
-            aria-label={t("گزینه‌های گروه {name}", { name: group.name })}
-          >
-            <MoreHorizontal className="!size-3.5" />
-          </button>
-          {menu ? (
-            <>
-              <div className="fixed inset-0 z-10" onClick={() => setMenu(false)} />
-              <div className="kc-menu absolute end-2 top-8 z-20 w-44 shadow-lg">
+          <DropdownMenu.Root open={menu} onOpenChange={setMenu} modal={false} dir={isRtl ? "rtl" : "ltr"}>
+            <DropdownMenu.Trigger asChild>
+              <button
+                type="button"
+                data-no-drag=""
+                className="kc-icon-btn !h-7 !w-7 data-[state=open]:opacity-100 md:opacity-0 md:group-hover:opacity-100 md:focus-visible:opacity-100"
+                aria-label={t("گزینه‌های گروه {name}", { name: group.name })}
+              >
+                <MoreHorizontal className="!size-3.5" />
+              </button>
+            </DropdownMenu.Trigger>
+            <DropdownMenu.Portal>
+              <DropdownMenu.Content align="end" sideOffset={4} collisionPadding={8} className="kc-menu z-50 w-44 shadow-lg">
                 <ChatMenuItem icon={Pencil} onClick={rename}>{t("تغییر نام گروه")}</ChatMenuItem>
                 <ChatMenuItem icon={Trash2} onClick={remove}>{t("حذف گروه")}</ChatMenuItem>
-              </div>
-            </>
-          ) : null}
+              </DropdownMenu.Content>
+            </DropdownMenu.Portal>
+          </DropdownMenu.Root>
         </div>
       ) : title && repo && onNewChat ? (
         <div className="group flex items-center" {...handle}>
@@ -749,6 +749,7 @@ const ChatItem = memo(function ChatItem({ chat, active, activeId, onOpen, groups
   };
   return (
     <li className="relative">
+      <DropdownMenu.Root open={menu} onOpenChange={(open) => (open ? setMenu(true) : closeMenu())} modal={false} dir={isRtl ? "rtl" : "ltr"}>
       <div
         className="kc-list-row group !p-0"
         data-active={active ? "true" : undefined}
@@ -796,15 +797,16 @@ const ChatItem = memo(function ChatItem({ chat, active, activeId, onOpen, groups
           {unread ? <span className="kc-unread" title={t("محتوای دیده‌نشده")} /> : null}
           <span className="kc-time">{timeAgo ? ago(chat.updatedAt || chat.createdAt) : clockLabel(chat.updatedAt || chat.createdAt)}</span>
         </a>
-        <button
-          type="button"
-          onClick={() => setMenu(!menu)}
-          data-no-drag=""
-          className="kc-icon-btn !h-8 !w-8 md:opacity-0 md:group-hover:opacity-100 md:focus-visible:opacity-100"
-          aria-label={t("گزینه‌ها")}
-        >
-          <MoreHorizontal />
-        </button>
+        <DropdownMenu.Trigger asChild>
+          <button
+            type="button"
+            data-no-drag=""
+            className="kc-icon-btn !h-8 !w-8 data-[state=open]:opacity-100 md:opacity-0 md:group-hover:opacity-100 md:focus-visible:opacity-100"
+            aria-label={t("گزینه‌ها")}
+          >
+            <MoreHorizontal />
+          </button>
+        </DropdownMenu.Trigger>
       </div>
       {chat.searchSnippet || chat.searchWhy ? <SearchSnippet chat={chat} onOpen={onOpen} /> : null}
       {children.length ? (
@@ -832,35 +834,27 @@ const ChatItem = memo(function ChatItem({ chat, active, activeId, onOpen, groups
           })}
         </ul>
       ) : null}
-      {menu ? (
-        <>
-          <div
-            className="fixed inset-0 z-10"
-            onClick={closeMenu}
-            onContextMenu={(event) => {
-              event.preventDefault();
-              closeMenu();
-            }}
-          />
+      <DropdownMenu.Portal>
+        <DropdownMenu.Content align="end" sideOffset={4} collisionPadding={8} onContextMenu={(event) => event.preventDefault()} className={`kc-menu z-50 shadow-lg ${moving ? "scrollbar-thin max-h-80 w-56 overflow-y-auto" : "w-48"}`}>
           {moving ? (
-            <div className="kc-menu scrollbar-thin absolute end-2 top-9 z-20 max-h-80 w-56 overflow-y-auto shadow-lg">
-              <ChatMenuItem icon={ChevronRight} onClick={() => setMoving(false)}>{t("انتقال به گروه")}</ChatMenuItem>
+            <>
+              <ChatMenuItem icon={ChevronRight} keepOpen onClick={() => setMoving(false)}>{t("انتقال به گروه")}</ChatMenuItem>
               <div className="my-1 border-t" />
               {groups.map((g) => (
-                <button key={g.id} type="button" onClick={() => moveTo(g.id)} className="kc-row">
+                <DropdownMenu.Item key={g.id} onSelect={() => moveTo(g.id)} className={ROW_ITEM}>
                   <span className="min-w-0 flex-1 truncate text-start" dir="auto">{g.name}</span>
                   {chat.groupId === g.id ? <Check className="kc-check size-3.5" /> : null}
-                </button>
+                </DropdownMenu.Item>
               ))}
               {groups.length ? <div className="my-1 border-t" /> : null}
-              <button type="button" onClick={() => moveTo(null)} className="kc-row">
+              <DropdownMenu.Item onSelect={() => moveTo(null)} className={ROW_ITEM}>
                 <span className="flex-1 text-start">{t("بدون گروه")}</span>
                 {!groups.some((g) => g.id === chat.groupId) ? <Check className="kc-check size-3.5" /> : null}
-              </button>
+              </DropdownMenu.Item>
               <ChatMenuItem icon={FolderPlus} onClick={moveToNew}>{t("گروه جدید…")}</ChatMenuItem>
-            </div>
+            </>
           ) : (
-          <div className="kc-menu absolute end-2 top-9 z-20 w-48 shadow-lg">
+          <>
             <ChatMenuItem icon={chat.pinned ? PinOff : Pin} onClick={() => { setMenu(false); patch({ pinned: !chat.pinned }); }}>
               {chat.pinned ? t("برداشتن سنجاق") : t("سنجاق")}
             </ChatMenuItem>
@@ -891,12 +885,13 @@ const ChatItem = memo(function ChatItem({ chat, active, activeId, onOpen, groups
               {t("باز کردن در تب جدید")}
             </ChatMenuItem>
             {isPeerChat(chat) ? null : (
-              <ChatMenuItem icon={FolderInput} onClick={() => setMoving(true)}>{t("انتقال به گروه")}</ChatMenuItem>
+              <ChatMenuItem icon={FolderInput} keepOpen onClick={() => setMoving(true)}>{t("انتقال به گروه")}</ChatMenuItem>
             )}
-          </div>
+          </>
           )}
-        </>
-      ) : null}
+        </DropdownMenu.Content>
+      </DropdownMenu.Portal>
+      </DropdownMenu.Root>
     </li>
   );
 });
@@ -922,12 +917,14 @@ function chatAgents(chat) {
   return id ? [id] : [];
 }
 
-function ChatMenuItem({ icon: Icon, children, onClick }) {
+// Radix items (Esc, arrow keys); keepOpen: the item swaps the menu's page instead of closing it.
+const ROW_ITEM = "kc-row cursor-pointer select-none outline-none data-[highlighted]:bg-muted";
+function ChatMenuItem({ icon: Icon, children, onClick, keepOpen = false }) {
   return (
-    <button type="button" onClick={onClick} className="kc-row">
+    <DropdownMenu.Item onSelect={(event) => { if (keepOpen) event.preventDefault(); onClick(); }} className={ROW_ITEM}>
       <Icon className="size-4 kc-muted" />
       {children}
-    </button>
+    </DropdownMenu.Item>
   );
 }
 

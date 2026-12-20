@@ -1386,24 +1386,24 @@ function Section({ title, group = null, repo = null, chats, groups, activeId, on
           ) : null}
           {repo && onNewChat ? <RepoNewChat repo={repo} onNewChat={onNewChat} className="rounded p-1 text-muted-foreground hover:bg-muted hover:text-foreground" /> : null}
           {group ? (
-            <button
-              type="button"
-              onClick={() => setMenu(!menu)}
-              data-no-drag=""
-              className="me-1 rounded p-1 text-muted-foreground hover:bg-muted hover:text-foreground md:opacity-0 md:focus-visible:opacity-100 md:group-hover:opacity-100"
-              aria-label={t("گزینه‌های گروه {name}", { name: group.name })}
-            >
-              {nova ? <NovaMoreIcon size={15} /> : <MoreHorizontal className="size-3.5" />}
-            </button>
-          ) : null}
-          {menu ? (
-            <>
-              <div className="fixed inset-0 z-10" onClick={() => setMenu(false)} />
-              <div className="g-menu absolute end-2 top-8 z-20 w-44 overflow-hidden rounded-lg border bg-card text-sm shadow-lg">
-                <ChatMenuItem icon={Pencil} onClick={rename}>{t("تغییر نام گروه")}</ChatMenuItem>
-                <ChatMenuItem icon={Trash2} onClick={remove}>{t("حذف گروه")}</ChatMenuItem>
-              </div>
-            </>
+            <DropdownMenu.Root open={menu} onOpenChange={setMenu} modal={false} dir={isRtl ? "rtl" : "ltr"}>
+              <DropdownMenu.Trigger asChild>
+                <button
+                  type="button"
+                  data-no-drag=""
+                  className="me-1 rounded p-1 text-muted-foreground hover:bg-muted hover:text-foreground data-[state=open]:opacity-100 md:opacity-0 md:focus-visible:opacity-100 md:group-hover:opacity-100"
+                  aria-label={t("گزینه‌های گروه {name}", { name: group.name })}
+                >
+                  {nova ? <NovaMoreIcon size={15} /> : <MoreHorizontal className="size-3.5" />}
+                </button>
+              </DropdownMenu.Trigger>
+              <DropdownMenu.Portal>
+                <DropdownMenu.Content align="end" sideOffset={4} collisionPadding={8} className={`${ROW_MENU} w-44`}>
+                  <ChatMenuItem icon={Pencil} onClick={rename}>{t("تغییر نام گروه")}</ChatMenuItem>
+                  <ChatMenuItem icon={Trash2} onClick={remove}>{t("حذف گروه")}</ChatMenuItem>
+                </DropdownMenu.Content>
+              </DropdownMenu.Portal>
+            </DropdownMenu.Root>
           ) : null}
         </div>
       ) : title ? <p className="px-3 pb-1 pt-2 text-[11px] font-medium text-muted-foreground">{title}</p> : <div className="pt-1" />}
@@ -1460,6 +1460,8 @@ const ChatItem = memo(function ChatItem({ chat, active, onOpen, groups = [], onG
   };
   return (
     <li className="relative">
+      {/* Radix menu (Esc, arrow keys, focus back to «…»); the phone's nova skin keeps its sheet below. */}
+      <DropdownMenu.Root open={menu && !(nova && mobile)} onOpenChange={(open) => (open ? setMenu(true) : closeMenu())} modal={false} dir={isRtl ? "rtl" : "ltr"}>
       <div
         className={`g-chat-row group relative flex items-center rounded-lg ${active ? "bg-muted" : "hover:bg-muted/60"}`}
         data-active={active ? "true" : undefined}
@@ -1532,15 +1534,16 @@ const ChatItem = memo(function ChatItem({ chat, active, onOpen, groups = [], onG
           </span>
           </>}
         </a>
-        <button
-          type="button"
-          onClick={() => (menu ? closeMenu() : setMenu(true))}
-          data-no-drag=""
-          className="me-1 rounded p-1 text-muted-foreground opacity-100 hover:bg-background md:absolute md:end-2 md:top-1/2 md:me-0 md:-translate-y-1/2 md:opacity-0 md:focus-visible:opacity-100 md:group-hover:opacity-100 md:pointer-coarse:opacity-100"
-          aria-label={t("گزینه‌ها")}
-        >
-          <MoreHorizontal className="size-4" />
-        </button>
+        <DropdownMenu.Trigger asChild>
+          <button
+            type="button"
+            data-no-drag=""
+            className="me-1 rounded p-1 text-muted-foreground opacity-100 hover:bg-background data-[state=open]:md:opacity-100 md:absolute md:end-2 md:top-1/2 md:me-0 md:-translate-y-1/2 md:opacity-0 md:focus-visible:opacity-100 md:group-hover:opacity-100 md:pointer-coarse:opacity-100"
+            aria-label={t("گزینه‌ها")}
+          >
+            <MoreHorizontal className="size-4" />
+          </button>
+        </DropdownMenu.Trigger>
       </div>
       {menu && nova && mobile ? (
         <NovaSheet open onOpenChange={(o) => { if (!o) closeMenu(); }} title={moving ? t("انتقال به گروه") : (chat.title || t("گزینه‌ها"))} onBack={moving ? () => setMoving(false) : null}>
@@ -1582,35 +1585,28 @@ const ChatItem = memo(function ChatItem({ chat, active, onOpen, groups = [], onG
             </div>
           )}
         </NovaSheet>
-      ) : menu ? (
-        <>
-          <div
-            className="fixed inset-0 z-10"
-            onClick={closeMenu}
-            onContextMenu={(event) => {
-              event.preventDefault();
-              closeMenu();
-            }}
-          />
+      ) : (
+        <DropdownMenu.Portal>
+          <DropdownMenu.Content align="end" sideOffset={4} collisionPadding={8} onContextMenu={(event) => event.preventDefault()} className={`${ROW_MENU} ${moving ? "scrollbar-thin max-h-80 w-56 overflow-y-auto" : "w-48"}`}>
           {moving ? (
-            <div className="g-menu scrollbar-thin absolute end-2 top-9 z-20 max-h-80 w-56 overflow-y-auto rounded-lg border bg-card text-sm shadow-lg">
-              <ChatMenuItem icon={isRtl ? ChevronRight : ChevronLeft} onClick={() => setMoving(false)}>{t("انتقال به گروه")}</ChatMenuItem>
+            <>
+              <ChatMenuItem icon={isRtl ? ChevronRight : ChevronLeft} keepOpen onClick={() => setMoving(false)}>{t("انتقال به گروه")}</ChatMenuItem>
               <div className="my-1 border-t" />
               {groups.map((g) => (
-                <button key={g.id} type="button" onClick={() => moveTo(g.id)} className="g-menu-row flex w-full items-center gap-2 px-3 py-2 hover:bg-muted">
+                <DropdownMenu.Item key={g.id} onSelect={() => moveTo(g.id)} className={ROW_ITEM}>
                   <span className="min-w-0 flex-1 truncate text-start" dir="auto">{g.name}</span>
                   {chat.groupId === g.id ? <Check className="size-3.5 text-primary" /> : null}
-                </button>
+                </DropdownMenu.Item>
               ))}
               {groups.length ? <div className="my-1 border-t" /> : null}
-              <button type="button" onClick={() => moveTo(null)} className="g-menu-row flex w-full items-center gap-2 px-3 py-2 hover:bg-muted">
+              <DropdownMenu.Item onSelect={() => moveTo(null)} className={ROW_ITEM}>
                 <span className="flex-1 text-start">{t("بدون گروه")}</span>
                 {!groups.some((g) => g.id === chat.groupId) ? <Check className="size-3.5 text-primary" /> : null}
-              </button>
+              </DropdownMenu.Item>
               <ChatMenuItem icon={FolderPlus} onClick={moveToNew}>{t("گروه جدید…")}</ChatMenuItem>
-            </div>
+            </>
           ) : (
-          <div className="g-menu absolute end-2 top-9 z-20 w-48 overflow-hidden rounded-lg border bg-card text-sm shadow-lg">
+          <>
             {/* A chat that ended in an error: send it again, call it done, or close it («بایگانی» below). */}
             {state.failed || chat.kept?.length ? (
               <>
@@ -1646,7 +1642,7 @@ const ChatItem = memo(function ChatItem({ chat, active, onOpen, groups = [], onG
             <ChatMenuItem icon={ExternalLink} onClick={() => { closeMenu(); window.open(`#/c/${chat.id}`, "_blank", "noopener"); }}>
               {t("باز کردن در تب جدید")}
             </ChatMenuItem>
-            <ChatMenuItem icon={FolderInput} onClick={() => setMoving(true)}>{t("انتقال به گروه")}</ChatMenuItem>
+            <ChatMenuItem icon={FolderInput} keepOpen onClick={() => setMoving(true)}>{t("انتقال به گروه")}</ChatMenuItem>
             {/* Where this chat's full Claude Code runs (config CLAUDE_HOST; owner 2026-10-16: «per chat بشه دسترسی رو مشخص کرد»). */}
             {chat.runsOn ? (
               <>
@@ -1659,18 +1655,20 @@ const ChatItem = memo(function ChatItem({ chat, active, onOpen, groups = [], onG
                     <span>{t("در حالت «خودکار» و «بدون پرسیدن» با کاربر خود شما روی سرور اجرا می‌شود")}</span>
                   </div>
                 ) : RUNS_ON.map(([id, label, Icon]) => (
-                  <button key={id} type="button" onClick={() => { closeMenu(); patch({ runsOn: id === chat.runsOn.default ? null : id }); }} className="g-menu-row flex w-full items-center gap-2 px-3 py-2 hover:bg-muted">
+                  <DropdownMenu.Item key={id} onSelect={() => { closeMenu(); patch({ runsOn: id === chat.runsOn.default ? null : id }); }} className={ROW_ITEM}>
                     <Icon className="size-3.5 text-muted-foreground" />
                     <span className="flex-1 text-start">{label}{!chat.runsOn.chosen && id === chat.runsOn.default ? t(" (پیش‌فرض)") : ""}</span>
                     {(chat.runsOn.chosen || chat.runsOn.default) === id ? <Check className="size-3.5 text-primary" /> : null}
-                  </button>
+                  </DropdownMenu.Item>
                 ))}
               </>
             ) : null}
-          </div>
+          </>
           )}
-        </>
-      ) : null}
+          </DropdownMenu.Content>
+        </DropdownMenu.Portal>
+      )}
+      </DropdownMenu.Root>
       {chat.searchSnippet || chat.searchWhy ? <SearchSnippet chat={chat} onOpen={onOpen} /> : null}
     </li>
   );
@@ -1745,11 +1743,15 @@ function ChatAgentGlyphs({ agents }) {
   );
 }
 
-function ChatMenuItem({ icon: Icon, children, onClick }) {
+// Row menus (a chat's «…», a group's «…») are Radix menus: Esc closes, arrows move, the click outside
+// is not swallowed (modal={false}). keepOpen: the item swaps the menu's page («انتقال به گروه») instead.
+const ROW_MENU = "g-menu z-50 overflow-hidden rounded-lg border bg-card text-sm shadow-lg";
+const ROW_ITEM = "g-menu-row flex w-full cursor-pointer select-none items-center gap-2 px-3 py-2 outline-none hover:bg-muted data-[highlighted]:bg-muted";
+function ChatMenuItem({ icon: Icon, children, onClick, keepOpen = false }) {
   return (
-    <button type="button" onClick={onClick} className="g-menu-row flex w-full items-center gap-2 px-3 py-2 hover:bg-muted">
+    <DropdownMenu.Item onSelect={(event) => { if (keepOpen) event.preventDefault(); onClick(); }} className={ROW_ITEM}>
       <Icon className="size-4 text-muted-foreground" />
       {children}
-    </button>
+    </DropdownMenu.Item>
   );
 }
