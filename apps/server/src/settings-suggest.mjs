@@ -8,6 +8,7 @@
 import crypto from "node:crypto";
 import { NO_CLICK, applyPlan, scopeLabel, settingsCatalog, valueLabel } from "../../web/src/settings-catalog.js";
 import { resolvePrefs } from "../../web/src/ui-flags.js";
+import { currentLang, tr } from "./i18n.mjs";
 
 export const SETTINGS_SUGGEST_TOOL = "settings_suggest";
 export const QUERY_MAX = 400;
@@ -54,7 +55,9 @@ export function suggestPrompt(query, entries) {
     "- tab: entries are places in Settings, for «where do I add / see / connect X». `value` = \"\".",
     "- A \"free text\" setting: `value` = \"\" (they will type it there).",
     "- Never pick something only loosely related, and never invent an id or a value. If nothing fits, return no picks and say so in `none`.",
-    "- `why`: one short sentence in plain everyday Persian (شما form, at most ~20 words) saying what changes for them. No English words, no ids or key names.",
+    currentLang() === "en"
+      ? "- `why`: one short sentence in plain everyday English (at most ~20 words) saying what changes for them. No ids or key names."
+      : "- `why`: one short sentence in plain everyday Persian (شما form, at most ~20 words) saying what changes for them. No English words, no ids or key names.", // i18n-ignore: prompt for the model
     "",
     "Reply with JSON only, nothing else:",
     '{"picks":[{"id":"set:ENTER_KEY","value":"shiftEnter","why":"…"}],"none":""}',
@@ -119,7 +122,9 @@ export function describePick(pick, entries) {
   };
 }
 
+// i18n-dynamic-start
 const NOTHING = "تنظیمی که دقیقاً همین کار را بکند پیدا نشد. با کلمه‌های دیگری بنویسید یا از فهرست صفحه‌ها بگردید.";
+// i18n-dynamic-end
 
 /**
  * `catalog()` → the entries now; `ask(prompt)` → the model's text. Returns suggest(query) → { query,
@@ -130,14 +135,14 @@ export function createSettingsSuggest({ catalog, ask, now = () => Date.now() }) 
   const cache = new Map();
   return async function suggest(query) {
     const q = oneLine(query, QUERY_MAX);
-    if (q.length < 2) throw Object.assign(new Error("بنویسید چه می‌خواهید یا چه چیزی اذیتتان می‌کند."), { status: 400 });
+    if (q.length < 2) throw Object.assign(new Error(tr("بنویسید چه می‌خواهید یا چه چیزی اذیتتان می‌کند.")), { status: 400 });
     const entries = catalog();
     const key = crypto.createHash("sha1").update(q).digest("hex");
     const hit = cache.get(key);
     let parsed = hit && now() - hit.at < CACHE_MS ? hit.parsed : null;
     if (!parsed) {
       while (asked.length && now() - asked[0] > RATE_WINDOW_MS) asked.shift();
-      if (asked.length >= RATE_MAX) throw Object.assign(new Error("در چند دقیقهٔ اخیر زیاد پرسیده شد؛ کمی بعد دوباره امتحان کنید."), { status: 429 });
+      if (asked.length >= RATE_MAX) throw Object.assign(new Error(tr("در چند دقیقهٔ اخیر زیاد پرسیده شد؛ کمی بعد دوباره امتحان کنید.")), { status: 429 });
       asked.push(now());
       parsed = parsePicks(await ask(suggestPrompt(q, entries)), entries);
       if (!parsed.unreadable) {
@@ -147,7 +152,7 @@ export function createSettingsSuggest({ catalog, ask, now = () => Date.now() }) 
     }
     // Described from the catalogue as it is now: a pick asked a minute ago reads today's values.
     const suggestions = parsed.picks.map((p) => describePick(p, entries)).filter(Boolean);
-    return { query: q, suggestions, none: suggestions.length ? "" : parsed.none || NOTHING };
+    return { query: q, suggestions, none: suggestions.length ? "" : parsed.none || tr(NOTHING) };
   };
 }
 
@@ -161,7 +166,7 @@ export function settingsSuggestTools(suggest) {
   return {
     [SETTINGS_SUGGEST_TOOL]: {
       description:
-        "When the owner complains about how Griffin itself behaves or looks (the Enter key sends too early, too many notifications, the work log is too long, where to connect a Telegram bot…), or asks which setting does something, call this with `need` = what they want, in their words. It shows them a card with at most three matching settings, each with an «اعمال» button only THEY can press; you cannot change a setting. Then say in one line what the card offers. Not for the systems the owner runs (clusters, CDN, apps): only this app's own settings.",
+        "When the owner complains about how Griffin itself behaves or looks (the Enter key sends too early, too many notifications, the work log is too long, where to connect a Telegram bot…), or asks which setting does something, call this with `need` = what they want, in their words. It shows them a card with at most three matching settings, each with an «اعمال» button only THEY can press; you cannot change a setting. Then say in one line what the card offers. Not for the systems the owner runs (clusters, CDN, apps): only this app's own settings.", // i18n-ignore: tool description for the model
       inputSchema: {
         type: "object",
         properties: { need: { type: "string", description: "what the owner wants or what bothers them, in their words (Persian is fine), under 400 characters" } },

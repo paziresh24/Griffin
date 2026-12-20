@@ -9,6 +9,7 @@ import fs from "node:fs";
 import net from "node:net";
 import path from "node:path";
 import { finalText, foldEvents } from "@griffin/timeline";
+import { tr } from "./i18n.mjs";
 import { maskText } from "./redact.mjs";
 import { PERSONA } from "./persona.mjs";
 
@@ -24,7 +25,7 @@ const MAX_FAILURES = 5;
 // Only the browsers' own push services: FCM (Chrome/Android), Mozilla, Apple, Windows (WNS).
 const PUSH_HOST_SUFFIXES = [".googleapis.com", ".mozilla.com", ".push.apple.com", ".notify.windows.com"];
 // The delegate wake-up (peers.mjs): a run it starts is a background report, not the owner's turn.
-const BACKGROUND_PREFIX = "[گزارش خودکار زیرکارها";
+const BACKGROUND_PREFIX = "[گزارش خودکار زیرکارها"; // i18n-ignore: matched marker
 
 function lookupWithin(lookup, ms) {
   return (hostname, opts) => {
@@ -175,12 +176,12 @@ const REDACTED = "[redacted]";
 // رمز عبور، کلید، توکن، پسورد، گذرواژه) count before :, = or ：, also written with Arabic ك/ي.
 const SECRET_WORD = /KEY|SECRET|TOKEN|PASS|PWD/i;
 const SECRET_BARE = /^(?:password|passwd|pwd|secret|token|apikey|api-key|key)$/i;
-const PERSIAN_SECRET = /^(?:رمز|رمزعبور|کلید|توکن|پسورد|گذرواژه)$/;
+const PERSIAN_SECRET = /^(?:رمز|رمزعبور|کلید|توکن|پسورد|گذرواژه)$/; // i18n-ignore: parses text
 const persianName = (name) => name.replace(/‌/g, "").replace(/ك/g, "ک").replace(/ي/g, "ی");
 const isSecretName = (name, sepChar = ":", afterRamz = false) => {
   if (name.length > 200) return false;
   const fa = persianName(name);
-  if (PERSIAN_SECRET.test(fa) || (afterRamz && fa === "عبور")) return true;
+  if (PERSIAN_SECRET.test(fa) || (afterRamz && fa === "عبور")) return true; // i18n-ignore: parses text
   if (sepChar === "=" && /^pass$/i.test(name)) return true;
   return SECRET_WORD.test(name) && (SECRET_BARE.test(name) || /[_-]/.test(name) || name === name.toUpperCase());
 };
@@ -289,7 +290,7 @@ export function redactSecrets(text, { maxLength = MAX_REDACT_INPUT, keepUrlPaths
   for (let i = 0; i < parts.length; i += 2) {
     const tok = parts[i];
     if (!tok) continue;
-    const afterRamz = persianName(prev) === "رمز";
+    const afterRamz = persianName(prev) === "رمز"; // i18n-ignore: parses text
     prev = tok;
     // A PEM block (-----BEGIN … through the END line's closing -----, or to the end of the text
     // when it was cut off) becomes one [redacted].
@@ -380,10 +381,10 @@ function clip(text, max = MAX_BODY) {
 // The short line shown on the lock screen for each kind — a clipped, redacted snippet at most.
 function describe(kind, chat, extra = {}) {
   const title = clip(chat?.title || PERSONA.name, MAX_TITLE);
-  if (kind === "finished") return { title, body: clip(extra.summary || "گفتگو تمام شد") };
-  if (kind === "question") return { title, body: clip(extra.question ? `سؤال: ${extra.question}` : "منتظر جواب توست") };
-  if (kind === "background") return { title, body: clip(extra.summary || "یک کار پس‌زمینه گزارش داد") };
-  return { title, body: clip(extra.summary || "به‌روزرسانی تازه") };
+  if (kind === "finished") return { title, body: clip(extra.summary || tr("گفتگو تمام شد")) };
+  if (kind === "question") return { title, body: clip(extra.question ? tr("سؤال: {question}", { question: extra.question }) : tr("منتظر جواب توست")) };
+  if (kind === "background") return { title, body: clip(extra.summary || tr("یک کار پس‌زمینه گزارش داد")) };
+  return { title, body: clip(extra.summary || tr("به‌روزرسانی تازه")) };
 }
 
 export function createPush({
@@ -533,7 +534,7 @@ export function createPush({
         lastAnswer(chatId)
           .then((text) => {
             if (background) return text ? notify("background", chat, { summary: text }) : null;
-            return notify("finished", chat, { summary: text || (event.data?.status === "error" ? "با خطا تمام شد" : "") });
+            return notify("finished", chat, { summary: text || (event.data?.status === "error" ? tr("با خطا تمام شد") : "") });
           })
           .catch((error) => log.error?.(`[push] ${error.message}`));
       }

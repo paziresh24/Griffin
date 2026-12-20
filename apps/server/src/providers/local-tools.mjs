@@ -4,6 +4,7 @@ import fsp from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { fileGuard } from "./file-scope.mjs";
+import { tr } from "../i18n.mjs";
 import { gitIdentityRefusal } from "./git-identity-guard.mjs";
 import { planModeRefusal } from "./plan-mode-guard.mjs";
 import { instructionGuardOptions, stateGuard } from "./state-guard.mjs";
@@ -31,9 +32,9 @@ function gitAuthorEnv(author) {
 function permissionQuestion(name, input = {}) {
   const what = typeof input.description === "string" ? input.description.replace(/\s+/g, " ").trim().slice(0, 200) : "";
   const target = typeof input.file_path === "string" ? path.basename(input.file_path) : typeof input.command === "string" ? input.command.replace(/\s+/g, " ").trim().slice(0, 140) : "";
-  if (name === "Bash") return `اجازه می‌دهید این دستور اجرا شود؟ ${what || target || "دستور شل"}`;
-  if (name === "Write" || name === "Edit") return `اجازه می‌دهید فایل ${target || "مورد نظر"} تغییر داده شود؟`;
-  return `اجازه می‌دهید ابزار ${name} اجرا شود؟`;
+  if (name === "Bash") return tr("اجازه می‌دهید این دستور اجرا شود؟ {command}", { command: what || target || tr("دستور شل") });
+  if (name === "Write" || name === "Edit") return tr("اجازه می‌دهید فایل {file} تغییر داده شود؟", { file: target || tr("مورد نظر") });
+  return tr("اجازه می‌دهید ابزار {tool} اجرا شود؟", { tool: name });
 }
 
 function permissionDetail(name, input = {}) {
@@ -71,7 +72,7 @@ function clipText(text, max = MAX_BASH_OUTPUT) {
   if (text.length <= max) return text;
   const head = Math.floor(max * 0.4);
   const tail = max - head;
-  return `${text.slice(0, head)}\n…[خروجی طولانی بریده شد: ${text.length - max} کاراکتر حذف شد]…\n${text.slice(-tail)}`;
+  return `${text.slice(0, head)}\n…[خروجی طولانی بریده شد: ${text.length - max} کاراکتر حذف شد]…\n${text.slice(-tail)}`; // i18n-ignore: tool result for the model
 }
 
 function expandBraces(pattern) {
@@ -293,9 +294,9 @@ export function createLocalTools({
           const count = Math.min(Math.max(1, Number(args?.limit) || MAX_READ_LINES), 2000);
           const slice = lines.slice(start - 1, start - 1 + count);
           let body = slice.map((line, i) => `${String(start + i).padStart(6, " ")}\t${line}`).join("\n");
-          if (body.length > MAX_READ_CHARS) body = `${body.slice(0, MAX_READ_CHARS)}\n…[خروجی در ${MAX_READ_CHARS} کاراکتر بریده شد]`;
+          if (body.length > MAX_READ_CHARS) body = `${body.slice(0, MAX_READ_CHARS)}\n…[خروجی در ${MAX_READ_CHARS} کاراکتر بریده شد]`; // i18n-ignore: tool result for the model
           const end = start - 1 + slice.length;
-          const tail = end < lines.length ? `\n…[${lines.length - end} خط باقی مانده؛ از offset=${end + 1} ادامه بده]` : "";
+          const tail = end < lines.length ? `\n…[${lines.length - end} خط باقی مانده؛ از offset=${end + 1} ادامه بده]` : ""; // i18n-ignore: tool result for the model
           return ok(`${body}${tail}`);
         } catch (e) {
           return err(e?.message || String(e));
@@ -338,7 +339,7 @@ export function createLocalTools({
           }
           matched.sort((a, b) => b.mtimeMs - a.mtimeMs);
           const list = matched.slice(0, MAX_GLOB_RESULTS).map((x) => x.abs);
-          const note = matched.length > MAX_GLOB_RESULTS ? `\n…[${matched.length - MAX_GLOB_RESULTS} فایل دیگر]` : "";
+          const note = matched.length > MAX_GLOB_RESULTS ? `\n…[${matched.length - MAX_GLOB_RESULTS} فایل دیگر]` : ""; // i18n-ignore: tool result for the model
           return ok(list.length ? `${list.join("\n")}${note}` : "No files matched.");
         } catch (e) {
           return err(e?.message || String(e));

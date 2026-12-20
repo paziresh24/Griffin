@@ -4,6 +4,7 @@
 // can be matched. Owner-only routes: react, edit, delete, mark read, and a message's picture or file.
 import { isVoiceMessage, transcribeTelegramMessage } from "./integrations/telegram-voice.mjs";
 import { ownerPerson } from "./integrations/member-account.mjs";
+import { tr } from "./i18n.mjs";
 
 const MAX_FILE = 20 * 1024 * 1024;
 const SAME_LINE_MS = 5 * 60_000;
@@ -76,7 +77,7 @@ export function rowOf(m, { index = historyIndex([]), readOutboxMaxId = 0, group 
     ...(transcript ? { transcript } : {}),
     ...(reactions.length ? { reactions } : {}),
     ...(m.editDate && !m.editHide ? { edited: true } : {}),
-    ...(fwd != null ? { fwd: fwd || "یک نفر" } : {}),
+    ...(fwd != null ? { fwd: fwd || tr("یک نفر") } : {}),
     ...(m.out ? { read: m.id <= readOutboxMaxId } : {}),
   };
 }
@@ -85,12 +86,12 @@ export function telegramChatRoutes(api, { integrations, store, transcribe = null
   const person = (c) => ownerPerson(store, c.req.param("id"));
   async function peer(c) {
     const client = integrations.accountClient();
-    if (!client) throw Object.assign(new Error("اکانت تلگرام وصل نیست"), { status: 503 });
+    if (!client) throw Object.assign(new Error(tr("اکانت تلگرام وصل نیست")), { status: 503 });
     const p = person(c);
-    if (!p) throw Object.assign(new Error("پیدا نشد"), { status: 404 });
+    if (!p) throw Object.assign(new Error(tr("پیدا نشد")), { status: 404 });
     const key = String(p.external_id);
     const entity = await client.getInputEntity(/^-?\d+$/.test(key) ? BigInt(key) : key).catch(() => (p.username ? client.getInputEntity(p.username) : null));
-    if (!entity) throw Object.assign(new Error("این گفتگو در تلگرام پیدا نشد"), { status: 404 });
+    if (!entity) throw Object.assign(new Error(tr("این گفتگو در تلگرام پیدا نشد")), { status: 404 });
     return { client, entity, p };
   }
   const run = (fn) => async (c) => {
@@ -105,7 +106,7 @@ export function telegramChatRoutes(api, { integrations, store, transcribe = null
   // The conversation, newest `limit` before `before`; without an account, the history this install kept.
   api.get("/api/telegram/chat/:id", run(async (c) => {
     const p = person(c);
-    if (!p) return c.json({ error: "پیدا نشد" }, 404);
+    if (!p) return c.json({ error: tr("پیدا نشد") }, 404);
     const group = p.meta?.chatType === "group" || p.meta?.chatType === "channel" || String(p.external_id).startsWith("-");
     if (!integrations.accountClient()) return c.json({ live: false, messages: (p.history || []).slice(-200) });
     const { client, entity } = await peer(c);
@@ -127,7 +128,7 @@ export function telegramChatRoutes(api, { integrations, store, transcribe = null
   api.post("/api/telegram/chat/:id/react", run(async (c) => {
     const body = await c.req.json().catch(() => ({}));
     const id = messageId(body.messageId);
-    if (!id) return c.json({ error: "messageId لازم است" }, 400);
+    if (!id) return c.json({ error: tr("messageId لازم است") }, 400);
     const emoji = typeof body.emoji === "string" && body.emoji.length <= 8 ? body.emoji : null;
     const { client, entity } = await peer(c);
     const { Api } = await import("teleproto");
@@ -139,7 +140,7 @@ export function telegramChatRoutes(api, { integrations, store, transcribe = null
     const body = await c.req.json().catch(() => ({}));
     const id = messageId(body.messageId);
     const text = String(body.text || "");
-    if (!id || !text.trim() || text.length > 4000) return c.json({ error: "messageId و متن (۱ تا ۴۰۰۰) لازم است" }, 400);
+    if (!id || !text.trim() || text.length > 4000) return c.json({ error: tr("messageId و متن (۱ تا ۴۰۰۰) لازم است") }, 400);
     const { client, entity } = await peer(c);
     await client.editMessage(entity, { message: id, text, linkPreview: false });
     return c.json({ ok: true });
@@ -149,7 +150,7 @@ export function telegramChatRoutes(api, { integrations, store, transcribe = null
   api.post("/api/telegram/chat/:id/delete", run(async (c) => {
     const body = await c.req.json().catch(() => ({}));
     const id = messageId(body.messageId);
-    if (!id) return c.json({ error: "messageId لازم است" }, 400);
+    if (!id) return c.json({ error: tr("messageId لازم است") }, 400);
     const { client, entity } = await peer(c);
     await client.deleteMessages(entity, [id], { revoke: true });
     return c.json({ ok: true });
@@ -164,16 +165,16 @@ export function telegramChatRoutes(api, { integrations, store, transcribe = null
   // A message's picture (?thumb=1: Telegram's preview) or its file, as Telegram has it.
   api.get("/api/telegram/chat/:id/media/:msg", run(async (c) => {
     const id = messageId(Number(c.req.param("msg")));
-    if (!id) return c.json({ error: "پیدا نشد" }, 404);
+    if (!id) return c.json({ error: tr("پیدا نشد") }, 404);
     const { client, entity } = await peer(c);
     const [m] = await client.getMessages(entity, { ids: [id] });
     const media = m && mediaOf(m);
-    if (!media) return c.json({ error: "پیدا نشد" }, 404);
+    if (!media) return c.json({ error: tr("پیدا نشد") }, 404);
     const thumb = c.req.query("thumb") === "1";
-    if (!thumb && media.size > MAX_FILE) return c.json({ error: "فایل بزرگ‌تر از ۲۰ مگابایت است؛ از خود تلگرام بگیرید" }, 413);
+    if (!thumb && media.size > MAX_FILE) return c.json({ error: tr("فایل بزرگ‌تر از ۲۰ مگابایت است؛ از خود تلگرام بگیرید") }, 413);
     const thumbs = m.document?.thumbs || m.photo?.sizes || [];
     const buf = thumb && !m.photo ? (thumbs.length ? await client.downloadMedia(m, { thumb: thumbs.length - 1 }) : null) : await client.downloadMedia(m, {});
-    if (!buf?.length) return c.json({ error: "پیدا نشد" }, 404);
+    if (!buf?.length) return c.json({ error: tr("پیدا نشد") }, 404);
     const type = thumb || m.photo ? "image/jpeg" : /^[\w.+-]+\/[\w.+-]+$/.test(media.mime || "") ? media.mime : "application/octet-stream";
     const name = media.name || `telegram-${id}`;
     return c.body(Buffer.from(buf), 200, {
@@ -188,12 +189,12 @@ export function telegramChatRoutes(api, { integrations, store, transcribe = null
   // Transcribe a voice/audio message in this Telegram conversation (cached per peer + message id).
   api.post("/api/telegram/chat/:id/transcribe/:msg", run(async (c) => {
     const id = messageId(Number(c.req.param("msg")));
-    if (!id) return c.json({ error: "پیدا نشد" }, 404);
+    if (!id) return c.json({ error: tr("پیدا نشد") }, 404);
     const { client, entity, p } = await peer(c);
     const [m] = await client.getMessages(entity, { ids: [id] });
-    if (!m || !isVoiceMessage(m)) return c.json({ error: "این پیام صوتی نیست" }, 400);
+    if (!m || !isVoiceMessage(m)) return c.json({ error: tr("این پیام صوتی نیست") }, 400);
     const res = await transcribeTelegramMessage({ client, message: m, peerId: String(p.external_id), transcribe, cache: voiceCache, fresh: c.req.query("fresh") === "1" });
-    if (!res.ok) return c.json({ error: res.error || "تبدیل ویس به متن انجام نشد." }, res.status || 502);
+    if (!res.ok) return c.json({ error: res.error || tr("تبدیل ویس به متن انجام نشد.") }, res.status || 502);
     return c.json({ text: res.text });
   }));
 }

@@ -11,6 +11,8 @@
 // gate promises.
 
 /** The models each family runs for a task. A family not listed asks the account's own configured model. */
+import { tr } from "./i18n.mjs";
+
 export const HELPER_MODELS = Object.freeze({
   // `worker`: the light model of an orchestrator's read-only worker (worker-pick.mjs).
   claude: Object.freeze({ title: "haiku", suggest: "haiku", ask: "sonnet", worker: "haiku", review: Object.freeze(["sonnet", "opus"]) }),
@@ -68,7 +70,7 @@ export function reviewerPlan(list) {
     return {
       id: e.id,
       family: e.family,
-      label: idx > 0 ? `${e.label || e.family} (${model || "دوم"})` : e.label || e.family,
+      label: idx > 0 ? `${e.label || e.family} (${model || tr("دوم", { ctx: "reviewer" })})` : e.label || e.family,
       model,
       // A reviewer that times out twice falls back to its own second model, as before.
       fallbackModel: model !== second ? second : null,
@@ -78,7 +80,7 @@ export function reviewerPlan(list) {
     const [first, second] = [entry(fams[0], 0), entry(fams[0], 1)];
     // A family with no second model: the same model twice. Weaker than two models, but the gate
     // stays armed — review.mjs drops the gate entirely below two reviewers.
-    if (second.model === first.model) second.label = `${fams[0].label || fams[0].family} ۲`;
+    if (second.model === first.model) second.label = tr("{name} ۲", { name: fams[0].label || fams[0].family });
     else second.fallbackModel = null;
     return [first, second];
   }

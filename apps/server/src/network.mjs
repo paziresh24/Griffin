@@ -35,6 +35,7 @@ import { currentProduct } from "./identity.mjs";
 import { isColor, sanitizeSvg } from "./brand.mjs";
 import { createHash } from "node:crypto";
 import { addOwnerTask } from "./inbox.mjs";
+import { tr } from "./i18n.mjs";
 import { clientAddress, DEFAULT_TRUSTED_PROXIES } from "./listen.mjs";
 
 const PENDING_MS = 10 * 60_000;
@@ -48,7 +49,7 @@ const OPEN = new Set(["submitted", "working", "auth-required"]);
 const FOLLOW_MAX_MS = 8 * 3600_000;
 const FOLLOW_MAX_ERRORS = 20;
 // The wake text starts like a delegate report so the app treats it the same (push, relays, desk).
-export const NETWORK_REPORT_PREFIX = "[گزارش خودکار زیرکارها — شبکهٔ ایجنت‌ها";
+export const NETWORK_REPORT_PREFIX = "[گزارش خودکار زیرکارها — شبکهٔ ایجنت‌ها"; // i18n-ignore: matched by the web and here
 const secretName = (id) => `network/${id}`;
 
 export const NETWORK_TOOLS = ["network_agents", "network_ask", "network_reply", "network_connect", "network_send_file"];
@@ -365,7 +366,7 @@ export function createNetwork({ store, peerAuth, secrets, runner = null, env = {
           log.info?.(`[network] ${host} is ${from} under a new name: admitted`);
         } else {
           store.setPeerUserEnabled(user, false);
-          addOwnerTask(store, { title: `عضو تازهٔ شبکه منتظر تأیید: ${host}`, detail: `${memberLabel(theirs, id)} (${origin}) سلام کرد. اگر می‌شناسید: تنظیمات ← همتاها ← ${user} را فعال کنید؛ تا آن وقت توکنش کار نمی‌کند.` });
+          addOwnerTask(store, { title: tr("عضو تازهٔ شبکه منتظر تأیید: {host}", { host }), detail: tr("{member} ({origin}) سلام کرد. اگر می‌شناسید: تنظیمات ← همتاها ← {user} را فعال کنید؛ تا آن وقت توکنش کار نمی‌کند.", { member: memberLabel(theirs, id), origin, user }) });
           log.info?.(`[network] new member ${host} held for the owner (NETWORK_ADMIT=owner)`);
         }
       }
@@ -608,6 +609,7 @@ export function createNetwork({ store, peerAuth, secrets, runner = null, env = {
     return true;
   }
 
+  // i18n-ignore-start: a message to the agent, parsed by the web (system-note.js)
   function reportText(f, r, failure) {
     const a = agents()[f.agent] || {};
     const who = `${a.name || f.agent}${a.owner ? ` (${a.owner})` : ""}`;
@@ -625,6 +627,7 @@ export function createNetwork({ store, peerAuth, secrets, runner = null, env = {
         : `وضعیت: ${r.state}${r.reason ? ` (${r.reason})` : ""}\n\n${clippedBody}`;
     return `${head}${body}\n\nاین نتیجه را برای کسی که کار را خواسته جمع‌بندی کن (نتیجه اول).`;
   }
+  // i18n-ignore-end
 
   // Failed requests of a chat to a member, by time; cleared by the chat's next user message that is
   // not one of these reports (someone wrote there).
@@ -672,7 +675,7 @@ export function createNetwork({ store, peerAuth, secrets, runner = null, env = {
         if (store.getChat && !store.getChat(f.chatId)) return untrack(taskId);
         if (now() - Date.parse(f.since) > FOLLOW_MAX_MS) {
           untrack(taskId);
-          return deliver(f, reportText(f, null, "بعد از ۸ ساعت هنوز تمام نشده بود"));
+          return deliver(f, reportText(f, null, "بعد از ۸ ساعت هنوز تمام نشده بود")); // i18n-ignore: model text
         }
         let r;
         try {
@@ -716,7 +719,7 @@ export function createNetwork({ store, peerAuth, secrets, runner = null, env = {
     const out = brief(r);
     if (OPEN.has(r.state) && track(chatId, id, r)) {
       out.note = `${r.state === "auth-required" ? "waits for that agent's own owner to approve. " : "still working. "}` +
-        "Its answer comes back to THIS chat by itself as «[گزارش خودکار زیرکارها — شبکهٔ ایجنت‌ها …]» — tell the asker it is in progress and end your turn; do not ask again or poll.";
+        "Its answer comes back to THIS chat by itself as «[گزارش خودکار زیرکارها — شبکهٔ ایجنت‌ها …]» — tell the asker it is in progress and end your turn; do not ask again or poll."; // i18n-ignore: model text
     } else if (r.taskId) untrack(r.taskId);
     return out;
   }
@@ -746,7 +749,7 @@ export function createNetwork({ store, peerAuth, secrets, runner = null, env = {
     ...(st.since ? { since: st.since } : {}),
     note:
       `${nameOf(id)} is ${st.state === "updating" ? "updating (restarting)" : st.state === "down" ? "offline" : usable(st) && st.canThink === false ? "up but has no AI engine available right now (plan limit)" : "not answering right now"}${st.since ? ` since ${st.since}` : ""}. ` +
-      "Your message is queued and goes by itself the moment it is back; its answer then wakes THIS chat as «[گزارش خودکار زیرکارها — شبکهٔ ایجنت‌ها …]». " +
+      "Your message is queued and goes by itself the moment it is back; its answer then wakes THIS chat as «[گزارش خودکار زیرکارها — شبکهٔ ایجنت‌ها …]». " + // i18n-ignore: model text
       "Tell the asker it is queued (and why) and end your turn. Do NOT switch to Telegram for an agent — Telegram is for a human; an update is not a reason.",
   });
   function enqueue(chatId, agent, message, fresh, member = null) {
@@ -804,14 +807,14 @@ export function createNetwork({ store, peerAuth, secrets, runner = null, env = {
         const f = { agent: e.agent, taskId: null, chatId: e.chatId, queued: true };
         if (now() - Date.parse(e.since) > OUTBOX_MAX_MS) {
           dropFromOutbox(e.id);
-          if (runner) await deliver(f, reportText(f, null, `پیام برای «${nameOf(e.agent)}» ${Math.round(OUTBOX_MAX_MS / 3600_000)} ساعت در صف ماند و آن ایجنت در دسترس نیامد`));
+          if (runner) await deliver(f, reportText(f, null, `پیام برای «${nameOf(e.agent)}» ${Math.round(OUTBOX_MAX_MS / 3600_000)} ساعت در صف ماند و آن ایجنت در دسترس نیامد`)); // i18n-ignore: model text
           continue;
         }
         if (!sendable(statusOf(e.agent))) continue;
         // A guard on top of the idempotency key: a message tried this often is let go and said so.
         if ((e.tries || 0) >= OUTBOX_MAX_TRIES) {
           dropFromOutbox(e.id);
-          if (runner) await deliver(f, reportText(f, null, `پیام برای «${nameOf(e.agent)}» ${OUTBOX_MAX_TRIES} بار فرستاده شد و جوابش نرسید`));
+          if (runner) await deliver(f, reportText(f, null, `پیام برای «${nameOf(e.agent)}» ${OUTBOX_MAX_TRIES} بار فرستاده شد و جوابش نرسید`)); // i18n-ignore: model text
           continue;
         }
         store.setKv(OUTBOX, outbox().map((x) => (x.id === e.id ? { ...x, tries: (x.tries || 0) + 1 } : x)));
@@ -824,7 +827,7 @@ export function createNetwork({ store, peerAuth, secrets, runner = null, env = {
         } catch (error) {
           if (error?.unsent && isDownError(error)) continue; // still away: stays queued
           dropFromOutbox(e.id);
-          if (runner) await deliver(f, reportText(f, null, `پیام صف‌شده به «${nameOf(e.agent)}» نرسید: ${String(error?.message || error).slice(0, 160)}`));
+          if (runner) await deliver(f, reportText(f, null, `پیام صف‌شده به «${nameOf(e.agent)}» نرسید: ${String(error?.message || error).slice(0, 160)}`)); // i18n-ignore: model text
         }
       }
     } finally {
@@ -1009,7 +1012,7 @@ export function createNetwork({ store, peerAuth, secrets, runner = null, env = {
           "Send a message to a colleague's agent on the network (id from network_agents) and wait up to ~4 minutes for its answer. " +
           "The conversation with that agent continues across calls; fresh=true starts a new one. It answers within what its own " +
           "owner allows; an action it needs approval for waits for that owner (state auth-required). A question back comes as state input-required: answer with network_reply. " +
-          "If the answer is not in when the wait ends (working or auth-required), it comes back to this chat by itself as «[گزارش خودکار زیرکارها — شبکهٔ ایجنت‌ها …]» — end your turn, do not ask again. " +
+          "If the answer is not in when the wait ends (working or auth-required), it comes back to this chat by itself as «[گزارش خودکار زیرکارها — شبکهٔ ایجنت‌ها …]» — end your turn, do not ask again. " + // i18n-ignore: model text
           "If that agent is updating or offline the result is state \"queued\": the message goes by itself when it is back and the answer wakes this chat — say so to the asker; do not use Telegram.",
         inputSchema: {
           type: "object",

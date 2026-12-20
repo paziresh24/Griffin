@@ -1,4 +1,5 @@
 import { randomBytes } from "node:crypto";
+import { tr } from "../i18n.mjs";
 
 // Incident data sources, Grafana-style (owner 2026-10-25). Each install keeps its own list: the
 // broker's clusters are one source, a colleague's Telegram alert channel or Grafana is another. Two shapes:
@@ -31,6 +32,7 @@ CREATE TABLE IF NOT EXISTS incident_push_alerts (
 );
 `;
 
+// i18n-dynamic-start: labels, tr() where served (sourceView, index.mjs)
 export const SOURCE_KINDS = {
   clusters: { label: "آلارم‌های کلاسترهای بروکر", mode: "poll", builtin: true },
   business: { label: "سیگنال کسب‌وکار", mode: "poll", builtin: true },
@@ -41,6 +43,7 @@ export const SOURCE_KINDS = {
   webhook: { label: "وبهوک (Alertmanager، Grafana یا JSON ساده)", mode: "push" },
   telegram: { label: "گروه یا کانال تلگرام", mode: "push" },
 };
+// i18n-dynamic-end
 export const ADDABLE_KINDS = Object.keys(SOURCE_KINDS).filter((k) => !SOURCE_KINDS[k].builtin);
 
 export const SOURCE_ID = /^[a-z0-9][a-z0-9-]{1,39}$/;
@@ -119,7 +122,7 @@ export function textAlertName(line) {
     .replace(/[:\-–—.,;!?]+(\s|$)/g, " ")
     .replace(/\s+/g, " ")
     .trim();
-  return name.slice(0, 80) || "پیام هشدار";
+  return name.slice(0, 80) || tr("پیام هشدار");
 }
 
 /**
@@ -428,7 +431,7 @@ export async function testSource(source, { secrets, builtins = {}, fetchImpl = f
     if (spec.mode === "push") {
       const firing = sources ? sources.pushed(source).length : 0;
       const last = sources?.status(source.id)?.lastEventAt || null;
-      return { ok: true, firing, lastEventAt: last, note: source.kind === "telegram" ? "هر پیام تازهٔ همان چت خوانده می‌شود" : "منتظر POST به آدرس وبهوک" };
+      return { ok: true, firing, lastEventAt: last, note: source.kind === "telegram" ? tr("هر پیام تازهٔ همان چت خوانده می‌شود") : tr("منتظر POST به آدرس وبهوک") };
     }
     if (spec.builtin) {
       const r = await builtins[source.kind]?.();
@@ -447,12 +450,12 @@ export async function testSource(source, { secrets, builtins = {}, fetchImpl = f
 export function sourceView(source, { status = null, baseUrl = "", withToken = false } = {}) {
   if (!source) return null;
   const c = { ...source.config };
-  const view = { id: source.id, kind: source.kind, kindLabel: SOURCE_KINDS[source.kind]?.label || source.kind, name: source.name, enabled: source.enabled, createdBy: source.created_by, createdAt: source.created_at, updatedAt: source.updated_at, status };
-  if (c.secret) c.secret = c.secret.startsWith("incident-source:") ? "(در خزانهٔ این نصب)" : c.secret;
+  const view = { id: source.id, kind: source.kind, kindLabel: tr(SOURCE_KINDS[source.kind]?.label || source.kind), name: source.name, enabled: source.enabled, createdBy: source.created_by, createdAt: source.created_at, updatedAt: source.updated_at, status };
+  if (c.secret) c.secret = c.secret.startsWith("incident-source:") ? tr("(در خزانهٔ این نصب)") : c.secret;
   if (source.kind === "webhook") {
     const token = c.token;
     delete c.token;
-    view.webhookUrl = withToken ? `${baseUrl}/api/public/incidents/hook/${token}` : `${baseUrl}/api/public/incidents/hook/…${String(token).slice(-4)} (آدرس کامل در صفحهٔ منابع)`;
+    view.webhookUrl = withToken ? `${baseUrl}/api/public/incidents/hook/${token}` : tr("{url} (آدرس کامل در صفحهٔ منابع)", { url: `${baseUrl}/api/public/incidents/hook/…${String(token).slice(-4)}` });
   }
   view.config = c;
   return view;

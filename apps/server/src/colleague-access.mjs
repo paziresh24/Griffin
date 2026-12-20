@@ -14,6 +14,7 @@ import { ownerSaidYes } from "./asks.mjs";
 import { isClarification } from "./guard.mjs";
 import { HANDOFF_PROMPT_ROOM, handoffTool } from "./handoff.mjs";
 import { maskText } from "./redact.mjs";
+import { tr } from "./i18n.mjs";
 
 export const FULL_ACCESS_TOOL = "request_full_access";
 // «بپرس»: what every colleague conversation shows and runs as until he grants more.
@@ -21,11 +22,13 @@ export const COLLEAGUE_MODE = "ask";
 export const FULL_ACCESS_HOURS = 6;
 export const OWNER_CHAT_TOOL = "request_owner_chat";
 const KEY = (rootChatId) => `fullaccess:${rootChatId}`;
+// i18n-dynamic-start
 const YES = "اجازه بده";
 const NO = "نه";
 const START_CHAT = "شروع کن";
 export const SHELL_TOOL = "request_shell";
 const SHELL_YES = "برگردان";
+// i18n-dynamic-end
 
 /** True for a chain rooted in a colleague's conversation: their Telegram chat or their agent. */
 export const colleagueCaller = (rootCaller) => rootCaller === "team" || (typeof rootCaller === "string" && rootCaller.startsWith("peer:"));
@@ -77,7 +80,7 @@ export function fullAccessLive(store, rootChatId, now = Date.now()) {
 
 /** The question he answers: who, what for, and what «اجازه بده» does — in plain Persian. */
 export function fullAccessQuestion({ who, why }) {
-  return `${who ? `${who}: ` : ""}${why}\nبرای انجامش این گفتگو دسترسی بیشتری لازم دارد. اجازه می‌دهید تا ${FULL_ACCESS_HOURS} ساعت «بدون پرسیدن» با دسترسی شما کار را انجام دهد؟`;
+  return `${who ? `${who}: ` : ""}${why}\n${tr("برای انجامش این گفتگو دسترسی بیشتری لازم دارد. اجازه می‌دهید تا {hours} ساعت «بدون پرسیدن» با دسترسی شما کار را انجام دهد؟", { hours: FULL_ACCESS_HOURS })}`;
 }
 
 /**
@@ -87,6 +90,7 @@ export function fullAccessQuestion({ who, why }) {
 export function fullAccessTool({ store, rootChatId, who = null, ask, resume }) {
   return {
     description:
+      // i18n-ignore-next-line
       `Ask ${OWNER.name} once to let this conversation work with his full access («بدون پرسیدن», ${FULL_ACCESS_HOURS} hours) when the request needs a change or an access you do not have here (cluster, database, repo/MR/push, DNS/CDN, router, secret, server, Griffin's own code). ` +
       "Not for something you can read yourself. On his yes this turn ends and the next one starts by itself with the full tools — then do the whole job. Returns {granted} or {granted:false}.",
     inputSchema: {
@@ -101,19 +105,23 @@ export function fullAccessTool({ store, rootChatId, who = null, ask, resume }) {
       const why = maskText(String(args?.why || args?.reason || "").trim()).slice(0, 600);
       if (!why) return text({ error: "why is required" });
       const live = fullAccess(store, rootChatId);
-      if (live) return text({ granted: true, until: live.until, note: "این گفتگو همین الان دسترسی کامل دارد؛ کار را انجام بده" });
+      if (live) return text({ granted: true, until: live.until, note: "این گفتگو همین الان دسترسی کامل دارد؛ کار را انجام بده" }); // i18n-ignore: tool result for the model
       // via: "guard" prevents asks.mjs nag-guard from rejecting this right after the owner answered an earlier question.
-      const out = await ask({ ownCard: true, via: "guard", question: fullAccessQuestion({ who, why }), options: [{ label: YES, description: `${FULL_ACCESS_HOURS} ساعت بدون پرسیدن` }, { label: NO }] });
+      // The label is translated once and the same text is matched below.
+      const yes = tr(YES);
+      const out = await ask({ ownCard: true, via: "guard", question: fullAccessQuestion({ who, why }), options: [{ label: yes, description: tr("{hours} ساعت بدون پرسیدن", { hours: FULL_ACCESS_HOURS }) }, { label: tr(NO) }] });
       const answer = answerOf(out);
-      if (!answer?.answered || !ownerSaidYes(answer.answer, [{ label: YES }])) {
-        return text({ granted: false, answer: answer?.answer || answer?.reason || null, note: `${OWNER.nameFa} اجازه نداد؛ همین را مؤدبانه به درخواست‌کننده بگو و دوباره نپرس` });
+      if (!answer?.answered || !ownerSaidYes(answer.answer, [{ label: yes }])) {
+        return text({ granted: false, answer: answer?.answer || answer?.reason || null, note: `${OWNER.nameFa} اجازه نداد؛ همین را مؤدبانه به درخواست‌کننده بگو و دوباره نپرس` }); // i18n-ignore: tool result for the model
       }
       const until = grantFullAccess(store, rootChatId, { why });
+      // i18n-ignore-start: message for the model
       await resume?.(
         `[دسترسی کامل — این پیام را سیستم فرستاده] ${OWNER.nameFa} اجازه داد این گفتگو تا ${FULL_ACCESS_HOURS} ساعت «بدون پرسیدن» با دسترسی او کار کند (برای: ${why}). ` +
           "ابزارهای کامل حالا در دست توست: همان کار را از جایی که ماند تا آخر انجام بده، خودت تست کن و نتیجه را به درخواست‌کننده بگو. فقط همان کاری که برایش اجازه گرفتی.",
       );
       return text({ granted: true, until, note: "همین نوبت را با یک خط کوتاه («اجازه گرفتم، الان انجامش می‌دهم») ببند؛ نوبت بعدی با ابزارهای کامل خودش شروع می‌شود" });
+      // i18n-ignore-end
     },
   };
 }
@@ -121,7 +129,7 @@ export function fullAccessTool({ store, rootChatId, who = null, ask, resume }) {
 /** The question for one owner chat: he says yes to this exact work, so the work itself is in it. */
 export function ownerChatQuestion({ who, title, why, prompt }) {
   const work = prompt.length > 700 ? `${prompt.slice(0, 700)}…` : prompt;
-  return `${who ? `${who}: ` : ""}${why}\nاین گفتگو به این کار دسترسی ندارد. یک چت خودتان با دسترسی کامل شما همین کار را شروع کند؟ نتیجه خودکار به همین گفتگو برمی‌گردد.\n\n${title}\n${work}`;
+  return `${who ? `${who}: ` : ""}${why}\n${tr("این گفتگو به این کار دسترسی ندارد. یک چت خودتان با دسترسی کامل شما همین کار را شروع کند؟ نتیجه خودکار به همین گفتگو برمی‌گردد.")}\n\n${title}\n${work}`;
 }
 
 /**
@@ -145,9 +153,10 @@ export function ownerChatTool({ store, chatId, rootChatId, who = null, ask, star
       if (!title || !why || !prompt) return text({ error: "title, why and prompt are required" });
       if (prompt.length > HANDOFF_PROMPT_ROOM) return text({ error: `prompt is ${prompt.length} characters; the limit is ${HANDOFF_PROMPT_ROOM}. Shorten it and call again.` });
       const question = ownerChatQuestion({ who, title, why, prompt });
-      const answer = answerOf(await ask({ ownCard: true, question, options: [{ label: START_CHAT, description: "یک چت خودتان، فقط برای همین کار" }, { label: NO }] }));
-      if (!answer?.answered || !ownerSaidYes(answer.answer, [{ label: START_CHAT }])) {
-        return text({ started: false, answer: answer?.answer || answer?.reason || null, note: `${OWNER.nameFa} اجازه نداد؛ همین را مؤدبانه به درخواست‌کننده بگو و دوباره نپرس` });
+      const start = tr(START_CHAT);
+      const answer = answerOf(await ask({ ownCard: true, question, options: [{ label: start, description: tr("یک چت خودتان، فقط برای همین کار") }, { label: tr(NO) }] }));
+      if (!answer?.answered || !ownerSaidYes(answer.answer, [{ label: start }])) {
+        return text({ started: false, answer: answer?.answer || answer?.reason || null, note: `${OWNER.nameFa} اجازه نداد؛ همین را مؤدبانه به درخواست‌کننده بگو و دوباره نپرس` }); // i18n-ignore: tool result for the model
       }
       return handoff({ question, answer: answer.answer }).execute(args);
     },
@@ -179,22 +188,26 @@ export function shellTool({ reason, ask, allow, resume }) {
     async execute(args) {
       const why = maskText(String(args?.why || "").trim()).slice(0, 400);
       if (!why) return text({ error: "why is required" });
-      const question = `برای این کار باید دستورها را با دسترسی خودت اجرا کنم: ${why}\nالان این امکان بسته است، چون ${reason}.\nبازش کنم؟ (فقط برای همین چت؛ اگر پیام تازه‌ای از کس دیگری بیاید دوباره بسته می‌شود.)`;
-      const answer = answerOf(await ask({ ownCard: true, question, options: [{ label: SHELL_YES, description: "فقط همین چت" }, { label: NO }] }));
-      if (answer?.answered && !ownerSaidYes(answer.answer, [{ label: SHELL_YES }]) && isClarification(answer.answer)) {
+      const question = tr("برای این کار باید دستورها را با دسترسی خودت اجرا کنم: {why}\nالان این امکان بسته است، چون {reason}.\nبازش کنم؟ (فقط برای همین چت؛ اگر پیام تازه‌ای از کس دیگری بیاید دوباره بسته می‌شود.)", { why, reason });
+      const shellYes = tr(SHELL_YES);
+      const answer = answerOf(await ask({ ownCard: true, question, options: [{ label: shellYes, description: tr("فقط همین چت") }, { label: tr(NO) }] }));
+      // i18n-ignore-start: tool results for the model
+      if (answer?.answered && !ownerSaidYes(answer.answer, [{ label: shellYes }]) && isClarification(answer.answer)) {
         return text({ granted: false, clarify: true, answer: answer.answer, note: "این «نه» نبود؛ نفهمید یا سؤال پرسید. در همین چت با زبان ساده و بدون اسم ابزار بگو چه کاری و چرا لازم است، بعد یک بار دیگر بپرس." });
       }
-      if (!answer?.answered || !ownerSaidYes(answer.answer, [{ label: SHELL_YES }])) {
+      if (!answer?.answered || !ownerSaidYes(answer.answer, [{ label: shellYes }])) {
         return text({ granted: false, answer: answer?.answer || answer?.reason || null, note: "شل بسته ماند؛ با ابزارهای دیگر ادامه بده و دوباره نپرس" });
       }
       allow();
       await resume?.(`[شل برگشت — این پیام را سیستم فرستاده] ${OWNER.nameFa} اجازه داد Bash و ابزارهای فایل در همین چت برگردند (برای: ${why}). کار را از جایی که ماند تا آخر انجام بده.`);
       return text({ granted: true, note: "همین نوبت را با یک خط کوتاه ببند؛ نوبت بعدی با شل خودش شروع می‌شود" });
+      // i18n-ignore-end
     },
   };
 }
 
 /** The turn his «بدون پرسیدن» on the page starts: without it the grant sat unused until the next message. */
+// i18n-ignore-start: messages and rules for the model
 export function pageGrantNote() {
   return (
     `[دسترسی کامل — این پیام را سیستم فرستاده] ${OWNER.nameFa} از صفحهٔ چت این گفتگو را تا ${FULL_ACCESS_HOURS} ساعت روی «بدون پرسیدن» گذاشت. ` +
@@ -210,6 +223,7 @@ Full access (granted by ${OWNER.name} until ${grant.until} UTC — ${grant.why |
 If no tool here makes the granted change, never end on a menu of options: say exactly which change on which system has no tool, and in the same turn call build_tool for it (owner_task, or ask_owner where that is all you have, for a missing permission — name the exact tool or permission). (2026-10-29, freeturn-monitor: the grant came, no tool could delete the CronJob, and the run answered «حذف انجام نشد» with a list of options.)
 `;
 }
+// i18n-ignore-end
 
 function answerOf(out) {
   try {

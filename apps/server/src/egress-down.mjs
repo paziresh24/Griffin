@@ -1,3 +1,4 @@
+import { tr } from "./i18n.mjs";
 import { reachableThrough } from "./vpn.mjs";
 
 // A dead VPN used to reach the owner as «ورود یا کلید Claude پذیرفته نشد» or a raw network error
@@ -15,7 +16,7 @@ const REWORDABLE = new Set([undefined, null, "", "auth_failed"]);
 const HOSTS = { claude: "api.anthropic.com", cursor: "api2.cursor.sh" };
 
 export const egressDownMessage = (host) =>
-  `وی‌پی‌ان این سرور کار نمی‌کند؛ مشکل از حساب یا ورود شما نیست. اتصال به ${host} از مسیر وی‌پی‌ان باز نشد. وی‌پی‌ان سرور را عوض کنید (یا از مدیر پلتفرم بخواهید) و دوباره امتحان کنید.`;
+  tr("وی‌پی‌ان این سرور کار نمی‌کند؛ مشکل از حساب یا ورود شما نیست. اتصال به {host} از مسیر وی‌پی‌ان باز نشد. وی‌پی‌ان سرور را عوض کنید (یا از مدیر پلتفرم بخواهید) و دوباره امتحان کنید.", { host });
 
 /**
  * error: the run's { message, code }. Returns it unchanged, or an egress_down error when the engine's

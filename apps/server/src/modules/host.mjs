@@ -4,6 +4,7 @@ import { pathToFileURL } from "node:url";
 import { customCallers } from "../agents/create.mjs";
 import { parseManifest, toolPrefix } from "./manifest.mjs";
 import { planSwitch } from "./plan.mjs";
+import { installLang, tr } from "../i18n.mjs";
 
 // The module host: the one place the core knows about modules (docs/modules.md). A module is a folder
 // modules/<id>/ with module.json (what it adds) and an optional server.mjs (the code behind it). The
@@ -329,7 +330,8 @@ export async function createModuleHost({ dir, store, enabled = "", product = "gr
     return m.config.map((c) => ({ key: c.key, description: c.description, default: c.default, value: values[c.key] ?? "", effective: env(`MOD_${toolPrefix(m.id).toUpperCase()}_${c.key}`, "") }));
   };
 
-  const folderName = (m) => `ماژول ${m.title}`;
+  // The install's language, not the reader's: parkChats finds the folder again by this name.
+  const folderName = (m) => tr("ماژول {title}", { title: m.title }, installLang());
   const parkedKey = (id) => `mod:${id}:parked`;
 
   // A module switched off leaves its chats where the owner can still find them: a folder among the
@@ -377,7 +379,7 @@ export async function createModuleHost({ dir, store, enabled = "", product = "gr
     if (!on.has(m.id) || !Object.keys(m.sets).length) return null;
     // An unset setting is its own default, which is the preset module's value: not a disagreement.
     const off = Object.entries(m.sets).filter(([k, v]) => String(getConfig(k) ?? "") !== "" && String(getConfig(k)) !== v);
-    return off.length ? off.map(([k, v]) => `${k} باید «${v}» باشد ولی «${getConfig(k) || "—"}» است`).join("؛ ") : null;
+    return off.length ? off.map(([k, v]) => tr("{key} باید «{want}» باشد ولی «{have}» است", { key: k, want: v, have: getConfig(k) || "—" })).join(tr("؛ ")) : null;
   };
 
   /** Every installed module as the marketplace shows it. */
@@ -453,7 +455,7 @@ export async function createModuleHost({ dir, store, enabled = "", product = "gr
   async function apply(id, enable, { confirm = false } = {}) {
     const p = plan(id, enable);
     if (p.blocked) throw Object.assign(new Error(p.blocked), { code: "blocked" });
-    if (p.risky && !confirm) throw Object.assign(new Error("این تغییر به چیزی زنده دست می‌زند؛ باید تأیید شود"), { code: "confirm", plan: p });
+    if (p.risky && !confirm) throw Object.assign(new Error(tr("این تغییر به چیزی زنده دست می‌زند؛ باید تأیید شود")), { code: "confirm", plan: p });
     const result = { disabled: [], enabled: [], moved: {}, restored: {}, failed: {} };
     const next = { ...overrides() };
     for (const x of p.disable) {
@@ -546,7 +548,7 @@ export async function createModuleHost({ dir, store, enabled = "", product = "gr
     /** guard.mjs verdictOf: a module's write tool asks the owner first; null = no opinion (the core decides). */
     verdictOf(name) {
       const hit = toolIndex().get(name);
-      return hit?.spec.risk === "write" ? { approve: `«${hit.spec.description || name}» (ماژول ${hit.mod.manifest.title})` } : null;
+      return hit?.spec.risk === "write" ? { approve: tr("«{tool}» (ماژول {module})", { tool: hit.spec.description || name, module: hit.mod.manifest.title }) } : null;
     },
 
     /**

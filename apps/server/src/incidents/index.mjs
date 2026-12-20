@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { groupAlerts, severityRank } from "./group.mjs";
+import { tr } from "../i18n.mjs";
 
 // Incident intake: polls every cluster's Alertmanager through the broker (no LLM), folds alerts into
 // incidents by key (see group.mjs) and reports only *state changes* — opened, reopened, escalated,
@@ -308,7 +309,7 @@ export function vaultAlerts(state) {
     alertname: "VaultTokenUnhealthy",
     severity: "critical",
     labels: { job: "griffin-broker" },
-    summary: `خزانهٔ ابزارهای بروکر: ${state.error || "توکن رد شد"}. وقتی توکن رد شود، همهٔ ابزارهای کلاستر، گیت‌لب، گرافانا، دیتابیس و سکرت‌ها با http_403 شکست می‌خورند. ایجنت‌ها نمی‌توانند درستش کنند (کلید unseal فقط روی هاست است). رفع روی هاست بروکر: یک توکن تازه (periodic) برای بروکر بسازید و جایگزین کنید.`.slice(0, 600),
+    summary: tr("خزانهٔ ابزارهای بروکر: {error}. وقتی توکن رد شود، همهٔ ابزارهای کلاستر، گیت‌لب، گرافانا، دیتابیس و سکرت‌ها با http_403 شکست می‌خورند. ایجنت‌ها نمی‌توانند درستش کنند (کلید unseal فقط روی هاست است). رفع روی هاست بروکر: یک توکن تازه (periodic) برای بروکر بسازید و جایگزین کنید.", { error: state.error || tr("توکن رد شد") }).slice(0, 600),
   }];
 }
 
@@ -350,14 +351,14 @@ export function createIntake({
           if (info.watchdog === false) continue; // not an Alertmanager (e.g. business source)
           const watchdog = (data.alerts || []).some((a) => a.alertname === "Watchdog" && a.seenFrom === cluster);
           if (!watchdog) {
-            const g = metaGroup(cluster, "AlertPipelineWatchdogMissing", `Alertmanager ${cluster} جواب می‌دهد ولی Watchdog ندارد؛ یعنی Prometheus این کلاستر آلارم نمی‌فرستد (کور).`);
+            const g = metaGroup(cluster, "AlertPipelineWatchdogMissing", tr("Alertmanager {cluster} جواب می‌دهد ولی Watchdog ندارد؛ یعنی Prometheus این کلاستر آلارم نمی‌فرستد (کور).", { cluster }));
             groups.set(g.key, g);
           }
         } else {
           const n = (failures.get(cluster) || 0) + 1;
           failures.set(cluster, n);
           if (n >= unreachableAfter) {
-            const g = metaGroup(cluster, "AlertSourceUnreachable", `منبع ${cluster} از این سرور خوانده نمی‌شود: ${String(info.error || "").slice(0, 200)}`);
+            const g = metaGroup(cluster, "AlertSourceUnreachable", tr("منبع {cluster} از این سرور خوانده نمی‌شود: {error}", { cluster, error: String(info.error || "").slice(0, 200) }));
             g.seenFrom = ["griffin"];
             groups.set(g.key, g);
           }

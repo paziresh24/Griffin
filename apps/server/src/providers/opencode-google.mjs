@@ -17,6 +17,7 @@ import path from "node:path";
 import { promisify } from "node:util";
 import { accountEgressEnv } from "../account-egress.mjs";
 import { resetFromText } from "../plan-fallback.mjs";
+import { tr } from "../i18n.mjs";
 import { buildIsolatedProcessEnv } from "./isolation.mjs";
 
 const execFileAsync = promisify(nodeExecFile);
@@ -89,10 +90,10 @@ export function classifyGoogleUltraError(message, { type = "", now = Date.now() 
   const text = String(message || "");
   if (/sign-in expired|sign in again|run \/connect|didn't grant access to your plan/i.test(text)) return { code: "auth" };
   if (/model not found|ProviderModelNotFound|provider .*google-ai-plan.* not found|unknown provider/i.test(`${text} ${type}`)) {
-    return { code: "auth", message: "حساب Google AI Ultra هنوز وارد نشده؛ در «موتورها» روی همین کارت «ورود» را بزنید." };
+    return { code: "auth", message: tr("حساب Google AI Ultra هنوز وارد نشده؛ در «موتورها» روی همین کارت «ورود» را بزنید.") };
   }
   if (/doesn't have an eligible|Upgrade to Google AI Ultra/i.test(text)) {
-    return { code: "auth", message: `این حساب گوگل پلن Google AI Ultra ندارد (${text.slice(0, 200)})` };
+    return { code: "auth", message: tr("این حساب گوگل پلن Google AI Ultra ندارد ({detail})", { detail: text.slice(0, 200) }) };
   }
   if (/monthly .*allowance|reached your monthly/i.test(text)) {
     return { code: "plan_limit", autoFallback: true, resetsAt: resetFromText(text, now) };
@@ -172,7 +173,7 @@ export function createGoogleUltraAuth({ dataDir = "", binary = "", egressOf = ()
         child.stdout?.on("data", onData);
         child.stderr?.on("data", onData);
         child.once("error", (error) => {
-          const msg = error?.code === "ENOENT" ? "باینری opencode-2 در این نصب نیست؛ نصب باید به نسخهٔ تازه به‌روز شود." : String(error?.message || error);
+          const msg = error?.code === "ENOENT" ? tr("باینری opencode-2 در این نصب نیست؛ نصب باید به نسخهٔ تازه به‌روز شود.") : String(error?.message || error);
           Object.assign(flow, { status: "failed", error: msg });
           reject(new Error(msg));
         });
@@ -186,12 +187,12 @@ export function createGoogleUltraAuth({ dataDir = "", binary = "", egressOf = ()
               try { onConnected(id); } catch {}
             });
           } else if (flow.status === "pending") {
-            Object.assign(flow, { status: "failed", child: null, error: failed ? failed[0].trim() : `ورود تمام نشد (کد ${code})` });
+            Object.assign(flow, { status: "failed", child: null, error: failed ? failed[0].trim() : tr("ورود تمام نشد (کد {code})", { code }) });
           }
-          if (!flow.url) reject(new Error(flow.error || "opencode لینک ورود نداد"));
+          if (!flow.url) reject(new Error(flow.error || tr("opencode لینک ورود نداد")));
         });
       });
-      await Promise.race([urlReady, new Promise((_, reject) => setTimeout(() => reject(new Error("opencode در ۳۰ ثانیه لینک ورود نداد")), 30_000).unref?.())]).catch((error) => {
+      await Promise.race([urlReady, new Promise((_, reject) => setTimeout(() => reject(new Error(tr("opencode در ۳۰ ثانیه لینک ورود نداد"))), 30_000).unref?.())]).catch((error) => {
         kill(flow);
         if (flow.status === "pending") Object.assign(flow, { status: "failed", error: String(error?.message || error) });
         throw error;
@@ -203,14 +204,14 @@ export function createGoogleUltraAuth({ dataDir = "", binary = "", egressOf = ()
       if (!flow) return { status: "idle" };
       if (flow.status === "pending" && now() >= flow.expiresAt) {
         kill(flow);
-        Object.assign(flow, { status: "failed", error: "مهلت ۱۵ دقیقه‌ای ورود تمام شد؛ دوباره شروع کنید." });
+        Object.assign(flow, { status: "failed", error: tr("مهلت ۱۵ دقیقه‌ای ورود تمام شد؛ دوباره شروع کنید.") });
       }
       return {
         plan: GOOGLE_ULTRA_PLAN,
         status: flow.status,
         ...(flow.url ? { verificationUrl: flow.url } : {}),
         needsCodePaste: true,
-        hint: "بعد از ورود، مرورگر به آدرسی مثل http://127.0.0.1:…/oauth2callback?… می‌رود که باز نمی‌شود؛ همان آدرس کامل نوار مرورگر را اینجا بچسبانید.",
+        hint: tr("بعد از ورود، مرورگر به آدرسی مثل http://127.0.0.1:…/oauth2callback?… می‌رود که باز نمی‌شود؛ همان آدرس کامل نوار مرورگر را اینجا بچسبانید."),
         ...(flow.error ? { error: flow.error } : {}),
         expiresAt: flow.expiresAt,
       };
@@ -220,15 +221,15 @@ export function createGoogleUltraAuth({ dataDir = "", binary = "", egressOf = ()
     /** The pasted address bar of the failed local page: replayed to opencode's listener on this machine. */
     async submit(id, pasted) {
       const flow = flows.get(id);
-      if (!flow || flow.status !== "pending" || !flow.redirect) throw new Error("نشست ورودی باز نیست؛ «ورود» را دوباره بزنید.");
+      if (!flow || flow.status !== "pending" || !flow.redirect) throw new Error(tr("نشست ورودی باز نیست؛ «ورود» را دوباره بزنید."));
       let got;
       try {
         got = new URL(String(pasted || "").trim());
       } catch {
-        throw new Error("آدرس کامل نوار مرورگر را بچسبانید (با http://127.0.0.1:…/oauth2callback?code=…).");
+        throw new Error(tr("آدرس کامل نوار مرورگر را بچسبانید (با http://127.0.0.1:…/oauth2callback?code=…)."));
       }
       const want = new URL(flow.redirect);
-      if (!got.searchParams.get("code") && !got.searchParams.get("error")) throw new Error("در این آدرس code نیست؛ آدرس کامل نوار مرورگر را بعد از ورود بچسبانید.");
+      if (!got.searchParams.get("code") && !got.searchParams.get("error")) throw new Error(tr("در این آدرس code نیست؛ آدرس کامل نوار مرورگر را بعد از ورود بچسبانید."));
       // Only the query of what was pasted travels; the host and path are always opencode's own local listener.
       const local = new URL(want.toString());
       local.search = got.search;
@@ -237,7 +238,7 @@ export function createGoogleUltraAuth({ dataDir = "", binary = "", egressOf = ()
       const until = now() + 20_000;
       while (flow.status === "pending" && now() < until) await new Promise((r) => setTimeout(r, 250));
       if (flow.status === "pending" && !res.ok) {
-        throw new Error(res.status === 400 ? "این آدرس به این نشست ورود نمی‌خورد (state فرق دارد یا کد قبلاً استفاده شده)؛ «شروع دوباره» را بزنید." : `پاسخ ورود نیامد (${res.status || res.error?.message || "?"})`);
+        throw new Error(res.status === 400 ? tr("این آدرس به این نشست ورود نمی‌خورد (state فرق دارد یا کد قبلاً استفاده شده)؛ «شروع دوباره» را بزنید.") : tr("پاسخ ورود نیامد ({detail})", { detail: res.status || res.error?.message || "?" }));
       }
       return this.status(id);
     },
@@ -280,7 +281,7 @@ export function googleUltraFlavor({ id, binary = "", egress = null, signedIn = (
       try {
         await execFileImpl(resolveBinary(), ["--version"], { env: buildIsolatedProcessEnv({ base: env }), timeout: 8_000 });
       } catch (error) {
-        return { ok: false, mode: "google-ultra", error: error?.code === "ENOENT" ? "باینری opencode-2 در این نصب نیست؛ نصب باید به‌روز شود." : `opencode-2 آماده نیست (${error?.message || error})` };
+        return { ok: false, mode: "google-ultra", error: error?.code === "ENOENT" ? tr("باینری opencode-2 در این نصب نیست؛ نصب باید به‌روز شود.") : tr("opencode-2 آماده نیست ({detail})", { detail: error?.message || error }) };
       }
       if (!signedIn(id)) return { ok: false, status: 401, mode: "google-ultra", error: "not_signed_in" };
       return { ok: true, status: 200, mode: "google-ultra" };

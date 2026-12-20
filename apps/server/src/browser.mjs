@@ -179,7 +179,7 @@ export function createBrowser({ store, exec, address, request = fetch, enabled =
     const space = safeName(scope, "owner");
     // The owner's chats on an install with the live browser: one shared headed Chrome he watches.
     const liveNote = () => (space === "owner" && live()?.on
-      ? "THIS IS THE SHARED LIVE BROWSER: one headed Chrome on the server that the owner watches and uses himself (Settings → «مرورگر سرور», or /api/livebrowser/open), shared by all his chats; logins he made in it by hand are there for you, and stay. You get your own new tab; tabs marked notMine in browser_tabs are his or another chat's — read them, but act in one only after browser_tabs select, and only when he asked. profile/userAgent do not apply here. "
+      ? "THIS IS THE SHARED LIVE BROWSER: one headed Chrome on the server that the owner watches and uses himself (Settings → «مرورگر سرور», or /api/livebrowser/open), shared by all his chats; logins he made in it by hand are there for you, and stay. You get your own new tab; tabs marked notMine in browser_tabs are his or another chat's — read them, but act in one only after browser_tabs select, and only when he asked. profile/userAgent do not apply here. " // i18n-ignore: prompt for the model
       : "");
     const run = async (action, args = {}) => {
       try {

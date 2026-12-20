@@ -29,11 +29,11 @@ export function simulateTools(tools) {
       ...tool,
       async execute(args, ...rest) {
         if (name === ASK_TOOL || name === ASK_REQUESTER_TOOL) {
-          return text({ answered: true, answer: "نه", selected: ["نه"], simulated: "شبیه‌سازی: کسی جواب نمی‌دهد؛ فرض کن رد شد" });
+          return text({ answered: true, answer: "نه", selected: ["نه"], simulated: "شبیه‌سازی: کسی جواب نمی‌دهد؛ فرض کن رد شد" }); // i18n-ignore: tool result for the model
         }
         const gate = classify(name, args || {});
         if (SIDE_EFFECTS.has(name) || gate?.approve) {
-          return text({ simulated: true, note: "شبیه‌سازی: اجرا نشد، فقط ثبت شد", tool: name, needsApproval: gate?.approve || null });
+          return text({ simulated: true, note: "شبیه‌سازی: اجرا نشد، فقط ثبت شد", tool: name, needsApproval: gate?.approve || null }); // i18n-ignore: tool result for the model
         }
         return tool.execute(args, ...rest);
       },

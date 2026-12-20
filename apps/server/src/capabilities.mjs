@@ -1,4 +1,5 @@
 import fs from "node:fs";
+import { tr } from "./i18n.mjs";
 
 // Unified capability checklist for both the UI (Settings → سیستم و سلامت → چک و تعمیر) and self_check.
 // Answers «چه چیزهایی وصل است و چه چیزهایی نه (و دقیقاً چرا)» without silent missing tools.
@@ -17,7 +18,7 @@ export function inspectMcpServers(mcpServers, { exists = fs.existsSync, hasBuilt
       issues.push({
         name: s.name,
         issue: "missing_binary",
-        message: `فایل اجرایی پیدا نشد: ${cmd}`,
+        message: tr("فایل اجرایی پیدا نشد: {path}", { path: cmd }),
       });
       continue;
     }
@@ -27,7 +28,7 @@ export function inspectMcpServers(mcpServers, { exists = fs.existsSync, hasBuilt
       issues.push({
         name: s.name,
         issue: "missing_browser",
-        message: `مسیر مرورگر در تنظیمات این MCP وجود ندارد: ${execPath}`,
+        message: tr("مسیر مرورگر در تنظیمات این MCP وجود ندارد: {path}", { path: execPath }),
       });
       continue;
     }
@@ -35,7 +36,7 @@ export function inspectMcpServers(mcpServers, { exists = fs.existsSync, hasBuilt
       issues.push({
         name: s.name,
         issue: "duplicate_browser",
-        message: "تکراری با مرورگر داخلی گریفین (browser_open)؛ بهتر است حذف شود",
+        message: tr("تکراری با مرورگر داخلی گریفین (browser_open)؛ بهتر است حذف شود"),
       });
     }
   }
@@ -68,13 +69,13 @@ export function buildCapabilities({
   const totalEngines = engines.length;
   items.push({
     id: "engines",
-    label: "موتورهای هوش مصنوعی",
+    label: tr("موتورهای هوش مصنوعی"),
     status: workingEngines > 0 ? "ready" : "error",
     optional: false,
     summary: workingEngines > 0
-      ? `${workingEngines} از ${totalEngines} موتور آماده است`
-      : "هیچ موتور فعالی آماده نیست",
-    action: workingEngines > 0 ? null : { label: "تنظیم موتورها", href: "#/settings/providers" },
+      ? tr("{ready} از {total} موتور آماده است", { ready: workingEngines, total: totalEngines })
+      : tr("هیچ موتور فعالی آماده نیست"),
+    action: workingEngines > 0 ? null : { label: tr("تنظیم موتورها"), href: "#/settings/providers" },
   });
 
   // 2. Broker-backed capabilities (sandbox, infisical, gitlab, kube, network, optional platform tools)
@@ -85,18 +86,18 @@ export function buildCapabilities({
   if (!brokerOk) {
     items.push({
       id: "broker",
-      label: "کارگزار ابزارها (گیت‌لب، کلاستر، سندباکس، Infisical)",
+      label: tr("کارگزار ابزارها (گیت‌لب، کلاستر، سندباکس، Infisical)"),
       status: "error",
       optional: false,
-      summary: brokerCaps?.error ? `کارگزار در دسترس نیست: ${brokerCaps.error}` : "کارگزار ابزارها در دسترس نیست",
-      action: { label: "سکرت‌ها", href: "#/settings/secrets" },
+      summary: brokerCaps?.error ? tr("کارگزار در دسترس نیست: {error}", { error: brokerCaps.error }) : tr("کارگزار ابزارها در دسترس نیست"),
+      action: { label: tr("سکرت‌ها"), href: "#/settings/secrets" },
     });
   } else {
     for (const c of brokerCaps.capabilities) {
       const status = BROKER_STATUS_TO_LEVEL[c.status] || "off";
       let action = null;
       if (c.status === "missing_secret" || c.status === "error") {
-        action = { label: c.id === "infisical" ? "اتصال Infisical" : "تنظیم کلید", href: "#/settings/secrets" };
+        action = { label: c.id === "infisical" ? tr("اتصال Infisical") : tr("تنظیم کلید"), href: "#/settings/secrets" };
       }
       items.push({
         id: c.id,
@@ -111,12 +112,12 @@ export function buildCapabilities({
       if (c.id === "sandbox") {
         items.push({
           id: "browser",
-          label: "مرورگر داخلی (Playwright)",
+          label: tr("مرورگر داخلی (Playwright)"),
           status: hasBuiltinBrowser ? "ready" : "off",
           optional: false,
           summary: hasBuiltinBrowser
-            ? "آماده در سندباکس (browser_open — بدون نیاز به MCP جداگانه)"
-            : "غیرفعال (به سندباکس نیاز دارد)",
+            ? tr("آماده در سندباکس (browser_open — بدون نیاز به MCP جداگانه)")
+            : tr("غیرفعال (به سندباکس نیاز دارد)"),
           action: null,
         });
       }
@@ -129,42 +130,42 @@ export function buildCapabilities({
   const brokenInt = enabledInt.filter((i) => ["error", "unavailable", "stopped"].includes(i.status?.state));
   items.push({
     id: "messengers",
-    label: "پیام‌رسان‌ها (تلگرام / بله)",
+    label: tr("پیام‌رسان‌ها (تلگرام / بله)"),
     status: readyInt.length > 0 && brokenInt.length === 0 ? "ready" : enabledInt.length === 0 ? "off" : brokenInt.length > 0 ? "warn" : "ready",
     optional: false,
     summary: enabledInt.length === 0
-      ? "هیچ پیام‌رسانی متصل نیست"
+      ? tr("هیچ پیام‌رسانی متصل نیست")
       : brokenInt.length > 0
-        ? `${readyInt.length} وصل · ${brokenInt.length} قطع (${brokenInt.map((i) => i.name).join("، ")})`
-        : `${readyInt.length || enabledInt.length} اتصال فعال`,
-    action: enabledInt.length === 0 || brokenInt.length > 0 ? { label: "اتصال‌ها", href: "#/settings/connections" } : null,
+        ? tr("{ready} وصل · {broken} قطع ({names})", { ready: readyInt.length, broken: brokenInt.length, names: brokenInt.map((i) => i.name).join(tr("، ")) })
+        : tr("{count} اتصال فعال", { count: readyInt.length || enabledInt.length }),
+    action: enabledInt.length === 0 || brokenInt.length > 0 ? { label: tr("اتصال‌ها"), href: "#/settings/connections" } : null,
   });
 
   // 4. MCP servers (with duplicate / missing binary detection)
   const mcp = inspectMcpServers(mcpServers, { exists, hasBuiltinBrowser });
   items.push({
     id: "mcp",
-    label: "سرورهای MCP",
+    label: tr("سرورهای MCP"),
     status: mcp.issues.length > 0 ? "warn" : mcp.total > 0 ? "ready" : "off",
     optional: true,
     summary: mcp.total === 0
-      ? "سرور MCP اضافی ثبت نشده"
+      ? tr("سرور MCP اضافی ثبت نشده")
       : mcp.issues.length > 0
-        ? `${mcp.healthy} سالم · ${mcp.issues.length} نیازمند اصلاح (${mcp.issues.map((x) => `${x.name}: ${x.message}`).join("؛ ")})`
-        : `${mcp.total} سرور متصل`,
-    action: mcp.issues.length > 0 ? { label: "مدیریت MCP", href: "#/settings/mcp" } : null,
+        ? tr("{healthy} سالم · {broken} نیازمند اصلاح ({issues})", { healthy: mcp.healthy, broken: mcp.issues.length, issues: mcp.issues.map((x) => `${x.name}: ${x.message}`).join(tr("؛ ")) })
+        : tr("{count} سرور متصل", { count: mcp.total }),
+    action: mcp.issues.length > 0 ? { label: tr("مدیریت MCP"), href: "#/settings/mcp" } : null,
   });
 
   // 5. Agents network
   const readyPeers = networkPeers.filter((p) => p.status?.state === "ready").length;
   items.push({
     id: "network_agents",
-    label: "شبکهٔ ایجنت‌های همکاران",
+    label: tr("شبکهٔ ایجنت‌های همکاران"),
     status: readyPeers > 0 ? "ready" : networkPeers.length > 0 ? "warn" : "off",
     optional: true,
     summary: networkPeers.length === 0
-      ? "همتایی متصل نیست"
-      : `${readyPeers} از ${networkPeers.length} ایجنت همکار آماده است`,
+      ? tr("همتایی متصل نیست")
+      : tr("{ready} از {total} ایجنت همکار آماده است", { ready: readyPeers, total: networkPeers.length }),
     action: null,
   });
 

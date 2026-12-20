@@ -5,6 +5,7 @@ import path from "node:path";
 import { genv } from "./env.mjs";
 import { fromThisMachine } from "./listen.mjs";
 import { VpnError, reasonOf as vpnReason } from "./vpn.mjs";
+import { tr } from "./i18n.mjs";
 
 // What a new user still has to set up for full use, each read from the real state on this server
 // (owner, 2026-10-14), plus the in-app step that sets it up:
@@ -184,10 +185,10 @@ export function createSetupChecks({
   }
   async function connectGitlab(raw) {
     const token = String(raw || "").trim();
-    if (!token || token.length > 512 || /\s/.test(token)) throw new SetupError("توکن درست نیست.");
+    if (!token || token.length > 512 || /\s/.test(token)) throw new SetupError(tr("توکن درست نیست."));
     const me = await gitlabUser(token);
-    if (me.state === "broken") throw new SetupError("GitLab این توکن را نپذیرفت.");
-    if (me.state !== "ok" || !me.user) throw new SetupError("GitLab جواب نداد؛ کمی بعد دوباره امتحان کنید.", 502);
+    if (me.state === "broken") throw new SetupError(tr("GitLab این توکن را نپذیرفت."));
+    if (me.state !== "ok" || !me.user) throw new SetupError(tr("GitLab جواب نداد؛ کمی بعد دوباره امتحان کنید."), 502);
     const config = async (key) => (await git(["config", "--global", key])).stdout.trim();
     // As gitlab-login: the store helper when none is set. A memory-only helper (cache) alone would
     // lose the token within minutes, so this host gets the store helper next to it.
@@ -195,7 +196,7 @@ export function createSetupChecks({
     if (!helpers.length) await git(["config", "--global", "credential.helper", "store"]);
     else if (helpers.every((h) => /^cache\b/.test(h))) await git(["config", "--global", `credential.https://${gitlabHost}.helper`, "store"]);
     const saved = await git(["credential", "approve"], `protocol=https\nhost=${gitlabHost}\nusername=${me.user}\npassword=${token}\n\n`);
-    if (saved.code !== 0) throw new SetupError("git نتوانست توکن را نگه دارد.", 500);
+    if (saved.code !== 0) throw new SetupError(tr("git نتوانست توکن را نگه دارد."), 500);
     if (!(await config("user.name"))) await git(["config", "--global", "user.name", me.user]);
     if (!(await config("user.email")) && me.email) await git(["config", "--global", "user.email", me.email]);
     // Also mirror the token into the broker's local secret store so gitlab_* and repo_push work
@@ -260,14 +261,15 @@ export function createSetupChecks({
   }
   // A fixed reason, never the tools' own words: they print decoded parts of the link (a vmess or
   // ss link is base64, so its id or password would not even look like the pasted text).
-  const reasonOf = (output) => (/unsupported link type/.test(output) ? "این نوع لینک پشتیبانی نمی‌شود" : /link2config|Traceback|Error|error/.test(output) ? "لینک ناقص است یا سرورش آن را رد می‌کند" : "");
+  const reasonOf = (output) => (/unsupported link type/.test(output) ? tr("این نوع لینک پشتیبانی نمی‌شود") : /link2config|Traceback|Error|error/.test(output) ? tr("لینک ناقص است یا سرورش آن را رد می‌کند") : "");
   let applying = false;
   // The built-in VPN's own list (vpn.mjs): every server added so far and how each did.
   const builtin = () => (!hasKit() && vpn ? vpn : null);
   const vpnFail = (error, suffix = "") => {
+    if (suffix) suffix = ` ${suffix}`;
     // A refused route names the entry (the owner's own typing, not a secret).
     const entry = error?.entry ? ` «${error.entry}»` : "";
-    throw new SetupError(error instanceof VpnError ? `${vpnReason(error)}${entry}${suffix}` : "انجام نشد؛ کمی بعد دوباره امتحان کنید.", error?.message === "busy" ? 409 : error?.message === "unknown" ? 404 : 400);
+    throw new SetupError(error instanceof VpnError ? `${vpnReason(error)}${entry}${suffix}` : tr("انجام نشد؛ کمی بعد دوباره امتحان کنید."), error?.message === "busy" ? 409 : error?.message === "unknown" ? 404 : 400);
   };
   async function vpnList() {
     const v = builtin();
@@ -276,7 +278,7 @@ export function createSetupChecks({
   }
   async function vpnRecheck({ rewrite = true } = {}) {
     const v = builtin();
-    if (!v) throw new SetupError("VPN داخلی روی این سرور نیست.", 409);
+    if (!v) throw new SetupError(tr("VPN داخلی روی این سرور نیست."), 409);
     try {
       const out = await v.recheck({ rewrite });
       cache.delete("vpn:builtin");
@@ -288,7 +290,7 @@ export function createSetupChecks({
   }
   async function vpnRemoveServer(id) {
     const v = builtin();
-    if (!v) throw new SetupError("VPN داخلی روی این سرور نیست.", 409);
+    if (!v) throw new SetupError(tr("VPN داخلی روی این سرور نیست."), 409);
     try {
       const out = await v.removeServer(String(id || ""));
       cache.delete("vpn:builtin");
@@ -299,7 +301,7 @@ export function createSetupChecks({
   }
   async function vpnSetEnabled(ids, enabled) {
     const v = builtin();
-    if (!v) throw new SetupError("VPN داخلی روی این سرور نیست.", 409);
+    if (!v) throw new SetupError(tr("VPN داخلی روی این سرور نیست."), 409);
     try {
       const out = await v.setEnabled(ids, enabled === true);
       cache.delete("vpn:builtin");
@@ -310,18 +312,18 @@ export function createSetupChecks({
   }
   async function vpnRules(rules) {
     const v = builtin();
-    if (!v) throw new SetupError("VPN داخلی روی این سرور نیست.", 409);
+    if (!v) throw new SetupError(tr("VPN داخلی روی این سرور نیست."), 409);
     try {
       const out = await v.setRules(rules);
       cache.delete("vpn:builtin");
       return out;
     } catch (error) {
-      return vpnFail(error, " چیزی عوض نشد.");
+      return vpnFail(error, tr("چیزی عوض نشد."));
     }
   }
   async function vpnClear() {
     const v = builtin();
-    if (!v) throw new SetupError("VPN داخلی روی این سرور نیست.", 409);
+    if (!v) throw new SetupError(tr("VPN داخلی روی این سرور نیست."), 409);
     await v.remove();
     cache.delete("vpn:builtin");
     return v.list();
@@ -332,14 +334,14 @@ export function createSetupChecks({
       try {
         r = await vpn.apply(raw, { replace });
       } catch (error) {
-        return vpnFail(error, " چیزی عوض نشد.");
+        return vpnFail(error, tr("چیزی عوض نشد."));
       }
       cache.set("vpn:builtin", { at: now(), ttl: VPN_MS, value: { configured: true, ...r } });
       if (r.working && process.env.HTTPS_PROXY !== PROXY_ENV.HTTPS_PROXY) applyProxy({ ...PROXY_ENV });
       return { kit: true, builtin: true, configured: true, working: r.working, claude: r.claude, telegram: r.telegram, servers: r.servers, total: r.total, added: r.added, addedLive: r.addedLive, direct: null };
     }
-    if (!hasKit()) throw new SetupError("ابزار VPN روی این سرور نصب نیست.", 409);
-    if (applying) throw new SetupError("یک لینک دیگر همین حالا در حال بررسی است.", 409);
+    if (!hasKit()) throw new SetupError(tr("ابزار VPN روی این سرور نصب نیست."), 409);
+    if (applying) throw new SetupError(tr("یک لینک دیگر همین حالا در حال بررسی است."), 409);
     applying = true;
     try {
       return await applyLink(raw);
@@ -356,7 +358,7 @@ export function createSetupChecks({
   }
   async function applyLink(raw) {
     const link = String(raw || "").trim();
-    if (!LINK.test(link) || link.length > 4096) throw new SetupError("فقط یک لینک بدهید: vless:// یا vmess:// یا trojan:// یا ss:// یا http:// یا socks5://");
+    if (!LINK.test(link) || link.length > 4096) throw new SetupError(tr("فقط یک لینک بدهید: vless:// یا vmess:// یا trojan:// یا ss:// یا http:// یا socks5://"));
     const stage = fs.mkdtempSync(path.join(home, ".vpn-"));
     try {
       fs.writeFileSync(path.join(stage, "vpn.txt"), `${link}\n`, { mode: 0o600 });
@@ -364,7 +366,7 @@ export function createSetupChecks({
       const tested = made.code === 0 ? await run(path.join(kitDir, "xray"), ["run", "-test", "-config", path.join(stage, "vpn.json")], { env }) : made;
       if (tested.code !== 0) {
         const reason = reasonOf(`${tested.stdout}\n${tested.stderr}`);
-        throw new SetupError(`این لینک قابل استفاده نیست${reason ? ` (${reason})` : ""}. چیزی عوض نشد.`);
+        throw new SetupError(reason ? tr("این لینک قابل استفاده نیست ({reason}). چیزی عوض نشد.", { reason }) : tr("این لینک قابل استفاده نیست. چیزی عوض نشد."));
       }
       // As install.sh's apply_link: the link, then its config, a clean error file, a fresh Xray.
       fs.renameSync(path.join(stage, "vpn.txt"), linkFile());
@@ -419,12 +421,12 @@ export function createSetupChecks({
   }
   async function connectVault(raw) {
     const token = decodeVaultPaste(raw);
-    if (!token) throw new SetupError("این متن توکنِ ورود Infisical نیست؛ همان متنی را که صفحه بعد از ورود نشان می‌دهد کامل بچسبانید.");
+    if (!token) throw new SetupError(tr("این متن توکنِ ورود Infisical نیست؛ همان متنی را که صفحه بعد از ورود نشان می‌دهد کامل بچسبانید."));
     const expiresAt = jwtExpiry(token);
-    if (expiresAt && expiresAt <= now()) throw new SetupError("این توکن منقضی شده؛ دوباره وارد شوید.");
+    if (expiresAt && expiresAt <= now()) throw new SetupError(tr("این توکن منقضی شده؛ دوباره وارد شوید."));
     const me = await vaultUser(token);
-    if (me.state === "broken") throw new SetupError("Infisical این توکن را نپذیرفت؛ دوباره وارد شوید.");
-    if (me.state !== "ok") throw new SetupError("Infisical جواب نداد؛ کمی بعد دوباره امتحان کنید.", 502);
+    if (me.state === "broken") throw new SetupError(tr("Infisical این توکن را نپذیرفت؛ دوباره وارد شوید."));
+    if (me.state !== "ok") throw new SetupError(tr("Infisical جواب نداد؛ کمی بعد دوباره امتحان کنید."), 502);
     keyStore.setInternal(VAULT_SLOT, token);
     if (me.email) keyStore.setInternal(VAULT_META_SLOT, JSON.stringify({ email: me.email }));
     cache.set(`vault:${sha(token)}`, { at: now(), ttl: SETTLED_MS, value: me });
@@ -451,7 +453,7 @@ export function createSetupChecks({
 }
 
 export function setupRoutes(api, { checks }) {
-  const fail = (c, error) => (error instanceof SetupError ? c.json({ error: error.message }, error.status) : c.json({ error: "انجام نشد؛ کمی بعد دوباره امتحان کنید." }, 500));
+  const fail = (c, error) => (error instanceof SetupError ? c.json({ error: error.message }, error.status) : c.json({ error: tr("انجام نشد؛ کمی بعد دوباره امتحان کنید.") }, 500));
   const body = async (c) => c.req.json().catch(() => ({}));
   const step = (fn) => async (c) => {
     try {

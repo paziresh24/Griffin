@@ -4,6 +4,7 @@ import { spawn, spawnSync } from "node:child_process";
 import { AGENTS, DEFAULT_AGENT } from "./agents/registry.mjs";
 import { agentSlug } from "./persona.mjs";
 import { genv } from "./env.mjs";
+import { tr } from "./i18n.mjs";
 import { recallBudgetTokens, takeWithinBudget } from "./recall-budget.mjs";
 
 // Local knowledge tree under the workspace. Authoritative on this server; GitLab push is
@@ -219,6 +220,7 @@ export function createKnowledge({
     return null;
   }
 
+  // i18n-ignore-start: transliteration table
   const FA_TRANSLIT = {
     ا: "a", آ: "a", أ: "a", إ: "e", ب: "b", پ: "p", ت: "t", ث: "s", ج: "j", چ: "ch",
     ح: "h", خ: "kh", د: "d", ذ: "z", ر: "r", ز: "z", ژ: "zh", س: "s", ش: "sh", ص: "s",
@@ -226,6 +228,7 @@ export function createKnowledge({
     ل: "l", م: "m", ن: "n", و: "v", ه: "h", ة: "h", ی: "y", ي: "y", ئ: "y", ء: "",
     "۰": "0", "۱": "1", "۲": "2", "۳": "3", "۴": "4", "۵": "5", "۶": "6", "۷": "7", "۸": "8", "۹": "9",
   };
+  // i18n-ignore-end
   function slugify(title) {
     const raw = String(title || "").toLowerCase();
     const ascii = raw.replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "");
@@ -276,7 +279,7 @@ export function createKnowledge({
     if (reviewed && trust && !trust.isCleanChat(ctx.chatId)) {
       if (bypass?.(ctx.chatId)) return null;
       if (confirm && (await confirm(ctx, action, file))) return null;
-      return `note ${file} is reviewed by the owner and this chat read third-party content: change it from a fresh owner chat or in Settings → دانش`;
+      return `note ${file} is reviewed by the owner and this chat read third-party content: change it from a fresh owner chat or in Settings → دانش`; // i18n-ignore: tool result for the model
     }
     return null;
   }
@@ -470,7 +473,7 @@ export function createKnowledge({
         },
         [KNOWLEDGE_DELETE]: {
           description:
-            "Delete one of this agent's own notes (file from knowledge_list). The note moves to the knowledge trash, so the owner can restore it from Settings → دانش. Notes the owner approved, or that already reach prompts, can only be deleted from the owner's own chat; jobs and colleague chats may delete only this agent's unreviewed notes. Every deletion is logged.",
+            "Delete one of this agent's own notes (file from knowledge_list). The note moves to the knowledge trash, so the owner can restore it from Settings → دانش. Notes the owner approved, or that already reach prompts, can only be deleted from the owner's own chat; jobs and colleague chats may delete only this agent's unreviewed notes. Every deletion is logged.", // i18n-ignore: tool description
           inputSchema: deleteSchema,
           async execute(args) {
             const ctx = actorOf(chatId);
@@ -1067,10 +1070,10 @@ export function createKnowledgeTouchGate({ store, trust, confirm, consentOf } = 
     if (cached && Date.now() - cached.at < (cached.yes ? YES_TTL_MS : NO_TTL_MS)) return cached.yes;
     if (inflight.has(key)) return inflight.get(key);
     const label = store?.getAgentProfile?.(ctx.agentId)?.label || ctx.agentId;
-    const verb = action === "delete" ? "حذف" : "ویرایش";
+    const verb = action === "delete" ? tr("حذف", { ctx: "verb" }) : tr("ویرایش", { ctx: "verb" });
     const question = held
-      ? `این گفتگو حرف دیگران را هم دارد؛ اجازه می‌دهید یادداشت‌های دانش «${label}» را در همین گفتگو تغییر یا حذف کنم؟ (مثلاً ${verb} ${file})`
-      : `اجازه می‌دهید یادداشت‌های دانش «${label}» را در همین گفتگو ویرایش یا حذف کنم؟ (مثلاً ${verb} ${file})`;
+      ? tr("این گفتگو حرف دیگران را هم دارد؛ اجازه می‌دهید یادداشت‌های دانش «{agent}» را در همین گفتگو تغییر یا حذف کنم؟ (مثلاً {verb} {file})", { agent: label, verb, file })
+      : tr("اجازه می‌دهید یادداشت‌های دانش «{agent}» را در همین گفتگو ویرایش یا حذف کنم؟ (مثلاً {verb} {file})", { agent: label, verb, file });
     const pending = Promise.resolve(confirm(ctx.chatId, question))
       .then((conf) => {
         const yes = consentOf ? Boolean(consentOf(conf)) : Boolean(conf?.answered);

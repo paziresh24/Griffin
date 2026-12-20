@@ -18,6 +18,7 @@ import { hostConfigDir, hostSpawner, hostTarget } from "./host-spawn.mjs";
 import { isLoginDirKey, loginDirOf, loginDirToken, mainConfigDir, relativizeSharedLinks } from "../claude-account-dir.mjs";
 import { loginGate, noteLogin } from "../claude-login-guard.mjs";
 import { genv } from "../env.mjs";
+import { tr } from "../i18n.mjs";
 import { claudeSafety, hardenedEnv, sendSettings } from "../claude-safety.mjs";
 import { accountEgressEnv, assertEgress } from "../account-egress.mjs";
 import { syncMcpServers } from "../mcp-servers.mjs";
@@ -160,10 +161,10 @@ export const REPLY_LANGUAGE = "Persian";
 // compaction), while its English «The user hasn't heard from you in a while…» nudge comes again and
 // again right before a progress line — and the line came out in English (2026-10-28, after !272:
 // «مجدد انگلیسی جواب میدن»). So every turn carries a short Persian note, and the nudge is Persian.
-export const LANGUAGE_NOTE = "زبان: جواب، هر خطِ پیشرفتِ بین ابزارها و هر سؤال فارسی باشد، حتی بعد از خروجی یا یادآوری انگلیسی. کد، دستور، مسیر و شناسه همان‌طور که هست می‌ماند. توضیحِ (description) هر دستور ترمینال روی کارت تأیید به صاحب چت نشان داده می‌شود: یک جملهٔ سادهٔ فارسی که بگوید چه کاری و چرا.";
+export const LANGUAGE_NOTE = "زبان: جواب، هر خطِ پیشرفتِ بین ابزارها و هر سؤال فارسی باشد، حتی بعد از خروجی یا یادآوری انگلیسی. کد، دستور، مسیر و شناسه همان‌طور که هست می‌ماند. توضیحِ (description) هر دستور ترمینال روی کارت تأیید به صاحب چت نشان داده می‌شود: یک جملهٔ سادهٔ فارسی که بگوید چه کاری و چرا."; // i18n-ignore: prompt for the model
 // The notes above still lose now and then: a long turn closes in English (2026-11-01: 41 of 219 final
 // answers of the owner's chats). So the turn's own end checks, and rewrites once (stop_hook_active).
-export const ENGLISH_ANSWER_NUDGE = "جواب آخرت انگلیسی بود. همان جواب را کامل به فارسی بنویس، بدون هیچ کار تازه. فقط اگر خود کاربر انگلیسی خواسته، یک خط فارسی بگو و تمام کن.";
+export const ENGLISH_ANSWER_NUDGE = "جواب آخرت انگلیسی بود. همان جواب را کامل به فارسی بنویس، بدون هیچ کار تازه. فقط اگر خود کاربر انگلیسی خواسته، یک خط فارسی بگو و تمام کن."; // i18n-ignore: prompt for the model
 // Only prose counts: a Persian answer that quotes a log, a stack trace or a command outside backticks
 // was \u00ABEnglish\u00BB and got rewritten below itself (audit 2026-12: a second answer under the first). Lines
 // that look like a log or code (indented, timestamps, key=value, braces, paths, shell prompts) are left
@@ -183,7 +184,7 @@ export function mostlyEnglish(text) {
 // the rewrite the turn's answer (timeline finalText: the text after the last tool), so a messenger
 // or a colleague gets one answer, in Persian.
 export const LANGUAGE_REWRITE_TOOL = "language_rewrite";
-export const SILENT_TURN_REMINDER = "مدتی است کاربر از تو خبری نشنیده. در یک جملهٔ کوتاه فارسی بگو تا الان چه پیدا کرده‌ای یا چه می‌کنی، بعد ادامه بده.";
+export const SILENT_TURN_REMINDER = "مدتی است کاربر از تو خبری نشنیده. در یک جملهٔ کوتاه فارسی بگو تا الان چه پیدا کرده‌ای یا چه می‌کنی، بعد ادامه بده."; // i18n-ignore: prompt for the model
 export const subagentHook = (text) => ({ hooks: [async () => ({ hookSpecificOutput: { hookEventName: "SubagentStart", additionalContext: text } })] });
 const languageHook = { hooks: [async () => ({ hookSpecificOutput: { hookEventName: "UserPromptSubmit", additionalContext: LANGUAGE_NOTE } })] };
 
@@ -239,7 +240,7 @@ export const claudeExecutableOption = (env = process.env, { real = claudeBinary(
   return bin ? { pathToClaudeCodeExecutable: bin } : {};
 };
 
-const WINDOW_LABELS = { five_hour: "۵ ساعته", seven_day: "هفتگی", seven_day_opus: "هفتگی Opus", seven_day_sonnet: "هفتگی Sonnet" };
+const WINDOW_LABELS = { five_hour: "۵ ساعته", seven_day: "هفتگی", seven_day_opus: "هفتگی Opus", seven_day_sonnet: "هفتگی Sonnet" }; // i18n-ignore: label matched by accounting.mjs (web translates)
 export function planWindows(windows) {
   return Object.entries(windows || {})
     .filter(([key, w]) => WINDOW_LABELS[key] && w && w.utilization != null)
@@ -293,6 +294,7 @@ const runEnv = (apiKey, endpoint, modelId) => (endpoint ? endpointEnv(endpoint, 
 const claudeSafetyFlags = () => claudeSafety(genv);
 
 // How a GLM (Z.ai) failure is told to the owner, one line each ahead of Z.ai's own body.
+// i18n-dynamic-start
 const ZAI_TEXT = {
   expired: "اشتراک GLM Coding Plan (Z.ai) تمام شده و تا تمدید در z.ai/subscribe کار نمی‌کند", // 1309/1314
   model: "این مدل در پلن GLM Coding Plan نیست یا نامش نامعتبر است؛ یکی از GLM-5.4 / GLM-5.3 / GLM-5.3-Flash را انتخاب کنید", // 1211/1311
@@ -301,6 +303,7 @@ const ZAI_TEXT = {
   auth: "کلید GLM (Z.ai) پذیرفته نشد؛ کلید را در تنظیمات ← موتورها دوباره بگذارید یا با «ورود با Z.ai» جلسه را تازه کنید", // 1000–1005
   blocked: "Z.ai این درخواست را به‌خاطر محتوای حساس رد کرد؛ عبارت یا فایل را تغییر دهید", // 1301
 };
+// i18n-dynamic-end
 // A busy answer (1302/1305/5xx) or a wrong model pin rests the account for two minutes, not an hour:
 // the turn goes to the next engine, and the next message is back on GLM (engine_unavailable would
 // otherwise bench a whole plan for an hour on a passing blip).
@@ -315,15 +318,15 @@ function resultError(message, limit, endpoint) {
     const raw = maskText(String(message)).slice(0, 2_000);
     // An expired plan is no window to wait for: the message carries it into isCreditError, so the
     // engine rests out of routing (credit) until a renewal or a passing test.
-    if (kind === "expired") return { message: `${ZAI_TEXT.expired} (${raw})`, code: "plan_limit", autoFallback: true, resetsAt: resetFromText(message) };
-    if (kind === "blocked") return { message: `${ZAI_TEXT.blocked} (${raw})` };
-    if (kind === "key") return { message: `${ZAI_TEXT.key} (${raw})`, code: AUTH_FAILED_CODE };
+    if (kind === "expired") return { message: `${tr(ZAI_TEXT.expired)} (${raw})`, code: "plan_limit", autoFallback: true, resetsAt: resetFromText(message) };
+    if (kind === "blocked") return { message: `${tr(ZAI_TEXT.blocked)} (${raw})` };
+    if (kind === "key") return { message: `${tr(ZAI_TEXT.key)} (${raw})`, code: AUTH_FAILED_CODE };
     // 1000–1005 is a refused key too, read from the body's code — not left to the English wording
     // matching AUTH_RESULT later (a 1003 «Invalid token» matches none of those patterns).
-    if (kind === "auth") return { message: `${ZAI_TEXT.auth} (${raw})`, code: AUTH_FAILED_CODE };
-    if (kind === "model") return { message: `${ZAI_TEXT.model} (${raw})`, code: ENGINE_UNAVAILABLE, autoFallback: true, resetsAt: Date.now() + ZAI_REST_MS };
+    if (kind === "auth") return { message: `${tr(ZAI_TEXT.auth)} (${raw})`, code: AUTH_FAILED_CODE };
+    if (kind === "model") return { message: `${tr(ZAI_TEXT.model)} (${raw})`, code: ENGINE_UNAVAILABLE, autoFallback: true, resetsAt: Date.now() + ZAI_REST_MS };
     if (kind === "busy") return { message, code: ENGINE_UNAVAILABLE, autoFallback: true, resetsAt: Date.now() + ZAI_REST_MS };
-    if (kind === "restricted") return { message: `${ZAI_TEXT.restricted}؛ کار به موتور بعدی می‌رود (${raw})`, code: "plan_limit", autoFallback: true, resetsAt: resetFromText(message) };
+    if (kind === "restricted") return { message: tr("{why}؛ کار به موتور بعدی می‌رود ({raw})", { why: tr(ZAI_TEXT.restricted), raw }), code: "plan_limit", autoFallback: true, resetsAt: resetFromText(message) };
     if (kind === "plan_limit" || isEndpointPlanLimit(message)) return { message, code: "plan_limit", autoFallback: true, resetsAt: resetFromText(message) };
   } else if (endpoint && isEndpointPlanLimit(message)) {
     return { message, code: "plan_limit", autoFallback: true, resetsAt: resetFromText(message) };
@@ -351,7 +354,9 @@ export const OAUTH_REFRESH_BUSY = /refreshing it or exited mid-refresh/i;
 export const OAUTH_REFRESH_BUSY_CODE = "oauth_refresh_busy";
 // A refused login or key: the runner takes the account out of routing and tries the turn once elsewhere.
 export const AUTH_FAILED_CODE = "auth_failed";
+// i18n-dynamic-start
 export const NO_ANSWER = "موتور جواب خالی برگرداند";
+// i18n-dynamic-end
 export const NO_ANSWER_CODE = "no_answer";
 
 // «Prompt is too long»: the session no longer fits the model's window. Claude Code compacts on its
@@ -381,16 +386,16 @@ export const isOutput = (update) => !NOT_OUTPUT.has(update?.type);
 export function resultFailure(msg, { produced = false, limit = null, endpoint = null } = {}) {
   if (msg.subtype === "success" && !msg.is_error) {
     const silent = !produced && !msg.local_command && !String(msg.result || "").trim() && msg.usage != null && !(Number(msg.usage.output_tokens) > 0);
-    return silent ? { message: NO_ANSWER, code: NO_ANSWER_CODE } : null;
+    return silent ? { message: tr(NO_ANSWER), code: NO_ANSWER_CODE } : null;
   }
   const raw = msg.result || msg.errors?.join?.("; ") || msg.subtype || "claude run failed";
   const error = resultError(raw, limit, endpoint);
   if (error.code || !(AUTH_RESULT.test(raw) || ACCESS_DISABLED.test(raw))) return error;
-  if (OAUTH_REFRESH_BUSY.test(raw)) return { message: `توکن ورود Claude همان لحظه در حال تمدید بود (${maskText(String(raw)).slice(0, 300)})`, code: OAUTH_REFRESH_BUSY_CODE };
-  if (!endpoint && HELD_FOR_VERIFICATION.test(raw)) return { ...error, code: AUTH_FAILED_CODE, message: `Anthropic این حساب Claude را تا تأیید هویت متوقف کرده است؛ صاحب حساب باید از لینک Verification Portal در همین خطا هویتش را تأیید کند. اگر حساب Claude دیگری روشن باشد، کار به آن رفت (${maskText(String(raw)).slice(0, 2_000)})` };
-  if (!endpoint && ACCESS_DISABLED.test(raw)) return { ...error, code: AUTH_FAILED_CODE, message: `سازمانِ این حساب Claude دسترسی Claude Code را بسته است؛ کار به حساب بعدی رفت. مدیر سازمان باید دوباره بازش کند (${maskText(String(raw)).slice(0, 2_000)})` };
-  const who = endpoint ? `کلید ${endpoint.label} پذیرفته نشد` : "ورود یا کلید Claude پذیرفته نشد";
-  return { ...error, code: AUTH_FAILED_CODE, message: `${who}؛ در تنظیمات ← موتورها دوباره وارد شوید یا کلید تازه بگذارید (${maskText(String(raw)).slice(0, 2_000)})` };
+  if (OAUTH_REFRESH_BUSY.test(raw)) return { message: tr("توکن ورود Claude همان لحظه در حال تمدید بود ({raw})", { raw: maskText(String(raw)).slice(0, 300) }), code: OAUTH_REFRESH_BUSY_CODE };
+  if (!endpoint && HELD_FOR_VERIFICATION.test(raw)) return { ...error, code: AUTH_FAILED_CODE, message: tr("Anthropic این حساب Claude را تا تأیید هویت متوقف کرده است؛ صاحب حساب باید از لینک Verification Portal در همین خطا هویتش را تأیید کند. اگر حساب Claude دیگری روشن باشد، کار به آن رفت ({raw})", { raw: maskText(String(raw)).slice(0, 2_000) }) };
+  if (!endpoint && ACCESS_DISABLED.test(raw)) return { ...error, code: AUTH_FAILED_CODE, message: tr("سازمانِ این حساب Claude دسترسی Claude Code را بسته است؛ کار به حساب بعدی رفت. مدیر سازمان باید دوباره بازش کند ({raw})", { raw: maskText(String(raw)).slice(0, 2_000) }) };
+  const who = endpoint ? tr("کلید {label} پذیرفته نشد", { label: endpoint.label }) : tr("ورود یا کلید Claude پذیرفته نشد");
+  return { ...error, code: AUTH_FAILED_CODE, message: tr("{who}؛ در تنظیمات ← موتورها دوباره وارد شوید یا کلید تازه بگذارید ({raw})", { who, raw: maskText(String(raw)).slice(0, 2_000) }) };
 }
 
 // Why Griffin's own tools are not usable in this session, or null. `connected` alone is not enough:
@@ -533,7 +538,7 @@ export function createClaudeProvider({ apiKey, defaultModel = "sonnet", queryImp
       if (isLoginDirKey(apiKey)) {
         const asked = Date.now();
         const found = accountFromStatus(await statusImpl(claudeAuthEnv(apiKey)));
-        return found ? { ok: true, status: 200, ms: Date.now() - asked, login: "claude-login" } : { ok: false, status: 401, error: "ورود این حساب معتبر نیست", ms: Date.now() - asked };
+        return found ? { ok: true, status: 200, ms: Date.now() - asked, login: "claude-login" } : { ok: false, status: 401, error: tr("ورود این حساب معتبر نیست"), ms: Date.now() - asked };
       }
       const started = Date.now();
       try {
@@ -552,7 +557,7 @@ export function createClaudeProvider({ apiKey, defaultModel = "sonnet", queryImp
         return {
           ok: response.ok || response.status === 429,
           status: response.status,
-          ...(response.status === 401 ? { error: "کلید رد شد (401)" } : {}),
+          ...(response.status === 401 ? { error: tr("کلید رد شد (401)") } : {}),
           ms: Date.now() - started,
         };
       } catch (error) {
@@ -780,7 +785,9 @@ export function foreignSession(id, account) {
   const owner = sessionOwners.get(id);
   return Boolean(owner) && owner !== account;
 }
+// i18n-dynamic-start
 export const FOREIGN_SESSION = "گفتگوی Claude این چت روی حساب دیگری باز شده بود؛ روی این حساب گفتگوی تازه با همان تاریخچه شروع می‌شود";
+// i18n-dynamic-end
 
 export function makeAgent(sessionId, options, { apiKey, defaultModel, lastLimits = {}, queryImpl = query, endpoint = null, egress = null, drv = null, account = drv ? null : sessionAccount({ apiKey, endpoint }) }) {
   // Stable id from the start so runner can persist agent_id before the first stream frame.
@@ -1016,7 +1023,7 @@ export function makeAgent(sessionId, options, { apiKey, defaultModel, lastLimits
       // A mode that could not be switched: the message is not run on the wrong permissions.
       if (want.mode !== p.settings.mode) {
         if (p.route === route) p.route = null;
-        route.finish({ status: "error", error: { message: "حالت گفتگو (طرح/اجرا) در Claude Code باز عوض نشد؛ دوباره بفرستید" } });
+        route.finish({ status: "error", error: { message: tr("حالت گفتگو (طرح/اجرا) در Claude Code باز عوض نشد؛ دوباره بفرستید") } });
         startNext(p);
         scheduleClose(p);
         return;
@@ -1086,7 +1093,7 @@ export function makeAgent(sessionId, options, { apiKey, defaultModel, lastLimits
         const mcpProblem = firstInit ? await confirmMcpProblem(p.q, mcpInitProblem(msg)) : null;
         if (firstInit && mcpProblem) console.error(`[claude] init mcp_servers=${mcpNames(msg)}`);
         if (mcpProblem) {
-          const why = `ابزارهای ایجنت به Claude نرسید (MCP: ${mcpProblem})`;
+          const why = tr("ابزارهای ایجنت به Claude نرسید (MCP: {problem})", { problem: mcpProblem });
           console.error(`[claude] ${why}`);
           route.finish({ status: "error", error: { message: why } });
           p.abort.abort();
@@ -1139,7 +1146,7 @@ export function makeAgent(sessionId, options, { apiKey, defaultModel, lastLimits
       clearTimeout(p.nextTimer);
       p.closing = true;
       p.route?.finish({ status: p.abort.signal.aborted ? "cancelled" : "finished" });
-      for (const route of p.waiting) route.finish({ status: "error", error: { message: "Claude Code بسته شد پیش از این پیام" } });
+      for (const route of p.waiting) route.finish({ status: "error", error: { message: tr("Claude Code بسته شد پیش از این پیام") } });
       p.waiting = [];
       if (p.tasks.size) {
         tellBackground({ type: "lost", tasks: taskList(p) });
@@ -1372,7 +1379,7 @@ export function makeAgent(sessionId, options, { apiKey, defaultModel, lastLimits
     async sendTurn(message, sendOptions = {}) {
       lastUsedAt = Date.now();
       if (foreign) {
-        const error = { message: FOREIGN_SESSION, code: "agent_not_found" };
+        const error = { message: tr(FOREIGN_SESSION), code: "agent_not_found" };
         return { id: randomUUID(), supports: (cap) => cap === "cancel", async cancel() {}, async steer() { return "revert_to_followup"; }, wait: async () => ({ status: "error", error }) };
       }
       // Only the first send of a cold-resumed agent gets the one quiet resend of an empty answer.
@@ -1642,7 +1649,7 @@ export function makeAgent(sessionId, options, { apiKey, defaultModel, lastLimits
           const mcpProblem = isInit ? await confirmMcpProblem(q, mcpInitProblem(msg)) : null;
           if (isInit && mcpProblem) console.error(`[claude] init mcp_servers=${mcpNames(msg)}`);
           if (mcpProblem) {
-            mcpDown = `ابزارهای ایجنت به Claude نرسید (MCP: ${mcpProblem})`;
+            mcpDown = tr("ابزارهای ایجنت به Claude نرسید (MCP: {problem})", { problem: mcpProblem });
             console.error(`[claude] ${mcpDown}`);
             abort.abort();
             break;
@@ -1680,7 +1687,7 @@ export function makeAgent(sessionId, options, { apiKey, defaultModel, lastLimits
 
       (async () => {
         try {
-          if (!apiKey) throw new Error(drv?.missingKey || (endpoint ? `${endpoint.label} key missing` : "Anthropic API key missing"));
+          if (!apiKey) throw new Error((drv?.missingKey && tr(drv.missingKey)) || (endpoint ? `${endpoint.label} key missing` : "Anthropic API key missing"));
           await afterPrevious();
           try {
             await attempt(started);
@@ -1884,13 +1891,15 @@ export const runsFree = (mode) => ["agent", "auto"].includes(mode || "agent");
 
 // The card is one sentence the owner reads at a glance; the literal command goes under «جزئیات» on
 // the card (permissionDetail). Owner 2026-10-28, on a card that was a whole shell script: «:|».
+// i18n-dynamic-start
 const TOOL_ACTS = { Bash: "اجرای یک دستور در ترمینال", Write: "نوشتن فایل", Edit: "ویرایش فایل", NotebookEdit: "ویرایش notebook", WebFetch: "خواندن یک صفحهٔ وب", WebSearch: "جستجو در وب" };
+// i18n-dynamic-end
 export function permissionQuestion(name, input = {}) {
   const what = typeof input.description === "string" ? input.description.replace(/\s+/g, " ").trim().slice(0, 200) : "";
   const tool = String(name).replace(/^mcp__[a-z0-9-]+__/, "");
   const file = typeof input.file_path === "string" || typeof input.notebook_path === "string" ? String(input.file_path || input.notebook_path).split("/").pop() : "";
-  const act = TOOL_ACTS[tool] ? `${TOOL_ACTS[tool]}${file ? ` ${file}` : ""}` : `اجرای ابزار ${tool}`;
-  return `${act}${what ? `: ${what}` : ""}. اجازه می‌دهید؟`;
+  const act = TOOL_ACTS[tool] ? `${tr(TOOL_ACTS[tool])}${file ? ` ${file}` : ""}` : tr("اجرای ابزار {tool}", { tool });
+  return tr("{act}{what}. اجازه می‌دهید؟", { act, what: what ? `: ${what}` : "" });
 }
 export function permissionDetail(name, input = {}) {
   return String(input.command || input.file_path || input.notebook_path || input.path || input.url || input.query || input.pattern || JSON.stringify(input)).slice(0, 4000);
@@ -1899,26 +1908,29 @@ export function permissionDetail(name, input = {}) {
 // An MCP server's question to the owner (Claude Code elicitation): a sign-in link
 // («وارد شدم» / «لغو») or each field of a form as its own card. ask(args) is asks.elicit(chatId, …)
 // and resolves with { answered, answer, selected }. No ask (a chain the owner did not start): declined.
+// i18n-dynamic-start
 export const ELICIT_DONE = "وارد شدم";
 export const ELICIT_CANCEL = "لغو";
 const ELICIT_YES = "بله";
 const ELICIT_NO = "خیر";
+// i18n-dynamic-end
 const picked = (answer) => String(answer?.selected?.length ? answer.selected[0] : answer?.answer || "");
 export async function answerElicitation(request, ask) {
   if (typeof ask !== "function") return { action: "decline" };
   const once = (args) => Promise.resolve(ask(args)).catch(() => ({ answered: false }));
   const server = String(request?.displayName || request?.serverName || "MCP");
   const message = String(request?.title || request?.message || "").trim();
+  const [done, cancel, yes, no] = [ELICIT_DONE, ELICIT_CANCEL, ELICIT_YES, ELICIT_NO].map((label) => tr(label));
   if (request?.mode === "url" && request.url) {
     // The link is on the card (args.link), not in the question text: the text is masked and
     // mirrored to Telegram, where a cut link would be useless.
     const answer = await once({
-      question: `${server} می‌خواهد وارد شوید${message ? `: ${message}` : ""}. لینک ورود روی کارت همین سؤال در گفتگوست؛ بعد از ورود «${ELICIT_DONE}» را بزنید.`,
-      header: "ورود MCP",
+      question: tr("{server} می‌خواهد وارد شوید{message}. لینک ورود روی کارت همین سؤال در گفتگوست؛ بعد از ورود «{done}» را بزنید.", { server, message: message ? `: ${message}` : "", done }),
+      header: tr("ورود MCP"),
       link: String(request.url),
-      options: [{ label: ELICIT_DONE, description: "ورود در صفحهٔ باز شده تمام شد" }, { label: ELICIT_CANCEL, description: "بدون ورود ادامه بده" }],
+      options: [{ label: done, description: tr("ورود در صفحهٔ باز شده تمام شد") }, { label: cancel, description: tr("بدون ورود ادامه بده") }],
     });
-    return answer?.answered && picked(answer) !== ELICIT_CANCEL ? { action: "accept" } : { action: "cancel" };
+    return answer?.answered && ![cancel, ELICIT_CANCEL].includes(picked(answer)) ? { action: "accept" } : { action: "cancel" };
   }
   const schema = request?.requestedSchema || {};
   const properties = schema.properties && typeof schema.properties === "object" ? schema.properties : {};
@@ -1926,10 +1938,10 @@ export async function answerElicitation(request, ask) {
   const content = {};
   for (const [field, spec] of Object.entries(properties)) {
     const title = String(spec?.title || spec?.description || field);
-    const choices = Array.isArray(spec?.enum) ? spec.enum.map(String) : spec?.type === "boolean" ? [ELICIT_YES, ELICIT_NO] : [];
+    const choices = Array.isArray(spec?.enum) ? spec.enum.map(String) : spec?.type === "boolean" ? [yes, no] : [];
     const answer = await once({
-      question: `${server}${message ? ` — ${message}` : ""}\n\n${title}${required.has(field) ? "" : " (اختیاری)"}`,
-      header: "درخواست MCP",
+      question: `${server}${message ? ` — ${message}` : ""}\n\n${title}${required.has(field) ? "" : tr(" (اختیاری)")}`,
+      header: tr("درخواست MCP"),
       ...(choices.length ? { options: choices.slice(0, 6).map((label) => ({ label })) } : {}),
     });
     if (!answer?.answered) return { action: "cancel" };
@@ -1940,7 +1952,7 @@ export async function answerElicitation(request, ask) {
     }
     // A typed answer to a choice must be one of the choices.
     if (Array.isArray(spec?.enum) && !spec.enum.map(String).includes(raw)) return { action: "decline" };
-    if (spec?.type === "boolean") content[field] = raw === ELICIT_YES || /^(true|yes|1)$/i.test(raw);
+    if (spec?.type === "boolean") content[field] = raw === yes || raw === ELICIT_YES || /^(true|yes|1)$/i.test(raw);
     else if (spec?.type === "number" || spec?.type === "integer") {
       const value = Number(raw.replace(/[۰-۹]/g, (d) => String("۰۱۲۳۴۵۶۷۸۹".indexOf(d))));
       if (!Number.isFinite(value)) return { action: "decline" };

@@ -13,6 +13,7 @@
 import crypto from "node:crypto";
 import http from "node:http";
 import { createEgressFetch } from "./account-egress.mjs";
+import { tr } from "./i18n.mjs";
 
 const ZCODE_ORIGIN = "https://zcode.z.ai";
 
@@ -171,13 +172,13 @@ export async function refreshQoderGrant(grant, { egress = null, fetchImpl = fetc
       }
     }
     if (res.status !== 400 && res.status !== 401 && res.status !== 403 && !str(grant.deviceRefresh)) {
-      throw Object.assign(new Error(`تمدید نشست Qoder ناموفق بود (HTTP ${res.status})`), { status: res.status });
+      throw Object.assign(new Error(tr("تمدید نشست Qoder ناموفق بود (HTTP {status})", { status: res.status })), { status: res.status });
     }
   }
 
   const devRef = str(grant.deviceRefresh || (grant.deviceChat ? grant.refresh : ""));
   if (!devRef) {
-    throw Object.assign(new Error("نشست Qoder منقضی شده؛ دوباره وارد شوید"), { code: "auth_final", status: 401 });
+    throw Object.assign(new Error(tr("نشست Qoder منقضی شده؛ دوباره وارد شوید")), { code: "auth_final", status: 401 });
   }
   const devRes = await fetchJson(f, `${site.openApi}/api/v1/deviceToken/refresh`, {
     method: "POST",
@@ -186,7 +187,7 @@ export async function refreshQoderGrant(grant, { egress = null, fetchImpl = fetc
     signal,
   });
   if (!devRes.ok || !isRecord(devRes.json)) {
-    throw Object.assign(new Error(`تمدید توکن دستگاه Qoder رد شد (HTTP ${devRes.status})`), {
+    throw Object.assign(new Error(tr("تمدید توکن دستگاه Qoder رد شد (HTTP {status})", { status: devRes.status })), {
       status: devRes.status,
       ...(devRes.status === 401 || devRes.status === 403 ? { code: "auth_final" } : {}),
     });
@@ -195,7 +196,7 @@ export async function refreshQoderGrant(grant, { egress = null, fetchImpl = fetc
   const deviceToken = str(dd.token || dd.access_token);
   const deviceRefresh = str(dd.refresh_token || dd.refreshToken) || devRef;
   const deviceExpires = parseExpiryMs(dd, now()) || now() + 55 * 60_000;
-  if (!deviceToken) throw new Error("پاسخ تمدید Qoder فاقد توکن بود");
+  if (!deviceToken) throw new Error(tr("پاسخ تمدید Qoder فاقد توکن بود"));
 
   if (!grant.deviceChat) {
     const jobRes = await fetchJson(f, `${site.openApi}/api/v1/me/jobToken`, {
@@ -219,7 +220,7 @@ export async function refreshQoderGrant(grant, { egress = null, fetchImpl = fetc
       }
     }
     if (site.id !== "qoder-cn") {
-      throw Object.assign(new Error(`دریافت jobToken از Qoder ناموفق بود (HTTP ${jobRes.status})`), { status: jobRes.status });
+      throw Object.assign(new Error(tr("دریافت jobToken از Qoder ناموفق بود (HTTP {status})", { status: jobRes.status })), { status: jobRes.status });
     }
   }
 
@@ -239,7 +240,7 @@ export async function refreshQoderGrant(grant, { egress = null, fetchImpl = fetc
 const bizCodeOk = (code) => code == null || code === 0 || code === 200 || code === "0" || code === "200";
 
 function unwrapBiz(json, label) {
-  if (!isRecord(json)) throw new Error(`${label}: پاسخ نامعتبر`);
+  if (!isRecord(json)) throw new Error(tr("{label}: پاسخ نامعتبر", { label }));
   if (!bizCodeOk(json.code) || json.success === false) {
     const msg = str(json.msg || json.message || json.error) || `code ${json.code}`;
     throw new Error(`${label}: ${msg.slice(0, 180)}`);
@@ -288,7 +289,7 @@ async function mintProjectApiKey(f, { root, bizAuth, orgId, projId, keyName, isT
   };
   const basePath = `${root}/api/biz/v1/organization/${encodeURIComponent(orgId)}/projects/${encodeURIComponent(projId)}/api_keys`;
   const listRes = await fetchJson(f, `${basePath}?pageSize=50&pageNum=1`, { headers });
-  if (!listRes.ok) throw new Error(`خواندن کلیدهای پروژه ناموفق بود (HTTP ${listRes.status})`);
+  if (!listRes.ok) throw new Error(tr("خواندن کلیدهای پروژه ناموفق بود (HTTP {status})", { status: listRes.status }));
   const listData = unwrapBiz(listRes.json, "api_keys");
   const items = extractKeyList(listData);
   let item = items.find((k) => isRecord(k) && str(k.name || k.apiKeyName) === keyName);
@@ -298,19 +299,19 @@ async function mintProjectApiKey(f, { root, bizAuth, orgId, projId, keyName, isT
       headers,
       body: isTeam ? { name: keyName, keyType: 2 } : { name: keyName },
     });
-    if (!createRes.ok) throw new Error(`ساخت کلید در حساب ناموفق بود (HTTP ${createRes.status})`);
+    if (!createRes.ok) throw new Error(tr("ساخت کلید در حساب ناموفق بود (HTTP {status})", { status: createRes.status }));
     const created = unwrapBiz(createRes.json, "create_api_key");
     item = isRecord(created) ? created : { apiKey: str(created) };
   }
   const directFull = assembleZcodeKey(str(item?.apiKey || item?.id || item?.keyId), item);
   if (directFull && directFull.includes(".")) return directFull;
   const keyId = str(item?.apiKey || item?.id || item?.keyId);
-  if (!keyId) throw new Error("شناسهٔ کلید از حساب ZCode دریافت نشد");
+  if (!keyId) throw new Error(tr("شناسهٔ کلید از حساب ZCode دریافت نشد"));
   const copyRes = await fetchJson(f, `${basePath}/copy/${encodeURIComponent(keyId)}`, { headers });
-  if (!copyRes.ok) throw new Error(`دریافت کلید کامل ناموفق بود (HTTP ${copyRes.status})`);
+  if (!copyRes.ok) throw new Error(tr("دریافت کلید کامل ناموفق بود (HTTP {status})", { status: copyRes.status }));
   const copyData = unwrapBiz(copyRes.json, "copy_api_key");
   const fullKey = assembleZcodeKey(keyId, copyData);
-  if (!fullKey) throw new Error("کلید معتبر از حساب ZCode ساخته نشد");
+  if (!fullKey) throw new Error(tr("کلید معتبر از حساب ZCode ساخته نشد"));
   return fullKey;
 }
 
@@ -337,7 +338,7 @@ export async function mintZcodeApiKey(f, { root, bizAuth }) {
   const custRes = await fetchJson(f, `${root}/api/biz/customer/getCustomerInfo`, {
     headers: { Authorization: bizAuth },
   });
-  if (!custRes.ok) throw new Error(`خواندن اطلاعات سازمان ناموفق بود (HTTP ${custRes.status})`);
+  if (!custRes.ok) throw new Error(tr("خواندن اطلاعات سازمان ناموفق بود (HTTP {status})", { status: custRes.status }));
   const cust = unwrapBiz(custRes.json, "customer");
   const orgs = Array.isArray(cust?.organizations) ? cust.organizations : [];
   const personal = [];
@@ -384,7 +385,7 @@ export async function mintZcodeApiKey(f, { root, bizAuth }) {
       lastErr = err;
     }
   }
-  throw lastErr || new Error("هیچ پروژهٔ فعالی برای صدور کلید در این حساب پیدا نشد");
+  throw lastErr || new Error(tr("هیچ پروژهٔ فعالی برای صدور کلید در این حساب پیدا نشد"));
 }
 
 function extractOpenRouterCode(input) {
@@ -437,7 +438,7 @@ export function createOAuthMint({
     if (flow.status === "pending" && flow.expiresAt && now() >= flow.expiresAt) {
       cleanupFlow(flow);
       flow.status = "failed";
-      flow.error = "مهلت ورود تمام شد؛ دوباره «ورود» را بزنید.";
+      flow.error = tr("مهلت ورود تمام شد؛ دوباره «ورود» را بزنید.");
     }
     return {
       status: flow.status,
@@ -465,7 +466,7 @@ export function createOAuthMint({
   function finishFailed(flow, message) {
     cleanupFlow(flow);
     flow.status = "failed";
-    flow.error = String(message || "ورود ناموفق بود").slice(0, 240);
+    flow.error = String(message || tr("ورود ناموفق بود")).slice(0, 240);
   }
 
   async function startZcode(accountId, method) {
@@ -479,12 +480,12 @@ export function createOAuthMint({
     });
     if (!initRes.ok || !isRecord(initRes.json) || initRes.json.code !== 0 || !isRecord(initRes.json.data)) {
       const msg = str(initRes.json?.msg || initRes.json?.message) || `HTTP ${initRes.status}`;
-      throw new Error(`شروع ورود ZCode ناموفق بود (${msg})`);
+      throw new Error(tr("شروع ورود ZCode ناموفق بود ({detail})", { detail: msg }));
     }
     const d = initRes.json.data;
     const flowId = str(d.flow_id);
     const url = str(d.authorize_url);
-    if (!flowId || !url) throw new Error("پاسخ شروع ورود ZCode ناقص بود");
+    if (!flowId || !url) throw new Error(tr("پاسخ شروع ورود ZCode ناقص بود"));
     const expiresAt = Number(d.expires_at) > 0 ? (d.expires_at > 1e12 ? d.expires_at : d.expires_at * 1_000) : now() + 10 * 60_000;
     const intervalMs = Math.max(2_000, (Number(d.poll_interval_sec) || 2) * 1_000);
     const flow = { status: "pending", method, url, expiresAt, cancelled: false, timer: null };
@@ -492,7 +493,7 @@ export function createOAuthMint({
 
     const step = async () => {
       if (flow.cancelled || flows.get(accountId) !== flow) return;
-      if (now() >= flow.expiresAt) return finishFailed(flow, "مهلت ورود ZCode تمام شد");
+      if (now() >= flow.expiresAt) return finishFailed(flow, tr("مهلت ورود ZCode تمام شد"));
       try {
         const pollRes = await fetchJson(fetchFor(accountId), `${ZCODE_ORIGIN}/api/v1/oauth/cli/poll/${encodeURIComponent(flowId)}`, {
           headers: { Authorization: `Bearer ${pollToken}` },
@@ -501,7 +502,7 @@ export function createOAuthMint({
         if (pollRes.ok && isRecord(pollRes.json) && pollRes.json.code === 0 && isRecord(pollRes.json.data)) {
           const pd = pollRes.json.data;
           const st = str(pd.status);
-          if (st === "failed") return finishFailed(flow, str(pollRes.json.msg) || "ورود ZCode رد شد");
+          if (st === "failed") return finishFailed(flow, str(pollRes.json.msg) || tr("ورود ZCode رد شد"));
           if (st === "ready") {
             const zcodeJwt = str(pd.token);
             const user = isRecord(pd.user) ? pd.user : {};
@@ -513,19 +514,19 @@ export function createOAuthMint({
             let root = "";
             if (provider === "zai") {
               const oauthToken = str(pd.zai?.access_token || pd.zai?.accessToken);
-              if (!oauthToken) return finishFailed(flow, "توکن Z.ai از ZCode دریافت نشد");
+              if (!oauthToken) return finishFailed(flow, tr("توکن Z.ai از ZCode دریافت نشد"));
               const loginRes = await fetchJson(fetchFor(accountId), "https://api.z.ai/api/auth/z/login", {
                 method: "POST",
                 body: { token: oauthToken },
               });
               const loginData = unwrapBiz(loginRes.json, "zai login");
               bizJwt = str(loginData?.access_token || loginData?.accessToken);
-              if (!bizJwt) return finishFailed(flow, "توکن تجاری Z.ai دریافت نشد");
+              if (!bizJwt) return finishFailed(flow, tr("توکن تجاری Z.ai دریافت نشد"));
               bizAuth = `Bearer ${bizJwt}`;
               root = "https://api.z.ai";
             } else {
               const siteToken = str(pd.bigmodel?.access_token || pd.bigmodel?.accessToken);
-              if (!siteToken) return finishFailed(flow, "توکن BigModel از ZCode دریافت نشد");
+              if (!siteToken) return finishFailed(flow, tr("توکن BigModel از ZCode دریافت نشد"));
               bizAuth = /^bearer\s+/i.test(siteToken) ? siteToken : `Bearer ${siteToken}`;
               root = "https://bigmodel.cn";
             }
@@ -539,7 +540,7 @@ export function createOAuthMint({
             });
           }
         } else if (pollRes.status >= 400 && pollRes.status < 500 && pollRes.status !== 408 && pollRes.status !== 429) {
-          return finishFailed(flow, `خطا در بررسی ورود ZCode (HTTP ${pollRes.status})`);
+          return finishFailed(flow, tr("خطا در بررسی ورود ZCode (HTTP {status})", { status: pollRes.status }));
         }
       } catch (err) {
         if (flow.cancelled || flows.get(accountId) !== flow) return;
@@ -573,14 +574,14 @@ export function createOAuthMint({
       },
     });
     if (!initRes.ok || !isRecord(initRes.json)) {
-      throw new Error(`شروع ورود StepCode ناموفق بود (HTTP ${initRes.status})`);
+      throw new Error(tr("شروع ورود StepCode ناموفق بود (HTTP {status})", { status: initRes.status }));
     }
     const d = isRecord(initRes.json.data) ? initRes.json.data : initRes.json;
     if (d.status !== undefined && d.status !== 0 && d.status !== "0") {
-      throw new Error(`شروع ورود StepCode رد شد (${str(d.message || d.msg) || d.status})`);
+      throw new Error(tr("شروع ورود StepCode رد شد ({detail})", { detail: str(d.message || d.msg) || d.status }));
     }
     const flowId = str(d.flow_id);
-    if (!flowId) throw new Error("شناسهٔ ورود StepCode دریافت نشد");
+    if (!flowId) throw new Error(tr("شناسهٔ ورود StepCode دریافت نشد"));
     const url = str(d.authorize_url) || `${site.authBase}/cli-login-remote?flow_id=${encodeURIComponent(flowId)}`;
     const expiresRaw = Number(d.expires_at) || 0;
     const expiresAt = expiresRaw > 1e12 ? expiresRaw : expiresRaw > 0 ? expiresRaw * 1_000 : now() + 10 * 60_000;
@@ -590,7 +591,7 @@ export function createOAuthMint({
 
     const step = async () => {
       if (flow.cancelled || flows.get(accountId) !== flow) return;
-      if (now() >= flow.expiresAt) return finishFailed(flow, "مهلت ورود StepCode تمام شد");
+      if (now() >= flow.expiresAt) return finishFailed(flow, tr("مهلت ورود StepCode تمام شد"));
       try {
         const pollRes = await fetchJson(fetchFor(accountId), `${site.authBase}/api/stdhttp/v1/cli-login/poll/${encodeURIComponent(flowId)}`, {
           headers: { Authorization: `Bearer ${pollToken}` },
@@ -600,11 +601,11 @@ export function createOAuthMint({
           const pd = isRecord(pollRes.json.data) ? pollRes.json.data : pollRes.json;
           const state = str(pd.state || pd.status).toLowerCase();
           if (state === "failed" || state === "expired" || state === "rejected") {
-            return finishFailed(flow, str(pd.message || pd.msg) || "ورود StepCode رد شد");
+            return finishFailed(flow, str(pd.message || pd.msg) || tr("ورود StepCode رد شد"));
           }
           if (state === "ready" || state === "succeeded" || state === "success") {
             const apiKey = str(pd.credential?.api_key || pd.credential?.apiKey || pd.api_key);
-            if (!apiKey) return finishFailed(flow, "کلید API از StepCode دریافت نشد");
+            if (!apiKey) return finishFailed(flow, tr("کلید API از StepCode دریافت نشد"));
             const uid = str(pd.uid || pd.user?.uid || pd.user?.id);
             const email = str(pd.user?.email || pd.email);
             const name = str(pd.user?.name || pd.name) || (uid ? `stepfun-${uid.slice(0, 8)}` : "");
@@ -618,7 +619,7 @@ export function createOAuthMint({
             });
           }
         } else if (pollRes.status >= 400 && pollRes.status < 500 && pollRes.status !== 408 && pollRes.status !== 429) {
-          return finishFailed(flow, `خطا در بررسی ورود StepCode (HTTP ${pollRes.status})`);
+          return finishFailed(flow, tr("خطا در بررسی ورود StepCode (HTTP {status})", { status: pollRes.status }));
         }
       } catch {
         // transient network error; retry on next tick
@@ -635,7 +636,7 @@ export function createOAuthMint({
 
   async function exchangeOpenRouter(accountId, flow, rawInput) {
     const code = extractOpenRouterCode(rawInput);
-    if (!code) throw new Error("کد یا آدرس برگشتی OpenRouter معتبر نیست؛ آدرس کامل مرورگر (حاوی ?code=...) را بچسبانید.");
+    if (!code) throw new Error(tr("کد یا آدرس برگشتی OpenRouter معتبر نیست؛ آدرس کامل مرورگر (حاوی ?code=...) را بچسبانید."));
     const res = await fetchJson(fetchFor(accountId), "https://openrouter.ai/api/v1/auth/keys", {
       method: "POST",
       body: {
@@ -646,10 +647,10 @@ export function createOAuthMint({
     });
     if (!res.ok || !isRecord(res.json)) {
       const detail = str(res.json?.error?.message || res.json?.message) || `HTTP ${res.status}`;
-      throw new Error(`صدور کلید از OpenRouter رد شد (${detail})`);
+      throw new Error(tr("صدور کلید از OpenRouter رد شد ({detail})", { detail }));
     }
     const key = str(res.json.key || res.json.data?.key);
-    if (!key) throw new Error("کلید API در پاسخ OpenRouter نبود");
+    if (!key) throw new Error(tr("کلید API در پاسخ OpenRouter نبود"));
     finishReady(accountId, flow, key, { vendor: "openrouter" });
     return publicStatus(flow);
   }
@@ -665,7 +666,7 @@ export function createOAuthMint({
       url: "",
       expiresAt: now() + 10 * 60_000,
       needsCodePaste: true,
-      hint: "در صفحهٔ OpenRouter اجازهٔ ساخت کلید بدهید؛ اگر مرورگر روی دستگاه دیگری است، آدرس نهایی مرورگر (حاوی ?code=...) را در کادر زیر بچسبانید.",
+      hint: tr("در صفحهٔ OpenRouter اجازهٔ ساخت کلید بدهید؛ اگر مرورگر روی دستگاه دیگری است، آدرس نهایی مرورگر (حاوی ?code=...) را در کادر زیر بچسبانید."),
       cancelled: false,
       server: null,
     };
@@ -682,7 +683,7 @@ export function createOAuthMint({
             }
             await exchangeOpenRouter(accountId, flow, code);
             res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
-            res.end("<!doctype html><meta charset='utf-8'><title>متصل شد</title><body style='font-family:sans-serif;text-align:center;padding:3rem'><h2>کلید OpenRouter صادر و ذخیره شد. می‌توانید این تب را ببندید.</h2></body>");
+            res.end(`<!doctype html><meta charset='utf-8'><title>${tr("متصل شد")}</title><body style='font-family:sans-serif;text-align:center;padding:3rem'><h2>${tr("کلید OpenRouter صادر و ذخیره شد. می‌توانید این تب را ببندید.")}</h2></body>`);
           } catch (err) {
             finishFailed(flow, err?.message || err);
             res.writeHead(400, { "Content-Type": "text/plain; charset=utf-8" });
@@ -724,13 +725,13 @@ export function createOAuthMint({
 
     const step = async () => {
       if (flow.cancelled || flows.get(accountId) !== flow) return;
-      if (now() >= flow.expiresAt) return finishFailed(flow, "مهلت ورود Qoder تمام شد");
+      if (now() >= flow.expiresAt) return finishFailed(flow, tr("مهلت ورود Qoder تمام شد"));
       try {
         const f = fetchFor(accountId);
         const pollUrl = `${site.openApi}/api/v1/deviceToken/poll?nonce=${encodeURIComponent(nonce)}&verifier=${encodeURIComponent(verifier)}&challenge_method=S256`;
         const pollRes = await fetchJson(f, pollUrl, { headers: uaHeaders });
         if (flow.cancelled || flows.get(accountId) !== flow) return;
-        if (pollRes.status === 403) return finishFailed(flow, "درخواست ورود Qoder توسط کاربر رد شد");
+        if (pollRes.status === 403) return finishFailed(flow, tr("درخواست ورود Qoder توسط کاربر رد شد"));
         if (pollRes.ok && isRecord(pollRes.json)) {
           const pd = isRecord(pollRes.json.data) ? pollRes.json.data : pollRes.json;
           const deviceToken = str(pd.token || pd.access_token);
@@ -758,7 +759,7 @@ export function createOAuthMint({
             } else if (site.id === "qoder-cn" && jobRes.status >= 400 && jobRes.status < 500) {
               deviceChat = true;
             } else if (!jobRes.ok) {
-              return finishFailed(flow, `دریافت توکن نشست Qoder ناموفق بود (HTTP ${jobRes.status})`);
+              return finishFailed(flow, tr("دریافت توکن نشست Qoder ناموفق بود (HTTP {status})", { status: jobRes.status }));
             }
 
             let email = "";
@@ -816,22 +817,22 @@ export function createOAuthMint({
   return {
     async start(accountId, method) {
       const spec = oauthMintMethodOf(method);
-      if (!spec) throw new Error(`روش ورود ناشناخته: ${method}`);
+      if (!spec) throw new Error(tr("روش ورود ناشناخته: {method}", { method }));
       cleanupFlow(flows.get(accountId));
       flows.delete(accountId);
       if (method === "zcode-zai" || method === "zcode-bigmodel") return startZcode(accountId, method);
       if (method === "stepcode" || method === "stepcode-oversea") return startStepcode(accountId, method);
       if (method === "openrouter") return startOpenRouter(accountId);
       if (method === "qoder" || method === "qoder-cn") return startQoder(accountId, method);
-      throw new Error(`روش ورود پشتیبانی نشده: ${method}`);
+      throw new Error(tr("روش ورود پشتیبانی نشده: {method}", { method }));
     },
     status(accountId) {
       return publicStatus(flows.get(accountId));
     },
     async submit(accountId, codeOrUrl) {
       const flow = flows.get(accountId);
-      if (!flow || flow.status !== "pending") throw new Error("هیچ جریان ورودی در انتظار کد نیست؛ دوباره «ورود» را بزنید.");
-      if (flow.method !== "openrouter") throw new Error("این روش ورود به‌صورت خودکار تأیید می‌شود و نیازی به چسباندن کد ندارد.");
+      if (!flow || flow.status !== "pending") throw new Error(tr("هیچ جریان ورودی در انتظار کد نیست؛ دوباره «ورود» را بزنید."));
+      if (flow.method !== "openrouter") throw new Error(tr("این روش ورود به‌صورت خودکار تأیید می‌شود و نیازی به چسباندن کد ندارد."));
       return exchangeOpenRouter(accountId, flow, codeOrUrl);
     },
     cancel(accountId) {

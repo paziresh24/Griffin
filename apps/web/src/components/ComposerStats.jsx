@@ -5,7 +5,7 @@ import { toast } from "sonner";
 import { api } from "../api.js";
 import { loadLevel } from "../host-health.js";
 import { EngineLogo, engineLogoId, engineIconSrc } from "./EngineLogo.jsx";
-import { isRtl, locale, num, t } from "../i18n.js";
+import { isRtl, locale, num, t, tWindow } from "../i18n.js";
 import { clockLabel } from "../elapsed.js";
 
 // The server's live resources (GET /api/host) behind the sidebar's alert line (HostNotice), and the
@@ -343,7 +343,7 @@ export function UsageRing({ chatId, running, provider = null }) {
                       .map((w, i) => (
                         <div key={i} className="kc-usage-limit">
                           <div className="kc-usage-head">
-                            <span>{w.label}</span>
+                            <span>{tWindow(w.label)}</span>
                             <span className="ltr kc-usage-num">{w.pct == null ? "—" : t("{fa}٪", { fa: fa(w.pct) })}</span>
                           </div>
                           <Bar percent={w.pct} />

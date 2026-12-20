@@ -4,6 +4,7 @@ import net from "node:net";
 import { Readable } from "node:stream";
 import tls from "node:tls";
 import { connectTunnel } from "./egress.mjs";
+import { tr } from "./i18n.mjs";
 
 // One account, one exit (owner 2026-11-25: five subscription Claude accounts were banned and every one
 // of them had been used through Griffin; a rotating exit shared by every account and every install is
@@ -64,7 +65,7 @@ export async function assertEgress(egress, { connect = tcpConnect, timeoutMs = 4
     port = Number(u.port) || (u.protocol === "https:" ? 443 : u.protocol.startsWith("socks") ? 1080 : 80);
     if (!host) throw new Error("no host");
   } catch {
-    return { ok: false, reason: "bad_proxy", error: `آدرس پروکسی نامعتبر است: ${url}` };
+    return { ok: false, reason: "bad_proxy", error: tr("آدرس پروکسی نامعتبر است: {url}", { url }) };
   }
   let verdict = "ok";
   let timer;
@@ -87,7 +88,9 @@ export async function assertEgress(egress, { connect = tcpConnect, timeoutMs = 4
     return {
       ok: false,
       reason: "egress_down",
-      error: `پروکسی این اکانت در دسترس نیست (${host}:${port}${verdict === "timeout" ? "، بی‌پاسخ" : ""}). برای اینکه درخواست از آی‌پی سرور بیرون نزند، ارسال متوقف شد.`,
+      error: verdict === "timeout"
+        ? tr("پروکسی این اکانت در دسترس نیست ({host}:{port}، بی‌پاسخ). برای اینکه درخواست از آی‌پی سرور بیرون نزند، ارسال متوقف شد.", { host, port })
+        : tr("پروکسی این اکانت در دسترس نیست ({host}:{port}). برای اینکه درخواست از آی‌پی سرور بیرون نزند، ارسال متوقف شد.", { host, port }),
     };
   }
   return { ok: true, via: url };

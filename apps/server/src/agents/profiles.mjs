@@ -6,6 +6,7 @@ import {
   filterTools,
   isSpecialistTool,
 } from "./registry.mjs";
+import { tr } from "../i18n.mjs";
 
 // Re-export for callers that need the specialist check without importing registry internals.
 export { isSpecialistTool } from "./registry.mjs";
@@ -283,7 +284,7 @@ export function publicProfile(profile) {
   return {
     id: profile.id,
     label: profile.label,
-    domain: profile.domain,
+    domain: tr(profile.domain),
     blurb: profile.blurb || "",
     instructions: profile.instructions || profile.meta?.instructions || "",
     provider: profile.provider || "cursor",
@@ -297,7 +298,7 @@ export function publicProfile(profile) {
     builtIn: Boolean(profile.built_in ?? profile.builtIn),
     callers: Object.entries(profile.meta?.callers || {}).map(([callerId, quota]) => ({
       id: callerId,
-      label: CALLER_LABELS[callerId] || callerId,
+      label: tr(CALLER_LABELS[callerId] || callerId),
       tools: quota.tools,
     })),
     updatedAt: profile.updated_at || profile.updatedAt || null,

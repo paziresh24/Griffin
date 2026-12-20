@@ -38,6 +38,7 @@ export const WAKE_TOOLS = new Set(["later", "jobs_create", "jobs_run", "delegate
  * The note that sends the turn on. Only Claude Code has «Bash run_in_background»; every other engine is
  * told to use `later` (the chat's own reminder) — naming a tool it does not have sent it looking for one.
  */
+// i18n-ignore-start: prompt for the model
 export function followThroughNudge({ claude = false } = {}) {
   const wait = claude
     ? "یک کار پس‌زمینه بگذار که تا تمام شدن آن صبر کند و بعد خودش تمام شود (Bash با run_in_background و یک حلقهٔ until که وضعیت را هر چند ثانیه می‌خواند، با سقف زمان)؛ با تمام شدنش دوباره بیدار می‌شوی و ادامه می‌دهی. برای انتظاری بیشتر از چند دقیقه later {in, text} بگذار."
@@ -48,4 +49,5 @@ export function followThroughNudge({ claude = false } = {}) {
     "اگر واقعاً مانعی هست که فقط Owner برمی‌دارد، همان را دقیق بگو. جواب قبلی‌ات را تکرار نکن؛ فقط ادامه و نتیجه را بنویس."
   );
 }
+// i18n-ignore-end
 export const FOLLOW_THROUGH_NUDGE = followThroughNudge({ claude: true });

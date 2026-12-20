@@ -91,6 +91,7 @@ export function buildCheckpoint(messages = []) {
     .filter(([id, call]) => ASK_TOOLS.has(call.name) && !answered.has(id))
     .map(([, call]) => `${call.name}(${clip(call.args, 160)})`);
 
+  // i18n-ignore-start: checkpoint for the model
   const lines = [];
   if (goal.trim()) lines.push(`هدف فعلی (آخرین درخواست در این بخش): ${clip(goal, 400)}`);
   if (openAsks.length) lines.push(`پرسش‌های بی‌پاسخ (در این بخش جوابی برنگشت — پیش از ادامه وضعیتشان را بسنج): ${openAsks.join("; ")}`);
@@ -101,4 +102,5 @@ export function buildCheckpoint(messages = []) {
     text: lines.length ? `[نقطهٔ بازیابی قطعی — با کد ساخته شد، نه با مدل]\n${lines.join("\n")}` : "",
     stats: { resources: resources.size, openAsks: openAsks.length, failures: failures.length, confirmed: confirmed.length },
   };
+  // i18n-ignore-end
 }

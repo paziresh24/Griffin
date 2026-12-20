@@ -2,6 +2,7 @@ import { randomBytes } from "node:crypto";
 import { inertText, maskText } from "./redact.mjs";
 import { rootChatOf } from "./agents/profiles.mjs";
 import { genv } from "./env.mjs";
+import { tr } from "./i18n.mjs";
 
 // Unified Work Cases (cross-thread convergence across Owner web workspace, Telegram Mother chats,
 // Peer-Agent /mcp tasks, Ops incidents, and task refs).
@@ -104,7 +105,7 @@ export function createWorkCases({ store, runner = null } = {}) {
     const id = `wc_${randomBytes(4).toString("hex")}`;
     const at = now();
     db.prepare("INSERT INTO work_cases (id, title, status, summary, owner_chat_id, created_at, updated_at) VALUES (?, ?, 'open', '', ?, ?, ?)")
-      .run(id, String(title || "پروندهٔ مشترک").slice(0, 120), ownerChatId, at, at);
+      .run(id, String(title || tr("پروندهٔ مشترک")).slice(0, 120), ownerChatId, at, at);
     addKeys(id, keys);
     return caseRow(id);
   }
@@ -118,7 +119,7 @@ export function createWorkCases({ store, runner = null } = {}) {
     const chat = store.getChat(chatId);
     if (!chat || !caseRow(caseId)) return null;
     const r = role || roleFor(chat);
-    const label = who || (r === "owner" ? "فضای کار" : chat.title || chat.caller || "گفتگو");
+    const label = who || (r === "owner" ? tr("فضای کار") : chat.title || chat.caller || tr("گفتگو"));
     db.prepare("INSERT OR IGNORE INTO case_links (case_id, chat_id, role, who, last_seen_entry_id, created_at) VALUES (?, ?, ?, ?, 0, ?)")
       .run(String(caseId), String(chatId), r, String(label).slice(0, 80), now());
     if (r === "owner") {
@@ -215,6 +216,7 @@ export function createWorkCases({ store, runner = null } = {}) {
       store.setKv(thirdPartyKey(chatId), { at: now(), from: `case:${wc.id}` });
     }
     const fence = (t) => "`".repeat(Math.max(2, ...[...String(t).matchAll(/`+/g)].map((m) => m[0].length)) + 1);
+    // i18n-ignore-start: case context for the model
     const sibLines = siblings
       .map((s) => `- [${s.role}] ${ownerHere || sameChain(chatId, s.chat_id) ? `«${s.title || s.who}»` : "(گفتگوی دیگر)"} (${runner?.isActive?.(s.chat_id) ? "در حال کار" : "آزاد"})`)
       .join("\n");
@@ -230,6 +232,7 @@ export function createWorkCases({ store, runner = null } = {}) {
       entryLines ? `به‌روزرسانی‌های تازه از سایر گفتگوهای همین پرونده:\n${entryLines}` : "",
       "برای ثبت تصمیم/نتیجه و باخبر کردن سایر گفتگوهای این پرونده از case_post استفاده کن.",
     ].filter(Boolean).join("\n");
+    // i18n-ignore-end
   }
 
   function tools(chatId) {
@@ -255,7 +258,7 @@ export function createWorkCases({ store, runner = null } = {}) {
           if (args.caseId && !caseVisible(args.caseId, canSee)) return { error: "unknown caseId" };
           let wc = args.caseId ? caseRow(args.caseId) : findCaseByChat(chatId);
           if (!wc && args.chatId) wc = findCaseByChat(args.chatId);
-          if (!wc) wc = createCase({ title: args.title || chat?.title || "پروندهٔ مشترک", ownerChatId: r === "owner" ? chatId : null, keys: args.keys || [] });
+          if (!wc) wc = createCase({ title: args.title || chat?.title || tr("پروندهٔ مشترک"), ownerChatId: r === "owner" ? chatId : null, keys: args.keys || [] });
           else if (args.keys?.length && r === "owner") addKeys(wc.id, args.keys);
           linkChat(wc.id, chatId);
           if (args.chatId) linkChat(wc.id, String(args.chatId));
@@ -335,7 +338,7 @@ export function workCaseRoutes(api, { store, workCases, canUserAccessChat }) {
     if (body.caseId && !wc.caseVisible(String(body.caseId), canSee)) return c.json({ error: "case not found" }, 404);
     let existing = body.caseId ? { id: String(body.caseId) } : wc.findCaseByChat(chat.id) || (sibling ? wc.findCaseByChat(sibling) : null);
     if (existing && canSee && !wc.caseVisible(existing.id, canSee)) existing = null;
-    if (!existing) existing = wc.createCase({ title: body.title || chat.title || "پروندهٔ مشترک", ownerChatId: canSee ? null : chat.id, keys: canSee ? [] : Array.isArray(body.keys) ? body.keys : [] });
+    if (!existing) existing = wc.createCase({ title: body.title || chat.title || tr("پروندهٔ مشترک"), ownerChatId: canSee ? null : chat.id, keys: canSee ? [] : Array.isArray(body.keys) ? body.keys : [] });
     wc.linkChat(existing.id, chat.id);
     if (sibling) wc.linkChat(existing.id, sibling);
     return c.json({ workCase: wc.getChatCase(chat.id, { canSee }) });

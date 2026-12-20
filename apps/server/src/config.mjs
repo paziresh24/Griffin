@@ -5,6 +5,7 @@ import { tr } from "./i18n.mjs";
 // set an install up). Each one is still read through genv(), so the env stays the fallback; a
 // value set here (kv "config") wins. live:false ones are read once at start — the UI says so and
 // offers a restart. Paths, ports and the broker socket stay deploy-time on purpose.
+// i18n-dynamic-start
 export const CONFIG_SCHEMA = [
   { key: "LANGUAGE", label: "زبان پیش‌فرض این نصب: fa = فارسی، en = انگلیسی. پیام‌های سرور، تلگرام و صفحهٔ کسی که خودش زبانی انتخاب نکرده با همین است؛ هر کس از منوی کاربر یا تنظیمات زبان خودش را عوض می‌کند. اولین راه‌اندازی خودکار تعیینش می‌کند", options: ["fa", "en"], live: true },
   { key: "SIGNATURE", label: "امضای زیر پیام‌هایی که دستیار می‌فرستد (پیش‌فرض: «— نام دستیار»). {name} = نام دستیار، {owner} = نام شما، {product} = نام محصول؛ مثلاً «— {name}، دستیارِ {owner} · {product}»", live: true },
@@ -114,6 +115,7 @@ export const CONFIG_SCHEMA = [
   { key: "WORKER_MODELS", label: "مدل‌های پیشنهادی کارگران موازی (هر خط یا با ویرگول: account:model؛ خالی = انتخاب خودکار از موتورهای سبک نصب)", live: true },
   { key: "SUBAGENT_MODEL", label: "مدل پیش‌فرض ساب‌ایجنت‌های داخلی Claude (پیش‌فرض haiku تا Opus/Sonnet کارهای جست‌وجو و جمع‌آوری را به مدل سبک و سریع بسپارند؛ off = هم‌مدل با والد)", live: true },
 ];
+// i18n-dynamic-end
 const KEYS = new Set(CONFIG_SCHEMA.map((c) => c.key));
 // Old values a setting still accepts, mapped to today's (TELEGRAM_DM_MODE's assistant mode had another name).
 const LEGACY_VALUES = { TELEGRAM_DM_MODE: { iris: "assistant" } }; // leak-check: allow (stored by older installs)

@@ -19,6 +19,7 @@ import { spawn } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { tr } from "./i18n.mjs";
 
 export const OFFSITE_SECRETS = { accessKey: "backup/s3-access-key", secretKey: "backup/s3-secret-key", password: "backup/password" };
 const DAY = 24 * 3600_000;
@@ -126,13 +127,13 @@ export function createOffsite({ dataDir, dbFile, backupDir = path.join(dataDir, 
     const s = settings();
     if (!s.configured) {
       return s.partly
-        ? { level: "warn", title: "بکاپ بیرون از سرور نیمه‌کاره تنظیم شده؛ کم است: {missing}", vars: { missing: s.missing.join("، ") } }
-        : { level: "warn", title: "بکاپ گفتگوها فقط روی دیسک همین سرور است؛ اگر دیسک خراب شود، بکاپ هم از دست می‌رود", detail: "BACKUP_S3_URL و سه سکرت backup/s3-access-key، backup/s3-secret-key و backup/password را در تنظیمات بگذارید" };
+        ? { level: "warn", title: tr("بکاپ بیرون از سرور نیمه‌کاره تنظیم شده؛ کم است: {missing}"), vars: { missing: s.missing.join(tr("، ")) } }
+        : { level: "warn", title: tr("بکاپ گفتگوها فقط روی دیسک همین سرور است؛ اگر دیسک خراب شود، بکاپ هم از دست می‌رود"), detail: tr("BACKUP_S3_URL و سه سکرت backup/s3-access-key، backup/s3-secret-key و backup/password را در تنظیمات بگذارید") };
     }
     const l = last();
-    if (l && !l.ok) return { level: "error", title: "بکاپ بیرون از سرور ناموفق بود", detail: l.error };
+    if (l && !l.ok) return { level: "error", title: tr("بکاپ بیرون از سرور ناموفق بود"), detail: l.error };
     const okAt = l?.ok ? Date.parse(l.at) : null;
-    if (okAt && everyHours && now() - okAt > everyHours * 2 * 3600_000) return { level: "warn", title: "آخرین بکاپ بیرون از سرور {h} ساعت پیش است", vars: { h: Math.round((now() - okAt) / 3600_000) } };
+    if (okAt && everyHours && now() - okAt > everyHours * 2 * 3600_000) return { level: "warn", title: tr("آخرین بکاپ بیرون از سرور {h} ساعت پیش است"), vars: { h: Math.round((now() - okAt) / 3600_000) } };
     return null;
   }
 

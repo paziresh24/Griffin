@@ -11,6 +11,7 @@ import { genv } from "../env.mjs";
 import { hardenedEnv } from "../claude-safety.mjs";
 import { accountEgressEnv } from "../account-egress.mjs";
 import { maskText } from "../redact.mjs";
+import { tr } from "../i18n.mjs";
 import { createTurnGate, gateAgent, maxTurnsFromEnv } from "./turn-gate.mjs";
 import { resetFromText } from "../plan-fallback.mjs";
 
@@ -87,7 +88,7 @@ export const versionAtLeast = (version, min) => {
   return true;
 };
 
-const notSignedIn = (flavor) => flavor.notSignedIn || `این حساب هنوز وارد نشده؛ «ورود» ${flavor.label} را بزنید.`;
+const notSignedIn = (flavor) => (flavor.notSignedIn ? tr(flavor.notSignedIn) : tr("این حساب هنوز وارد نشده؛ «ورود» {label} را بزنید.", { label: flavor.label }));
 const authError = (flavor) => Object.assign(new Error(notSignedIn(flavor)), { code: "auth" });
 
 /** JSON-RPC over the stdio of one ACP agent; restarts on the next call after it exits. */
@@ -134,7 +135,7 @@ export function createAcpConnection({ flavor, bin, env, args, prepare = () => {}
       for (const p of pending.values()) p.reject(error);
       pending.clear();
     };
-    proc.once("error", (e) => gone(e?.code === "ENOENT" ? Object.assign(new Error(`باینری ${flavor.binary?.name || flavor.key} نصب نیست؛ ${flavor.installHint || "آن را نصب کنید"}`), { code: "engine_unavailable" }) : e));
+    proc.once("error", (e) => gone(e?.code === "ENOENT" ? Object.assign(new Error(tr("باینری {name} نصب نیست؛ {hint}", { name: flavor.binary?.name || flavor.key, hint: tr(flavor.installHint || "آن را نصب کنید") })), { code: "engine_unavailable" }) : e));
     proc.once("close", (code) => gone(new Error(`${flavor.key} acp exited (${code})${stderrTail ? `: ${stderrTail.trim().slice(-300)}` : ""}`)));
   }
 
@@ -359,7 +360,7 @@ export function createAcpAuth(flavor, { dataDir = "", binary = "", egressOf = ()
   const runEnv = { ...env, ...(dataDir ? { GRIFFIN_DATA: dataDir } : {}) };
   const signedIn = new Map(); // id -> { value, at }
   const bin = () => resolveAcpBinary(flavor, { customBin: binary, env });
-  const missing = `باینری ${flavor.binary?.name || flavor.key} نصب نیست؛ ${flavor.installHint || "آن را نصب کنید"}`;
+  const missing = tr("باینری {name} نصب نیست؛ {hint}", { name: flavor.binary?.name || flavor.key, hint: tr(flavor.installHint || "آن را نصب کنید") });
   const readExtra = (id) => {
     try {
       const info = flavor.readIdentity?.(id, runEnv);
@@ -418,7 +419,7 @@ export function createAcpAuth(flavor, { dataDir = "", binary = "", egressOf = ()
         const c = connectionFor(flavor, id, { bin: bin(), egress: egressOf(id), spawnImpl, env: runEnv });
         await c.ensure();
         const m = c.authMethods.find((x) => x.type === "terminal");
-        if (!m) throw new Error(`${flavor.label} ورود ترمینالی ندارد؛ یا قبلاً وارد شده یا با کلید (env) کار می‌کند.`);
+        if (!m) throw new Error(tr("{label} ورود ترمینالی ندارد؛ یا قبلاً وارد شده یا با کلید (env) کار می‌کند.", { label: flavor.label }));
         login = { linkRe: /https?:\/\/\S+/ };
         if (m.command) {
           runBin = m.command;
@@ -448,8 +449,8 @@ export function createAcpAuth(flavor, { dataDir = "", binary = "", egressOf = ()
         proc.once("error", (e) => reject(e?.code === "ENOENT" ? new Error(missing) : e));
         // A program that is already signed in prints «Logged in to …» and exits 0 without a link (Kimi Code):
         // that is the sign-in, not a failure.
-        proc.once("close", (code) => (code === 0 && !flow.url ? resolve() : reject(new Error(errText.trim().slice(-200) || `${flavor.key} لینک ورود نداد`))));
-        setTimeout(() => reject(new Error(`${flavor.key} تا ۳۰ ثانیه لینک ورود نداد`)), 30_000).unref?.();
+        proc.once("close", (code) => (code === 0 && !flow.url ? resolve() : reject(new Error(errText.trim().slice(-200) || tr("{key} لینک ورود نداد", { key: flavor.key })))));
+        setTimeout(() => reject(new Error(tr("{key} تا ۳۰ ثانیه لینک ورود نداد", { key: flavor.key }))), 30_000).unref?.();
       });
       proc.once("close", (code) => {
         if (flows.get(id) !== flow || flow.status !== "pending") return;
@@ -466,7 +467,7 @@ export function createAcpAuth(flavor, { dataDir = "", binary = "", egressOf = ()
           });
         } else {
           flow.status = "failed";
-          flow.error = (errText.trim().split("\n").pop() || `ورود انجام نشد (${code})`).slice(0, 300);
+          flow.error = (errText.trim().split("\n").pop() || tr("ورود انجام نشد ({code})", { code })).slice(0, 300);
         }
       });
       try {
@@ -480,13 +481,13 @@ export function createAcpAuth(flavor, { dataDir = "", binary = "", egressOf = ()
     // The pasted code, or the full address of the page the sign-in lands on: the program accepts either.
     async submit(id, input) {
       const flow = flows.get(id);
-      if (!flow || flow.status !== "pending") throw new Error(`ورودی در جریان نیست؛ «ورود» ${flavor.label} را دوباره بزنید.`);
+      if (!flow || flow.status !== "pending") throw new Error(tr("ورودی در جریان نیست؛ «ورود» {label} را دوباره بزنید.", { label: flavor.label }));
       if (now() >= flow.expiresAt) {
-        end(flow, { status: "failed", error: "مهلت ورود تمام شد؛ دوباره شروع کنید." });
+        end(flow, { status: "failed", error: tr("مهلت ورود تمام شد؛ دوباره شروع کنید.") });
         throw new Error(flow.error);
       }
       const text = String(input || "").trim();
-      if (!text) throw new Error("کد یا آدرس صفحهٔ بعد از ورود را بگذارید.");
+      if (!text) throw new Error(tr("کد یا آدرس صفحهٔ بعد از ورود را بگذارید."));
       flow.proc.stdin.write(`${text}\n`);
       for (let i = 0; i < 150 && flow.status === "pending"; i++) await new Promise((r) => setTimeout(r, 100));
       if (flow.status === "failed") throw new Error(flow.error);
@@ -495,7 +496,7 @@ export function createAcpAuth(flavor, { dataDir = "", binary = "", egressOf = ()
     status(id) {
       const flow = flows.get(id);
       if (!flow) return { status: "idle" };
-      if (flow.status === "pending" && now() >= flow.expiresAt) end(flow, { status: "failed", error: "مهلت ورود تمام شد؛ دوباره شروع کنید." });
+      if (flow.status === "pending" && now() >= flow.expiresAt) end(flow, { status: "failed", error: tr("مهلت ورود تمام شد؛ دوباره شروع کنید.") });
       return { plan: flavor.plan, status: flow.status, ...(flow.url ? { url: flow.url } : {}), ...(flow.output && !flow.url ? { output: flow.output } : {}), ...(flow.error ? { error: flow.error } : {}), expiresAt: flow.expiresAt };
     },
     identity(id) {
@@ -925,7 +926,7 @@ export function createAcpProvider(flavor, { id, defaultModel = flavor.defaultMod
                   await c.request("session/resume", { sessionId, ...sessionParams }).catch(() => c.request("session/load", { sessionId, ...sessionParams }));
                   mcp.remember(sessionId);
                   await applyModel();
-                  promptText = "(سیستم) اتصال مدل وسط کار قطع شد و ساکت ماند. همان کار را از همان‌جا ادامه بده؛ کارهایی را که انجام شده تکرار نکن.";
+                  promptText = "(سیستم) اتصال مدل وسط کار قطع شد و ساکت ماند. همان کار را از همان‌جا ادامه بده؛ کارهایی را که انجام شده تکرار نکن."; // i18n-ignore: prompt for the model
                   lastSeenAt = Date.now();
                   continue;
                 }
@@ -964,7 +965,7 @@ export function createAcpProvider(flavor, { id, defaultModel = flavor.defaultMod
               }
               if (cancelled) break;
               flushPendingReply();
-              const answerText = `(سیستم) جواب سؤالی که با ${waits[0].name} پرسیده بودی رسید:\n${answers.join("\n")}\nکار را با همین جواب ادامه بده.`;
+              const answerText = `(سیستم) جواب سؤالی که با ${waits[0].name} پرسیده بودی رسید:\n${answers.join("\n")}\nکار را با همین جواب ادامه بده.`; // i18n-ignore: prompt for the model
               result = await guarded(c.request("session/prompt", { sessionId, prompt: [{ type: "text", text: answerText }] }, 0));
             }
             const stop = String(result?.stopReason || "end_turn");

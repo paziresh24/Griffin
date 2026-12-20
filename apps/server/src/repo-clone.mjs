@@ -5,6 +5,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { execFile } from "node:child_process";
+import { tr } from "./i18n.mjs";
 
 const HTTPS = /^https:\/\/[a-z0-9.-]+(?::\d+)?\/[\w.~%-]+(?:\/[\w.~%-]+)+?(?:\.git)?\/?$/i;
 const SSH = /^(?:ssh:\/\/)?[\w.-]+@[a-z0-9.-]+[:/][\w.~-]+(?:\/[\w.~-]+)*?(?:\.git)?$/i;
@@ -31,18 +32,18 @@ const run = (args, opts) =>
 
 export async function cloneUrl({ url, root, name = null, exec = run, timeout = 10 * 60_000 }) {
   const value = String(url || "").trim();
-  if (!isGitUrl(value)) throw new Error("آدرس git معتبر نیست؛ مثلاً https://github.com/owner/repo.git");
+  if (!isGitUrl(value)) throw new Error(tr("آدرس git معتبر نیست؛ مثلاً https://github.com/owner/repo.git"));
   const folder = name ? String(name).trim() : repoNameFromUrl(value);
-  if (!folder || !/^[\w.-]+$/.test(folder) || folder.startsWith(".") || folder === "_wt") throw new Error("نام پوشهٔ ریپو معتبر نیست");
+  if (!folder || !/^[\w.-]+$/.test(folder) || folder.startsWith(".") || folder === "_wt") throw new Error(tr("نام پوشهٔ ریپو معتبر نیست"));
   const dir = path.join(root, folder);
-  if (fs.existsSync(dir)) throw new Error(`«${folder}» از قبل هست`);
+  if (fs.existsSync(dir)) throw new Error(tr("«{folder}» از قبل هست", { folder }));
   fs.mkdirSync(root, { recursive: true });
   const env = { ...process.env, GIT_TERMINAL_PROMPT: "0", GIT_ASKPASS: "/bin/false", SSH_ASKPASS: "/bin/false", GIT_SSH_COMMAND: "ssh -o BatchMode=yes -o StrictHostKeyChecking=accept-new" };
   try {
     await exec(["-c", "protocol.file.allow=never", "-c", "protocol.ext.allow=never", "clone", "-q", "--", value, dir], { cwd: root, env, timeout });
   } catch (error) {
     fs.rmSync(dir, { recursive: true, force: true });
-    throw new Error(`کلون نشد: ${error.message}`);
+    throw new Error(tr("کلون نشد: {error}", { error: error.message }));
   }
   return { repo: folder, url: value };
 }

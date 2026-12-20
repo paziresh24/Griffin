@@ -133,7 +133,9 @@ export const AGY_FLAVOR = {
   mode: "agy-acp",
   stateDir: "agy-accounts",
   binary: { env: "GRIFFIN_AGY_BIN", name: "agy", fallbacks: [path.join(os.homedir(), ".local", "bin", "agy")] },
+  // i18n-dynamic-start: translated in acp-core.mjs
   installHint: "curl -fsSL https://antigravity.google/cli/install.sh | bash یا GRIFFIN_AGY_BIN.",
+  // i18n-dynamic-end
   // agy keeps its state under HOME (--app-data-dir must be relative to it), so the per-account HOME is the isolation.
   // `--settings <json>` is a global flag of agy: it goes BEFORE the «acp» subcommand (`agy acp --settings` fails
   // with «flags provided but not defined»); everything else goes after it.
@@ -158,7 +160,9 @@ export const AGY_FLAVOR = {
   readIdentity: readAgyIdentity,
   clearLogin: clearAgyLogin,
   defaultModel: DEFAULT_AGY_MODEL,
+  // i18n-dynamic-start: translated in acp-core.mjs
   notSignedIn: "این حساب هنوز وارد نشده؛ «ورود با Google» را بزنید.",
+  // i18n-dynamic-end
   login: { args: ["--login"], linkRe: /https:\/\/accounts\.google\.com\/\S+/ },
   proxyMinTools: 12,
   // A session from before its tool binding existed remembers tool names hashed from an old argv: after a

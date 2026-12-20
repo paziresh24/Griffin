@@ -13,6 +13,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { Worker } from "node:worker_threads";
 import { dropCopy, offsiteCopyPath } from "./backup-offsite.mjs";
+import { tr } from "./i18n.mjs";
 
 const WORKER = new URL("./backup-worker.mjs", import.meta.url);
 const NAME = /^griffin-(\d{8}T\d{6}Z)\.sqlite\.gz$/;
@@ -192,11 +193,11 @@ export function createBackups({ store, dbFile, dataDir, config = () => ({}), off
   // For the doctor: a warning when the newest good backup is older than two intervals.
   function health() {
     const s = status();
-    if (!s.enabled) return { level: "warn", title: "بکاپ خودکار گفتگوها خاموش است" };
+    if (!s.enabled) return { level: "warn", title: tr("بکاپ خودکار گفتگوها خاموش است") };
     const ageH = s.newest ? (now() - Date.parse(s.newest.at)) / 3600_000 : null;
-    if (s.last && !s.last.ok && (ageH == null || ageH > s.everyHours)) return { level: "error", title: "آخرین بکاپ گفتگوها ناموفق بود", detail: s.last.error };
-    if (ageH == null) return s.running ? null : { level: "warn", title: "هنوز هیچ بکاپی از گفتگوها گرفته نشده" };
-    if (ageH > s.everyHours * 2) return { level: "warn", title: "آخرین بکاپ گفتگوها {h} ساعت پیش است", vars: { h: Math.round(ageH) } };
+    if (s.last && !s.last.ok && (ageH == null || ageH > s.everyHours)) return { level: "error", title: tr("آخرین بکاپ گفتگوها ناموفق بود"), detail: s.last.error };
+    if (ageH == null) return s.running ? null : { level: "warn", title: tr("هنوز هیچ بکاپی از گفتگوها گرفته نشده") };
+    if (ageH > s.everyHours * 2) return { level: "warn", title: tr("آخرین بکاپ گفتگوها {h} ساعت پیش است"), vars: { h: Math.round(ageH) } };
     return null;
   }
 

@@ -51,6 +51,16 @@ export function t(fa, vars) {
   return text;
 }
 
+/** A usage window's name as the server stores it («۵ ساعته», «۲ هفته», «هفتگی Opus»): Persian there because
+ *  accounting parses it, so it is translated here. */
+export function tWindow(label) {
+  const text = String(label ?? "");
+  const m = /^([\d۰-۹]+) (ساعته|هفته|روزه)$/.exec(text); // i18n-ignore (the server's window names)
+  if (lang !== "en" || !m) return t(text);
+  const n = Number(m[1].replace(/[۰-۹]/g, (d) => "۰۱۲۳۴۵۶۷۸۹".indexOf(d))); // i18n-ignore (digits)
+  return m[2] === "ساعته" ? `${n}-hour` : m[2] === "هفته" ? `${n}-week` : `${n}-day`; // i18n-ignore (the server's window names)
+}
+
 /** A number in the UI language's digits. */
 export function num(value, options) {
   return Number(value).toLocaleString(locale, options);

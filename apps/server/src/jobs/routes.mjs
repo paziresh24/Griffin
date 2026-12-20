@@ -1,4 +1,5 @@
 import { TriggerError } from "./triggers.mjs";
+import { tr } from "../i18n.mjs";
 
 // Who a jobs write over HTTP is from, by the credential the request carried (auth.mjs ownerVia):
 // the page's login cookie = "owner"; the owner token (a script, the CLI — or a job's Bash), or no
@@ -79,7 +80,7 @@ export function jobRoutes(app, jobs, { targets = () => [] } = {}) {
   app.post("/api/jobs/:id/run", (c) => {
     const id = c.req.param("id");
     if (!mine(c, id)) return c.json({ error: "not found" }, 404);
-    if (jobs.isRunning(id)) return c.json({ error: "این جاب همین حالا در حال اجراست" }, 409);
+    if (jobs.isRunning(id)) return c.json({ error: tr("این جاب همین حالا در حال اجراست") }, 409);
     jobs.run(id, "manual", { by: requestWriter(c) }).catch(() => {});
     return c.json({ started: true }, 202);
   });

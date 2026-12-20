@@ -4,6 +4,7 @@
 // and watchers never see them; its Saved Messages talk to the member's own assistant; and a person the
 // member turned «answer for me» on gets one chat of the member's (caller user:<id>), whose answer goes
 // back from the member's account. Nothing here reaches the owner's mother chats, inbox or questions.
+import { tr } from "../i18n.mjs";
 import { policyOf } from "../team.mjs";
 import { normalizePhone, validTelegramApp } from "./telegram-app.mjs";
 import { userCaller } from "../users.mjs";
@@ -44,7 +45,7 @@ export function memberAccountBridge({ store, runner, integration, receive, log =
     const linked = store.getKv(`${CHAT_KEY}${integration.id}:${key}`);
     const chat = linked ? store.getChat(linked) : null;
     if (chat && !chat.archived && chat.user_id === userId) return chat.id;
-    const made = store.createChat({ title: `تلگرام: ${String(name || key).slice(0, 60)}`, mode: "agent", caller: userCaller(userId), userId });
+    const made = store.createChat({ title: tr("تلگرام: {name}", { name: String(name || key).slice(0, 60) }), mode: "agent", caller: userCaller(userId), userId });
     store.setKv(`${CHAT_KEY}${integration.id}:${key}`, made.id);
     store.setKv(`${BEHALF_KEY}${made.id}`, { integrationId: integration.id, key: String(key), name: String(name || key), userId });
     return made.id;
@@ -66,14 +67,16 @@ export function memberAccountBridge({ store, runner, integration, receive, log =
       if (!member || !own(current) || current.access?.watch !== true || !text) return null;
       const chatId = behalfChat(key, name || person.display_name);
       const who = name || person.display_name || String(key);
+      // i18n-ignore-start: framing for the model
       const framed =
         `[پیام تلگرام از «${who}» به ${member.display_name}. جواب شما عیناً از اکانت ${member.display_name} برای «${who}» فرستاده می‌شود؛ ` +
         `اگر جوابی لازم نیست یا تصمیمش با خود ${member.display_name} است، فقط [NO_REPLY] بنویسید.]\n\n${text}`;
+      // i18n-ignore-end
       try {
         return await runner.send(chatId, { text: framed, images, intent: runner.isActive(chatId) ? "queue" : "send", ownerText: false, from: { kind: "telegram", name: who } });
       } catch (error) {
         // Over a limit (team.mjs CapError) or anything else: the person gets nothing, the chat says why.
-        store.appendEvent?.(chatId, null, "note", { text: `پاسخ داده نشد: ${String(error?.message || error).slice(0, 300)}` });
+        store.appendEvent?.(chatId, null, "note", { text: tr("پاسخ داده نشد: {error}", { error: String(error?.message || error).slice(0, 300) }) });
         log.info?.(`[member-account] ${integration.id}: ${error?.message || error}`);
         return null;
       }
@@ -82,7 +85,7 @@ export function memberAccountBridge({ store, runner, integration, receive, log =
     ownerLine(_id, key, { text } = {}) {
       const chatId = store.getKv(`${CHAT_KEY}${integration.id}:${key}`);
       if (!chatId || !store.getChat(chatId)) return;
-      store.appendEvent?.(chatId, null, "note", { text: `خودتان نوشتید: ${String(text || "").slice(0, 1500)}` });
+      store.appendEvent?.(chatId, null, "note", { text: tr("خودتان نوشتید: {text}", { text: String(text || "").slice(0, 1500) }) });
       if (runner.isActive(chatId)) runner.cancel(chatId).catch(() => {});
     },
     async handOff(_id, key, { person } = {}) {
@@ -153,8 +156,8 @@ export function memberAccountRoutes(app, integrations) {
     const typed = body.apiId || body.apiHash;
     const { apiId, apiHash } = typed ? body : integrations.telegramApp?.() || {};
     const phone = normalizePhone(body.phone);
-    if (!/^\+?\d{8,15}$/.test(phone)) return c.json({ error: "شماره درست نیست؛ با کد کشور بنویسید، مثل ‎+98912…", errorEn: "That number is not valid; include the country code, like +44…" }, 400);
-    if (!validTelegramApp(apiId, apiHash)) return c.json({ error: "این نصب هنوز اپ تلگرام ندارد؛ مدیر تیم یک بار آن را در «تیم» تنظیم می‌کند، یا api_id و api_hash خودتان را بنویسید.", errorEn: "This install has no Telegram app yet: a team admin sets it once under Team, or enter your own api_id and api_hash.", needApp: true }, 400);
+    if (!/^\+?\d{8,15}$/.test(phone)) return c.json({ error: tr("شماره درست نیست؛ با کد کشور بنویسید، مثل ‎+98912…"), errorEn: "That number is not valid; include the country code, like +44…" }, 400);
+    if (!validTelegramApp(apiId, apiHash)) return c.json({ error: tr("این نصب هنوز اپ تلگرام ندارد؛ مدیر تیم یک بار آن را در «تیم» تنظیم می‌کند، یا api_id و api_hash خودتان را بنویسید."), errorEn: "This install has no Telegram app yet: a team admin sets it once under Team, or enter your own api_id and api_hash.", needApp: true }, 400);
     try {
       const started = await integrations.login.start({ apiId: String(apiId), apiHash: String(apiHash), phone });
       logins.set(started.loginId, user.id);
@@ -177,7 +180,7 @@ export function memberAccountRoutes(app, integrations) {
       const old = integrations.accountFor(step.me.id, user.id);
       if (old) return c.json({ integration: integrations.relogin(old.id, { secret: step.secret, me: step.me }) }, 201);
       // One Telegram account answers for one person: never one the owner or a teammate already runs.
-      if (integrations.accountTaken(step.me.id)) return c.json({ error: "این اکانت تلگرام همین حالا به کس دیگری در این نصب وصل است.", errorEn: "This Telegram account is already connected to someone else on this install." }, 409);
+      if (integrations.accountTaken(step.me.id)) return c.json({ error: tr("این اکانت تلگرام همین حالا به کس دیگری در این نصب وصل است."), errorEn: "This Telegram account is already connected to someone else on this install." }, 409);
       const previous = accountOf(user.id);
       if (previous) integrations.remove(previous.id);
       const integration = integrations.add("telegram_account", {

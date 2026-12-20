@@ -6,12 +6,14 @@
 // State per report lives in kv `feedback-triage:<id>` = { status: "chat"|"error", chatId, at, tries }.
 import { DEFAULT_AGENT } from "./agents/registry.mjs";
 import { markInboxOrigin } from "./telegram-inbox.mjs";
+import { tr } from "./i18n.mjs";
 
 const KEY = (id) => `feedback-triage:${id}`;
 const WINDOW_MS = 14 * 24 * 3600_000; // an older report is never started by itself
 const MAX_TRIES = 2;
 const PER_TICK = 3; // chats started in one pass: a backlog does not start a dozen runs at once
 
+// i18n-ignore-start: the triage chat's prompt for the model
 const KINDS = { feedback: "بازخورد", support: "درخواست پشتیبانی", bug: "گزارش مشکل" };
 
 /** The first message of the chat: the report as quoted data, then what is wanted. */
@@ -45,10 +47,11 @@ export function triagePrompt(item) {
   );
   return lines.join("\n");
 }
+// i18n-ignore-end
 
 const titleOf = (item) => {
   const one = String(item.text || "").replace(/\s+/g, " ").trim();
-  return `بازخورد: ${one.length > 50 ? `${one.slice(0, 50)}…` : one}`;
+  return tr("بازخورد: {text}", { text: one.length > 50 ? `${one.slice(0, 50)}…` : one });
 };
 
 /**

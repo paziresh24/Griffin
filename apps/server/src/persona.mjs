@@ -8,6 +8,7 @@
 import { readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { genv } from "./env.mjs";
+import { tr } from "./i18n.mjs";
 import { agentNameError, currentProduct } from "./identity.mjs";
 import { nameOf } from "./profile.mjs";
 
@@ -42,7 +43,7 @@ const storedPersona = () => {
 
 export const PERSONA = {
   get name() {
-    return process.env.GRIFFIN_ASSISTANT_NAME || storedPersona()?.name || saved.name || "گریفین";
+    return process.env.GRIFFIN_ASSISTANT_NAME || storedPersona()?.name || saved.name || "گریفین"; // i18n-ignore: the assistant's name, in prompts and matching
   },
   get latin() {
     return process.env.GRIFFIN_ASSISTANT_LATIN || storedPersona()?.latin || saved.latin || "Griffin";
@@ -126,7 +127,7 @@ const STATIC_OWNER = custom
       custom: true,
       named: Boolean(set.name),
       name: set.name || "the owner",
-      nameFa: set.nameFa || set.name || "صاحب‌کار",
+      nameFa: set.nameFa || set.name || "صاحب‌کار", // i18n-ignore: Persian name for prompts
       fullName: set.fullName || set.name || "the owner",
       fullNameFa: set.fullNameFa || set.nameFa || "",
       role: set.role,
@@ -137,7 +138,7 @@ const STATIC_OWNER = custom
       custom: false,
       named: false,
       name: "the owner",
-      nameFa: "صاحب‌کار",
+      nameFa: "صاحب‌کار", // i18n-ignore: Persian name for prompts
       fullName: "the owner",
       fullNameFa: "",
       role: "",
@@ -152,7 +153,7 @@ const esc = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
 // Names people call the assistant by: the configured ones plus «گریفین/Griffin», which colleagues
 // already use and keep working after a rename.
-export const CALL_NAMES = [...new Set([PERSONA.name, PERSONA.latin, "گریفین", "گریف", "Griffin"])];
+export const CALL_NAMES = [...new Set([PERSONA.name, PERSONA.latin, "گریفین", "گریف", "Griffin"])]; // i18n-ignore: names people type
 // Longest first, so «گریف» never eats the start of «گریفین».
 export const CALL_RE = [...CALL_NAMES].sort((a, b) => b.length - a.length).map(esc).join("|");
 
@@ -160,7 +161,7 @@ export const CALL_RE = [...CALL_NAMES].sort((a, b) => b.length - a.length).map(e
 export const CALL_WORD = `(?:${CALL_RE})(?![\\p{L}\\p{N}])`;
 
 // A signature line under a message: the assistant, or an agent that signed with its name.
-export const SIGNATURE_RE = `(?:ایجنت\\s*)?(?:${CALL_RE})`;
+export const SIGNATURE_RE = `(?:ایجنت\\s*)?(?:${CALL_RE})`; // i18n-ignore: pattern
 
 /** The owner as a signature names him: live, or null when this install never named its owner. */
 export const ownerSignatureName = () => liveOwnerName(STATIC_OWNER.named || set.nameFa ? STATIC_OWNER.nameFa : null);
@@ -245,5 +246,5 @@ export function saveAssistantName(target, name, latin = "", file = PERSONA_FILE)
 export function brandLine() {
   const owner = ownerSignatureName();
   if (!owner) return { owner: null, blurb: "" };
-  return { owner, blurb: STATIC_OWNER.custom ? `دستیارِ ${owner}` : "دستیار هوشمند شخصی شما" };
+  return { owner, blurb: STATIC_OWNER.custom ? tr("دستیارِ {owner}", { owner }) : tr("دستیار هوشمند شخصی شما") };
 }

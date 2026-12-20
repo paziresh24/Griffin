@@ -15,7 +15,7 @@ const MAX_PROBES = 20;
 const PARALLEL = 4;
 const CALL_MS = 20_000;
 // The correction's own opening: a run that answers it is not verified again (no loop).
-export const VERIFY_MARK = "[راستی‌آزمایی خودکار";
+export const VERIFY_MARK = "[راستی‌آزمایی خودکار"; // i18n-ignore: marker matched in code
 const SENT_KEY = (chatId) => `verifysent:${chatId}`;
 const RESEND_MS = 60 * 60_000;
 
@@ -169,6 +169,7 @@ export function createVerifier({
           return { checks: results.length, mismatches: mismatches.length, sent: false, why: "archived" };
         }
         if (Date.now() - sentAt < RESEND_MS) return { checks: results.length, mismatches: mismatches.length, sent: false, why: "cooldown" };
+        // i18n-ignore-start: correction prompt for the model
         const lines = mismatches
           .map((m) => `- ${m.name} ${m.args?.url || m.args?.name || ""}: موقع گزارش ${m.was}، الان ${m.now}`)
           .join("\n");
@@ -176,6 +177,7 @@ export function createVerifier({
           `${VERIFY_MARK} — این پیام را سیستم فرستاده، نه Owner]\n` +
           `ادعای پایان کارِ همین رند با وضعیت فعلی سیستم نمی‌خواند:\n${lines}\n` +
           `به کسی که کار را گزارش کردی یک خط اصلاح بفرست؛ ادعای قبلی را تکرار نکن و اگر ریشه‌اش را می‌دانی بگو.`;
+        // i18n-ignore-end
         store.setKv?.(SENT_KEY(reportChatId), String(Date.now()));
         await runner.send(reportChatId, { text, images: [], intent: "queue" });
         log.error?.(`[verify] chat ${chatId}: ${mismatches.length}/${checks.length} probe(s) drifted — correction queued in ${reportChatId}`);

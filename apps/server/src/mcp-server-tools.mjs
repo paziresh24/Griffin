@@ -56,7 +56,7 @@ export function createMcpServerTools({ store, chatId, mcp = createMcpServers(), 
     },
     mcp_server_add: {
       description:
-        "Add (or update, same name) one MCP server in the owner's list — what Settings → MCP servers → «افزودن» does. type http|sse needs `url`; stdio needs `command` (+ `args`). Never pass a password or token: headers named like a credential are refused. A key or password the server needs is given as `fromInfisical` — where the owner keeps it in Infisical; Griffin reads it itself and puts it in the header (http/sse) or env (stdio), and its value never comes back to you. A server that signs in with OAuth is authorised afterwards with mcp_server_login.",
+        "Add (or update, same name) one MCP server in the owner's list — what Settings → MCP servers → «افزودن» does. type http|sse needs `url`; stdio needs `command` (+ `args`). Never pass a password or token: headers named like a credential are refused. A key or password the server needs is given as `fromInfisical` — where the owner keeps it in Infisical; Griffin reads it itself and puts it in the header (http/sse) or env (stdio), and its value never comes back to you. A server that signs in with OAuth is authorised afterwards with mcp_server_login.", // i18n-ignore: tool description
       inputSchema: {
         type: "object",
         properties: {
@@ -104,13 +104,13 @@ export function createMcpServerTools({ store, chatId, mcp = createMcpServers(), 
     },
     mcp_server_login: {
       description:
-        "Start the OAuth sign-in of one http/sse MCP server of the owner (what the «ورود» button on Settings → MCP servers does). Returns a `url` the owner opens in a browser and signs in with his own account; Griffin keeps the token (no value is returned here) and the server works once signed in. Needs the server to publish OAuth metadata with dynamic client registration.",
+        "Start the OAuth sign-in of one http/sse MCP server of the owner (what the «ورود» button on Settings → MCP servers does). Returns a `url` the owner opens in a browser and signs in with his own account; Griffin keeps the token (no value is returned here) and the server works once signed in. Needs the server to publish OAuth metadata with dynamic client registration.", // i18n-ignore: tool description
       inputSchema: { type: "object", properties: { name: { type: "string" } }, required: ["name"], additionalProperties: false },
       async execute(args) {
         try {
           if (!oauth) throw new Error("sign-in is not available on this install");
           const base = String(publicUrl || "").trim().replace(/\/+$/, "");
-          if (!/^https?:\/\/[^\s/]+$/.test(base)) throw new Error("GRIFFIN_PUBLIC_URL is not set; use the «ورود» button on the MCP page");
+          if (!/^https?:\/\/[^\s/]+$/.test(base)) throw new Error("GRIFFIN_PUBLIC_URL is not set; use the «ورود» button on the MCP page"); // i18n-ignore: tool result for the model
           const { url } = await oauth.start({ name: String(args?.name || "").trim(), redirectUri: callbackUrl(base) });
           return ok({ url, note: "the owner opens this link and signs in; then the server works" });
         } catch (error) {

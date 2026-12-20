@@ -65,7 +65,7 @@ const isDefaultEngineLabel = (raw) => {
   const s = String(raw || "").trim().toLowerCase().replace(/\s*·\s*\d+$/, "");
   return Boolean(s && DEFAULT_ENGINE_LABELS.has(s));
 };
-import { locale, t } from "../i18n.js";
+import { locale, t, tWindow } from "../i18n.js";
 
 export const KIND_LABEL = { claude: "Claude", openai: "OpenAI-compatible", cursor: "Cursor", qoder: "Qoder", opencode: "OpenCode" };
 const KIND_NAME = { claude: "Claude", openai: "OpenAI", cursor: "Cursor", qoder: "Qoder", opencode: "OpenCode" };
@@ -151,7 +151,7 @@ function formatUsageLabel(row) {
   if (id === "seven_day") return t("سهمیهٔ هفتگی");
   if (id === "seven_day_sonnet") return t("هفتگی Sonnet");
   if (id === "seven_day_opus") return t("هفتگی Opus");
-  return row.label || id;
+  return tWindow(row.label || id);
 }
 
 export function accountLabel(p) {

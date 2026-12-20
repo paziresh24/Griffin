@@ -77,5 +77,6 @@
  "اکانت‌های Claude شرکت: {have} از {total} وصل است": "Company Claude accounts: {have} of {total} connected",
  "هر {total} اکانت Claude شرکت وصل است": "All {total} company Claude accounts are connected",
  "معلوم نیست موتور {engines} با کدام اکانت Claude وصل است": "Unknown which Claude account engine {engines} uses",
- "افزودن اکانت Claude": "Add a Claude account"
+ "افزودن اکانت Claude": "Add a Claude account",
+ "سهمیه": "Quota"
 }

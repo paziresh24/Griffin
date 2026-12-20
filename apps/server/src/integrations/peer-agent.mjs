@@ -1,3 +1,4 @@
+// i18n-ignore-file: model prompts and signature patterns
 import { endsWithSignature, isAssistantSignature, signedAsOneOf } from "../identity.mjs";
 import { distinctiveSignature, OWNER, PERSONA, peerAgentNames } from "../persona.mjs";
 // A colleague's own automated assistant writing in Telegram (it signs its messages, e.g.

@@ -2,6 +2,8 @@
 // Tehran time), without pulling in a date library: the zone offset is read once from Intl and the
 // arithmetic then happens on a shifted timestamp.
 
+import { tr } from "../i18n.mjs";
+
 // Schedules run on the owner's wall clock: GRIFFIN_TZ, else the server's own time zone.
 export const DEFAULT_TZ = process.env.GRIFFIN_TZ || Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
 const MINUTE = 60_000;
@@ -38,16 +40,16 @@ export function tzOffsetMs(date, timeZone = DEFAULT_TZ) {
 // "30m", "2h", "90s", "1d" -> milliseconds
 export function parseDuration(value) {
   const match = /^(\d{1,5})\s*(s|m|h|d)$/.exec(String(value || "").trim());
-  if (!match) throw new Error("فاصله باید مثل 30m یا 2h یا 1d باشد");
+  if (!match) throw new Error(tr("فاصله باید مثل 30m یا 2h یا 1d باشد"));
   const ms = Number(match[1]) * { s: 1000, m: MINUTE, h: 3_600_000, d: DAY }[match[2]];
-  if (ms < MINUTE) throw new Error("کمترین فاصله یک دقیقه است");
+  if (ms < MINUTE) throw new Error(tr("کمترین فاصله یک دقیقه است"));
   return ms;
 }
 
 export function formatDuration(ms) {
-  if (ms % DAY === 0) return `${ms / DAY} روز`;
-  if (ms % 3_600_000 === 0) return `${ms / 3_600_000} ساعت`;
-  return `${Math.round(ms / MINUTE)} دقیقه`;
+  if (ms % DAY === 0) return tr("{n} روز", { n: ms / DAY });
+  if (ms % 3_600_000 === 0) return tr("{n} ساعت", { n: ms / 3_600_000 });
+  return tr("{n} دقیقه", { n: Math.round(ms / MINUTE) });
 }
 
 // Next tick of a fixed interval, aligned to the local day so "every 30m" lands on :00 and :30.
@@ -62,7 +64,7 @@ export function nextInterval(ms, from, timeZone = DEFAULT_TZ) {
 
 export function parseCron(expression) {
   const parts = String(expression || "").trim().split(/\s+/);
-  if (parts.length !== 5) throw new Error("cron باید ۵ بخش باشد: دقیقه ساعت روز ماه روزهفته");
+  if (parts.length !== 5) throw new Error(tr("cron باید ۵ بخش باشد: دقیقه ساعت روز ماه روزهفته"));
   return FIELDS.map((field, i) => ({ ...field, values: parseField(parts[i], field), wildcard: parts[i] === "*" }));
 }
 
@@ -71,7 +73,7 @@ function parseField(text, field) {
   for (const piece of String(text).split(",")) {
     const [range, stepText] = piece.split("/");
     const step = stepText === undefined ? 1 : Number(stepText);
-    if (!Number.isInteger(step) || step < 1) throw new Error(`گام نامعتبر در «${piece}»`);
+    if (!Number.isInteger(step) || step < 1) throw new Error(tr("گام نامعتبر در «{piece}»", { piece }));
     let start;
     let end;
     if (range === "*") {
@@ -84,11 +86,11 @@ function parseField(text, field) {
       end = stepText === undefined ? start : field.max;
     }
     if (!Number.isInteger(start) || !Number.isInteger(end) || start < field.min || end > field.max || start > end) {
-      throw new Error(`مقدار نامعتبر «${piece}» برای ${field.name}`);
+      throw new Error(tr("مقدار نامعتبر «{piece}» برای {field}", { piece, field: field.name }));
     }
     for (let v = start; v <= end; v += step) values.add(field.name === "dow" && v === 7 ? 0 : v);
   }
-  if (!values.size) throw new Error(`مقدار خالی برای ${field.name}`);
+  if (!values.size) throw new Error(tr("مقدار خالی برای {field}", { field: field.name }));
   return values;
 }
 

@@ -6,6 +6,7 @@ import path from "node:path";
 import tls from "node:tls";
 import { connectTunnel } from "./egress.mjs";
 import { genv } from "./env.mjs";
+import { tr } from "./i18n.mjs";
 
 // The built-in VPN (owner 2026-10-17: «توی ویزارد بدون ایجنت هیچ جایی نمیتونن لینک ساب یا وی تو ری بدن»):
 // the wizard takes a vless/vmess/trojan/ss/http/socks link, several of them, a subscription URL or a
@@ -311,6 +312,7 @@ export function describeOutbound(o) {
   return { protocol: String(o.protocol || ""), address: String(hop.address || ""), port: Number(hop.port) || 0, network: o.streamSettings?.network || "tcp", security: o.streamSettings?.security || "none" };
 }
 
+// i18n-dynamic-start
 const REASONS = {
   empty: "چیزی نچسباندید.",
   too_large: "متن خیلی بلند است.",
@@ -328,7 +330,8 @@ const REASONS = {
   bad_rule: "این آدرس درست نیست (دامنه مثل example.com، یک IP یا یک رنج مثل 10.0.0.0/8 بنویسید):",
   too_many_rules: "تعداد آدرس‌ها زیاد است (حداکثر ۲۰۰ تا برای هر فهرست).",
 };
-export const reasonOf = (error) => REASONS[error?.message] || "انجام نشد؛ کمی بعد دوباره امتحان کنید.";
+// i18n-dynamic-end
+export const reasonOf = (error) => tr(REASONS[error?.message] || "انجام نشد؛ کمی بعد دوباره امتحان کنید.");
 
 /** Through the HTTP inbound: a TLS handshake with host only finishes when a server really carries it. */
 export function reachableThrough(proxyUrl, host = "api.telegram.org", timeoutMs = 10_000) {

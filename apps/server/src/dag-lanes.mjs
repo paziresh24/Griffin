@@ -103,6 +103,7 @@ const clipTokens = (text, tokens) => {
  */
 export function compactReceipt({ id, status, summary = "", tools = [], failures = [], unknowns = [] }, { maxTokens = RECEIPT_TOKENS } = {}) {
   const used = [...new Set(tools)].slice(0, 12);
+  // i18n-ignore-start: receipt for the model
   const head = `[رسید کارگر ${id} — ${status}]`;
   const meta = [
     used.length ? `ابزارهای اجراشده (از رویدادهای اجرا): ${used.join(", ")}` : "هیچ ابزاری اجرا نشد",
@@ -112,5 +113,6 @@ export function compactReceipt({ id, status, summary = "", tools = [], failures 
   const fixed = `${head}\n${meta.join("\n")}\n`;
   const room = Math.max(40, maxTokens - estimateTextTokens(fixed));
   const text = `${fixed}${clipTokens(summary || "(بدون متن)", room)}`;
+  // i18n-ignore-end
   return { text, tokens: estimateTextTokens(text) };
 }

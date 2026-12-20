@@ -1,4 +1,5 @@
 import { DEFAULT_TZ } from "../jobs/cron.mjs";
+import { tr } from "../i18n.mjs";
 import { incidentBucket, incidentView } from "./index.mjs";
 import { ADDABLE_KINDS, SOURCE_KINDS, slugify, sourceView, testSource } from "./sources.mjs";
 
@@ -42,6 +43,7 @@ export function findTelegramChat(store, chat) {
 
 /** The first message of a chat that works on an incident (a suggestion card's prompt). */
 export function incidentPrompt(view) {
+  // i18n-ignore-start: prompt for the model
   const t = view.triage || {};
   const lines = [
     `روی این حادثه کار کن (شناسه ${view.id.slice(0, 8)}). این گفتگو به همین حادثه اساین شده و هر تغییرش (بدتر شدن، برگشتن، رفع) این‌جا می‌رسد.`,
@@ -52,6 +54,7 @@ export function incidentPrompt(view) {
   if (t.cause) lines.push(`- تشخیص اتاق عملیات: ${t.cause}${t.impact ? ` — اثر: ${t.impact}` : ""}${t.action ? ` — پیشنهاد: ${t.action}` : ""}`);
   lines.push("", "اول incident_history را ببین، علت را با شاهد پیدا کن، اگر رفع روشن و برگشت‌پذیر است انجامش بده و زنده تأیید کن. نتیجه را با incident_update روی همین حادثه ثبت کن.");
   if (view.severity === "critical") lines.push("این حادثه critical است و این گفتگو خودکار و بدون منتظر ماندن برای کلیک شروع شده: سریع کار کن ولی فقط ایمن. فقط اقدام برگشت‌پذیر و محدود (ری‌استارت سرویس بی‌حالت، rollback به نسخهٔ قبلی سالم، برگرداندن تنظیم تازه‌تغییرکرده). هر چیز برگشت‌ناپذیر (حذف داده/PVC، نوشتن روی داده، دست زدن به اپ همکار) فقط با ask_owner. اگر ایمن‌ترین اقدام روشن نیست، فقط تشخیص و گزارش بده.");
+  // i18n-ignore-end
   return lines.join("\n");
 }
 
@@ -164,7 +167,7 @@ export function createSourceTools({
     },
     [INCIDENT_ASSIGN]: {
       description:
-        "Assign an incident to a workspace chat: that chat then gets a short message whenever the incident gets worse, comes back or resolves, and the incidents page shows it as «در حال پیگیری» with a link. chat: «this» (default) or a chat id. remove=true unassigns.",
+        "Assign an incident to a workspace chat: that chat then gets a short message whenever the incident gets worse, comes back or resolves, and the incidents page shows it as «در حال پیگیری» with a link. chat: «this» (default) or a chat id. remove=true unassigns.", // i18n-ignore: tool description
       inputSchema: {
         type: "object",
         properties: {
@@ -219,9 +222,9 @@ export function createSourceTools({
           store.setKv("ops_suggest", { day, n: used + 1 });
         }
         const t = v.triage || {};
-        const title = (args.title || `بررسی ${v.alertname}${v.scope ? ` · ${v.scope}` : ""}`).slice(0, 100);
-        const tldr = (args.tldr || [t.impact || t.cause || v.summary || `${v.severity} از منبع ${v.source || v.cluster}`, t.action].filter(Boolean).join(" — ")).slice(0, 500);
-        const prompt = args.prompt ? `${args.prompt.trim()}\n\n(این گفتگو به حادثهٔ ${v.id.slice(0, 8)} اساین می‌شود.)` : incidentPrompt(v);
+        const title = (args.title || tr("بررسی {alert}", { alert: `${v.alertname}${v.scope ? ` · ${v.scope}` : ""}` })).slice(0, 100);
+        const tldr = (args.tldr || [t.impact || t.cause || v.summary || tr("{severity} از منبع {source}", { severity: v.severity, source: v.source || v.cluster }), t.action].filter(Boolean).join(" — ")).slice(0, 500);
+        const prompt = args.prompt ? `${args.prompt.trim()}\n\n(این گفتگو به حادثهٔ ${v.id.slice(0, 8)} اساین می‌شود.)` /* i18n-ignore: prompt for the model */ : incidentPrompt(v);
         const suggestion = store.createSuggestion({ fromChatId: chatId, title, tldr, prompt, repo: null, model: null });
         if (chatId && store.getChat(chatId)) store.appendEvent(chatId, null, "chat.suggested", { id: suggestion.id, title, tldr });
         incidents.setSuggestion(row.id, suggestion.id);

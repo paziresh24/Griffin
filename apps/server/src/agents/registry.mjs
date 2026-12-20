@@ -1,5 +1,6 @@
 import { PERSONA } from "../persona.mjs";
 import { genv } from "../env.mjs";
+import { tr } from "../i18n.mjs";
 
 // Agent registry: authority is who is calling, not a property of the agent itself.
 // Quota is enforced by filterTools (tools not in customTools cannot be called). Prompt text
@@ -62,7 +63,9 @@ const TEAM_TOOLS = ["ask_agent", "delegate", "subtasks", "ask_owner", "ask_reque
 export const AGENTS = {
   griffin: {
     label: PERSONA.name,
+    // i18n-dynamic-start: shown on the agents page, tr() in listAgents/publicProfile; the prompt keeps it Persian
     domain: "دستیار عمومی: مسئله را می‌فهمد، پلن می‌چیند و اگر ایجنت متخصصی هست کار را به او می‌سپارد",
+    // i18n-dynamic-end
     tools: CORE_TOOLS,
     callers: {
       owner: { tools: "*" },
@@ -75,8 +78,9 @@ export const AGENTS = {
   },
 };
 
+// i18n-dynamic-start: tr() where shown (listAgents, publicProfile, integrations/format.mjs)
 export const CALLER_LABELS = {
-  owner: "Owner",
+  owner: "مالک",
   scheduler: "زمان‌بند",
   ops: "اتاق عملیات",
   team: "همکار (پیام‌رسان)",
@@ -84,6 +88,7 @@ export const CALLER_LABELS = {
     return PERSONA.name;
   },
 };
+// i18n-dynamic-end
 
 // Built-in specialists an install may seed besides the mother agent. A fresh public install has
 // none; GRIFFIN_SPECIALISTS=off drops any that were seeded (db.mjs removes their rows too).
@@ -130,11 +135,11 @@ export function listAgents() {
   return Object.entries(AGENTS).map(([id, agent]) => ({
     id,
     label: agent.label,
-    domain: agent.domain,
+    domain: tr(agent.domain),
     tools: agent.tools,
     callers: Object.entries(agent.callers).map(([callerId, quota]) => ({
       id: callerId,
-      label: CALLER_LABELS[callerId] || callerId,
+      label: tr(CALLER_LABELS[callerId] || callerId),
       tools: quota.tools,
     })),
   }));

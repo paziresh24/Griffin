@@ -1,6 +1,7 @@
 // Multi-user accounts on a single Griffin install: the owner remains the administrator, while
 // invited team members sign in with their own personal access token, see only their own chats,
 // folders and «بعداً» notes, and share the install's configured AI engines.
+import { tr } from "./i18n.mjs";
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
@@ -284,14 +285,14 @@ export function memberApiGuard() {
     if (method === "POST" && path === "/api/clicks") return c.json({ ok: true });
 
     if (!isAllowedRoute(role, method, path, sectionsOff)) {
-      return c.json({ error: role === "viewer" ? "نقش «بیننده» فقط می‌خواند." : "این بخش برای حساب شما باز نیست." }, 403);
+      return c.json({ error: role === "viewer" ? tr("نقش «بیننده» فقط می‌خواند.") : tr("این بخش برای حساب شما باز نیست.") }, 403);
     }
 
     // An admin's configuration change: never one of the owner's own switches.
     if (role === "admin" && method === "PATCH" && path === "/api/config") {
       const body = await c.req.json().catch(() => ({}));
       const locked = Object.keys(body || {}).filter(ownerOnlyConfig);
-      if (locked.length) return c.json({ error: `فقط مالک نصب این‌ها را تغییر می‌دهد: ${locked.join("، ")}`, errorEn: `Only the install owner changes: ${locked.join(", ")}` }, 403);
+      if (locked.length) return c.json({ error: tr("فقط مالک نصب این‌ها را تغییر می‌دهد: {keys}", { keys: locked.join(tr("، ")) }), errorEn: `Only the install owner changes: ${locked.join(", ")}` }, 403);
     }
 
     // Pointing an account's stored key at another address would hand that key to whoever runs it:
@@ -299,7 +300,7 @@ export function memberApiGuard() {
     if (role === "admin" && method === "PATCH" && /^\/api\/providers\/[^/]+$/.test(path)) {
       const body = await c.req.json().catch(() => ({}));
       const moves = ["baseUrl", "endpoint", "proxyUrl", "preset", "fallbackEndpoints", "securityProfile", "acpEnv", "acpEnvReplace", "codexCli"].filter((k) => body && k in body);
-      if (moves.length && !(typeof body.apiKey === "string" && body.apiKey.trim())) return c.json({ error: "تغییر آدرس یا پراکسی یک حساب فقط همراه کلید تازه؛ کلید فعلی به آدرس دیگری نمی‌رود.", errorEn: "Change an account's address or proxy only together with a new key; the current key is never sent elsewhere." }, 403);
+      if (moves.length && !(typeof body.apiKey === "string" && body.apiKey.trim())) return c.json({ error: tr("تغییر آدرس یا پراکسی یک حساب فقط همراه کلید تازه؛ کلید فعلی به آدرس دیگری نمی‌رود."), errorEn: "Change an account's address or proxy only together with a new key; the current key is never sent elsewhere." }, 403);
     }
 
     await next();
@@ -347,7 +348,7 @@ export function registerUserRoutes(app, { store, readJson, memberSpaces = null, 
     const role = roleOf(actor);
     if (role === "owner") return null;
     if (role !== "admin") return c.json({ error: "owner access required" }, 403);
-    if (target && target.role === "admin") return c.json({ error: "فقط مالک نصب می‌تواند مدیرها را تغییر دهد." }, 403);
+    if (target && target.role === "admin") return c.json({ error: tr("فقط مالک نصب می‌تواند مدیرها را تغییر دهد.") }, 403);
     return null;
   };
   const inviteFor = (c, row) => {
@@ -358,10 +359,10 @@ export function registerUserRoutes(app, { store, readJson, memberSpaces = null, 
   };
   // The repos the owner gives a member: names that exist under the repos folder, no duplicates.
   const reposFrom = (list) => {
-    if (!Array.isArray(list)) return { error: "فهرست ریپوها باید آرایه باشد." };
+    if (!Array.isArray(list)) return { error: tr("فهرست ریپوها باید آرایه باشد.") };
     const names = [...new Set(list.map((r) => String(r || "").trim()).filter(Boolean))];
     const bad = names.filter((r) => !isValidRepo(r));
-    return bad.length ? { error: `این ریپوها روی این نصب نیستند: ${bad.join("، ")}` } : { repos: names };
+    return bad.length ? { error: tr("این ریپوها روی این نصب نیستند: {repos}", { repos: bad.join(tr("، ")) }) } : { repos: names };
   };
   const defaults = () => checkPolicy(store.getKv(DEFAULTS_KEY) || {}).policy || policyOf(null);
   // Moves every main chat of `fromId` to `toId` (a user id, or null for the owner): { moved } or { error }.
@@ -369,8 +370,8 @@ export function registerUserRoutes(app, { store, readJson, memberSpaces = null, 
     const toId = to === "owner" || to === null ? null : String(to || "");
     if (toId !== null) {
       const dest = store.getAppUser(toId);
-      if (!dest || dest.id === fromId) return { error: "گیرندهٔ گفتگوها پیدا نشد." };
-      if (dest.role === "viewer") return { error: "گفتگو را نمی‌شود به «بیننده» داد؛ او کار شروع نمی‌کند." };
+      if (!dest || dest.id === fromId) return { error: tr("گیرندهٔ گفتگوها پیدا نشد.") };
+      if (dest.role === "viewer") return { error: tr("گفتگو را نمی‌شود به «بیننده» داد؛ او کار شروع نمی‌کند.") };
     }
     const ids = team.rootChatsOf(fromId).filter((id) => team.transferable(store.getChat(id)));
     for (const id of ids) team.transfer(id, toId);
@@ -439,21 +440,21 @@ export function registerUserRoutes(app, { store, readJson, memberSpaces = null, 
     if (denied) return denied;
     const body = await readJson(c);
     const displayName = nameOf(body?.displayName ?? body?.name);
-    if (!displayName) return c.json({ error: "نام نمایشی کاربر الزامی است." }, 400);
+    if (!displayName) return c.json({ error: tr("نام نمایشی کاربر الزامی است.") }, 400);
     const role = body?.role === undefined ? "member" : body.role;
-    if (!ROLES.includes(role)) return c.json({ error: `نقش باید یکی از ${ROLES.join("، ")} باشد.` }, 400);
-    if (role === "admin" && roleOf(actorOf(c)) !== "owner") return c.json({ error: "فقط مالک نصب می‌تواند مدیر بسازد." }, 403);
+    if (!ROLES.includes(role)) return c.json({ error: tr("نقش باید یکی از {roles} باشد.", { roles: ROLES.join(tr("، ")) }) }, 400);
+    if (role === "admin" && roleOf(actorOf(c)) !== "owner") return c.json({ error: tr("فقط مالک نصب می‌تواند مدیر بسازد.") }, 403);
     const policy = checkPolicy(body?.policy || {}, defaults());
     if (policy.error) return c.json({ error: policy.error }, 400);
     let username = normalizeUsername(body?.username, displayName);
-    if (!username) return c.json({ error: "نام کاربری باید ۲ تا ۴۰ نویسه از حروف انگلیسی کوچک، عدد، نقطه یا خط تیره باشد." }, 400);
+    if (!username) return c.json({ error: tr("نام کاربری باید ۲ تا ۴۰ نویسه از حروف انگلیسی کوچک، عدد، نقطه یا خط تیره باشد.") }, 400);
     if (!body?.username) {
       let attempt = username;
       let suffix = 2;
       while (store.getAppUserByUsername(attempt)) attempt = `${username.slice(0, 35)}-${suffix++}`;
       username = attempt;
     } else if (store.getAppUserByUsername(username)) {
-      return c.json({ error: "این نام کاربری قبلاً ثبت شده است." }, 409);
+      return c.json({ error: tr("این نام کاربری قبلاً ثبت شده است.") }, 409);
     }
     const checked = assistantPatch(body || {});
     if (checked.error) return c.json({ error: checked.error }, 400);
@@ -479,26 +480,26 @@ export function registerUserRoutes(app, { store, readJson, memberSpaces = null, 
 
   app.patch("/api/users/:id", async (c) => {
     const existing = store.getAppUser(c.req.param("id"));
-    if (!existing) return c.json({ error: "کاربر پیدا نشد." }, 404);
+    if (!existing) return c.json({ error: tr("کاربر پیدا نشد.") }, 404);
     const denied = denyManage(c, existing);
     if (denied) return denied;
     const body = await readJson(c);
     const patch = {};
     if ("displayName" in body || "name" in body) {
       const displayName = nameOf(body.displayName ?? body.name);
-      if (!displayName) return c.json({ error: "نام نمایشی نمی‌تواند خالی باشد." }, 400);
+      if (!displayName) return c.json({ error: tr("نام نمایشی نمی‌تواند خالی باشد.") }, 400);
       patch.displayName = displayName;
     }
     if ("username" in body) {
       const username = normalizeUsername(body.username);
-      if (!username) return c.json({ error: "نام کاربری نامعتبر است." }, 400);
+      if (!username) return c.json({ error: tr("نام کاربری نامعتبر است.") }, 400);
       const conflict = store.getAppUserByUsername(username);
-      if (conflict && conflict.id !== existing.id) return c.json({ error: "این نام کاربری قبلاً ثبت شده است." }, 409);
+      if (conflict && conflict.id !== existing.id) return c.json({ error: tr("این نام کاربری قبلاً ثبت شده است.") }, 409);
       patch.username = username;
     }
     if ("role" in body && body.role !== existing.role) {
-      if (!ROLES.includes(body.role)) return c.json({ error: `نقش باید یکی از ${ROLES.join("، ")} باشد.` }, 400);
-      if (body.role === "admin" && roleOf(actorOf(c)) !== "owner") return c.json({ error: "فقط مالک نصب می‌تواند مدیر بسازد." }, 403);
+      if (!ROLES.includes(body.role)) return c.json({ error: tr("نقش باید یکی از {roles} باشد.", { roles: ROLES.join(tr("، ")) }) }, 400);
+      if (body.role === "admin" && roleOf(actorOf(c)) !== "owner") return c.json({ error: tr("فقط مالک نصب می‌تواند مدیر بسازد.") }, 403);
       patch.role = body.role;
     }
     if ("policy" in body) {
@@ -535,7 +536,7 @@ export function registerUserRoutes(app, { store, readJson, memberSpaces = null, 
 
   app.post("/api/users/:id/reset-token", (c) => {
     const existing = store.getAppUser(c.req.param("id"));
-    if (!existing) return c.json({ error: "کاربر پیدا نشد." }, 404);
+    if (!existing) return c.json({ error: tr("کاربر پیدا نشد.") }, 404);
     const denied = denyManage(c, existing);
     if (denied) return denied;
     const token = mintUserToken();
@@ -550,7 +551,7 @@ export function registerUserRoutes(app, { store, readJson, memberSpaces = null, 
   // A fresh single-use link for this person (the older one stops working): a lost invite, or a new device.
   app.post("/api/users/:id/invite", (c) => {
     const existing = store.getAppUser(c.req.param("id"));
-    if (!existing) return c.json({ error: "کاربر پیدا نشد." }, 404);
+    if (!existing) return c.json({ error: tr("کاربر پیدا نشد.") }, 404);
     const denied = denyManage(c, existing);
     if (denied) return denied;
     const invite = inviteFor(c, existing);
@@ -561,11 +562,11 @@ export function registerUserRoutes(app, { store, readJson, memberSpaces = null, 
   // All of this person's main chats to someone else ({ to: <user id> | "owner" }), e.g. before they leave.
   app.post("/api/users/:id/transfer-chats", async (c) => {
     const existing = store.getAppUser(c.req.param("id"));
-    if (!existing) return c.json({ error: "کاربر پیدا نشد." }, 404);
+    if (!existing) return c.json({ error: tr("کاربر پیدا نشد.") }, 404);
     const denied = denyManage(c, existing);
     if (denied) return denied;
     const body = await readJson(c);
-    if (body?.to === "owner" && roleOf(actorOf(c)) !== "owner") return c.json({ error: "فقط مالک نصب گفتگوها را به خودش منتقل می‌کند." }, 403);
+    if (body?.to === "owner" && roleOf(actorOf(c)) !== "owner") return c.json({ error: tr("فقط مالک نصب گفتگوها را به خودش منتقل می‌کند.") }, 403);
     const out = moveChats(existing.id, body?.to);
     if (out.error) return c.json({ error: out.error }, 400);
     team.audit(actorOf(c), "chats.transfer-all", existing.id, { to: out.to || "owner", count: out.moved });
@@ -575,13 +576,13 @@ export function registerUserRoutes(app, { store, readJson, memberSpaces = null, 
   // Delete: ?transferTo=<user id>|owner first moves their chats; else ?deleteChats=1 removes them, or they are kept unlisted.
   app.delete("/api/users/:id", (c) => {
     const existing = store.getAppUser(c.req.param("id"));
-    if (!existing) return c.json({ error: "کاربر پیدا نشد." }, 404);
+    if (!existing) return c.json({ error: tr("کاربر پیدا نشد.") }, 404);
     const denied = denyManage(c, existing);
     if (denied) return denied;
     const transferTo = c.req.query("transferTo");
     let moved = 0;
     if (transferTo) {
-      if (transferTo === "owner" && roleOf(actorOf(c)) !== "owner") return c.json({ error: "فقط مالک نصب گفتگوها را به خودش منتقل می‌کند." }, 403);
+      if (transferTo === "owner" && roleOf(actorOf(c)) !== "owner") return c.json({ error: tr("فقط مالک نصب گفتگوها را به خودش منتقل می‌کند.") }, 403);
       const out = moveChats(existing.id, transferTo);
       if (out.error) return c.json({ error: out.error }, 400);
       moved = out.moved;

@@ -4,6 +4,7 @@
 //    in the parent's events, tagged with parentCallId = the Agent call (claude-events.mjs). Before
 //    2026-12-18 only `task` was looked up, so «ساب‌چت» on a Claude sub-agent answered 400.
 
+import { tr } from "./i18n.mjs";
 import { redactArgs, redactResult } from "./redact.mjs";
 
 const TASK_MARKER = "__task__";
@@ -42,11 +43,11 @@ export function materializeTaskChat(store, parentId, callId) {
   const args = done.data?.args || {};
   const payload = unwrapTaskValue(done.data?.result);
   const steps = Array.isArray(payload?.conversationSteps) ? payload.conversationSteps : [];
-  const description = String(args.description || args.prompt || "زیرایجنت").trim().slice(0, 80);
+  const description = String(args.description || args.prompt || tr("زیرایجنت")).trim().slice(0, 80);
   const kind = String(args.subagent_type || "").trim().slice(0, 40);
 
   const child = store.createChat({
-    title: `← زیرایجنت${kind ? ` (${kind})` : ""}: ${description}`,
+    title: kind ? tr("← زیرایجنت ({kind}): {description}", { kind, description }) : tr("← زیرایجنت: {description}", { description }),
     model: parent.model,
     mode: parent.mode === "plan" ? "plan" : "agent",
     caller: "task",

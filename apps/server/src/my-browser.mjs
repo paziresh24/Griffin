@@ -5,6 +5,7 @@ import { fileURLToPath } from "node:url";
 import zlib from "node:zlib";
 import { wsAccept, wsFrame, wsReader } from "./phone-bridge.mjs";
 import { mediaContent, storeMedia } from "./media.mjs";
+import { tr } from "./i18n.mjs";
 
 // The owner's own Chrome (owner 2026-10-31: «گریفین مرورگر من رو مدیریت کنه… تب باز کنه، توی تب کار کنه،
 // اطلاعات دیباگ و اینسپکت تب رو داشته باشه، تب رو ببنده، گروپ کنه… فقط بالای تب نوشته باشه گریفین در حال
@@ -68,7 +69,7 @@ export function createMyBrowser({ store, now = () => Date.now(), log = () => {},
     if (misses.length >= 10) return "too many wrong codes; make a new one in Settings in 10 minutes";
     const key = normalCode(code);
     const exp = codes.get(key);
-    if (!exp || exp < t) { misses.push(t); return "the code is wrong or expired; make a new one in Settings → «مرورگر من»"; }
+    if (!exp || exp < t) { misses.push(t); return tr("the code is wrong or expired; make a new one in Settings → «مرورگر من»"); }
     codes.delete(key);
     return null;
   }
@@ -142,7 +143,7 @@ export function createMyBrowser({ store, now = () => Date.now(), log = () => {},
       if (m.type === "hello") {
         const hash = sha(m.token || "");
         const device = devices().find((d) => d.hash && crypto.timingSafeEqual(Buffer.from(d.hash), Buffer.from(hash)));
-        if (!device) { send(rec, { type: "error", error: "this browser is not paired any more; pair it again from Settings → «مرورگر من»", unpaired: true }); return end(rec, "unknown token"); }
+        if (!device) { send(rec, { type: "error", error: tr("this browser is not paired any more; pair it again from Settings → «مرورگر من»"), unpaired: true }); return end(rec, "unknown token"); }
         send(rec, { type: "welcome", deviceId: device.id, label: device.label, latest: extensionVersion() });
         return admit(rec, device, m);
       }
@@ -198,8 +199,8 @@ export function createMyBrowser({ store, now = () => Date.now(), log = () => {},
     const recs = [...live.values()];
     if (!recs.length) {
       throw new Error(devices().length
-        ? "the owner's browser is not connected right now (Chrome closed, or the extension is paused). Ask him to open Chrome; the Griffin extension reconnects by itself, or he presses «روشن» in its popup."
-        : "no browser is paired yet: the owner installs the Griffin extension from Settings → «مرورگر من» and pairs it with a code from there.");
+        ? "the owner's browser is not connected right now (Chrome closed, or the extension is paused). Ask him to open Chrome; the Griffin extension reconnects by itself, or he presses «روشن» in its popup." // i18n-ignore: tool result for the model
+        : "no browser is paired yet: the owner installs the Griffin extension from Settings → «مرورگر من» and pairs it with a code from there."); // i18n-ignore: tool result for the model
     }
     if (name) {
       const want = String(name).toLowerCase();
@@ -232,7 +233,7 @@ export function createMyBrowser({ store, now = () => Date.now(), log = () => {},
     if (!paired()) return "";
     const recs = [...live.values()];
     if (!recs.length) return "\n\nThe owner's own Chrome: paired, but not connected right now (chrome_* tools will say so; he only has to open Chrome).";
-    return `\n\nThe owner's own Chrome is connected (${recs.map((r) => r.label).join(", ")}): chrome_* tools work in HIS real browser, with his logins — open, read, click, type, close and group tabs, read console/network for debugging. Use it when he asks for something in his browser or a page needs his session; for a plain test of a site use browser_* (the sandbox). Tabs you open go into your own Chrome window, in the «گریفین» group; his own tabs stay untouched unless he asks. Never type a password you were not given; never read cookies or tokens out of his pages into your answer.`;
+    return `\n\nThe owner's own Chrome is connected (${recs.map((r) => r.label).join(", ")}): chrome_* tools work in HIS real browser, with his logins — open, read, click, type, close and group tabs, read console/network for debugging. Use it when he asks for something in his browser or a page needs his session; for a plain test of a site use browser_* (the sandbox). Tabs you open go into your own Chrome window, in the «گریفین» group; his own tabs stay untouched unless he asks. Never type a password you were not given; never read cookies or tokens out of his pages into your answer.`; // i18n-ignore: prompt for the model
   }
 
   return { newCode, status, forget, handleUpgrade, request, close, connected, paired, promptLine };
@@ -300,7 +301,7 @@ export function myBrowserTools(bridge, { store, chatId }) {
   });
   return {
     chrome_tabs: def(
-      "The owner's OWN Chrome (his real browser on his computer, logged in as him), through the Griffin extension. You work in your OWN window of it («Griffin's window»): open puts every new tab there (created when missing; ownWindow:false opens in the owner's current window instead), so your tabs never mix with his. Manage tabs: list (all windows, tabs and groups; griffin:true marks your window), open (a url in a new tab of your window, in the «گریفین» group; active:false keeps it in the background), window (bring your window to the front; with tabIds move those tabs into it), navigate (a tab to url, or go back|forward|reload), activate (bring a tab to the front), close (tabIds), group (tabIds into a group: new title/color, or an existing groupId), ungroup, move (to index / windowId), detach (stop controlling a tab: removes the badge and Chrome's debugging bar). Tabs you act in show «گریفین در حال کنترل این تب است».",
+      "The owner's OWN Chrome (his real browser on his computer, logged in as him), through the Griffin extension. You work in your OWN window of it («Griffin's window»): open puts every new tab there (created when missing; ownWindow:false opens in the owner's current window instead), so your tabs never mix with his. Manage tabs: list (all windows, tabs and groups; griffin:true marks your window), open (a url in a new tab of your window, in the «گریفین» group; active:false keeps it in the background), window (bring your window to the front; with tabIds move those tabs into it), navigate (a tab to url, or go back|forward|reload), activate (bring a tab to the front), close (tabIds), group (tabIds into a group: new title/color, or an existing groupId), ungroup, move (to index / windowId), detach (stop controlling a tab: removes the badge and Chrome's debugging bar). Tabs you act in show «گریفین در حال کنترل این تب است».", // i18n-ignore: tool description
       {
         action: { type: "string", enum: ["list", "open", "window", "navigate", "activate", "close", "group", "ungroup", "move", "detach"] },
         ownWindow: { type: "boolean", description: "open: false = in the owner's current window instead of yours" },
@@ -309,7 +310,7 @@ export function myBrowserTools(bridge, { store, chatId }) {
         tabId,
         tabIds: { type: "array", items: { type: "integer" } },
         active: { type: "boolean", description: "open: focus the new tab (default true)" },
-        group: { type: "boolean", description: "open: put the tab in the «گریفین» group (default true)" },
+        group: { type: "boolean", description: "open: put the tab in the «گریفین» group (default true)" }, // i18n-ignore: tool description
         groupId: { type: "integer" },
         title: { type: "string", description: "group: the group's title" },
         color: { type: "string", enum: ["grey", "blue", "red", "yellow", "green", "pink", "purple", "cyan", "orange"] },

@@ -6,6 +6,7 @@ import { MAX_OPEN_TASKS_PER_PEER, allowsChatModel, budgetState, overBudget, over
 import { normalizeProvider, splitModel } from "./providers/ids.mjs";
 import { genv } from "./env.mjs";
 import { peerAutoTitle, peerRequestText } from "./titles.mjs";
+import { num, tr } from "./i18n.mjs";
 
 // Tasks for external agents (A2A lifecycle over Griffin chats). A context is a chat owned by one
 // peer user; a task is one request in it. Nothing here blocks until the work is done: send
@@ -35,6 +36,7 @@ const OWN_FAILURES = new Set(["stale: no activity", "no answer to the question i
 // running, last finding), and the model is told to write the blocker if it is stuck.
 const CHECKPOINT_MS = 5 * 60_000;
 const CHECKPOINT_MAX = 6;
+// i18n-ignore-start: prompts for the model
 const CHECKPOINT_NUDGE =
   "[تذکر سیستمی] پنج دقیقه از درخواست همکار گذشته و هنوز جواب نهایی نرفته. همین حالا یک خط وضعیت برای او بنویس: " +
   "تا اینجا چه پیدا شد، و اگر گیر کرده‌ای مانعِ دقیق چیست و چه چیزی کم داری. اگر مسیر بسته است، دنبال کلید/مسیر دیگر نگرد — همان مانع را گزارش کن و نوبت را ببند.";
@@ -123,6 +125,7 @@ export function peerRequestMessage({ label, userId, text, kit = selfServeKit(use
     `<peer_request>\n${text}\n</peer_request>`
   );
 }
+// i18n-ignore-end
 
 // classify: a short one-shot model call (prompt → text) that dispatches follow-ups; without it every
 // message without contextId opens a new chat.
@@ -234,7 +237,7 @@ export function createPeerTasks({ store, runner, asks, cancelChildren = async ()
       progress: progress.slice(-PROGRESS_CAP),
       ...(state === "input-required" ? { question: lastQuestion(events) } : {}),
       ...(state === "auth-required"
-        ? { waitingFor: "owner", note: "این کار تأیید Owner لازم دارد؛ سؤال برایش رفته. منتظر بمان — griffin_reply اینجا کار نمی‌کند." }
+        ? { waitingFor: "owner", note: "این کار تأیید Owner لازم دارد؛ سؤال برایش رفته. منتظر بمان — griffin_reply اینجا کار نمی‌کند." } // i18n-ignore: read by the colleague's agent
         : {}),
       ...(TERMINAL.has(state) ? { answer: notice ? notice.text : text } : {}),
       ...(notice && text ? { partialAnswer: text } : {}),
@@ -292,7 +295,6 @@ export function createPeerTasks({ store, runner, asks, cancelChildren = async ()
     }
   }
 
-  const fa = (n) => Number(n).toLocaleString("fa-IR");
 
   // How long a client should wait before its next griffin_wait on a task still open: a tenth of the
   // task's age, 10 s to 2 min (2026-12 audit: 3,331 griffin_wait in 7 days, up to 509 on one task).
@@ -328,11 +330,11 @@ export function createPeerTasks({ store, runner, asks, cancelChildren = async ()
       const own = lastActivity(task.chat_id, task.start_event_id);
       const kids = childChats(task.chat_id).filter((c) => runner.isActive(c.id));
       const kid = kids[0] ? { ...lastActivity(kids[0].id), agent: kids[0].agent } : null;
-      const parts = [`⏱ ${fa(Math.round(elapsed / 60_000))} دقیقه گذشته و هنوز جواب نهایی نرفته.`];
-      if (kid) parts.push(`الان زیرکار «${kid.agent}» در جریان است${kid.tool ? ` (آخرین ابزار: ${kid.tool})` : ""}.`);
-      else if (own.tool) parts.push(`آخرین ابزار: ${own.tool}.`);
+      const parts = [tr("⏱ {minutes} دقیقه گذشته و هنوز جواب نهایی نرفته.", { minutes: num(Math.round(elapsed / 60_000)) })];
+      if (kid) parts.push(kid.tool ? tr("الان زیرکار «{agent}» در جریان است (آخرین ابزار: {tool}).", { agent: kid.agent, tool: kid.tool }) : tr("الان زیرکار «{agent}» در جریان است.", { agent: kid.agent }));
+      else if (own.tool) parts.push(tr("آخرین ابزار: {tool}.", { tool: own.tool }));
       const finding = kid?.line || own.line;
-      if (finding) parts.push(`آخرین یافته: ${finding}`);
+      if (finding) parts.push(tr("آخرین یافته: {finding}", { finding }));
       store.appendEvent(task.chat_id, null, "status", { text: parts.join(" "), checkpoint: done + 1 });
       // Ask the working model (the sub-agent if one is running, else the root) for the blocker.
       const target = kids[0]?.id || task.chat_id;

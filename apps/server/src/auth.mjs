@@ -1,3 +1,4 @@
+import { tr } from "./i18n.mjs";
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
@@ -352,7 +353,7 @@ export function createAuth({
           if (member) {
             if (!member.enabled) {
               recordFailure(ip);
-              return c.json({ error: "این حساب غیرفعال شده است." }, 403);
+              return c.json({ error: tr("این حساب غیرفعال شده است.") }, 403);
             }
             // Their own second step, when they turned it on: the token alone is not enough.
             if (memberTwoStep(member.id)) {
@@ -419,7 +420,7 @@ export function createAuth({
         const row = used ? store.getAppUser?.(used.subject) : null;
         if (!row || !row.enabled) {
           recordFailure(ip);
-          return c.json({ error: "این لینک دعوت معتبر نیست، منقضی شده یا قبلاً استفاده شده است." }, 410);
+          return c.json({ error: tr("این لینک دعوت معتبر نیست، منقضی شده یا قبلاً استفاده شده است.") }, 410);
         }
         failures.delete(ip);
         const token = mintUserToken();
@@ -635,7 +636,7 @@ export function createAuth({
         const row = store.getAppUser?.(c.req.param("id"));
         const { actor, denied } = await teamManagerFor(c, row);
         if (denied) return denied;
-        if (!row) return c.json({ error: "کاربر پیدا نشد." }, 404);
+        if (!row) return c.json({ error: tr("کاربر پیدا نشد.") }, 404);
         store.updateAppUser(row.id, { bumpSessionVersion: true });
         openTeam(store).audit(actor, "user.signout", row.id, { targetName: row.display_name });
         return c.json({ ok: true });
@@ -644,7 +645,7 @@ export function createAuth({
         const row = store.getAppUser?.(c.req.param("id"));
         const { actor, denied } = await teamManagerFor(c, row);
         if (denied) return denied;
-        if (!row) return c.json({ error: "کاربر پیدا نشد." }, 404);
+        if (!row) return c.json({ error: tr("کاربر پیدا نشد.") }, 404);
         resetMemberTwoStep(row.id);
         store.updateAppUser(row.id, { bumpSessionVersion: true });
         openTeam(store).audit(actor, "user.2fa_reset", row.id, { targetName: row.display_name });

@@ -1,4 +1,5 @@
 import crypto from "node:crypto";
+import { currentLang, tr } from "./i18n.mjs";
 
 // Sign-in for the owner's http/sse MCP servers that use OAuth (Settings → MCP servers → «ورود», and
 // the mcp_server_login tool). The standard MCP flow done by Griffin itself: discovery
@@ -176,14 +177,14 @@ export function registerMcpOauthCallback(app, oauth) {
     const page = (title, text) => {
       c.header("cache-control", "no-store");
       c.header("referrer-policy", "no-referrer");
-      return c.html(`<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width"><body dir="rtl" style="font-family:sans-serif;max-width:32rem;margin:4rem auto;padding:0 1rem"><h3>${title}</h3><p>${text}</p><p><a href="/">بازگشت به Griffin</a></p>`);
+      return c.html(`<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width"><body dir="${currentLang() === "fa" ? "rtl" : "ltr"}" style="font-family:sans-serif;max-width:32rem;margin:4rem auto;padding:0 1rem"><h3>${title}</h3><p>${text}</p><p><a href="/">${tr("بازگشت به Griffin")}</a></p>`);
     };
-    if (c.req.query("error")) return page("ورود انجام نشد", esc(c.req.query("error_description") || c.req.query("error")));
+    if (c.req.query("error")) return page(tr("ورود انجام نشد"), esc(c.req.query("error_description") || c.req.query("error")));
     try {
       const { name } = await oauth.finish({ state: c.req.query("state"), code: c.req.query("code") });
-      return page("ورود انجام شد", `سرور «${esc(name)}» از گفتگوی بعدی با همین ورود کار می‌کند. می‌توانید این صفحه را ببندید.`);
+      return page(tr("ورود انجام شد"), tr("سرور «{name}» از گفتگوی بعدی با همین ورود کار می‌کند. می‌توانید این صفحه را ببندید.", { name: esc(name) }));
     } catch (error) {
-      return page("ورود انجام نشد", esc(error.message));
+      return page(tr("ورود انجام نشد"), esc(error.message));
     }
   };
   app.get(MCP_OAUTH_CALLBACK, handler);

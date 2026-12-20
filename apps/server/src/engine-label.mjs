@@ -1,5 +1,7 @@
 // Engine naming rules and automatic label reset when a subscription slot switches accounts.
 
+// Matched against stored labels (lowercased), in both languages the web writes them in.
+// i18n-ignore-start: matched against stored labels
 export const DEFAULT_ENGINE_LABELS = new Set([
   "google antigravity",
   "antigravity",
@@ -11,6 +13,7 @@ export const DEFAULT_ENGINE_LABELS = new Set([
   "codex",
   "claude",
   "حساب رسمی claude",
+  "official claude account",
   "openai",
   "openai-compatible",
   "cursor",
@@ -44,7 +47,11 @@ export const DEFAULT_ENGINE_LABELS = new Set([
   "اشتراک google antigravity",
   "اشتراک chatgpt (codex)",
   "اشتراک claude (pro/max)",
+  "google antigravity subscription",
+  "chatgpt subscription (codex)",
+  "claude subscription (pro/max)",
 ]);
+// i18n-ignore-end
 
 export function isDefaultEngineLabel(raw) {
   const s = String(raw || "")

@@ -6,6 +6,7 @@ import net from "node:net";
 import path from "node:path";
 import { Readable } from "node:stream";
 import { refuseForeignOrigin } from "./ws-origin.mjs";
+import { tr } from "./i18n.mjs";
 
 // Live previews of apps (owner 2026-10-19: «این کد رو برام پریویو کن»): an agent starts a dev server
 // or a static server in the sandbox (a disposable box with no credentials), and the owner sees the
@@ -410,18 +411,18 @@ exit 0
     const { kind, host: specialHost } = hostSetting();
     const m = /^\/p\/([A-Za-z0-9_-]{20,64})(\/.*)?$/.exec(url.pathname);
     if (kind === "wildcard") {
-      if (!host.endsWith(`.${specialHost}`)) return m ? { status: 404, text: "پیش‌نمایش‌ها روی نشانی ویژهٔ خودشان باز می‌شوند." } : null;
+      if (!host.endsWith(`.${specialHost}`)) return m ? { status: 404, text: tr("پیش‌نمایش‌ها روی نشانی ویژهٔ خودشان باز می‌شوند.") } : null;
       const rec = byToken(host.slice(0, -(specialHost.length + 1)));
-      if (!rec) return { status: 404, text: "این پیش‌نمایش وجود ندارد یا بسته شده است." };
+      if (!rec) return { status: 404, text: tr("این پیش‌نمایش وجود ندارد یا بسته شده است.") };
       return { rec, path: `${url.pathname}${url.search}`, prefix: "", via: "host" };
     }
     if (kind === "fixed" && host !== specialHost) {
       // Previews open on their own host only: on the app's own host this path is not served.
-      return m ? { status: 404, text: `پیش‌نمایش‌ها فقط روی ${specialHost} باز می‌شوند.` } : null;
+      return m ? { status: 404, text: tr("پیش‌نمایش‌ها فقط روی {host} باز می‌شوند.", { host: specialHost }) } : null;
     }
     if (m) {
       const rec = byToken(m[1]);
-      if (!rec) return { status: 404, text: "این پیش‌نمایش وجود ندارد یا بسته شده است." };
+      if (!rec) return { status: 404, text: tr("این پیش‌نمایش وجود ندارد یا بسته شده است.") };
       if (!m[2]) return { redirect: `/p/${m[1]}/${url.search}` };
       return { rec, path: `${m[2]}${url.search}`, prefix: `/p/${m[1]}`, via: "path" };
     }
@@ -504,7 +505,7 @@ exit 0
     if (!names.includes(specialHost)) return null;
     const p = new URL(request.url).pathname;
     const open = /^\/(mcp|peer\/|healthz)/.test(p) || p.startsWith("/api/public/") || (["GET", "HEAD"].includes(request.method) && !p.startsWith("/api/"));
-    return open ? null : failure(404, "این آدرس فقط برای پیش‌نمایش است.");
+    return open ? null : failure(404, tr("این آدرس فقط برای پیش‌نمایش است."));
   }
 
   // The proxy as a fetch handler: Request in, Response out (null = not mine, carry on).
@@ -515,13 +516,13 @@ exit 0
     if (found.redirect) return new Response(null, { status: 308, headers: { location: found.redirect, "cache-control": "no-store" } });
     if (found.status) return failure(found.status, found.text);
     const { rec } = found;
-    if (rec.status !== "running" && rec.status !== "starting") return failure(410, `این پیش‌نمایش (${rec.title}) متوقف شده است${rec.reason ? `: ${rec.reason}` : ""}.`);
+    if (rec.status !== "running" && rec.status !== "starting") return failure(410, tr("این پیش‌نمایش ({title}) متوقف شده است{reason}.", { title: rec.title, reason: rec.reason ? `: ${rec.reason}` : "" }));
     touch(rec);
     let addr;
     try {
       addr = await address();
     } catch (error) {
-      return failure(502, `سندباکس در دسترس نیست: ${error.message}`);
+      return failure(502, tr("سندباکس در دسترس نیست: {error}", { error: error.message }));
     }
     const host = hostOf(request.headers, request.url);
     const secure = (request.headers.get("x-forwarded-proto") || new URL(request.url).protocol.replace(":", "")) === "https";
@@ -546,7 +547,7 @@ exit 0
       });
       upstream.on("error", (error) => {
         addrCache = null; // the sandbox may have been recreated with another address
-        resolve(failure(502, `برنامهٔ پیش‌نمایش جواب نمی‌دهد (${error.code || error.message}). یا هنوز بالا نیامده یا متوقف شده؛ چند ثانیه بعد دوباره امتحان کنید.`, { retry: rec.status === "starting" }));
+        resolve(failure(502, tr("برنامهٔ پیش‌نمایش جواب نمی‌دهد ({error}). یا هنوز بالا نیامده یا متوقف شده؛ چند ثانیه بعد دوباره امتحان کنید.", { error: error.code || error.message }), { retry: rec.status === "starting" }));
       });
       if (request.method === "GET" || request.method === "HEAD" || !request.body) upstream.end();
       else Readable.fromWeb(request.body).on("error", () => upstream.destroy()).pipe(upstream);

@@ -3,6 +3,7 @@ import { isGlobalChat, motherInfo } from "./integrations/mother.mjs";
 import { thirdPartyKey } from "./related.mjs";
 import { telegramOriginKey } from "./db.mjs";
 import { telegramOrigin } from "./chat-origin.mjs";
+import { tr } from "./i18n.mjs";
 
 // Which chats may auto-trust the notes they wrote (GRIFFIN_KNOWLEDGE_AUTO_TRUST=1, knowledge.mjs
 // injectableNotes). The review gate exists against knowledge poisoning: text
@@ -54,19 +55,19 @@ export const SAFE_TOOLS = Object.freeze([
 export const TAINTING_ARGS = Object.freeze([["show_media", "url"], ["show_media", "path"]]);
 // A user message that is not the owner's own words: a colleague's chat_send «📥 محتوای شخص ثالث از …»,
 // anything marked third-party, or a hand-over from the requester's other conversation.
-export const THIRD_PARTY_MARK = "محتوای شخص ثالث";
+export const THIRD_PARTY_MARK = "محتوای شخص ثالث"; // i18n-ignore: marker matched in stored text
 // His «برگردان» on request_shell (colleague-access.mjs): { upto: last event id at that moment, at }.
 export const shellYesKey = (chatId) => `shell-yes:${chatId}`;
-export const THIRD_PARTY_USER_PREFIXES = Object.freeze(["📥", "[همان درخواست‌کننده"]);
+export const THIRD_PARTY_USER_PREFIXES = Object.freeze(["📥", "[همان درخواست‌کننده"]); // i18n-ignore: marker matched in stored text
 // A hand-off another owner chat sent with chat_send (owner-chat-tools.mjs): that chat's agent wrote
 // it, maybe from content this chat never saw, so it taints like a colleague's text.
-export const CHAT_SEND_PREFIX = "پیام از چت «";
+export const CHAT_SEND_PREFIX = "پیام از چت «"; // i18n-ignore: marker matched in stored text
 const TAINT_PREFIXES = Object.freeze([...THIRD_PARTY_USER_PREFIXES, CHAT_SEND_PREFIX]);
 // A chat_send from one of the owner's own chats that holds no one else's words (owner-chat-tools.mjs
 // sendHead clean): his own work moving between his chats, so it does not hold the receiver's shell
 // (2026-12 audit: chat 1 → chat 2 of his locked chat 2). Knowledge auto-trust still counts it, since
 // the sender's tool output never passed this chat's checks.
-export const OWN_CHAT_SEND_PREFIX = "پیام از چت خودتان «";
+export const OWN_CHAT_SEND_PREFIX = "پیام از چت خودتان «"; // i18n-ignore: marker matched in stored text
 const KNOWLEDGE_TAINT_PREFIXES = Object.freeze([...TAINT_PREFIXES, OWN_CHAT_SEND_PREFIX]);
 // A user event carrying `from` was written by someone else (runner.send); only owner_web is his.
 const OWNER_FROM = ["owner_web"];
@@ -102,7 +103,9 @@ const OTHERS_SQL = `
   ORDER BY id
   LIMIT 1`;
 const OTHERS_PARAMS = [...OWNER_SAID, ...TAINT_PREFIXES];
+// i18n-dynamic-start: tr() in wordsOf
 const WHO_WROTE = { peer: "ایجنت یک همکار", colleague: "یک همکار", incident: "یک هشدار خودکار", telegram: "تلگرام" };
+// i18n-dynamic-end
 
 /**
  * isCleanChat(chatId): true only for an existing chat the owner started (not a colleague's,
@@ -184,8 +187,8 @@ export function createChatTrust({ store } = {}) {
 
   function wordsOf(eventId) {
     const row = store.db.prepare("SELECT at, json_extract(data, '$.from.kind') kind, json_extract(data, '$.from.name') name FROM events WHERE id = ?").get(eventId);
-    const who = WHO_WROTE[row?.kind] || "شخص دیگری";
-    return `پیام ${who}${row?.name ? ` (${String(row.name).slice(0, 40)})` : ""}، ${String(row?.at || "").slice(0, 10)}`;
+    const who = WHO_WROTE[row?.kind] ? tr(WHO_WROTE[row.kind]) : tr("شخص دیگری");
+    return tr("پیام {who}{name}، {date}", { who, name: row?.name ? ` (${String(row.name).slice(0, 40)})` : "", date: String(row?.at || "").slice(0, 10) });
   }
 
   // Whose words hold the chat: { words, title } of the chat that has them, or null. The chat, or a
@@ -198,14 +201,14 @@ export function createChatTrust({ store } = {}) {
     const mark = store.getKv?.(thirdPartyKey(chat.id));
     const yes = depth === 0 ? store.getKv?.(shellYesKey(chat.id)) : null;
     if (yes) {
-      if (mark && String(mark.at || "") > yes.at) return { words: "پیام یک همکار", title: chat.title };
+      if (mark && String(mark.at || "") > yes.at) return { words: tr("پیام یک همکار"), title: chat.title };
       const fresh = othersAfter(chat.id, yes.upto);
       return fresh ? { words: wordsOf(fresh), title: chat.title } : null;
     }
-    if (mark) return { words: "پیام یک همکار", title: chat.title };
+    if (mark) return { words: tr("پیام یک همکار"), title: chat.title };
     const hit = othersWrote(chat.id);
     if (hit) return { words: wordsOf(hit), title: chat.title };
-    if (depth === 0 && telegramOrigin(store, chat)) return { words: "پیام تلگرام کس دیگری", title: chat.title };
+    if (depth === 0 && telegramOrigin(store, chat)) return { words: tr("پیام تلگرام کس دیگری"), title: chat.title };
     const suggestion = suggestionOf(chat.id);
     for (const up of [chat.parent_chat_id, chat.side_of, store.getKv?.(`fork-of:${chat.id}`), suggestion?.from_chat_id]) {
       const found = up ? heldWhy(up, depth + 1) : null;
@@ -226,7 +229,7 @@ export function createChatTrust({ store } = {}) {
       const found = heldWhy(chatId);
       if (!found) return null;
       const own = store.getChat(String(chatId))?.title === found.title;
-      return own ? `${found.words} در همین چت است` : `این چت از چت «${found.title}» ساخته شده و ${found.words} در آن است`;
+      return own ? tr("{words} در همین چت است", { words: found.words }) : tr("این چت از چت «{title}» ساخته شده و {words} در آن است", { title: found.title, words: found.words });
     },
     allowShell: (chatId) => store.setKv(shellYesKey(String(chatId)), { upto: store.lastEventId(String(chatId)), at: new Date().toISOString() }),
     // Called by knowledge_write right after it saved `text` as <agent>/<file> in chat `chatId`.

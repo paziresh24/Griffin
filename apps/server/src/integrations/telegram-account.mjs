@@ -10,6 +10,7 @@ import { mediaKind } from "../telegram-inbox.mjs";
 import { createVoiceCache, isVoiceMessage, transcribeTelegramMessage } from "./telegram-voice.mjs";
 import { MAX_FILE_BYTES, isAttachableFile, parseFiles } from "../attachments.mjs";
 import { CALL_WORD, PERSONA } from "../persona.mjs";
+import { tr } from "../i18n.mjs";
 import { isJpeg } from "../profile.mjs";
 import { withoutInertMarks, withoutInertMarksIn } from "../redact.mjs";
 
@@ -90,6 +91,7 @@ export async function richInput(markdown, load = async () => (await import("tele
 }
 
 // What a media message is, in the words a colleague would use; the caption wins when there is one.
+// i18n-ignore-start: labels inside text for the model (prompt.mjs names them)
 export function mediaLabel(message) {
   if (!message?.media) return "";
   if (message.photo) return "[عکس]";
@@ -99,6 +101,7 @@ export function mediaLabel(message) {
   if (message.voice || message.audio) return "[صدا]";
   return message.document ? "[فایل]" : "";
 }
+// i18n-ignore-end
 
 // Pictures the model can look at: a photo (or image file) as-is; a GIF/video/sticker as Telegram's own
 // preview frame. ponytail: one frame per video — extract frames with ffmpeg if one proves too little.
@@ -517,7 +520,7 @@ export function createAccountChannel({ integration, bridge, proxy, transcribe = 
     return inOrder(target, async () => {
       if (!client) return;
       const key = String(target);
-      const body = `⏳ ${withoutInertMarks(line || "در حال کار…").slice(0, 180)}`;
+      const body = `⏳ ${withoutInertMarks(line || tr("در حال کار…")).slice(0, 180)}`;
       const dest = await resolveTarget(target);
       const prev = statusByChat.get(key);
       if (prev?.id && prev.text === body) return;
@@ -624,12 +627,12 @@ export function createAccountChannel({ integration, bridge, proxy, transcribe = 
         const target = focus || [...(person.history || [])].reverse().find((h) => h.direction === "in") || null;
         log.info?.(`[telegram-account] /agent peer=${key} name=${name} focus=${target?.id ?? "none"}`);
         if (target?.text) await desk.colleague(integration.id, key, { person: bridge.getPerson?.(person.id) || person, name, text: target.text, messageId: /^\d+$/.test(String(target.id)) ? Number(target.id) : null, byOwner: true });
-        await sendPlain("me", `${MARK}واچر «${name}» روشن شد${target?.text ? " و به پیامش جواب می‌دهد" : ""}.`);
+        await sendPlain("me", `${MARK}${target?.text ? tr("واچر «{name}» روشن شد و به پیامش جواب می‌دهد.", { name }) : tr("واچر «{name}» روشن شد.", { name })}`);
       };
       const agentOff = async (key, person, msgId = null) => {
         if (!person) return;
         await desk.setWatch(person.id, false, { integrationId: integration.id, decided: true, msgId });
-        await sendPlain("me", `${MARK}واچر «${await labelOf(key, person)}» خاموش شد.`);
+        await sendPlain("me", `${MARK}${tr("واچر «{name}» خاموش شد.", { name: await labelOf(key, person) })}`);
       };
 
       // A command already handled: seen live (in the person's history, also a v1 one), applied
@@ -751,7 +754,7 @@ export function createAccountChannel({ integration, bridge, proxy, transcribe = 
                 : Boolean(groupMention || dmActive);
             if (voice && allowVoiceStt && (!message.out || wantOutVoice) && typeof transcribe === "function") {
               const res = await transcribeTelegramMessage({ client, message, peerId: key, transcribe, cache: voiceCache, log });
-              if (res.ok && res.text) text = rawText ? `${rawText}\n[صدا]: ${res.text}` : `[صدا] ${res.text}`;
+              if (res.ok && res.text) text = rawText ? `${rawText}\n[صدا]: ${res.text}` : `[صدا] ${res.text}`; // i18n-ignore: label for the model
             }
             // An outgoing message that reaches here was typed by the owner himself (ours are in sentByUs).
             // In a group, who wrote it; and the message it answers (the Telegram page quotes it).
@@ -774,7 +777,7 @@ export function createAccountChannel({ integration, bridge, proxy, transcribe = 
             const repliedAsk = askByMessage.get(Number(message.replyTo?.replyToMsgId));
             if (repliedAsk && savedText && !choice) {
               const done = (await bridge.answerOwnerAsk(integration.id, null, repliedAsk, { senderId: meId, text: savedText })) || (await bridge.answer(integration.id, "me", null, repliedAsk, { text: savedText }));
-              await client.sendMessage("me", { message: `${MARK}${done ? "✅ گرفتم." : "این سؤال دیگر باز نیست."}`, linkPreview: false }).then((s) => sentByUs.add(s)).catch(() => {});
+              await client.sendMessage("me", { message: `${MARK}${done ? tr("✅ گرفتم.") : tr("این سؤال دیگر باز نیست.")}`, linkPreview: false }).then((s) => sentByUs.add(s)).catch(() => {});
               return;
             }
             // A number in reply to one question picks that question's option, however many are open
@@ -782,18 +785,18 @@ export function createAccountChannel({ integration, bridge, proxy, transcribe = 
             if (repliedAsk && choice) {
               const index = Number(choice[1]) - 1;
               const done = (await bridge.answerOwnerAsk(integration.id, index, repliedAsk, { senderId: meId })) || (await bridge.answer(integration.id, "me", index, repliedAsk));
-              await client.sendMessage("me", { message: `${MARK}${done ? "✅ گرفتم." : "این سؤال دیگر باز نیست."}`, linkPreview: false }).then((s) => sentByUs.add(s)).catch(() => {});
+              await client.sendMessage("me", { message: `${MARK}${done ? tr("✅ گرفتم.") : tr("این سؤال دیگر باز نیست.")}`, linkPreview: false }).then((s) => sentByUs.add(s)).catch(() => {});
               return;
             }
             if (choice && (await bridge.answerOwnerAsk(integration.id, Number(choice[1]) - 1, null, { senderId: meId }))) return;
             if (choice && (bridge.ownerAskCountFor?.(integration.id, meId) || 0) > 1) {
-              await client.sendMessage("me", { message: `${MARK}چند سؤال باز است؛ دکمهٔ همان پیام ربات را بزن.`, linkPreview: false }).then((s) => sentByUs.add(s)).catch(() => {});
+              await client.sendMessage("me", { message: `${MARK}${tr("چند سؤال باز است؛ دکمهٔ همان پیام ربات را بزن.")}`, linkPreview: false }).then((s) => sentByUs.add(s)).catch(() => {});
               return;
             }
             if (choice && (await bridge.answer(integration.id, "me", Number(choice[1]) - 1))) return;
             const request = callToGriffin(savedText);
             if (!request) return;
-            await client.sendMessage("me", { message: `${MARK}چشم، دارم انجام می‌دهم…`, linkPreview: false }).then((s) => sentByUs.add(s)).catch(() => {});
+            await client.sendMessage("me", { message: `${MARK}${tr("چشم، دارم انجام می‌دهم…")}`, linkPreview: false }).then((s) => sentByUs.add(s)).catch(() => {});
             // His own words (manager.mjs ownerWroteIt), unless he forwarded someone else's message here.
             await bridge.receive(integration.id, "me", { text: request, forwarded: Boolean(message.fwdFrom || message.viaBotId || message.viaBot) });
             return;
@@ -821,7 +824,7 @@ export function createAccountChannel({ integration, bridge, proxy, transcribe = 
             const who = message.sender || (await message.getSender?.().catch(() => null));
             if (who?.bot) return;
             const focus = await focusFromReply(message);
-            const sender = who?.firstName || who?.title || "یکی از اعضا";
+            const sender = who?.firstName || who?.title || "یکی از اعضا"; // i18n-ignore: text for the model
             const said = `${sender}${focus ? ` در پاسخ به «${focus.text.slice(0, 600)}»` : ""}: ${text}`;
             await desk.colleague(integration.id, key, { person, name: person.display_name, text: said, images: message.media ? await mediaImages(client, message) : [], files: message.media ? await mediaFiles(client, message) : [], messageId: message.id ?? null, called: true, edited });
             return;
@@ -863,7 +866,7 @@ export function createAccountChannel({ integration, bridge, proxy, transcribe = 
             if (bound) {
               if (bound.created) {
                 await client
-                  .sendMessage("me", { message: `${MARK}همتای خودکار: «${person.display_name || bound.user}» از روی امضای دستیارش متصل شد (سهمیهٔ فقط-خواندن پیش‌فرض).`, linkPreview: false })
+                  .sendMessage("me", { message: `${MARK}${tr("همتای خودکار: «{name}» از روی امضای دستیارش متصل شد (سهمیهٔ فقط-خواندن پیش‌فرض).", { name: person.display_name || bound.user })}`, linkPreview: false })
                   .then((s) => sentByUs.add(s))
                   .catch(() => {});
               }
@@ -957,7 +960,7 @@ export function createAccountChannel({ integration, bridge, proxy, transcribe = 
         await clearStatus(target);
         const options = message.question.options || [];
         const askId = message.question.askId ? String(message.question.askId) : null;
-        const how = askId ? `${options.length ? "عدد گزینه را بفرست، یا " : ""}روی همین پیام ریپلای کن و جواب خودت را بنویس.` : options.length ? "عدد گزینه را بفرست." : "";
+        const how = askId ? (options.length ? tr("عدد گزینه را بفرست، یا روی همین پیام ریپلای کن و جواب خودت را بنویس.") : tr("روی همین پیام ریپلای کن و جواب خودت را بنویس.")) : options.length ? tr("عدد گزینه را بفرست.") : "";
         const messageId = await send(`❓ ${message.question.question}${options.length ? `\n\n${options.map((o, i) => `${i + 1}. ${o.label}${o.description ? ` — ${o.description}` : ""}`).join("\n")}` : ""}${how ? `\n\n${how}` : ""}`);
         if (messageId != null) questionByChat.set(String(target), messageId);
         if (messageId != null && askId) {
@@ -1182,7 +1185,7 @@ function groupInput(args) {
 export function createAccountTools({ getClient, markSent = () => {}, onSent = () => {}, record = null, networkFirst = null, fileRoots = null, transcribe = null, voiceCache = null, loadCustomFile = async () => (await import("teleproto/client/uploads")).CustomFile, loadApi = async () => (await import("teleproto")).Api, groupLog = INSTALL_GROUP_LOG, now = () => Date.now(), unattended = () => false, log = console }) {
   const need = () => {
     const client = getClient();
-    if (!client) throw new Error("no Telegram account is connected (Settings → اتصال‌ها)");
+    if (!client) throw new Error("no Telegram account is connected (Settings → اتصال‌ها)"); // i18n-ignore: tool result for the model
     return client;
   };
 
@@ -1190,7 +1193,7 @@ export function createAccountTools({ getClient, markSent = () => {}, onSent = ()
     const value = withoutInertMarks(chat).trim();
     if (!value) throw new Error("chat is required");
     const lower = value.toLowerCase();
-    if (lower === "me" || lower === "saved messages" || value === "پیام‌های ذخیره‌شده") {
+    if (lower === "me" || lower === "saved messages" || value === "پیام‌های ذخیره‌شده") { // i18n-ignore: parses model input
       const entity = typeof client.getMe === "function" ? await client.getMe() : "me";
       return { entity: entity || "me", title: "Saved Messages" };
     }

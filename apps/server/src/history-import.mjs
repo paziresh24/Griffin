@@ -6,6 +6,7 @@ import { Readable, Transform } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import { promisify } from "node:util";
 import { Worker } from "node:worker_threads";
+import { tr } from "./i18n.mjs";
 
 // Setup wizard → «انتقال از ابزار قبلی». Claude Code / Claude desktop history comes
 // in from a folder on this server or an uploaded tar of ~/.claude/projects, through the same importer
@@ -26,12 +27,12 @@ const inside = (root, p) => p === root || p.startsWith(root + path.sep);
  */
 export function resolveSource(input, roots) {
   const raw = String(input || "").trim().replace(/^~(?=$|\/)/, roots[0] || "~");
-  if (!raw || !path.isAbsolute(raw)) throw new Error("مسیر باید کامل باشد (با / شروع شود)");
+  if (!raw || !path.isAbsolute(raw)) throw new Error(tr("مسیر باید کامل باشد (با / شروع شود)"));
   let real;
   try {
     real = fs.realpathSync(raw);
   } catch {
-    throw new Error("چنین پوشه‌ای روی سرور نیست");
+    throw new Error(tr("چنین پوشه‌ای روی سرور نیست"));
   }
   const allowed = roots.filter(Boolean).map((r) => {
     try {
@@ -40,12 +41,12 @@ export function resolveSource(input, roots) {
       return path.resolve(r);
     }
   });
-  if (!allowed.some((r) => inside(r, real))) throw new Error(`فقط داخل این پوشه‌ها: ${allowed.join("، ")}`);
+  if (!allowed.some((r) => inside(r, real))) throw new Error(tr("فقط داخل این پوشه‌ها: {folders}", { folders: allowed.join(tr("، ")) }));
   for (const sub of ["projects", path.join(".claude", "projects")]) {
     const p = path.join(real, sub);
     if (fs.existsSync(p) && fs.statSync(p).isDirectory()) return fs.realpathSync(p);
   }
-  if (!fs.statSync(real).isDirectory()) throw new Error("این یک پوشه نیست");
+  if (!fs.statSync(real).isDirectory()) throw new Error(tr("این یک پوشه نیست"));
   return real;
 }
 
@@ -114,7 +115,7 @@ export function historyImportRoutes(api, { dataDir, roots, dbFile, claudeHome, w
     if (body.upload) {
       if (!UPLOAD_ID.test(String(body.upload))) throw new Error("bad upload id");
       const dir = path.join(uploads, body.upload, "files");
-      if (!fs.existsSync(dir)) throw new Error("فایل بارگذاری‌شده دیگر نیست؛ دوباره بفرست");
+      if (!fs.existsSync(dir)) throw new Error(tr("فایل بارگذاری‌شده دیگر نیست؛ دوباره بفرست"));
       return resolveSource(dir, [dir]);
     }
     return resolveSource(body.path, roots);
@@ -133,8 +134,8 @@ export function historyImportRoutes(api, { dataDir, roots, dbFile, claudeHome, w
 
   api.post("/api/setup/import/upload", async (c) => {
     const size = Number(c.req.header("content-length") || 0);
-    if (size > MAX_UPLOAD) return c.json({ error: "فایل بزرگ‌تر از ۱ گیگابایت است" }, 413);
-    if (!c.req.raw.body) return c.json({ error: "فایلی نرسید" }, 400);
+    if (size > MAX_UPLOAD) return c.json({ error: tr("فایل بزرگ‌تر از ۱ گیگابایت است") }, 413);
+    if (!c.req.raw.body) return c.json({ error: tr("فایلی نرسید") }, 400);
     fs.mkdirSync(uploads, { recursive: true });
     for (const old of fs.readdirSync(uploads)) {
       const p = path.join(uploads, old);
@@ -145,13 +146,15 @@ export function historyImportRoutes(api, { dataDir, roots, dbFile, claudeHome, w
     const file = path.join(dir, "upload");
     fs.mkdirSync(path.join(dir, "files"), { recursive: true });
     let seen = 0;
+    // Our own refusals, kept apart from what tar itself says.
+    const own = (message) => Object.assign(new Error(message), { own: true });
     try {
       await pipeline(
         Readable.fromWeb(c.req.raw.body),
         new Transform({
           transform(chunk, _enc, cb) {
             seen += chunk.length;
-            cb(seen > MAX_UPLOAD ? new Error("فایل بزرگ‌تر از ۱ گیگابایت است") : null, chunk);
+            cb(seen > MAX_UPLOAD ? own(tr("فایل بزرگ‌تر از ۱ گیگابایت است")) : null, chunk);
           },
         }),
         fs.createWriteStream(file, { mode: 0o600 }),
@@ -160,17 +163,17 @@ export function historyImportRoutes(api, { dataDir, roots, dbFile, claudeHome, w
       const fd = fs.openSync(file, "r");
       fs.readSync(fd, head, 0, 2, 0);
       fs.closeSync(fd);
-      if (head.toString("latin1") === "PK") throw new Error("فایل zip پشتیبانی نمی‌شود؛ همان پوشه را با tar.gz بفرست (دستورش بالای همین صفحه است)");
+      if (head.toString("latin1") === "PK") throw own(tr("فایل zip پشتیبانی نمی‌شود؛ همان پوشه را با tar.gz بفرست (دستورش بالای همین صفحه است)"));
       // The listing first: refuse an archive that would unpack into more than MAX_UNPACKED.
       const { stdout } = await run("tar", ["-tvf", file], { maxBuffer: 256 * 1024 ** 2 });
       const total = stdout.split("\n").reduce((n, line) => n + (Number(line.trim().split(/\s+/)[2]) || 0), 0);
-      if (total > MAX_UNPACKED) throw new Error("محتوای فایل بیش از ۴ گیگابایت است");
+      if (total > MAX_UNPACKED) throw own(tr("محتوای فایل بیش از ۴ گیگابایت است"));
       // A link that points out of the folder is refused before anything is unpacked (audit High-5:
       // dropLinks ran only after tar -xf, so a later member could be written through an earlier link).
       // Only a link that a later member would be written through is dangerous: such an archive is
       // refused; plain links (even absolute ones) are unpacked as links and dropped right after.
       const { stdout: names } = await run("tar", ["-tf", file], { maxBuffer: 256 * 1024 ** 2 });
-      if (linkWrittenThrough(stdout, names)) throw new Error("فایل لینکی به بیرون از پوشهٔ خودش دارد که فایل دیگری از آن عبور می‌کند؛ پوشه را بدون symlink فشرده کن");
+      if (linkWrittenThrough(stdout, names)) throw own(tr("فایل لینکی به بیرون از پوشهٔ خودش دارد که فایل دیگری از آن عبور می‌کند؛ پوشه را بدون symlink فشرده کن"));
       // GNU tar strips leading «/» and refuses «..» members; the links left (inside the folder) are
       // dropped right after.
       await run("tar", ["-xf", file, "-C", path.join(dir, "files"), "--no-same-owner", "--no-same-permissions"], { maxBuffer: 16 * 1024 ** 2 });
@@ -179,7 +182,7 @@ export function historyImportRoutes(api, { dataDir, roots, dbFile, claudeHome, w
       return c.json({ upload: id });
     } catch (error) {
       fs.rmSync(dir, { recursive: true, force: true });
-      const message = /tar/.test(String(error.message)) && !/[؀-ۿ]/.test(error.message) ? "این فایل tar یا tar.gz سالم نیست" : error.message;
+      const message = !error.own && /tar/.test(String(error.message)) && !/[؀-ۿ]/.test(error.message) ? tr("این فایل tar یا tar.gz سالم نیست") : error.message;
       return c.json({ error: message }, 400);
     }
   });
@@ -202,7 +205,7 @@ export function historyImportRoutes(api, { dataDir, roots, dbFile, claudeHome, w
       }
       return c.json({ dryRun, ...summarizeRows(rows) });
     } catch (error) {
-      return c.json({ error: `خواندن تاریخچه نشد: ${error.message}` }, 400);
+      return c.json({ error: tr("خواندن تاریخچه نشد: {error}", { error: error.message }) }, 400);
     }
   });
 }

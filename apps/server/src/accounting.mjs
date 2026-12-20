@@ -24,6 +24,7 @@ import { usageParts } from "./token-usage.mjs";
 import { costOf, priceOf } from "./pricing.mjs";
 import { genv } from "./env.mjs";
 import { PERSONA } from "./persona.mjs";
+import { currentLang, tr } from "./i18n.mjs";
 
 export const REPORT_DAYS = 14;
 const ACCOUNT_MODELS = 12;
@@ -315,7 +316,9 @@ function validIso(v) {
 
 // planWindows rows ([{label, percentage, resetAt}]) or the SDK's {five_hour: {utilization 0-1, resetsAt s}}
 // → { five_hour: {percent, resetsAt}, seven_day: {...}, ... }.
+// i18n-ignore-start: parses stored window labels
 const WINDOW_KEYS = { "۵ ساعته": "five_hour", "هفتگی": "seven_day", "هفتگی Opus": "seven_day_opus", "هفتگی Sonnet": "seven_day_sonnet" };
+// i18n-ignore-end
 export function cleanWindows(w) {
   const out = {};
   if (Array.isArray(w)) {
@@ -685,7 +688,7 @@ export function aggregateFleet(reports, { labels = {}, pulls = {}, now = new Dat
   });
   accounts.sort((x, y) => fresh(y.last7d) - fresh(x.last7d));
   accounts.forEach((a, i) => {
-    a.title = a.name || (a.orphan ? `${a.installs[0].owner || a.installs[0].install} · ${a.installs[0].accountId}` : `اکانت ${i + 1} (${a.key.slice(0, 8)})`);
+    a.title = a.name || (a.orphan ? `${a.installs[0].owner || a.installs[0].install} · ${a.installs[0].accountId}` : tr("اکانت {n} ({id})", { n: i + 1, id: a.key.slice(0, 8) }));
   });
 
   const totals = { last24h: empty(), last7d: empty(), today: empty(), cost: { last24h: 0, last7d: 0, today: 0 } };
@@ -917,7 +920,7 @@ export function coverageAlerts(coverage, roster, { now = new Date() } = {}) {
       key: `roster-dead:${deadEverywhere.map((r) => r.org).sort().join(",")}:${day}`,
       level: "critical",
       cooldownMs: DAY,
-      text: `ورود ${deadEverywhere.map((r) => `اکانت ${r.name}`).join(" و ")} روی همهٔ نصب‌ها از کار افتاده؛ مشکل از خود اکانت است (رمز عوض شده، خارج شده یا پلنش تمام شده)، نه از نصب‌ها.`,
+      text: tr("ورود {accounts} روی همهٔ نصب‌ها از کار افتاده؛ مشکل از خود اکانت است (رمز عوض شده، خارج شده یا پلنش تمام شده)، نه از نصب‌ها.", { accounts: deadEverywhere.map((r) => tr("اکانت {name}", { name: r.name })).join(tr(" و ", { ctx: "list" })) }),
     });
   }
   const dead = new Set(deadEverywhere.map((r) => r.org));
@@ -925,12 +928,12 @@ export function coverageAlerts(coverage, roster, { now = new Date() } = {}) {
     .map((c) => ({ c, lack: c.accounts.filter((a) => a.state !== "ok" && !dead.has(a.org)) }))
     .filter((g) => g.lack.length);
   if (gaps.length) {
-    const lines = gaps.map(({ c, lack }) => `${c.owner || c.install}: ${c.have} از ${c.total} (${lack.map((a) => `${short(a)}${a.state === "broken" ? " خراب" : ""}`).join("، ")})`);
+    const lines = gaps.map(({ c, lack }) => tr("{install}: {have} از {total} ({missing})", { install: c.owner || c.install, have: c.have, total: c.total, missing: lack.map((a) => (a.state === "broken" ? tr("{name} خراب", { name: short(a) }) : short(a))).join(tr("، ", { ctx: "list" })) }));
     out.push({
       key: `coverage:${day}`,
       level: "warning",
       cooldownMs: DAY,
-      text: `${gaps.length} نصب همهٔ ${roster.length} اکانت شرکت را ندارند، پس بارشان روی چند اکانت می‌ماند:\n${lines.join("\n")}\nخود هر نصب در «چک و تعمیر» همین را به صاحبش نشان می‌دهد.`,
+      text: tr("{count} نصب همهٔ {total} اکانت شرکت را ندارند، پس بارشان روی چند اکانت می‌ماند:\n{lines}\nخود هر نصب در «چک و تعمیر» همین را به صاحبش نشان می‌دهد.", { count: gaps.length, total: roster.length, lines: lines.join("\n") }),
     });
   }
   return out;
@@ -944,21 +947,27 @@ const fmt = (n) => {
   return String(Math.round(v));
 };
 export const tokens = fmt;
-const pctOf = (x) => `${Math.round(x * 100)}٪`;
+const pctOf = (x) => tr("{n}٪", { ctx: "pct", n: Math.round(x * 100) });
 const whoOf = (i) => (i.owner ? `${i.owner} (${i.install})` : i.install);
 
 // A moment as the owner reads it: the install time zone, «امروز/فردا ساعت ۰۴:۳۰» or the weekday — never UTC.
 const TEHRAN = DEFAULT_TZ;
 const dayOf = new Intl.DateTimeFormat("en-CA", { timeZone: TEHRAN });
-const clockOf = new Intl.DateTimeFormat("fa-IR", { timeZone: TEHRAN, hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
-const weekdayOf = new Intl.DateTimeFormat("fa-IR", { timeZone: TEHRAN, weekday: "long" });
-const dateOf = new Intl.DateTimeFormat("fa-IR", { timeZone: TEHRAN, weekday: "long", day: "numeric", month: "long" });
+// Per language: Persian digits and names in Persian, English in English.
+const FORMATS = {};
+const formatsOf = (lang = currentLang()) =>
+  (FORMATS[lang] ||= ((loc) => ({
+    clockOf: new Intl.DateTimeFormat(loc, { timeZone: TEHRAN, hour: "2-digit", minute: "2-digit", hourCycle: "h23" }),
+    weekdayOf: new Intl.DateTimeFormat(loc, { timeZone: TEHRAN, weekday: "long" }),
+    dateOf: new Intl.DateTimeFormat(loc, { timeZone: TEHRAN, weekday: "long", day: "numeric", month: "long" }),
+  }))(lang === "en" ? "en-US" : "fa-IR"));
 export function whenFa(iso, now = new Date()) {
   const t = Date.parse(iso);
   if (!Number.isFinite(t)) return "";
   const days = Math.round((Date.parse(dayOf.format(t)) - Date.parse(dayOf.format(now))) / DAY);
-  const day = days === 0 ? "امروز" : days === 1 ? "فردا" : days === -1 ? "دیروز" : Math.abs(days) < 7 ? weekdayOf.format(t) : dateOf.format(t);
-  return `${day} ساعت ${clockOf.format(t)}`;
+  const { clockOf, weekdayOf, dateOf } = formatsOf();
+  const day = days === 0 ? tr("امروز", { ctx: "when" }) : days === 1 ? tr("فردا", { ctx: "when" }) : days === -1 ? tr("دیروز", { ctx: "when" }) : Math.abs(days) < 7 ? weekdayOf.format(t) : dateOf.format(t);
+  return tr("{day} ساعت {time}", { day, time: clockOf.format(t) });
 }
 
 // The installs on one account, their logins of it summed: who used it, not which slot.
@@ -972,10 +981,10 @@ function byInstall(members, pick = (m) => fresh(m.last7d)) {
   return [...out.values()].sort((x, y) => y.tokens - x.tokens);
 }
 // «اکانت x@y» for a named account; an unnamed one's title already says «اکانت N (…)».
-const accountOf = (a) => (a.name ? `اکانت ${a.name}` : a.title);
+const accountOf = (a) => (a.name ? tr("اکانت {name}", { name: a.name }) : a.title);
 const names = (list, max = 5) => {
   const shown = list.slice(0, max).map((i) => i.owner || i.install);
-  return list.length > max ? `${shown.join("، ")} و ${list.length - max} نصب دیگر` : shown.join("، ");
+  return list.length > max ? tr("{names} و {more} نصب دیگر", { names: shown.join(tr("، ", { ctx: "list" })), more: list.length - max }) : shown.join(tr("، ", { ctx: "list" }));
 };
 
 /**
@@ -999,12 +1008,18 @@ export function fleetAlerts(fleet, { weeklyWarn = 80, weeklyCrit = 95, sessionWa
     const all = byInstall(a.installs.filter((m) => !m.stale));
     for (const until of untils) {
       const hit = new Set(a.limited.filter((l) => l.until === until).map((l) => l.install));
-      const which = near(until, ahead(a.windows?.seven_day)?.resetsAt) ? "سقف هفتگی" : near(until, ahead(a.windows?.five_hour)?.resetsAt) ? "سقف ۵ ساعتهٔ" : "سقف";
+      const which = near(until, ahead(a.windows?.seven_day)?.resetsAt) ? "weekly" : near(until, ahead(a.windows?.five_hour)?.resetsAt) ? "session" : "any";
+      const vars = { account: accountOf(a), until: whenFa(until, now), users: all.length, names: names(all), hit: hit.size >= all.length ? tr("همه", { ctx: "installs" }) : tr("{n} تا", { n: hit.size }) };
       out.push({
         key: `limit:${a.key}:${until}`,
         level: "critical",
         account: a.title,
-        text: `${which} ${accountOf(a)} پر شده و تا ${whenFa(until, now)} جواب نمی‌دهد. ${all.length} نصب از این اکانت استفاده می‌کنند (${names(all)})؛ ${hit.size >= all.length ? "همه" : `${hit.size} تا`} به آن خورده‌اند و تا آن موقع با اکانت دیگرِ خودشان کار می‌کنند، یا اگر ندارند منتظر می‌مانند.`,
+        text:
+          which === "weekly"
+            ? tr("سقف هفتگی {account} پر شده و تا {until} جواب نمی‌دهد. {users} نصب از این اکانت استفاده می‌کنند ({names})؛ {hit} به آن خورده‌اند و تا آن موقع با اکانت دیگرِ خودشان کار می‌کنند، یا اگر ندارند منتظر می‌مانند.", vars)
+            : which === "session"
+              ? tr("سقف ۵ ساعتهٔ {account} پر شده و تا {until} جواب نمی‌دهد. {users} نصب از این اکانت استفاده می‌کنند ({names})؛ {hit} به آن خورده‌اند و تا آن موقع با اکانت دیگرِ خودشان کار می‌کنند، یا اگر ندارند منتظر می‌مانند.", vars)
+              : tr("سقف {account} پر شده و تا {until} جواب نمی‌دهد. {users} نصب از این اکانت استفاده می‌کنند ({names})؛ {hit} به آن خورده‌اند و تا آن موقع با اکانت دیگرِ خودشان کار می‌کنند، یا اگر ندارند منتظر می‌مانند.", vars),
       });
     }
     // Stopped for credit/payment or an expired login: one message per account and kind, naming the installs.
@@ -1016,13 +1031,18 @@ export function fleetAlerts(fleet, { weeklyWarn = 80, weeklyCrit = 95, sessionWa
         key: `broken:${a.key}:${state}:${since.slice(0, 13)}`,
         level: "critical",
         account: a.title,
-        text: `${accountOf(a)} ${state === "credit" ? "اعتبار یا پرداختش تمام شده («payment is past due» یا «credit balance»)" : "نشست ورودش منقضی شده و تمدید نمی‌شود"}؛ روی ${hit.length} نصب خراب است (${names(byInstall(a.installs.filter((m) => !m.stale)).filter((i) => hit.some((b) => b.install === i.install)))}). باید پرداخت یا دوباره ورود شود؛ تا آن موقع چت‌ها با اکانت دیگر می‌روند.`,
+        text: tr(
+          state === "credit"
+            ? "{account} اعتبار یا پرداختش تمام شده («payment is past due» یا «credit balance»)؛ روی {count} نصب خراب است ({names}). باید پرداخت یا دوباره ورود شود؛ تا آن موقع چت‌ها با اکانت دیگر می‌روند."
+            : "{account} نشست ورودش منقضی شده و تمدید نمی‌شود؛ روی {count} نصب خراب است ({names}). باید پرداخت یا دوباره ورود شود؛ تا آن موقع چت‌ها با اکانت دیگر می‌روند.",
+          { account: accountOf(a), count: hit.length, names: names(byInstall(a.installs.filter((m) => !m.stale)).filter((i) => hit.some((b) => b.install === i.install))) },
+        ),
       });
     }
     if (week && week.percent >= weeklyWarn && !untils.some((u) => near(u, week.resetsAt))) {
       const level = week.percent >= weeklyCrit ? "critical" : "warning";
-      const top = all.slice(0, 3).map((i) => `${i.owner || i.install} ${fmt(i.tokens)}`).join("، ");
-      out.push({ key: `weekly:${a.key}:${level}:${week.resetsAt}`, level, account: a.title, text: `${week.percent}٪ سقف هفتگی ${accountOf(a)} مصرف شده؛ ${whenFa(week.resetsAt, now)} صفر می‌شود. بیشترین مصرف این ۷ روز: ${top}` });
+      const top = all.slice(0, 3).map((i) => `${i.owner || i.install} ${fmt(i.tokens)}`).join(tr("، ", { ctx: "list" }));
+      out.push({ key: `weekly:${a.key}:${level}:${week.resetsAt}`, level, account: a.title, text: tr("{percent}٪ سقف هفتگی {account} مصرف شده؛ {reset} صفر می‌شود. بیشترین مصرف این ۷ روز: {top}", { percent: week.percent, account: accountOf(a), reset: whenFa(week.resetsAt, now), top }) });
     }
     // Early: at this pace the week fills before it resets (a 7-day window; needs a day of data and 30%
     // used, or an early burst reads as a forecast). Said once per window, below the 80% line.
@@ -1033,25 +1053,25 @@ export function fleetAlerts(fleet, { weeklyWarn = 80, weeklyCrit = 95, sessionWa
         const rate = week.percent / done; // projected % at reset
         if (rate >= 100) {
           const fullAt = new Date(start + (100 / week.percent) * (t - start)).toISOString();
-          out.push({ key: `forecast:${a.key}:${week.resetsAt}`, level: "warning", account: a.title, text: `با روند فعلی، سقف هفتگی ${accountOf(a)} حدود ${whenFa(fullAt, now)} پر می‌شود، پیش از ریست (${whenFa(week.resetsAt, now)}). الان ${week.percent}٪ مصرف شده.` });
+          out.push({ key: `forecast:${a.key}:${week.resetsAt}`, level: "warning", account: a.title, text: tr("با روند فعلی، سقف هفتگی {account} حدود {full} پر می‌شود، پیش از ریست ({reset}). الان {percent}٪ مصرف شده.", { account: accountOf(a), full: whenFa(fullAt, now), reset: whenFa(week.resetsAt, now), percent: week.percent }) });
         }
       }
     }
     if (session && session.percent >= sessionWarn && !untils.some((u) => near(u, session.resetsAt))) {
-      out.push({ key: `session:${a.key}:${session.resetsAt}`, level: "warning", account: a.title, text: `${session.percent}٪ سقف ۵ ساعتهٔ ${accountOf(a)} مصرف شده؛ ${whenFa(session.resetsAt, now)} باز می‌شود.` });
+      out.push({ key: `session:${a.key}:${session.resetsAt}`, level: "warning", account: a.title, text: tr("{percent}٪ سقف ۵ ساعتهٔ {account} مصرف شده؛ {reset} باز می‌شود.", { percent: session.percent, account: accountOf(a), reset: whenFa(session.resetsAt, now) }) });
     }
     const shared24 = fresh(a.last24h);
     const users = byInstall(a.installs.filter((m) => !m.stale), (m) => fresh(m.last24h));
     if (users.length >= 2 && shared24 >= shareFloor) {
       for (const m of users) {
         const share = m.tokens / shared24;
-        if (share >= shareWarn) out.push({ key: `share:${a.key}:${m.install}:${now.toISOString().slice(0, 10)}`, level: "warning", account: a.title, install: m.install, text: `${m.owner || m.install} در ۲۴ ساعت گذشته ${pctOf(share)} از مصرف ${accountOf(a)} را داشته (${fmt(m.tokens)} از ${fmt(shared24)}؛ ${users.length} نصب روی این اکانت هستند).` });
+        if (share >= shareWarn) out.push({ key: `share:${a.key}:${m.install}:${now.toISOString().slice(0, 10)}`, level: "warning", account: a.title, install: m.install, text: tr("{install} در ۲۴ ساعت گذشته {share} از مصرف {account} را داشته ({tokens} از {total}؛ {users} نصب روی این اکانت هستند).", { install: m.owner || m.install, share: pctOf(share), account: accountOf(a), tokens: fmt(m.tokens), total: fmt(shared24), users: users.length }) });
       }
     }
   }
   for (const i of fleet.installs) {
     if (i.stale) {
-      if (t - Date.parse(i.reportAt) < 7 * DAY) out.push({ key: `stale:${i.install}:${i.reportAt}`, level: "info", install: i.install, text: `از ${whoOf(i)} از ${whenFa(i.reportAt, now)} گزارش مصرفی نرسیده (نصب خاموش است، اسمش عوض شده یا به شبکه وصل نیست).` });
+      if (t - Date.parse(i.reportAt) < 7 * DAY) out.push({ key: `stale:${i.install}:${i.reportAt}`, level: "info", install: i.install, text: tr("از {install} از {since} گزارش مصرفی نرسیده (نصب خاموش است، اسمش عوض شده یا به شبکه وصل نیست).", { install: whoOf(i), since: whenFa(i.reportAt, now) }) });
       // Its numbers are old: no spike from them.
       continue;
     }
@@ -1060,7 +1080,7 @@ export function fleetAlerts(fleet, { weeklyWarn = 80, weeklyCrit = 95, sessionWa
     const before = (i.days || []).slice(-8, -1);
     const usual = before.length ? before.reduce((s, d) => s + fresh(d), 0) / before.length : 0;
     if (today >= spikeFloor && today >= spikeFactor * Math.max(usual, 1)) {
-      out.push({ key: `spike:${i.install}:${now.toISOString().slice(0, 10)}`, level: "warning", install: i.install, text: `مصرف ${whoOf(i)} در ۲۴ ساعت گذشته ${fmt(today)} توکن بود؛ ${usual ? `${(today / usual).toFixed(1)} برابر میانگین روزانهٔ هفتهٔ قبلش (${fmt(usual)})` : "روزهای قبل تقریباً صفر بود"}.` });
+      out.push({ key: `spike:${i.install}:${now.toISOString().slice(0, 10)}`, level: "warning", install: i.install, text: usual ? tr("مصرف {install} در ۲۴ ساعت گذشته {tokens} توکن بود؛ {times} برابر میانگین روزانهٔ هفتهٔ قبلش ({usual}).", { install: whoOf(i), tokens: fmt(today), times: (today / usual).toFixed(1), usual: fmt(usual) }) : tr("مصرف {install} در ۲۴ ساعت گذشته {tokens} توکن بود؛ روزهای قبل تقریباً صفر بود.", { install: whoOf(i), tokens: fmt(today) }) });
     }
   }
   return out;
@@ -1070,10 +1090,10 @@ const shortResetFa = (iso, now) => {
   const ms = Date.parse(iso) - now.getTime();
   if (!Number.isFinite(ms) || ms <= 0) return "";
   const mins = Math.round(ms / 60_000);
-  if (mins < 60) return `${mins}د`;
+  if (mins < 60) return tr("{m}د", { m: mins });
   const h = Math.floor(mins / 60);
   const m = mins % 60;
-  if (h < 24) return m ? `${h}س ${m}د` : `${h}س`;
+  if (h < 24) return m ? tr("{h}س {m}د", { h, m }) : tr("{h}س", { h });
   return whenFa(iso, now);
 };
 const usdText = (n) => {
@@ -1113,11 +1133,11 @@ export function formatHourlyDigest(fleet, { now = new Date(), topN = 5 } = {}) {
     }
   }
 
-  const lines = [`📊 گزارش ساعتی مصرف موتورها — ساعت ${clock.hhmm}`, ""];
+  const lines = [tr("📊 گزارش ساعتی مصرف موتورها — ساعت {time}", { time: clock.hhmm }), ""];
 
-  lines.push("🔌 اکانت‌های فعلی:");
+  lines.push(tr("🔌 اکانت‌های فعلی:"));
   if (!accounts.length) {
-    lines.push("▫️ اکانت فعالی ثبت نشده است.");
+    lines.push(tr("▫️ اکانت فعالی ثبت نشده است."));
   } else {
     for (const a of accounts) {
       const five = a.windows?.five_hour?.percent;
@@ -1129,27 +1149,27 @@ export function formatHourlyDigest(fleet, { now = new Date(), topN = 5 } = {}) {
       const parts = [];
       if (five != null) {
         const rst = a.windows?.five_hour?.resetsAt ? shortResetFa(a.windows.five_hour.resetsAt, now) : "";
-        parts.push(`۵س: ${Math.round(five)}٪${rst ? ` (${rst})` : ""}`);
+        parts.push(rst ? tr("۵س: {percent}٪ ({reset})", { percent: Math.round(five), reset: rst }) : tr("۵س: {percent}٪", { percent: Math.round(five) }));
       } else if ((a.limited?.length || 0) > 0) {
-        parts.push("محدود");
+        parts.push(tr("محدود", { ctx: "limited" }));
       }
-      if (week != null) parts.push(`۷ر: ${Math.round(week)}٪`);
+      if (week != null) parts.push(tr("۷ر: {percent}٪", { percent: Math.round(week) }));
       const tFresh = fresh(a.today);
-      if (num(a.cost?.today) > 0) parts.push(`امروز: ${usdText(a.cost.today)}`);
-      else if (tFresh > 0) parts.push(`امروز: ${fmt(tFresh)} تازه`);
+      if (num(a.cost?.today) > 0) parts.push(tr("امروز: {amount}", { amount: usdText(a.cost.today) }));
+      else if (tFresh > 0) parts.push(tr("امروز: {tokens} تازه", { tokens: fmt(tFresh) }));
       lines.push(`${badge} [${tag}] ${a.title}${parts.length ? ` · ${parts.join(" · ")}` : ""}`);
     }
   }
 
   lines.push("");
-  lines.push("🏆 بیشترین مصرف از اول صبح تا الان:");
+  lines.push(tr("🏆 بیشترین مصرف از اول صبح تا الان:"));
   const topUsers = installs
     .filter((i) => fresh(i.today) > 0 || num(i.cost?.today) > 0)
     .sort((x, y) => fresh(y.today) - fresh(x.today) || num(y.cost?.today) - num(x.cost?.today))
     .slice(0, topN);
 
   if (!topUsers.length) {
-    lines.push("▫️ از اول صبح تا الان هنوز مصرفی ثبت نشده است.");
+    lines.push(tr("▫️ از اول صبح تا الان هنوز مصرفی ثبت نشده است."));
   } else {
     const medals = ["🥇", "🥈", "🥉"];
     topUsers.forEach((u, idx) => {
@@ -1158,7 +1178,7 @@ export function formatHourlyDigest(fleet, { now = new Date(), topN = 5 } = {}) {
       const engines = (activeEnginesOf.get(u.install) || []).sort((a, b) => b.todayFresh - a.todayFresh);
       const topEng = engines[0];
       const engText = topEng ? `${topEng.tag}: ${topEng.title}` : "";
-      const costPart = num(u.cost?.today) > 0 ? `${fmt(fresh(u.today))} تازه (${usdText(u.cost.today)})` : `${fmt(fresh(u.today))} تازه`;
+      const costPart = num(u.cost?.today) > 0 ? tr("{tokens} تازه ({amount})", { tokens: fmt(fresh(u.today)), amount: usdText(u.cost.today) }) : tr("{tokens} تازه", { tokens: fmt(fresh(u.today)) });
       lines.push(`${icon} ${who} — ${costPart}${engText ? ` · ${engText}` : ""}`);
     });
   }
@@ -1167,7 +1187,7 @@ export function formatHourlyDigest(fleet, { now = new Date(), topN = 5 } = {}) {
   const totalTodayCost = num(fleet?.totals?.cost?.today);
   if (totalTodayCost > 0 || totalTodayFresh > 0) {
     lines.push("");
-    lines.push(`💰 جمع کل از صبح: ${fmt(totalTodayFresh)} توکن تازه${totalTodayCost > 0 ? ` (${usdText(totalTodayCost)})` : ""}`);
+    lines.push(totalTodayCost > 0 ? tr("💰 جمع کل از صبح: {tokens} توکن تازه ({amount})", { tokens: fmt(totalTodayFresh), amount: usdText(totalTodayCost) }) : tr("💰 جمع کل از صبح: {tokens} توکن تازه", { tokens: fmt(totalTodayFresh) }));
   }
   return lines.join("\n");
 }
@@ -1180,7 +1200,7 @@ export function modelShort(name) {
   if (f) return `${f[1][0].toUpperCase()}${f[1].slice(1).toLowerCase()} ${f[2]}${f[3] ? `.${f[3]}` : ""}`;
   const g = m.match(/(\d+)(?:[-_.](\d))?[-_ ](opus|sonnet|haiku|fable)/i);
   if (g) return `${g[3][0].toUpperCase()}${g[3].slice(1).toLowerCase()} ${g[1]}${g[2] ? `.${g[2]}` : ""}`;
-  return /^(opus|sonnet|haiku|fable)$/i.test(m) ? m[0].toUpperCase() + m.slice(1).toLowerCase() : m.replace(/^claude[-_ ]?/i, "").slice(0, 24) || "؟";
+  return /^(opus|sonnet|haiku|fable)$/i.test(m) ? m[0].toUpperCase() + m.slice(1).toLowerCase() : m.replace(/^claude[-_ ]?/i, "").slice(0, 24) || tr("؟", { ctx: "unknown" });
 }
 /** One person's models by share of their fresh tokens: «Opus 4.5 ۷۰٪ · Sonnet 4.5 ۳۰٪»; one model alone has no percent. */
 function modelShares(rows, top = 3, digits = (v) => v) {
@@ -1190,7 +1210,7 @@ function modelShares(rows, top = 3, digits = (v) => v) {
   if (!list.length) return "";
   if (list.length === 1) return list[0][0];
   const sum = list.reduce((t, [, v]) => t + v, 0);
-  const head = list.slice(0, top).map(([k, v]) => `${k} ${digits(Math.round((v / sum) * 100))}٪`);
+  const head = list.slice(0, top).map(([k, v]) => tr("{model} {percent}٪", { model: k, percent: digits(Math.round((v / sum) * 100)) }));
   return `${head.join(" · ")}${list.length > top ? " · …" : ""}`;
 }
 
@@ -1206,8 +1226,8 @@ export const companyAccountsOf = (fleet) =>
  * who spent its last five hours and on what. Tokens, dollars and reset times stay out; formatCompanyDigest has them.
  */
 export function formatCompanyCompact(fleet, history, { now = new Date(), people = 6, layout = "table", forInstall = null } = {}) {
-  const faD = (v) => String(v).replace(/\d/g, (d) => "۰۱۲۳۴۵۶۷۸۹"[d]);
-  const pc = (x) => `${faD(Math.round(x))}٪`;
+  const faD = (v) => (currentLang() === "en" ? String(v) : String(v).replace(/\d/g, (d) => "۰۱۲۳۴۵۶۷۸۹"[d])); // i18n-ignore: digits
+  const pc = (x) => tr("{n}٪", { ctx: "pct", n: faD(Math.round(x)) });
   const freshOf = (r) => num(r.total) - num(r.cacheRead);
   // The weight of a row: dollars when the rows carry any (they do for every priced model), tokens otherwise.
   const weigher = (rows) => (rows.some((r) => num(r.usd) > 0) ? (r) => num(r.usd) : freshOf);
@@ -1223,8 +1243,8 @@ export function formatCompanyCompact(fleet, history, { now = new Date(), people 
   // Telegram rich text (Markdown; owner 2026-12-06: no plain emoji, reading ease from the layout itself, «اسم گروه مهمه، نه اسم اکانت»):
   // a heading, one summary TABLE (status icon, group, 5 hours, week), then a sub-heading and a small table per group.
   // A group is the people who share an account; its name is theirs. ✅❗️‼️ become Premium icons when the Premium sender sends it.
-  const title = `## مصرف اکانت‌ها · ${faD(localClock(now).hhmm)}`;
-  if (!accounts.length) return `${title}\n\n_اکانت شرکتی ثبت نشده است._`;
+  const title = tr("## مصرف اکانت‌ها · {time}", { time: faD(localClock(now).hhmm) });
+  if (!accounts.length) return `${title}\n\n${tr("_اکانت شرکتی ثبت نشده است._")}`;
   const mix = (rows) => {
     const list = rows || [];
     const w = weigher(list);
@@ -1273,7 +1293,7 @@ export function formatCompanyCompact(fleet, history, { now = new Date(), people 
       used.sort((x, y) => w(y) - w(x)); // by share (cost), the biggest first
       const shown = used.slice(0, people);
       group.people = shown.map((r) => ({ name: nameOf(r.install), share: pc((w(r) / sum) * 100), models: mix(byInstall.get(r.install)) }));
-      if (used.length > shown.length) group.more = `${faD(used.length - shown.length)} نفر دیگر ${pc((sumBy(used.slice(shown.length), w) / sum) * 100)}`;
+      if (used.length > shown.length) group.more = tr("{count} نفر دیگر {share}", { count: faD(used.length - shown.length), share: pc((sumBy(used.slice(shown.length), w) / sum) * 100) });
       // Nearly full: who spent the current five hours (hourly rows), and on which models today (models are kept per day).
       if (level < 2 && (five?.percent ?? 0) >= 75 && five?.resetsAt) {
         const fromMs = Date.parse(five.resetsAt) - 5 * 3600_000;
@@ -1284,12 +1304,12 @@ export function formatCompanyCompact(fleet, history, { now = new Date(), people 
           const top = recent[0];
           const today = modelRows.filter((m) => m.install === top.install && m.day === now.toISOString().slice(0, 10));
           const todayMix = mix(today.length ? today : byInstall.get(top.install));
-          group.fire = `🔥 ۵ ساعت اخیر: ${nameOf(top.install)} **${pc((rw(top) / rsum) * 100)}**${todayMix ? ` — ${todayMix}` : ""}`;
+          group.fire = tr("🔥 ۵ ساعت اخیر: {name} **{share}**", { name: nameOf(top.install), share: pc((rw(top) / rsum) * 100) }) + (todayMix ? ` — ${todayMix}` : "");
         }
       }
     }
     group.num = numberOf.indexOf(a.email || a.name || "") + 1;
-    group.name = `گروه ${faD(group.num)}`;
+    group.name = tr("گروه {n}", { n: faD(group.num) });
     groups.push(group);
   }
   groups.sort((x, y) => x.num - y.num); // in number order: the status icon, not the position, says which is full
@@ -1304,17 +1324,17 @@ export function formatCompanyCompact(fleet, history, { now = new Date(), people 
     const resetIn = (iso, withDay) => {
       const t = iso ? Date.parse(iso) : NaN;
       if (!(t > now.getTime())) return "";
-      const text = new Intl.DateTimeFormat("fa-IR", { timeZone: "Asia/Tehran", ...(withDay ? { weekday: "long" } : {}), hour: "2-digit", minute: "2-digit", hour12: false }).format(new Date(t));
+      const text = new Intl.DateTimeFormat(currentLang() === "en" ? "en-US" : "fa-IR", { timeZone: "Asia/Tehran", ...(withDay ? { weekday: "long" } : {}), hour: "2-digit", minute: "2-digit", hour12: false }).format(new Date(t));
       return text;
     };
-    const windows = [g.five != null && `۵ ساعته ${cell(g.five)}`, g.week != null && `هفتگی ${cell(g.week)}`].filter(Boolean);
-    if (!windows.length) windows.push("درصد نامعلوم"); // no window reading yet: say so, never a made-up number
+    const windows = [g.five != null && tr("۵ ساعته {value}", { value: cell(g.five) }), g.week != null && tr("هفتگی {value}", { value: cell(g.week) })].filter(Boolean);
+    if (!windows.length) windows.push(tr("درصد نامعلوم")); // no window reading yet: say so, never a made-up number
     lines.push("", `### ${[`${icon(g)} ${g.name}`, ...windows].join(" · ")}`);
     // The heading stays short (it wrapped on a phone); when each limit opens again is one small line under it.
-    const opens = [resetIn(g.fiveReset, false) && `۵ ساعته ${resetIn(g.fiveReset, false)}`, resetIn(g.weekReset, true) && `هفتگی ${resetIn(g.weekReset, true)}`].filter(Boolean);
-    if (opens.length) lines.push("", `_باز شدن: ${opens.join(" · ")}_`);
+    const opens = [resetIn(g.fiveReset, false) && tr("۵ ساعته {value}", { value: resetIn(g.fiveReset, false) }), resetIn(g.weekReset, true) && tr("هفتگی {value}", { value: resetIn(g.weekReset, true) })].filter(Boolean);
+    if (opens.length) lines.push("", tr("_باز شدن: {opens}_", { opens: opens.join(" · ") }));
     if (!g.people.length) {
-      lines.push("", "_مصرفی ثبت نشده_");
+      lines.push("", tr("_مصرفی ثبت نشده_"));
       continue;
     }
     if (layout === "bot") {
@@ -1323,7 +1343,7 @@ export function formatCompanyCompact(fleet, history, { now = new Date(), people 
       for (const p of g.people) lines.push(`- ${p.name} **${p.share}**${p.models ? ` — ${p.models}` : ""}`);
       if (g.more) lines.push(`- ${g.more}`);
     } else {
-      lines.push("", "| نفر | سهم | مدل‌ها |", "|---|---:|---|");
+      lines.push("", tr("| نفر | سهم | مدل‌ها |"), "|---|---:|---|");
       for (const p of g.people) lines.push(`| ${p.name} | **${p.share}** | ${p.models || "—"} |`);
       if (g.more) lines.push(`| ${g.more} | | |`);
     }
@@ -1339,19 +1359,20 @@ export function formatCompanyCompact(fleet, history, { now = new Date(), people 
 export function formatCompanyDigest(fleet, history, { now = new Date(), topN = 5, detail = false } = {}) {
   // Telegram reads a line by its first strong letter: Persian, Latin names and digits in one line shuffle.
   // So every line begins with an RLM, numbers are Persian, units are words, and a line carries one thing.
-  const RLM = "\u200F";
-  const faD = (v) => String(v).replace(/\d/g, (d) => "۰۱۲۳۴۵۶۷۸۹"[d]).replace(/(?<=[۰-۹])\.(?=[۰-۹])/g, "٫");
+  const en = currentLang() === "en";
+  const RLM = en ? "" : "\u200F";
+  const faD = (v) => (en ? String(v) : String(v).replace(/\d/g, (d) => "۰۱۲۳۴۵۶۷۸۹"[d]).replace(/(?<=[۰-۹])\.(?=[۰-۹])/g, "٫")); // i18n-ignore: digits
   const tok = (n) => {
     const v = num(n);
-    return v >= 1e9 ? `${faD((v / 1e9).toFixed(1))} میلیارد` : v >= 1e6 ? `${faD((v / 1e6).toFixed(1))} میلیون` : v >= 1e3 ? `${faD(Math.round(v / 1e3))} هزار` : faD(Math.round(v));
+    return v >= 1e9 ? tr("{n} میلیارد", { n: faD((v / 1e9).toFixed(1)) }) : v >= 1e6 ? tr("{n} میلیون", { n: faD((v / 1e6).toFixed(1)) }) : v >= 1e3 ? tr("{n} هزار", { n: faD(Math.round(v / 1e3)) }) : faD(Math.round(v));
   };
-  const dollars = (v) => `${faD(Math.round(num(v)))} دلار`;
-  const pc = (x) => `${faD(Math.round(x))}٪`;
+  const dollars = (v) => tr("{n} دلار", { n: faD(Math.round(num(v))) });
+  const pc = (x) => tr("{n}٪", { ctx: "pct", n: faD(Math.round(x)) });
   const clock = localClock(now);
-  const lines = [`📊 مصرف اکانت‌های شرکت · ساعت ${faD(clock.hhmm)}`];
+  const lines = [tr("📊 مصرف اکانت‌های شرکت · ساعت {time}", { time: faD(clock.hhmm) })];
   const owners = new Map((fleet?.installs || []).map((i) => [i.install, i.owner || i.install]));
   const accounts = companyAccountsOf(fleet).sort((x, y) => fresh(y.last7d) - fresh(x.last7d));
-  if (!accounts.length) lines.push("", "▫️ اکانت شرکتی ثبت نشده است.");
+  if (!accounts.length) lines.push("", tr("▫️ اکانت شرکتی ثبت نشده است."));
   for (const a of accounts) {
     const five = a.windows?.five_hour;
     const week = a.windows?.seven_day;
@@ -1360,23 +1381,23 @@ export function formatCompanyDigest(fleet, history, { now = new Date(), topN = 5
     const warn = !hit && ((five?.percent ?? 0) >= 75 || (week?.percent ?? 0) >= 75 || (a.broken?.length || 0) > 0);
     lines.push("", `${hit ? "🔴" : warn ? "🟡" : "🟢"} ${a.email?.split("@")[0] || a.name}`);
     const parts = [];
-    if (five?.percent != null) parts.push(`پنج‌ساعته ${pc(five.percent)}${five.resetsAt && Date.parse(five.resetsAt) > now.getTime() ? ` (ریست تا ${faD(shortResetFa(five.resetsAt, now))} دیگر)` : ""}`);
-    if (week?.percent != null) parts.push(`هفتگی ${pc(week.percent)}${weekLive ? ` (ریست ${whenFa(week.resetsAt, now)})` : ""}`);
-    else if ((a.limited?.length || 0) > 0) parts.push("محدود");
+    if (five?.percent != null) parts.push(five.resetsAt && Date.parse(five.resetsAt) > now.getTime() ? tr("پنج‌ساعته {percent} (ریست تا {reset} دیگر)", { percent: pc(five.percent), reset: faD(shortResetFa(five.resetsAt, now)) }) : tr("پنج‌ساعته {percent}", { percent: pc(five.percent) }));
+    if (week?.percent != null) parts.push(weekLive ? tr("هفتگی {percent} (ریست {reset})", { percent: pc(week.percent), reset: whenFa(week.resetsAt, now) }) : tr("هفتگی {value}", { value: pc(week.percent) }));
+    else if ((a.limited?.length || 0) > 0) parts.push(tr("محدود", { ctx: "limited" }));
     lines.push(...parts);
     const sinceMs = weekLive ? Date.parse(week.resetsAt) - 7 * DAY : now.getTime() - 7 * DAY;
     const match = { emails: a.email ? [a.email] : [], fingerprints: a.fingerprints || [] };
     const since = history?.sinceByInstall(match, new Date(sinceMs).toISOString()) || [];
     const used = since.filter((r) => num(r.total) - num(r.cacheRead) > 0 || num(r.usd) > 0);
-    const label = weekLive ? "از ریست هفتگی" : "هفت روز اخیر";
+    const label = weekLive ? tr("از ریست هفتگی") : tr("هفت روز اخیر");
     if (!used.length) {
-      lines.push(`${label}: مصرفی ثبت نشده`);
+      lines.push(tr("{label}: مصرفی ثبت نشده", { label }));
       continue;
     }
     const freshOf = (r) => num(r.total) - num(r.cacheRead);
     const sumFresh = used.reduce((s, r) => s + freshOf(r), 0);
     const sumUsd = used.reduce((s, r) => s + num(r.usd), 0);
-    lines.push(`${label}: ${tok(sumFresh)} توکن${sumUsd > 0 ? ` · ${dollars(sumUsd)}` : ""}`);
+    lines.push(tr("{label}: {tokens} توکن", { label, tokens: tok(sumFresh) }) + (sumUsd > 0 ? ` · ${dollars(sumUsd)}` : ""));
     // Each person's share of the account, and the models they spent it on (models are kept per day: from the reset's UTC day).
     const byInstall = new Map();
     for (const m of history?.modelsSince?.(match, new Date(sinceMs).toISOString().slice(0, 10)) || []) {
@@ -1387,25 +1408,25 @@ export function formatCompanyDigest(fleet, history, { now = new Date(), topN = 5
     const shown = used.slice(0, DIGEST_PEOPLE);
     for (const r of shown) {
       const share = sumFresh > 0 ? freshOf(r) / sumFresh : 0;
-      const points = weekLive && week?.percent != null ? ` (${pc(share * week.percent)} از هفتگی)` : "";
-      const own = detail ? ` · ${tok(freshOf(r))} توکن${num(r.usd) > 0 ? ` · ${dollars(r.usd)}` : ""}` : "";
+      const points = weekLive && week?.percent != null ? tr(" ({share} از هفتگی)", { share: pc(share * week.percent) }) : "";
+      const own = detail ? tr(" · {tokens} توکن", { tokens: tok(freshOf(r)) }) + (num(r.usd) > 0 ? ` · ${dollars(r.usd)}` : "") : "";
       const ms = modelShares(byInstall.get(r.install), 3, faD);
       lines.push(`👤 ${owners.get(r.install) || r.install} · ${pc(share * 100)}${points}${own}`);
       if (ms) lines.push(`      ${ms}`);
     }
     if (used.length > shown.length) {
       const rest = used.slice(shown.length).reduce((s, r) => s + freshOf(r), 0);
-      lines.push(`👥 ${faD(used.length - shown.length)} نفر دیگر · ${pc(sumFresh > 0 ? (rest / sumFresh) * 100 : 0)}`);
+      lines.push(tr("👥 {count} نفر دیگر · {share}", { count: faD(used.length - shown.length), share: pc(sumFresh > 0 ? (rest / sumFresh) * 100 : 0) }));
     }
   }
 
-  lines.push("", "🏆 بیشترین مصرف از اول صبح تا الان");
+  lines.push("", tr("🏆 بیشترین مصرف از اول صبح تا الان"));
   const topUsers = (fleet?.installs || []).filter((i) => fresh(i.today) > 0 || num(i.cost?.today) > 0).sort((x, y) => fresh(y.today) - fresh(x.today)).slice(0, topN);
-  if (!topUsers.length) lines.push("▫️ هنوز مصرفی ثبت نشده است.");
+  if (!topUsers.length) lines.push(tr("▫️ هنوز مصرفی ثبت نشده است."));
   const medals = ["🥇", "🥈", "🥉"];
-  topUsers.forEach((u, idx) => lines.push(`${medals[idx] || "▫️"} ${u.owner || u.install} · ${tok(fresh(u.today))} توکن${num(u.cost?.today) > 0 ? ` · ${dollars(u.cost.today)}` : ""}`));
+  topUsers.forEach((u, idx) => lines.push(`${medals[idx] || "▫️"} ${u.owner || u.install}` + tr(" · {tokens} توکن", { tokens: tok(fresh(u.today)) }) + (num(u.cost?.today) > 0 ? ` · ${dollars(u.cost.today)}` : "")));
   const totalFresh = fresh(fleet?.totals?.today);
-  if (totalFresh > 0) lines.push("", `💰 جمع کل از صبح: ${tok(totalFresh)} توکن${num(fleet?.totals?.cost?.today) > 0 ? ` · ${dollars(fleet.totals.cost.today)}` : ""}`);
+  if (totalFresh > 0) lines.push("", tr("💰 جمع کل از صبح: {tokens} توکن", { tokens: tok(totalFresh) }) + (num(fleet?.totals?.cost?.today) > 0 ? ` · ${dollars(fleet.totals.cost.today)}` : ""));
   return lines.map((l) => (l ? RLM + l : l)).join("\n");
 }
 
@@ -1670,7 +1691,7 @@ export function createAccounting({ store, usageHistory = null, usageRows = null,
       const link = String(botLink() || "").trim();
       if (!notifyPremium || !link || (prev && (prev.n >= 3 || tNow.getTime() - Date.parse(prev.at) < DAY))) continue;
       try {
-        const invite = `سلام وقت بخیر. از این به بعد گزارش مصرف اکانت Claude گروه شما، با سهم هر نفر و باز شدن لیمیت‌ها، هر چند ساعت از بات گریفین برایتان می‌آید. فقط یک بار این لینک را باز کنید و Start را بزنید:\n${link}\n\n— ${PERSONA.name}`;
+        const invite = tr("سلام وقت بخیر. از این به بعد گزارش مصرف اکانت Claude گروه شما، با سهم هر نفر و باز شدن لیمیت‌ها، هر چند ساعت از بات گریفین برایتان می‌آید. فقط یک بار این لینک را باز کنید و Start را بزنید:\n{link}\n\n— {name}", { link, name: PERSONA.name });
         if (await notifyPremium(invite, who.user || id)) {
           invited[id] = { at: tNow.toISOString(), n: (prev?.n || 0) + 1 };
           saveInvited();
@@ -1767,7 +1788,7 @@ export function createAccounting({ store, usageHistory = null, usageRows = null,
       if (notify) {
         const icon = (a) => (a.level === "critical" ? "🔴" : "🟠");
         try {
-          await notify(`💳 مصرف اکانت‌های Claude\n${due.map((a) => `${icon(a)} ${a.text}`).join("\n")}`);
+          await notify(`${tr("💳 مصرف اکانت‌های Claude")}\n${due.map((a) => `${icon(a)} ${a.text}`).join("\n")}`);
         } catch (error) {
           log.error?.(`[accounting] alert not sent: ${error.message}`);
         }

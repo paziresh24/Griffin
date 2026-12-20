@@ -1,3 +1,4 @@
+// i18n-ignore-file: prompt for the model
 import { DEFAULT_TZ } from "./jobs/cron.mjs";
 import { PERSONA } from "./persona.mjs";
 // What this run can actually do, written from the tools it really has (2026-11-02).

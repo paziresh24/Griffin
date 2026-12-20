@@ -3,6 +3,7 @@ import { maskText, redactArgs, redactResult } from "./redact.mjs";
 import { OWNER, PERSONA } from "./persona.mjs";
 import { escalateReason, POD_READ_HINT, podReadOnly } from "./handoff.mjs";
 import { consentText, normalizeConsent, readConsent } from "./consent-text.mjs";
+import { tr } from "./i18n.mjs";
 
 // Code-level gate for irreversible tool calls. Applies to every run whose chain is not rooted
 // in the owner (teammate coverage, scheduler, ops room, and — later — external peers): the
@@ -45,10 +46,10 @@ const FORGE_API_WRITE = /(\/api\/v4\/|api\.github\.com\/)\S*/i;
 export function gitWrite(command) {
   const cmd = String(command || "");
   const push = cmd.match(GIT_PUSH);
-  if (push) return `push به گیت: ${push[0].trim().slice(0, 200)}`;
+  if (push) return tr("push به گیت: {command}", { command: push[0].trim().slice(0, 200) });
   const api = cmd.match(FORGE_API_WRITE);
   const verb = cmd.match(WRITE_VERB);
-  if (api && verb) return `تغییر مستقیم API گیت: ${verb[2].toUpperCase()} ${api[0].slice(0, 160)}`;
+  if (api && verb) return tr("تغییر مستقیم API گیت: {method} {url}", { method: verb[2].toUpperCase(), url: api[0].slice(0, 160) });
   return null;
 }
 
@@ -91,6 +92,7 @@ export function isDestructiveShell(command) {
 // the supported path is infisical_machine_identity / infisical_* or reporting the gap.
 // ponytail: name/regex heuristic, not a sandbox.
 const SECRET_ADMIN_SHELL = /infisical-(instance-admin|db|secrets)\b|\bADMIN_PASSWORD\b|\binfisical\b[^\n]*\b(psql|pg_dump)\b/i;
+// i18n-ignore-start: refusal reasons for the model
 const BACKDOOR_REASON =
   "این مسیر پنل/دیتابیسِ ادمینِ Infisical است و بسته است. identity، عضویت پروژه و client secret را با infisical_machine_identity بساز؛ اگر کاری با ابزارها شدنی نیست، همین مانع را دقیق به درخواست‌کننده بگو.";
 
@@ -106,6 +108,7 @@ export function secretAdminBackdoor(name, args = {}) {
   }
   return null;
 }
+// i18n-ignore-end
 
 // Applied to every run, whatever the caller (see secretAdminBackdoor).
 export function fenceBackdoors(tools, { chatId, store = null, caller = "?" } = {}) {
@@ -173,6 +176,7 @@ function sshAliasHost(raw, env = process.env) {
 const OWNER_KUBECONFIG = /\.kube\/owner\b|kube\/owner\b|KUBECONFIG=\S*owner/;
 
 // Changes to shared infrastructure that cannot be taken back by the agent itself.
+// i18n-dynamic-start
 const NEEDS_APPROVAL = new Map([
   ["mikrotik_forward_add", "باز کردن پورت روی روتر"],
   ["mikrotik_address_list_add", "تغییر address-list روتر"],
@@ -199,9 +203,12 @@ const NEEDS_APPROVAL = new Map([
   ["nsin_ssl_issue", "صدور گواهی انسین"],
   ["jobs_delete", "حذف جاب"],
 ]);
+// i18n-dynamic-end
 
+// i18n-ignore-start: refusal reason for the model
 const ROOT_TOKEN_REASON =
   `توکن گیت‌لب مالِ خودِ ${OWNER.nameFa} است و در این زنجیره خوانده/استفاده نمی‌شود (هیچ توکن دیگری هم جایگزینش نیست). برای تغییر ریپو از MR (gitlab_propose) استفاده کن یا مانع را به درخواست‌کننده بگو.`;
+// i18n-ignore-end
 
 // The install's own control plane: a call that can make Griffin run a program (an MCP stdio server),
 // send a vault key to a URL it names (an engine, an incident source, an STT/config URL) or reroute its
@@ -210,11 +217,11 @@ const ROOT_TOKEN_REASON =
 // running on that text's say-so (audit Critical-5). Not in classify: reviewers never see these.
 export function controlVerdict(name, args = {}) {
   const a = args || {};
-  if (name === "mcp_server_add") return { approve: "افزودن سرور MCP به این نصب" };
-  if (name === "incident_source_set") return { approve: "تغییر منبع داده/هشدار (آدرس و کلیدش)" };
-  if (name === "engine_manage" && ["add", "update", "signin", "remove", "settings"].includes(a.action)) return { approve: `تغییر موتورهای هوش مصنوعی (${a.action})` };
-  if (name === "connection_manage" && ["update", "add_bot", "remove", "set_proxy"].includes(a.action)) return { approve: `تغییر اتصال‌های پیام‌رسان/پروکسی (${a.action})` };
-  if (name === "app_settings_set" && a.config && typeof a.config === "object" && Object.keys(a.config).length) return { approve: `تغییر تنظیمات برنامه: ${Object.keys(a.config).slice(0, 6).join("، ")}` };
+  if (name === "mcp_server_add") return { approve: tr("افزودن سرور MCP به این نصب") };
+  if (name === "incident_source_set") return { approve: tr("تغییر منبع داده/هشدار (آدرس و کلیدش)") };
+  if (name === "engine_manage" && ["add", "update", "signin", "remove", "settings"].includes(a.action)) return { approve: tr("تغییر موتورهای هوش مصنوعی ({action})", { action: a.action }) };
+  if (name === "connection_manage" && ["update", "add_bot", "remove", "set_proxy"].includes(a.action)) return { approve: tr("تغییر اتصال‌های پیام‌رسان/پروکسی ({action})", { action: a.action }) };
+  if (name === "app_settings_set" && a.config && typeof a.config === "object" && Object.keys(a.config).length) return { approve: tr("تغییر تنظیمات برنامه: {keys}", { keys: Object.keys(a.config).slice(0, 6).join(tr("، ")) }) };
   return null;
 }
 
@@ -224,71 +231,71 @@ export function classify(name, args = {}) {
     return { block: ROOT_TOKEN_REASON };
   }
   if (name === "pg_query") {
-    if (isDestructiveSql(args?.sql)) return { block: "SQL مخرب (DROP/TRUNCATE/DELETE بدون شرط/GRANT …) اجازه ندارد" };
-    return args?.write ? { approve: "اجرای SQL نوشتنی" } : null;
+    if (isDestructiveSql(args?.sql)) return { block: "SQL مخرب (DROP/TRUNCATE/DELETE بدون شرط/GRANT …) اجازه ندارد" }; // i18n-ignore: reason for the model
+    return args?.write ? { approve: tr("اجرای SQL نوشتنی") } : null;
   }
   if (name === "debug_exec") {
     const command = args?.command || args?.cmd;
-    if (isDestructiveShell(command)) return { block: "دستور مخرب (rm ریشه، mkfs، reboot …) اجازه ندارد" };
-    if (isCredentialHunt(command)) return { block: "اسکن شبکه / امتحان کلید SSH / گشتن دنبال کریدنشیال اجازه ندارد — مانع را دقیق گزارش کن (برای داخل پاد: kube_exec)" };
+    if (isDestructiveShell(command)) return { block: "دستور مخرب (rm ریشه، mkfs، reboot …) اجازه ندارد" }; // i18n-ignore: reason for the model
+    if (isCredentialHunt(command)) return { block: "اسکن شبکه / امتحان کلید SSH / گشتن دنبال کریدنشیال اجازه ندارد — مانع را دقیق گزارش کن (برای داخل پاد: kube_exec)" }; // i18n-ignore: reason for the model
     if (OWNER_ROOT_TOKEN.test(String(command || ""))) return { block: ROOT_TOKEN_REASON };
     const git = gitWrite(command);
     if (git) return { approve: git };
     const write = controlPlaneWrite(command);
     if (write) {
-      const who = write.host.includes("arvan") ? "آروان" : "انسین";
-      return { approve: `تغییر مستقیم API ${who} با کلید خام: ${write.method} ${write.path}${write.body ? ` — ${write.body}` : ""}` };
+      const who = write.host.includes("arvan") ? tr("آروان") : tr("انسین");
+      return { approve: tr("تغییر مستقیم API {provider} با کلید خام: {method} {path}", { provider: who, method: write.method, path: write.path }) + (write.body ? ` — ${write.body}` : "") };
     }
     // The sandbox is disposable; any other configured host is a real server.
-    if (args?.host && args.host !== "sandbox") return { approve: `اجرای دستور روی میزبان «${args.host}»` };
+    if (args?.host && args.host !== "sandbox") return { approve: tr("اجرای دستور روی میزبان «{host}»", { host: args.host }) };
     return null;
   }
   if (name === "ssh_exec") {
     const command = args?.command || "";
-    if (isDestructiveShell(command)) return { block: "دستور مخرب (rm ریشه، mkfs، reboot …) اجازه ندارد" };
-    if (isCredentialHunt(command)) return { block: "اسکن شبکه / امتحان کلید SSH / گشتن دنبال کریدنشیال اجازه ندارد" };
+    if (isDestructiveShell(command)) return { block: "دستور مخرب (rm ریشه، mkfs، reboot …) اجازه ندارد" }; // i18n-ignore: reason for the model
+    if (isCredentialHunt(command)) return { block: "اسکن شبکه / امتحان کلید SSH / گشتن دنبال کریدنشیال اجازه ندارد" }; // i18n-ignore: reason for the model
     if (OWNER_ROOT_TOKEN.test(command)) return { block: ROOT_TOKEN_REASON };
     // Griffin's own servers (the app host, the debug node, the old capsule): the same question as
     // debug_exec there, whoever the user (security audit 2026-10-29: ssh_exec to the app host was free while
     // debug_exec host "griffin" asked).
-    if (OWNER_KUBECONFIG.test(command)) return { approve: "خواندن/استفاده از kubeconfig مالک (griffin-owner) روی bastion" };
+    if (OWNER_KUBECONFIG.test(command)) return { approve: tr("خواندن/استفاده از kubeconfig مالک (griffin-owner) روی bastion") };
     const host = sshHostKey(sshAliasHost(args?.host));
-    if (host === "loopback" || ownHosts().has(host) || ownHosts().has(host.replace(/\.(local|lan|internal|localdomain|home\.arpa)$/, ""))) return { approve: `اجرای دستور با SSH روی سرور خودِ گریفین (${args?.host})` };
+    if (host === "loopback" || ownHosts().has(host) || ownHosts().has(host.replace(/\.(local|lan|internal|localdomain|home\.arpa)$/, ""))) return { approve: tr("اجرای دستور با SSH روی سرور خودِ گریفین ({host})", { host: args?.host }) };
     // The user griffin is read-only by construction (no sudo but docker ps/logs, no write to anyone's
     // files), so asking added nothing. Another user asks.
     if (!args?.user || args.user === "griffin") return null;
-    return { approve: `اجرای دستور با SSH روی ${args.user}@${args?.host || "?"}` };
+    return { approve: tr("اجرای دستور با SSH روی {user}@{host}", { user: args.user, host: args?.host || "?" }) };
   }
   // A Kubernetes Secret's decoded value goes to the model (and its provider): never free outside the
   // owner's own chats (security audit 2026-10-29); the owner's chats are not gated at all.
-  if (name === "kube_secret") return { approve: `خواندن مقدار secret ${args?.namespace || "?"}/${args?.name || "?"} روی ${args?.cluster || "?"}` };
-  if (name === "gitlab_mr") return args?.action === "merge" ? { approve: "merge کردن MR" } : args?.action === "close" ? { approve: "بستن MR" } : null;
-  if (name === "gitlab_pipeline") return args?.playJob || args?.retryFailed ? { approve: "اجرای job پایپ‌لاین" } : null;
+  if (name === "kube_secret") return { approve: tr("خواندن مقدار secret {namespace}/{name} روی {cluster}", { namespace: args?.namespace || "?", name: args?.name || "?", cluster: args?.cluster || "?" }) };
+  if (name === "gitlab_mr") return args?.action === "merge" ? { approve: tr("merge کردن MR") } : args?.action === "close" ? { approve: tr("بستن MR") } : null;
+  if (name === "gitlab_pipeline") return args?.playJob || args?.retryFailed ? { approve: tr("اجرای job پایپ‌لاین") } : null;
   if (name === "infisical_machine_identity") {
-    return { approve: args?.membershipOnly ? "عضو کردن machine identity موجود در یک پروژهٔ دیگر Infisical (بدون ساخت secret)" : "ساخت machine identity و client secret در Infisical و ذخیره‌اش در پروژه" };
+    return { approve: args?.membershipOnly ? tr("عضو کردن machine identity موجود در یک پروژهٔ دیگر Infisical (بدون ساخت secret)") : tr("ساخت machine identity و client secret در Infisical و ذخیره‌اش در پروژه") };
   }
   if (name === "arvan_cache_purge") {
     // A full-cache purge sends the whole domain's traffic to the origin cold — on this platform
     // that killed the site for hours (owner, 2026-09-28). The approval question carries the
     // warning so the owner decides with the consequence in front of them.
-    if (args?.scope === "all") return { approve: `پاک‌کردن «کل کش» دامنهٔ ${args?.domain || ""}`.trim() + " — سایت تا چند ساعت زیر بار سردِ اورجین ممکن است از دست برود" };
+    if (args?.scope === "all") return { approve: tr("پاک‌کردن «کل کش» دامنهٔ {domain} — سایت تا چند ساعت زیر بار سردِ اورجین ممکن است از دست برود", { domain: args?.domain || "" }).replace(/\s{2,}/g, " ") };
     return null;
   }
   if (name === "mikrotik_exec") {
     // A RouterOS console line: reading is free, anything that writes to a production router is
     // the owner's call.
     const command = String(args?.command || "");
-    return routerReadOnly(command) ? null : { approve: `دستور روی روتر ${args?.router || ""}`.trim() };
+    return routerReadOnly(command) ? null : { approve: tr("دستور روی روتر {router}", { router: args?.router || "" }).trim() };
   }
   if (name === "mikrotik_api") {
-    return routerApiReadOnly(args?.command, args?.args) ? null : { approve: `دستور API روی روتر ${args?.router || ""}`.trim() };
+    return routerApiReadOnly(args?.command, args?.args) ? null : { approve: tr("دستور API روی روتر {router}", { router: args?.router || "" }).trim() };
   }
   // Deleting is not creating (2026-10-29, freeturn-monitor): every call names its one object, has
   // no scope (scopeOf) so a yes is never learned for a namespace, and no colleague passes it on
   // their own namespace — only the owner's yes or a full-access grant (index.mjs skips the gate).
-  if (name === "kube_delete") return { approve: `حذف ${args?.kind || "آبجکت"} ${args?.name || "?"} در namespace «${args?.namespace || "?"}» (کلاستر ${args?.cluster || "?"})` };
+  if (name === "kube_delete") return { approve: tr("حذف {kind} {name} در namespace «{namespace}» (کلاستر {cluster})", { kind: args?.kind || tr("آبجکت"), name: args?.name || "?", namespace: args?.namespace || "?", cluster: args?.cluster || "?" }) };
   const reason = NEEDS_APPROVAL.get(name);
-  return reason ? { approve: reason } : null;
+  return reason ? { approve: tr(reason) } : null;
 }
 
 // Every line of the console command only reads. A GET-only /tool fetch that keeps nothing on the
@@ -375,7 +382,7 @@ const guardAsked = new Map(); // masked question -> askedAt
 // detail: the literal call (a shell command), shown folded under the question on the card.
 export async function confirmWithOwner(store, asks, chatId, question, { detail = null } = {}) {
   const safeDetail = detail ? maskText(String(detail)) : null;
-  const args = { question, options: [{ label: "بله" }, { label: "نه" }], via: "guard", ...(safeDetail ? { detail: safeDetail } : {}) };
+  const args = { question, options: [{ label: tr("بله") }, { label: tr("نه") }], via: "guard", ...(safeDetail ? { detail: safeDetail } : {}) };
   const callId = `guard-${Date.now()}`;
   // The question embeds a detail of the gated call — pg_query write SQL and
   // infisical_upsert values carry credentials, so the mirrored events get the same masking.
@@ -511,7 +518,7 @@ export function noteOwnerAnswer(store, chatId, { question = "", answer = "", sel
   if (guardAsked.has(maskText(String(question || "")))) return;
   const root = store?.rootChatId?.(chatId) || chatId;
   const text = String(question || "");
-  const opts = options === null ? [{ label: "بله" }, { label: "نه" }] : options;
+  const opts = options === null ? [{ label: "بله" }, { label: "نه" }] : options; // i18n-ignore: compared as consent words
   if (!approvalShaped(opts)) return; // clarification answers never bless or veto
   if (consentOf({ answered: true, answer, selected })) {
     blessings.set(root, { until: Date.now() + BLESSING_MS, question: text.slice(0, 300), answer: String(answer || "") });
@@ -583,13 +590,13 @@ function pageRulePrefix(url) {
 
 function scopeLabel(name, args) {
   const a = args || {};
-  if (name === "kube_exec") return `هر دستوری داخل پادهای namespace «${a.namespace}» (کلاستر ${a.cluster})`;
-  if (name === "kube_create") return `ساختن آبجکت‌های یک‌باره (Job، Pod تست، Backup…) در namespace «${a.namespace}» (کلاستر ${a.cluster})`;
-  if (name === "infisical_upsert") return `نوشتن secret در Infisical پروژهٔ «${a.projectId}»، ${a.environment || "prod"}، مسیر ${a.path || "/"}`;
-  if (name === "infisical_get") return `خواندن سکرت‌های Infisical پروژهٔ «${a.projectId}»`;
-  if (name === "pg_query") return `SQL نوشتنی روی دیتابیس ${a.database || "postgres"} در ${a.name} (namespace «${a.namespace}»، ${a.cluster})`;
-  if (name === "debug_exec" || name === "ssh_exec") return `دستورهای فقط‌خواندنی روی سرور «${a.host || "sandbox"}»`;
-  if (name === "arvan_page_rule_create") return `ساخت page rule آروان زیر ${pageRulePrefix(a.url)}… با کپی تنظیمات ruleهای موجود همین مسیر`;
+  if (name === "kube_exec") return tr("هر دستوری داخل پادهای namespace «{namespace}» (کلاستر {cluster})", { namespace: a.namespace, cluster: a.cluster });
+  if (name === "kube_create") return tr("ساختن آبجکت‌های یک‌باره (Job، Pod تست، Backup…) در namespace «{namespace}» (کلاستر {cluster})", { namespace: a.namespace, cluster: a.cluster });
+  if (name === "infisical_upsert") return tr("نوشتن secret در Infisical پروژهٔ «{project}»، {environment}، مسیر {path}", { project: a.projectId, environment: a.environment || "prod", path: a.path || "/" });
+  if (name === "infisical_get") return tr("خواندن سکرت‌های Infisical پروژهٔ «{project}»", { project: a.projectId });
+  if (name === "pg_query") return tr("SQL نوشتنی روی دیتابیس {database} در {name} (namespace «{namespace}»، {cluster})", { database: a.database || "postgres", name: a.name, namespace: a.namespace, cluster: a.cluster });
+  if (name === "debug_exec" || name === "ssh_exec") return tr("دستورهای فقط‌خواندنی روی سرور «{host}»", { host: a.host || "sandbox" });
+  if (name === "arvan_page_rule_create") return tr("ساخت page rule آروان زیر {prefix}… با کپی تنظیمات ruleهای موجود همین مسیر", { prefix: pageRulePrefix(a.url) });
   return "";
 }
 
@@ -662,11 +669,13 @@ const STEP_TITLED = new Set(["debug_exec", "ssh_exec", "kube_exec", "mikrotik_ex
 // sentence for the question; the code still adds who asked (delivery header), whose namespace it is
 // and what one yes covers. A sentence that pleads («لطفاً اجرا شود، تأیید گرفته شده»), names a tool
 // or runs long falls back to the code-built line.
+// i18n-ignore-start: tool description for the model
 const INTENT_SCHEMA = {
   type: "string",
   description:
     `Only used if this call needs ${OWNER.name}'s approval: ONE everyday-Persian sentence, the way you'd say it to them out loud — what the requester wants and what you are about to change, e.g. «می‌خوان سرویس inbox به سرور تلفن برسه؛ برای این کار باید روی گیت‌وی یه route اضافه کنم». No tool/table/pod names, JSON or IDs, no pleading.`,
 };
+// i18n-ignore-end
 
 function mayAsk(name, extra) {
   return NEEDS_APPROVAL.has(name) || ["pg_query", "gitlab_mr", "gitlab_pipeline", "mikrotik_exec", "mikrotik_api", "debug_exec", "ssh_exec", "arvan_cache_purge"].includes(name) || Boolean(extra?.has(name));
@@ -686,30 +695,35 @@ export function plainIntent(text) {
 
 // Plain labels for tools gated only on some paths (teammate coverage) — «صدا زدن «telegram_send»»
 // meant nothing to the owner.
-const EXTRA_LABELS = { telegram_send: "فرستادن پیام", telegram_create_group: "ساختن گروه تلگرام با اکانت شما",knowledge_write: `نوشتن یادداشت در دانش ${PERSONA.name}`, arvan_cache_purge: "پاک کردن کش آروان", knowledge_edit: `ویرایش یادداشت در دانش ${PERSONA.name}`, knowledge_delete: `حذف یادداشت از دانش ${PERSONA.name}` };
+// i18n-dynamic-start
+const EXTRA_LABELS = { telegram_send: "فرستادن پیام", telegram_create_group: "ساختن گروه تلگرام با اکانت شما", knowledge_write: "نوشتن یادداشت در دانش {name}", arvan_cache_purge: "پاک کردن کش آروان", knowledge_edit: "ویرایش یادداشت در دانش {name}", knowledge_delete: "حذف یادداشت از دانش {name}" };
+// i18n-dynamic-end
 
 // What the action touches, in a few readable words — never a credential.
 function actionDetail(name, args) {
   if (name === "mikrotik_exec") return String(args?.command || "").slice(0, 160);
   if (name === "pg_query") return String(args?.sql || "").replace(/\s+/g, " ").slice(0, 120);
-  if (name === "kube_exec") return args?.pod ? `پاد ${args.pod}` : ""; // a shell one-liner means nothing to the owner
+  if (name === "kube_exec") return args?.pod ? tr("پاد {pod}", { pod: args.pod }) : ""; // a shell one-liner means nothing to the owner
   if (name === "kube_delete") return ""; // the action line already names the object
   if (name === "infisical_upsert") return String(args?.name || "");
   // A DNS cleanup is one call for the whole list: the owner sees every record he is saying yes to.
   if (name === "arvan_dns_delete") {
     const recs = Array.isArray(args?.records) ? args.records : [args || {}];
     const names = recs.map((r) => `${r?.name || "?"}${r?.type ? ` (${r.type})` : ""}`);
-    return `${recs.length} رکورد در ${args?.domain || "?"}: ${names.join("، ").slice(0, 900)}`;
+    return tr("{count} رکورد در {domain}: {names}", { count: recs.length, domain: args?.domain || "?", names: names.join(tr("، ")).slice(0, 900) });
   }
   if (name === "gitlab_mr") return [args?.project, args?.iid && `!${args.iid}`].filter(Boolean).join(" ");
   if (name === "telegram_send") {
-    const file = args?.file ? ` فایل «${String(args.file).split("/").pop()}» با` : "";
-    return `در «${args?.chat || "?"}»:${file} «${String(args?.text || "").replace(/\s+/g, " ").slice(0, 200)}»`;
+    const chat = args?.chat || "?";
+    const text = String(args?.text || "").replace(/\s+/g, " ").slice(0, 200);
+    if (args?.file) return tr("در «{chat}»: فایل «{file}» با «{text}»", { chat, file: String(args.file).split("/").pop(), text });
+    return tr("در «{chat}»: «{text}»", { chat, text });
   }
   // The owner sees the group and everyone who will be added to it with his account.
   if (name === "telegram_create_group") {
     const members = Array.isArray(args?.members) ? args.members.map((m) => String(m).trim()).filter(Boolean) : [];
-    return `گروه «${String(args?.title || "?").replace(/\s+/g, " ").slice(0, 128)}»${members.length ? ` با ${members.join("، ").slice(0, 600)}` : " (بدون عضو)"}`;
+    const title = String(args?.title || "?").replace(/\s+/g, " ").slice(0, 128);
+    return members.length ? tr("گروه «{title}» با {members}", { title, members: members.join(tr("، ")).slice(0, 600) }) : tr("گروه «{title}» (بدون عضو)", { title });
   }
   return Object.entries(args || {})
     .filter(([key, value]) => ["string", "number", "boolean"].includes(typeof value) && !/value|secret|pass|token|key$/i.test(key))
@@ -770,18 +784,18 @@ export function approvalQuestion(store, chatId, name, args, action, intent = "",
     // A carried-over sentence was about an earlier call; name what this one touches.
     if (carried || name === "arvan_dns_delete") {
       const detail = actionDetail(name, args);
-      if (detail) lines.push(`(این بار: ${detail})`);
+      if (detail) lines.push(tr("(این بار: {detail})", { detail }));
     }
     // The exact call stays visible for a raw control-plane write or a full-cache purge.
     if (name === "debug_exec" || name === "arvan_cache_purge" || name === "kube_delete") lines.push(`(${action})`);
   } else {
     const detail = actionDetail(name, args);
-    lines.push(scope ? `${scope}\n(این بار: ${detail})` : `${action}${detail ? ` — ${detail}` : ""}`);
-    if (title) lines.push(`برای: ${title.length > 90 ? `${title.slice(0, 90).replace(/\s+\S*$/, "")}…` : title}`);
+    lines.push(scope ? `${scope}\n${tr("(این بار: {detail})", { detail })}` : `${action}${detail ? ` — ${detail}` : ""}`);
+    if (title) lines.push(tr("برای: {title}", { title: title.length > 90 ? `${title.slice(0, 90).replace(/\s+\S*$/, "")}…` : title }));
   }
-  if (foreign) lines.push(`⚠️ این مالِ ${ownerLabel(store, foreign)} است، نه خودِ درخواست‌کننده.`);
-  if (scope) lines.push("با «بله» همین نوع کار برای همین شخص دیگر هیچ‌وقت پرسیده نمی‌شود.");
-  lines.push("اوکیه؟");
+  if (foreign) lines.push(tr("⚠️ این مالِ {owner} است، نه خودِ درخواست‌کننده.", { owner: ownerLabel(store, foreign) }));
+  if (scope) lines.push(tr("با «بله» همین نوع کار برای همین شخص دیگر هیچ‌وقت پرسیده نمی‌شود."));
+  lines.push(tr("اوکیه؟"));
   return lines.join("\n");
 }
 
@@ -818,7 +832,7 @@ export function secretsGate(tools, { chatId, asks, store = null, caller = "?", m
     verdictOf: (name, args) => {
       const project = foreignSecret(store, chatId, args, ownerProjects);
       if (!project) return null;
-      return { approve: name === "infisical_get" ? `خواندن سکرت از پروژهٔ Infisical «${project}» (مال کس دیگری)` : `نوشتن سکرت در پروژهٔ Infisical «${project}» (مال کس دیگری)` };
+      return { approve: name === "infisical_get" ? tr("خواندن سکرت از پروژهٔ Infisical «{project}» (مال کس دیگری)", { project }) : tr("نوشتن سکرت در پروژهٔ Infisical «{project}» (مال کس دیگری)", { project }) };
     },
   });
   return { ...tools, ...gated };
@@ -848,8 +862,9 @@ export function guardTools(tools, { chatId, asks, store = null, caller = "?", ex
         const { description: _title, ...bare } = rest;
         const args = STEP_TITLED.has(name) ? bare : rest;
         let verdict = verdictOf(name, args);
-        if (!verdict && extra?.has(name)) verdict = { approve: EXTRA_LABELS[name] || `اجرای «${name}»` };
+        if (!verdict && extra?.has(name)) verdict = { approve: EXTRA_LABELS[name] ? tr(EXTRA_LABELS[name], { name: PERSONA.name }) : tr("اجرای «{name}»", { name }) };
         if (!verdict || allowPass?.(name, args)) return inner(args);
+        // i18n-ignore-start: refusals for the model and audit-log details
         if (verdict.block) {
           store?.recordApproval?.({ chatId, caller, tool: name, args: redactArgs(name, args), decision: "blocked", detail: verdict.block });
           return refused(verdict.block);
@@ -1017,6 +1032,7 @@ export function guardTools(tools, { chatId, asks, store = null, caller = "?", ex
             return refused("Owner این چت را دوباره «بدون پرسیدن» کرد؛ همین نوبت را با یک خط کوتاه ببند — نوبت بعدی خودش شروع می‌شود و همین کار را بدون پرسیدن انجام بده");
           }
         }
+        // i18n-ignore-end
         let plain = plainIntent(intent);
         let carried = false;
         // Carried per tool: a merge's sentence reused on later ssh reads made «مرجش می‌کنم، اوکیه؟»
@@ -1038,6 +1054,7 @@ export function guardTools(tools, { chatId, asks, store = null, caller = "?", ex
         // He typed a question back («کجا در جریانه که من نمیبینم؟») instead of answering: that is not
         // a «نه». Remembered as one, it blocked the same step for 6 hours (2026-10-21, chat 8e1ce443).
         const reply = String(conf?.answer || "").trim();
+        // i18n-ignore-start: refusals for the model
         if (conf?.answered && !yes && isClarification(reply)) {
           store?.recordApproval?.({ chatId, caller, tool: name, args: redactArgs(name, args), decision: "clarify", approver: "owner", detail: conf });
           return refused(`Owner به‌جای جواب سؤال پرسید: «${reply.slice(0, 300)}». این «نه» نیست: اول در همین چت جوابش را بده و بگو دقیقاً چه کاری و برای چه می‌خواهی، بعد همین فراخوانی را دوباره بزن`);
@@ -1060,6 +1077,7 @@ export function guardTools(tools, { chatId, asks, store = null, caller = "?", ex
             conf,
           );
         }
+        // i18n-ignore-end
         return inner(args);
       },
     };
@@ -1108,7 +1126,7 @@ export function deleteGuard(tools, { chatId, asks, store = null, caller = "?", p
         const own = colleagueNamespaces(store, chatId);
         const ns = String(args.namespace || "").toLowerCase();
         if (own && !own.includes(ns)) {
-          const reason = `namespace «${args.namespace}» مالِ ${ownerLabel(store, args.namespace)} است، نه درخواست‌کننده؛ از گفتگوی یک همکار فقط در namespace خودش حذف می‌شود (با دسترسی کامل هم). این حذف کارِ خودِ ${ownerLabel(store, args.namespace)} یا ${OWNER.nameFa} است.`;
+          const reason = `namespace «${args.namespace}» مالِ ${ownerLabel(store, args.namespace)} است، نه درخواست‌کننده؛ از گفتگوی یک همکار فقط در namespace خودش حذف می‌شود (با دسترسی کامل هم). این حذف کارِ خودِ ${ownerLabel(store, args.namespace)} یا ${OWNER.nameFa} است.`; // i18n-ignore: refusal for the model
           record("blocked", reason);
           return refused(reason);
         }
@@ -1117,21 +1135,24 @@ export function deleteGuard(tools, { chatId, asks, store = null, caller = "?", p
         const t = now();
         const recent = (store?.getKv?.(deleteKey(root)) || []).filter((at) => t - Date.parse(at) < DELETE_WINDOW_MS);
         const why = [];
-        if (DELETE_ASK_KINDS.test(String(args.kind || ""))) why.push(`${args.kind} است: حذفش اگر هنوز استفاده می‌شود یعنی قطع سرویس، و Argo برش نمی‌گرداند`);
-        if (recent.length >= DELETE_CAP) why.push(`این حذف شمارهٔ ${recent.length + 1} در یک ساعت گذشتهٔ همین گفتگوست (سقف بی‌پرسش ${DELETE_CAP})`);
+        if (DELETE_ASK_KINDS.test(String(args.kind || ""))) why.push(tr("{kind} است: حذفش اگر هنوز استفاده می‌شود یعنی قطع سرویس، و Argo برش نمی‌گرداند", { kind: args.kind }));
+        if (recent.length >= DELETE_CAP) why.push(tr("این حذف شمارهٔ {n} در یک ساعت گذشتهٔ همین گفتگوست (سقف بی‌پرسش {cap})", { n: recent.length + 1, cap: DELETE_CAP }));
         if (why.length) {
           const key = decisionKey(store, chatId, "kube_delete", args);
           const known = decisions.get(key);
           if (known && !known.yes && Date.now() - known.at < DECISION_TTL_MS) {
-            return refused("Owner همین حذف را قبلاً رد کرده؛ دوباره نپرس — به درخواست‌کننده بگو چرا انجام نشد", known.conf);
+            return refused("Owner همین حذف را قبلاً رد کرده؛ دوباره نپرس — به درخواست‌کننده بگو چرا انجام نشد", known.conf); // i18n-ignore: refusal for the model
           }
           const action = classify("kube_delete", args).approve;
-          const question = approvalQuestion(store, chatId, "kube_delete", args, action, plainIntent(intent)).replace(/\nاوکیه؟$/, `\n${why.map((w) => `⚠️ ${w}.`).join("\n")}\nاوکیه؟`);
+          // The warnings go just above the last line (the «OK?»).
+          const base = approvalQuestion(store, chatId, "kube_delete", args, action, plainIntent(intent));
+          const cut = base.lastIndexOf("\n");
+          const question = `${base.slice(0, cut)}\n${why.map((w) => `⚠️ ${w}.`).join("\n")}\n${base.slice(cut + 1)}`;
           const conf = await confirmWithOwner(store, asks, chatId, question);
           const yes = consentOf(conf);
           record(yes ? "approved" : "denied", conf, "owner");
           if (conf?.answered) decisions.set(key, { yes, conf, at: Date.now() }); // the inner gate, if any, does not ask again
-          if (!yes) return refused(conf?.answered ? "Owner تأیید نکرد؛ همین حذف را دوباره نپرس — به درخواست‌کننده بگو چرا انجام نشد" : "سؤال تأیید بی‌جواب بسته شد", conf);
+          if (!yes) return refused(conf?.answered ? "Owner تأیید نکرد؛ همین حذف را دوباره نپرس — به درخواست‌کننده بگو چرا انجام نشد" : "سؤال تأیید بی‌جواب بسته شد", conf); // i18n-ignore: refusal for the model
         }
         // Reserved before the call, so parallel deletes cannot all slip under the cap.
         const stamp = new Date(t).toISOString();

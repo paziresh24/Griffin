@@ -5,7 +5,7 @@ import { toast } from "sonner";
 import { api } from "../api.js";
 import { askConfirm } from "../dialog.jsx";
 import { exactTime } from "../elapsed.js";
-import { isRtl, num, t } from "../i18n.js";
+import { isRtl, num, t, tWindow } from "../i18n.js";
 import { UsersSection } from "./UsersSection.jsx";
 
 // Team management (server team.mjs): people, everyone's usage, the audit log and the defaults for new
@@ -362,7 +362,7 @@ function WindowShares({ windows }) {
     <ul className="mt-1 space-y-0.5 text-[11px] text-muted-foreground">
       {windows.map((w) => (
         <li key={`${w.account}:${w.window}`} className="tabular-nums">
-          {t("{account} {window}: {share} از {total}", { account: w.label, window: t(w.window), share: num(w.share / 100, { style: "percent", maximumFractionDigits: 1 }), total: num(w.percentage / 100, { style: "percent" }) })}
+          {t("{account} {window}: {share} از {total}", { account: w.label, window: tWindow(w.window), share: num(w.share / 100, { style: "percent", maximumFractionDigits: 1 }), total: num(w.percentage / 100, { style: "percent" }) })}
         </li>
       ))}
     </ul>

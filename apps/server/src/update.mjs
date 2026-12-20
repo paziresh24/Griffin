@@ -11,6 +11,7 @@
 // The host switches only to a release that was requested; the download does not wait for it.
 import fs from "node:fs";
 import path from "node:path";
+import { currentLang, tr } from "./i18n.mjs";
 import { UPDATE_COMMAND } from "./update-check.mjs";
 
 const SHA = /^[0-9a-f]{12}$/;
@@ -75,6 +76,7 @@ export function createUpdates({ dir, current = null, currentAt = null, now = () 
   /** The same list with every line in Persian; English ones still waiting are translated in the background. */
   function persian(changes) {
     const list = Array.isArray(changes) ? changes : [];
+    if (currentLang() === "en") return list; // an English reader gets the commit lines as written
     const known = cache();
     const todo = list.filter((c) => !PERSIAN.test(c.text) && !known[c.commit]);
     // A failed try waits half an hour: every page load asked again (an out-of-credit account was
@@ -141,9 +143,9 @@ export function createUpdates({ dir, current = null, currentAt = null, now = () 
 
   function request(commit) {
     const { available } = state();
-    if (!available) return { error: "آپدیت تازه‌ای نیست" };
-    if (state().manual) return { error: `در این نصب آپدیت با اجرای دوبارهٔ دستور نصب انجام می‌شود: ${UPDATE_COMMAND}` };
-    if (commit && commit !== available.commit) return { error: "این نسخه دیگر تازه‌ترین نیست؛ صفحه را دوباره باز کنید" };
+    if (!available) return { error: tr("آپدیت تازه‌ای نیست") };
+    if (state().manual) return { error: tr("در این نصب آپدیت با اجرای دوبارهٔ دستور نصب انجام می‌شود: {command}", { command: UPDATE_COMMAND }) };
+    if (commit && commit !== available.commit) return { error: tr("این نسخه دیگر تازه‌ترین نیست؛ صفحه را دوباره باز کنید") };
     fs.mkdirSync(dir, { recursive: true });
     const body = JSON.stringify({ commit: available.commit, at: now().toISOString() });
     const tmp = file(`request.json.${process.pid}`);
@@ -159,7 +161,7 @@ export function createUpdates({ dir, current = null, currentAt = null, now = () 
         fs.writeFileSync(file("request.json"), body);
       }
     } catch (error) {
-      return { error: `درخواست آپدیت نوشته نشد (${error?.code || error?.message}). فایل request.json در پوشهٔ update مال کاربر دیگری است و نوشتنی نیست.` };
+      return { error: tr("درخواست آپدیت نوشته نشد ({code}). فایل request.json در پوشهٔ update مال کاربر دیگری است و نوشتنی نیست.", { code: error?.code || error?.message }) };
     } finally {
       try { fs.rmSync(tmp, { force: true }); } catch { /* the tmp file is ours, or already gone */ }
     }

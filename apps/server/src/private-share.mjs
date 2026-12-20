@@ -4,6 +4,7 @@ import { cleanLabel } from "./related.mjs";
 import { PERSONA } from "./persona.mjs";
 import { sendQuiet } from "./integrations/telegram-account.mjs";
 import { rememberShareSend } from "./integrations/share-sends.mjs";
+import { tr } from "./i18n.mjs";
 
 // Private share: the owner gives ONE chat to ONE named person (config
 // PRIVATE_SHARE, default off). The invite link
@@ -164,11 +165,11 @@ export function ownerView(row) {
 }
 
 export function inviteText({ title, link }) {
-  return `گفتگوی «${title}» را در ${PERSONA.name} با شما به اشتراک گذاشتم (خواندن و یادداشت):\n${link}\nبرای باز کردن، کدی را که بعد از زدنِ «ارسال کد» همین‌جا برایتان می‌آید وارد کنید.`;
+  return tr("گفتگوی «{title}» را در {app} با شما به اشتراک گذاشتم (خواندن و یادداشت):\n{link}\nبرای باز کردن، کدی را که بعد از زدنِ «ارسال کد» همین‌جا برایتان می‌آید وارد کنید.", { title, app: PERSONA.name, link });
 }
 
 export function codeText({ title, code }) {
-  return `کد ورود به گفتگوی «${title}» در ${PERSONA.name}: ${code}\nده دقیقه اعتبار دارد. آن را به کسی ندهید.`;
+  return tr("کد ورود به گفتگوی «{title}» در {app}: {code}\nده دقیقه اعتبار دارد. آن را به کسی ندهید.", { title, app: PERSONA.name, code });
 }
 
 // Guest routes: registered before auth; each one is scoped to the share its token names.
@@ -205,7 +206,7 @@ export function registerGuestRoutes(app, { store, timelines, sendMedia, guestTel
     }
   };
   const gone = (c) => c.json({ error: "not found" }, 404);
-  const otherDevice = (c, row) => c.json({ state: "other_device", grantee: row?.grantee, error: "این لینک روی دستگاه دیگری فعال شده است." }, 403);
+  const otherDevice = (c, row) => c.json({ state: "other_device", grantee: row?.grantee, error: tr("این لینک روی دستگاه دیگری فعال شده است.") }, 403);
 
   app.get("/api/guest/:token", async (c) => {
     const row = share(c);
@@ -247,15 +248,15 @@ export function registerGuestRoutes(app, { store, timelines, sendMedia, guestTel
     // A claimed share may get a code too: it goes to the same person, and typing it moves the share
     // to this device (a lost cookie or a new phone must not lock them out for good).
     const telegram = telegramOf(guestTelegram);
-    if (!telegram) return c.json({ error: "تلگرامِ صاحب گفتگو وصل نیست." }, 503);
+    if (!telegram) return c.json({ error: tr("تلگرامِ صاحب گفتگو وصل نیست.") }, 503);
     const chat = store.getChat(row.chat_id);
     if (!chat) return gone(c);
     const windowStart = new Date(now() - CODE_WINDOW_MS).toISOString();
     const sentAt = store.reserveShareCode(row.token, { notBefore: new Date(now() - CODE_COOLDOWN_MS).toISOString(), maxCodes: MAX_CODES, windowStart });
     if (!sentAt) {
       const fresh = store.getPrivateShare(row.token);
-      if ((fresh?.codes_sent || 0) >= MAX_CODES && fresh?.codes_window_start > windowStart) return c.json({ error: "تعداد کدهای امروز تمام شد؛ فردا دوباره بزنید یا از صاحب گفتگو لینک تازه بخواهید." }, 429);
-      return c.json({ error: "یک دقیقه صبر کنید و دوباره بزنید." }, 429);
+      if ((fresh?.codes_sent || 0) >= MAX_CODES && fresh?.codes_window_start > windowStart) return c.json({ error: tr("تعداد کدهای امروز تمام شد؛ فردا دوباره بزنید یا از صاحب گفتگو لینک تازه بخواهید.") }, 429);
+      return c.json({ error: tr("یک دقیقه صبر کنید و دوباره بزنید.") }, 429);
     }
     const code = String(randomInt(0, 1_000_000)).padStart(6, "0");
     // The code is saved only once Telegram took the message. A slow send (Telegram can hold it for a
@@ -270,7 +271,7 @@ export function registerGuestRoutes(app, { store, timelines, sendMedia, guestTel
     }
     if (outcome === "failed") {
       store.refundShareCode(row.token);
-      return c.json({ error: "ارسال کد به تلگرام ممکن نشد؛ یک دقیقه بعد دوباره بزنید." }, 502);
+      return c.json({ error: tr("ارسال کد به تلگرام ممکن نشد؛ یک دقیقه بعد دوباره بزنید.") }, 502);
     }
     sending.then(save, () => store.refundShareCode(row.token)).catch(() => {}); // a closed DB at shutdown must not crash the process
     return c.json({ sent: "pending" }, 202);
@@ -284,14 +285,14 @@ export function registerGuestRoutes(app, { store, timelines, sendMedia, guestTel
     const code = String(body?.code ?? "").replace(/\s/g, "");
     // Every try is spent before it is checked, and the share is read again after the body arrived:
     // guesses sent together cannot share one count.
-    if (!store.takeShareCodeAttempt(row.token, MAX_ATTEMPTS)) return c.json({ error: "کد منقضی شده؛ کد تازه بگیرید." }, 400);
+    if (!store.takeShareCodeAttempt(row.token, MAX_ATTEMPTS)) return c.json({ error: tr("کد منقضی شده؛ کد تازه بگیرید.") }, 400);
     const live = store.getPrivateShare(row.token);
     if (!live) return gone(c);
-    if (!live.code_hash || !live.code_expires_at || Date.parse(live.code_expires_at) <= now()) return c.json({ error: "کد منقضی شده؛ کد تازه بگیرید." }, 400);
-    if (!/^\d{6}$/.test(code) || !sameHash(codeHash(row.token, code), live.code_hash)) return c.json({ error: "کد درست نیست." }, 400);
+    if (!live.code_hash || !live.code_expires_at || Date.parse(live.code_expires_at) <= now()) return c.json({ error: tr("کد منقضی شده؛ کد تازه بگیرید.") }, 400);
+    if (!/^\d{6}$/.test(code) || !sameHash(codeHash(row.token, code), live.code_hash)) return c.json({ error: tr("کد درست نیست.") }, 400);
     const device = randomBytes(32).toString("base64url");
     // The code is spent by the claim itself: of two claims with it, exactly one wins.
-    if (!store.claimPrivateShare(row.token, live.code_hash, sha(device))) return c.json({ error: "کد منقضی شده؛ کد تازه بگیرید." }, 400);
+    if (!store.claimPrivateShare(row.token, live.code_hash, sha(device))) return c.json({ error: tr("کد منقضی شده؛ کد تازه بگیرید.") }, 400);
     if (live.device_hash) tell(live, { kind: "moved" });
     setCookie(c, cookieName(row.token), device, {
       path: `/api/guest/${row.token}`,
@@ -314,11 +315,11 @@ export function registerGuestRoutes(app, { store, timelines, sendMedia, guestTel
     if (!live) return gone(c);
     if (!deviceOk(c, live)) return c.json({ error: "forbidden" }, 403);
     const text = typeof body?.text === "string" ? body.text.trim() : "";
-    if (!text) return c.json({ error: "یادداشت خالی است." }, 400);
-    if (text.length > NOTE_MAX) return c.json({ error: `یادداشت حداکثر ${NOTE_MAX} نویسه است.` }, 400);
+    if (!text) return c.json({ error: tr("یادداشت خالی است.") }, 400);
+    if (text.length > NOTE_MAX) return c.json({ error: tr("یادداشت حداکثر {max} نویسه است.", { max: NOTE_MAX }) }, 400);
     const t = now();
     const recent = (notesByShare.get(row.token) || []).filter((at) => t - at < 3600_000);
-    if (recent.length >= NOTES_PER_HOUR) return c.json({ error: "در این ساعت یادداشتِ زیادی فرستاده‌اید؛ کمی بعد." }, 429);
+    if (recent.length >= NOTES_PER_HOUR) return c.json({ error: tr("در این ساعت یادداشتِ زیادی فرستاده‌اید؛ کمی بعد.") }, 429);
     notesByShare.set(row.token, [...recent, t]);
     const event = store.appendEvent(row.chat_id, null, "guest.note", { text, from: row.grantee });
     tell(row, { kind: "note", text });
@@ -351,14 +352,14 @@ export function registerOwnerShareRoutes(app, { store, guestTelegram, publicUrl 
     const chat = chatOf(c);
     if (!chat) return c.json({ error: "not found" }, 404);
     const telegram = telegramOf(guestTelegram);
-    if (!telegram?.search) return c.json({ error: `تلگرامِ شما به ${PERSONA.name} وصل نیست؛ اول از تنظیمات وصلش کنید.` }, 409);
+    if (!telegram?.search) return c.json({ error: tr("تلگرامِ شما به {app} وصل نیست؛ اول از تنظیمات وصلش کنید.", { app: PERSONA.name }) }, 409);
     const q = String(c.req.query("q") || "").trim().slice(0, 64);
     if (!q) return c.json({ people: [] });
     try {
       const people = await withTimeout(telegram.search(q), TELEGRAM_TIMEOUT_MS);
       return c.json({ people: people.map(({ peerId, title, username, source }) => ({ peerId, title, username: username || null, source: ["contact", "chat"].includes(source) ? source : "telegram" })) });
     } catch {
-      return c.json({ error: "جستجو در تلگرام ممکن نشد؛ دوباره امتحان کنید." }, 502);
+      return c.json({ error: tr("جستجو در تلگرام ممکن نشد؛ دوباره امتحان کنید.") }, 502);
     }
   });
 
@@ -366,36 +367,36 @@ export function registerOwnerShareRoutes(app, { store, guestTelegram, publicUrl 
     const chat = chatOf(c);
     if (!chat) return c.json({ error: "not found" }, 404);
     const telegram = telegramOf(guestTelegram);
-    if (!telegram) return c.json({ error: `تلگرامِ شما به ${PERSONA.name} وصل نیست؛ اول از تنظیمات وصلش کنید.` }, 409);
+    if (!telegram) return c.json({ error: tr("تلگرامِ شما به {app} وصل نیست؛ اول از تنظیمات وصلش کنید.", { app: PERSONA.name }) }, 409);
     const body = await c.req.json().catch(() => ({}));
     const to = typeof body?.to === "string" ? body.to.trim() : "";
-    if (!to || to.length > 200) return c.json({ error: "گیرنده را بنویسید (‎@username یا نامِ گفتگو در تلگرام)." }, 400);
+    if (!to || to.length > 200) return c.json({ error: tr("گیرنده را بنویسید (‎@username یا نامِ گفتگو در تلگرام).") }, 400);
     let peer;
     try {
       peer = await withTimeout(telegram.resolve(to), TELEGRAM_TIMEOUT_MS);
     } catch (error) {
       const candidates = Array.isArray(error?.candidates) ? error.candidates : [];
-      if (candidates.length) return c.json({ error: `دقیقاً یک نفر را بنویسید؛ مثلاً یکی از: ${candidates.join("، ")}`, candidates }, 400);
-      return c.json({ error: "این گیرنده در تلگرامِ شما پیدا نشد؛ ‎@username یا نامِ کاملِ گفتگو را بنویسید." }, 400);
+      if (candidates.length) return c.json({ error: tr("دقیقاً یک نفر را بنویسید؛ مثلاً یکی از: {candidates}", { candidates: candidates.join(tr("، ")) }), candidates }, 400);
+      return c.json({ error: tr("این گیرنده در تلگرامِ شما پیدا نشد؛ ‎@username یا نامِ کاملِ گفتگو را بنویسید.") }, 400);
     }
-    if (!peer?.peerId) return c.json({ error: "این گیرنده در تلگرامِ شما پیدا نشد." }, 400);
+    if (!peer?.peerId) return c.json({ error: tr("این گیرنده در تلگرامِ شما پیدا نشد.") }, 400);
     // Someone outside the owner's contacts: a similar name is not enough — the owner confirms the
     // exact @username, and without one it cannot be confirmed.
     if (peer.known !== true) {
-      if (!peer.username) return c.json({ error: "این شخص در مخاطبان شما نیست و نامِ کاربری ندارد؛ اول او را در تلگرام به مخاطبان اضافه کنید." }, 400);
+      if (!peer.username) return c.json({ error: tr("این شخص در مخاطبان شما نیست و نامِ کاربری ندارد؛ اول او را در تلگرام به مخاطبان اضافه کنید.") }, 400);
       const typed = String(body?.confirmUsername ?? "").trim().replace(/^@/, "").toLowerCase();
       if (typed !== String(peer.username).toLowerCase()) {
-        return c.json({ error: `این شخص در مخاطبان شما نیست؛ نامِ کاربریِ دقیقش (‎@${peer.username}) را تأیید کنید.`, confirm: { username: peer.username, title: cleanLabel(peer.title || "", 60) } }, 409);
+        return c.json({ error: tr("این شخص در مخاطبان شما نیست؛ نامِ کاربریِ دقیقش (‎@{username}) را تأیید کنید.", { username: peer.username }), confirm: { username: peer.username, title: cleanLabel(peer.title || "", 60) } }, 409);
       }
     }
-    const row = store.createPrivateShare(chat.id, { grantee: cleanLabel(peer.title || to, 60) || "مهمان", peerId: peer.peerId, username: peer.username || null });
+    const row = store.createPrivateShare(chat.id, { grantee: cleanLabel(peer.title || to, 60) || tr("مهمان"), peerId: peer.peerId, username: peer.username || null });
     // Like a code send: a slow send (a flood wait Telegram sits out, then delivers) is pending, not a
     // failure — revoking it would leave the person a dead link. Only a definite failure revokes.
     const sending = Promise.resolve().then(() => telegram.send(row.grantee_peer, inviteText({ title: chat.title, link: linkFor(c, row.token) }), { username: row.grantee_username }));
     const outcome = await Promise.race([sending.then(() => "sent", () => "failed"), new Promise((resolve) => setTimeout(() => resolve("slow"), TELEGRAM_TIMEOUT_MS).unref?.())]);
     if (outcome === "failed") {
       store.revokePrivateShare(chat.id, row.token);
-      return c.json({ error: "ارسال دعوت در تلگرام ممکن نشد؛ دوباره امتحان کنید." }, 502);
+      return c.json({ error: tr("ارسال دعوت در تلگرام ممکن نشد؛ دوباره امتحان کنید.") }, 502);
     }
     const view = { share: { ...ownerView(row), link: linkFor(c, row.token) } };
     if (outcome === "sent") return c.json(view, 201);

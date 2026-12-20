@@ -1,3 +1,4 @@
+// i18n-ignore-file: prompt framing for the model
 import { CALL_NAMES, CALL_WORD, OWNER, PERSONA } from "../persona.mjs";
 
 // How a colleague's Telegram conversation is put to a mother chat (mother.mjs, desk.mjs). The

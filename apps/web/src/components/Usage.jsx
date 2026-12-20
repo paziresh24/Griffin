@@ -6,7 +6,7 @@ import { useFlag } from "../ui-prefs.js";
 import { EngineLogo, engineLogoId, engineIconSrc } from "./EngineLogo.jsx";
 import { formatTokens } from "../tokens-format.js";
 import { exactTime } from "../elapsed.js";
-import { locale, t } from "../i18n.js";
+import { locale, t, tWindow } from "../i18n.js";
 
 // Settings → «مصرف و سهمیه» (when open={true}) & header/compact usage popover (when open={false}).
 // Each active provider/account is shown independently by its unique id (never merged by label) with
@@ -78,7 +78,7 @@ function ProviderQuotaCard({ p, zaiExtra }) {
             return (
               <div key={w.label} className="space-y-1">
                 <div className="flex items-center justify-between gap-2 text-[11px]">
-                  <span className="truncate font-medium text-foreground/90">{w.label}</span>
+                  <span className="truncate font-medium text-foreground/90">{tWindow(w.label)}</span>
                   <span className="flex shrink-0 items-center gap-1.5 tabular-nums">
                     <bdi className="ltr font-semibold">{pctVal}%</bdi>
                     {w.resetAt ? <span className="text-[10px] text-muted-foreground">· {exactTime(w.resetAt)}</span> : null}

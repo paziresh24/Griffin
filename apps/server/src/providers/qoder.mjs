@@ -5,6 +5,7 @@ import { query, tool, createSdkMcpServer, forkSession as sdkForkSession, accessT
 import { makeAgent } from "./claude.mjs";
 import { PROVIDER_QODER } from "./ids.mjs";
 import { genv } from "../env.mjs";
+import { tr } from "../i18n.mjs";
 import { hardenedEnv } from "../claude-safety.mjs";
 import { accountEgressEnv } from "../account-egress.mjs";
 import { parseQoderOAuthGrant, refreshQoderGrant } from "../oauth-mint.mjs";
@@ -71,7 +72,7 @@ const fingerprintOf = (id, apiKey, egress, bin) => {
 };
 
 export async function ensureQoderDaemon(id, { apiKey, egress = null, onGrantSave = null, fetchImpl = fetch, startDaemonImpl = startDaemon, env = process.env }) {
-  if (!apiKey) throw Object.assign(new Error("این حساب هنوز وارد نشده؛ در «موتورها» توکن Qoder را بگذارید."), { code: "auth" });
+  if (!apiKey) throw Object.assign(new Error(tr("این حساب هنوز وارد نشده؛ در «موتورها» توکن Qoder را بگذارید.")), { code: "auth" });
   const bin = genv("QODER_BIN", "", env);
   const fingerprint = fingerprintOf(id, apiKey, egress, bin);
   const cur = daemons.get(id);
@@ -157,7 +158,9 @@ function qoderDriver({ id, apiKey, egress, onGrantSave, fetchImpl, startDaemonIm
     preset: "qodercli",
     bypassNeedsFlag: true,
     compactWindow: 0,
+    // i18n-dynamic-start: translated in claude.mjs
     missingKey: "توکن Qoder وارد نشده؛ در تنظیمات ← موتورها وارد شوید",
+    // i18n-dynamic-end
     mcpSdk: { tool, createSdkMcpServer },
     runEnv: (key, _endpoint, _modelId) => qoderDaemonEnv(id, egress, process.env, site),
     async prepareOptions(opts) {
@@ -357,7 +360,7 @@ export function createQoderProvider({ id = PROVIDER_QODER, apiKey, defaultModel 
       try {
         // auth() lands the PAT (the first call is as slow as a login) and says whether it stands.
         const ok = await withinTime(daemon().then((d) => d.auth()), 20_000);
-        return ok ? { ok: true, status: 200, ms: Date.now() - started } : { ok: false, status: 401, error: "توکن Qoder پذیرفته نشد", ms: Date.now() - started };
+        return ok ? { ok: true, status: 200, ms: Date.now() - started } : { ok: false, status: 401, error: tr("توکن Qoder پذیرفته نشد"), ms: Date.now() - started };
       } catch (error) {
         return { ok: false, error: String(error?.message || error).slice(0, 160), ms: Date.now() - started };
       }

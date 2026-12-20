@@ -26,6 +26,7 @@ export function coverageCommand(text) {
  * The owner typing in a coverage chat from the web UI. Without a frame the agent took it for the
  * colleague and its answer went to them: «چه جوابی داده؟ متنش رو بفرست» reached the colleague.
  */
+// i18n-ignore-start: a marker the bridge matches, and model input
 // How the owner's web-UI note to a covered thread starts (the bridge recognizes it as internal).
 // Older notes said «… از داخل گریفین»; both are still recognized.
 export const OWNER_NOTE_PREFIX = `«${OWNER_NAME} از داخل اپ`;
@@ -35,6 +36,7 @@ export const isOwnerNote = (text) => OWNER_NOTE_PREFIXES.some((p) => String(text
 export function coverageOwnerNote(peerName, text) {
   return `${OWNER_NOTE_PREFIX} — برای تو، نه برای ${peerName || "همکار"}»: ${String(text || "").trim()}`;
 }
+// i18n-ignore-end
 
 export function createEndAgentTool({ onEnd }) {
   return {

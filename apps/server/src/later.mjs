@@ -6,7 +6,7 @@
 const UNITS = { m: 60_000, h: 3_600_000, d: 86_400_000 };
 const MAX_MS = 30 * UNITS.d;
 const MAX_OPEN = 20;
-export const REMINDER_MARK = "یادآوری‌ای که خودت گذاشتی";
+export const REMINDER_MARK = "یادآوری‌ای که خودت گذاشتی"; // i18n-ignore: matched by web telegram.js
 
 export function parseIn(text) {
   const m = /^\s*(\d+(?:\.\d+)?)\s*([mhd])\s*$/i.exec(String(text || ""));
@@ -31,7 +31,7 @@ function memberOf(store, chatId) {
 export function laterTool({ store, chatId, now = () => Date.now() }) {
   return {
     description:
-      "Wake THIS chat later with a reminder you write now (action \"set\", the default): a promise to someone («خبرتان می‌کنم»), a check after CI/a backup/a deploy, a follow-up tomorrow. Survives restarts. Give `in` (\"30m\", \"2h\", \"1d\") or `at` (ISO time); `text` = what to do then, in Persian, with enough context (who, what, where). At that time the chat runs with it as your own reminder. Use this instead of sleeping in Bash or a one-off job. action \"list\" shows this chat's pending reminders (id, runAt, status, text) and action \"cancel\" with the reminder's `id` removes one that is no longer needed.",
+      "Wake THIS chat later with a reminder you write now (action \"set\", the default): a promise to someone («خبرتان می‌کنم»), a check after CI/a backup/a deploy, a follow-up tomorrow. Survives restarts. Give `in` (\"30m\", \"2h\", \"1d\") or `at` (ISO time); `text` = what to do then, in Persian, with enough context (who, what, where). At that time the chat runs with it as your own reminder. Use this instead of sleeping in Bash or a one-off job. action \"list\" shows this chat's pending reminders (id, runAt, status, text) and action \"cancel\" with the reminder's `id` removes one that is no longer needed.", // i18n-ignore: tool description for model
     inputSchema: {
       type: "object",
       properties: {
@@ -93,5 +93,5 @@ export function reminderMessage(row) {
   if (!opts.reminder) return null;
   // 2026-10-31: a colleague's Splunk request woke every 30-60 min and asked the owner the same question
   // four times; his answer («از آقای رضایی بپرس») was never acted on.
-  return `[${REMINDER_MARK} (${opts.setAt || row.created_at}) — حرف Owner نیست؛ حالا وقتش است. اگر از بررسی قبلی چیزی عوض نشده، با جوابی که Owner قبلاً داده پیش برو (اگر گفته از کسی بپرسی، همین حالا از او بپرس) و همان سؤال را دوباره برایش نفرست.]\n${row.text}`;
+  return `[${REMINDER_MARK} (${opts.setAt || row.created_at}) — حرف Owner نیست؛ حالا وقتش است. اگر از بررسی قبلی چیزی عوض نشده، با جوابی که Owner قبلاً داده پیش برو (اگر گفته از کسی بپرسی، همین حالا از او بپرس) و همان سؤال را دوباره برایش نفرست.]\n${row.text}`; // i18n-ignore: message for the model
 }

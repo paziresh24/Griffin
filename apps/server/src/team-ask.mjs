@@ -5,6 +5,7 @@
 // engines. Only an assistant whose member chose to be seen on the network can be asked; the main
 // assistant always can. A team chain cannot ask further (team_* and network_* are peer-never tools).
 import { memberAgentId, networkMemberFor, networkMembers } from "./member-space.mjs";
+import { tr } from "./i18n.mjs";
 
 export const TEAM_TOOL_NAMES = ["team_agents", "team_ask", "team_reply"];
 const MAIN = "main";
@@ -16,7 +17,7 @@ export function createTeamAsk({ store, peerAuth, peerTasks, isCentral = () => fa
   const askerId = (asker) => (asker?.row ? `team-${String(asker.row.username).replace(/[^a-z0-9-]/g, "-").slice(0, 40)}` : "team-owner");
   function peerFor(asker) {
     const userId = askerId(asker);
-    const label = asker?.row ? `دستیار ${asker.row.display_name || asker.row.username}` : `دستیار ${ownerName() || "مالک"}`;
+    const label = tr("دستیار {name}", { name: asker?.row ? asker.row.display_name || asker.row.username : ownerName() || tr("مالک") });
     if (!store.getPeerUser(userId)) {
       try {
         peerAuth.createUser({ id: userId, label });

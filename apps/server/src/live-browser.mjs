@@ -1,3 +1,4 @@
+import { tr } from "./i18n.mjs";
 import crypto from "node:crypto";
 import http from "node:http";
 import net from "node:net";
@@ -69,7 +70,7 @@ export function createLiveBrowser({ browser, address, enabled = () => true, now 
         headers.set("cache-control", "no-store");
         resolve(new Response(res.statusCode === 304 ? null : Readable.toWeb(res), { status: res.statusCode, headers }));
       });
-      up.on("error", (error) => resolve(new Response(`the live browser's screen does not answer (${error.code || error.message}); open it again from «مرورگر سرور»`, { status: 502, headers: { "content-type": "text/plain; charset=utf-8" } })));
+      up.on("error", (error) => resolve(new Response(tr("the live browser's screen does not answer ({reason}); open it again from «مرورگر سرور»", { reason: error.code || error.message }), { status: 502, headers: { "content-type": "text/plain; charset=utf-8" } })));
       up.end();
     });
   }

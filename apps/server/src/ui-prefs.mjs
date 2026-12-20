@@ -2,6 +2,7 @@
 // the server so every device shows the same. Stored as given after a shape check (the web knows the
 // flags; an unknown key from an older or newer page is kept harmlessly). `{}` after «برگرداندن به
 // پیش‌فرض نصب»: stored, so no browser migrates again, and the install's preset applies.
+import { tr } from "./i18n.mjs";
 import { LOOK_IDS as LOOKS } from "../../web/src/ui-flags.js";
 
 const KEY = "ui-prefs";
@@ -32,7 +33,7 @@ export function uiPrefsRoutes(app, { store }) {
   app.get("/api/ui-prefs", (c) => c.json({ stored: store.getKv(keyOf(c)) || null }));
   app.put("/api/ui-prefs", async (c) => {
     const body = await c.req.json().catch(() => null);
-    if (!body || typeof body !== "object") return c.json({ error: "بدنهٔ JSON لازم است." }, 400);
+    if (!body || typeof body !== "object") return c.json({ error: tr("بدنهٔ JSON لازم است.") }, 400);
     const key = keyOf(c);
     const prev = store.getKv(key) || {};
     const next = cleanUiPrefs(body);

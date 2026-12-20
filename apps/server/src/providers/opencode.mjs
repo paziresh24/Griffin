@@ -11,6 +11,7 @@ import { PROVIDER_OPENCODE, SECURITY_ISOLATED, SECURITY_TRUSTED } from "./ids.mj
 export { PROVIDER_OPENCODE };
 import { applyIsolatedToolPolicy, buildIsolatedProcessEnv, redactForModel } from "./isolation.mjs";
 import { maskText, redactArgs, redactResult } from "../redact.mjs";
+import { tr } from "../i18n.mjs";
 
 const execFileAsync = promisify(nodeExecFile);
 
@@ -158,7 +159,7 @@ export function createOpenCodeProvider({
       return {
         ok: false,
         error: error?.code === "ENOENT"
-          ? "باینری opencode نصب نیست؛ یا کلید OpenCode Zen را وارد کنید (HTTP مستقیم) یا opencode-ai را در مسیر دیتا نصب کنید."
+          ? tr("باینری opencode نصب نیست؛ یا کلید OpenCode Zen را وارد کنید (HTTP مستقیم) یا opencode-ai را در مسیر دیتا نصب کنید.")
           : `opencode binary not ready (${error?.message || error})`,
       };
     }
@@ -350,9 +351,9 @@ export function createOpenCodeProvider({
               child.once("close", (code) => resolve(code ?? 0));
               child.once("error", (err) => {
                 if (err?.code === "ENOENT" && flavor) {
-                  lastError = lastError || new Error("باینری opencode-2 در این نصب نیست؛ نصب باید به نسخهٔ تازهٔ گریفین به‌روز شود.");
+                  lastError = lastError || new Error(tr("باینری opencode-2 در این نصب نیست؛ نصب باید به نسخهٔ تازهٔ گریفین به‌روز شود."));
                 } else if (err?.code === "ENOENT") {
-                  lastError = lastError || new Error("باینری opencode در کانتینر نصب نیست؛ کلید OpenCode Zen را در تنظیمات موتور وارد کنید (HTTP مستقیم بدون باینری) یا opencode-ai را روی کپسول نصب کنید.");
+                  lastError = lastError || new Error(tr("باینری opencode در کانتینر نصب نیست؛ کلید OpenCode Zen را در تنظیمات موتور وارد کنید (HTTP مستقیم بدون باینری) یا opencode-ai را روی کپسول نصب کنید."));
                 } else {
                   lastError = lastError || err;
                 }

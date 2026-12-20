@@ -3,12 +3,14 @@ import { CALLER_LABELS } from "../agents/registry.mjs";
 import { DEFAULT_TZ } from "../jobs/cron.mjs";
 import { beforeSignature, cutCopiedSignature, endsWithSignature, isProductSigned, stripProductSignature } from "../identity.mjs";
 import { CALL_RE, outgoingSignature, PERSONA, SIGNATURE_RE } from "../persona.mjs";
+import { currentLang, num, tr } from "../i18n.mjs";
 
 // Turning a finished run into messenger messages.
 
 const PLACEHOLDER = (i) => `@@GRIFFINBLOCK${i}@@`;
 
 // One-line live status for messengers (edited in place, then deleted before the final answer).
+// i18n-dynamic-start
 const TOOL_STATUS = {
   kube_status: "وضعیت کلاستر",
   kube_get: "خواندن کلاستر",
@@ -95,35 +97,36 @@ const TOOL_STATUS = {
   glob: "یافتن فایل",
   edit: "ویرایش فایل",
 };
+// i18n-dynamic-end
 
 export function liveStatusLine(event) {
   if (!event?.type) return null;
-  if (event.type === "run.started") return "شروع کار…";
+  if (event.type === "run.started") return tr("شروع کار…");
   if (event.type === "run.phase") {
     const phase = event.data?.phase;
-    if (phase === "connecting") return "وصل شدن به مدل…";
+    if (phase === "connecting") return tr("وصل شدن به مدل…");
     if (phase) return String(phase);
   }
   if (event.type === "tool.started") {
     const name = event.data?.name;
-    if (!name) return "در حال کار…";
+    if (!name) return tr("در حال کار…");
     const a = event.data?.args || {};
     if (name === "ask_agent") {
-      const who = CALLER_LABELS[a.agent] || a.agent || "ایجنت";
+      const who = CALLER_LABELS[a.agent] ? tr(CALLER_LABELS[a.agent]) : a.agent || tr("ایجنت");
       const task = String(a.request || "").trim();
       const clipped = task.length > 80 ? `${task.slice(0, 80)}…` : task;
-      return clipped ? `${who} در حال انجام ${clipped}…` : `${who} در حال انجام درخواست…`;
+      return clipped ? tr("{who} در حال انجام {task}…", { who, task: clipped }) : tr("{who} در حال انجام درخواست…", { who });
     }
     // The question itself is delivered as its own message; a status line naming the tool
     // («⏳ ask_requester») reached a colleague's chat on 2026-10-06. Unknown tools get a plain
     // line, never their raw name.
     if (name === "ask_requester") return null;
-    const label = TOOL_STATUS[name] || "در حال کار…";
+    const label = TOOL_STATUS[name] ? tr(TOOL_STATUS[name]) : tr("در حال کار…");
     if (!TOOL_STATUS[name]) return label;
     const hint = [a.cluster, a.namespace, a.pod, a.kind, a.path, a.query, a.chat].filter(Boolean).slice(0, 2).join(" · ");
     return hint ? `${label}: ${hint}` : label;
   }
-  if (event.type === "tool.done" && event.data?.name === "ask_owner") return "تأیید Owner گرفته شد…";
+  if (event.type === "tool.done" && event.data?.name === "ask_owner") return tr("تأیید Owner گرفته شد…");
   return null;
 }
 
@@ -305,7 +308,7 @@ const esc = (s) => String(s).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 function signatureRegexes() {
   const live = [PERSONA.name, PERSONA.latin].filter(Boolean).map(esc);
   const names = [...new Set([...live, CALL_RE])].sort((a, b) => b.length - a.length).join("|");
-  const sig = `(?:${SIGNATURE_RE}|(?:ایجنت\\s*)?(?:${names}))`;
+  const sig = `(?:${SIGNATURE_RE}|(?:ایجنت\\s*)?(?:${names}))`; // i18n-ignore: a pattern
   return {
     // A sign-off ends its line or is followed by a note «(…)»; «— Griffin پلتفرم ماست» is a sentence.
     signed: new RegExp(`^([\\s\\S]*?—\\s*${sig})(?=[ \\t]*(?:\\n|$|\\())`, "u"),
@@ -345,8 +348,8 @@ export function withAgentFooter(text, footerOverride = null) {
 // as an agent's and joins them into one request before answering (partOf, manager.receivePeerAgent).
 // Short enough for one message, it is returned as it is; long but not ending in this install's
 // footer (a specialist's own hand-signed line), it is cut as before (chunk), unnumbered.
-const FA_DIGITS = (n) => String(n).replace(/\d/g, (d) => "۰۱۲۳۴۵۶۷۸۹"[d]);
-const PART_HEAD = /^\(بخش ([0-9۰-۹]+) از ([0-9۰-۹]+)\)\n/u;
+// The head is in the reader's language («(Part 1 of 3)» in English); partOf reads both.
+const PART_HEAD = /^\((?:بخش|Part) ([0-9۰-۹]+) (?:از|of) ([0-9۰-۹]+)\)\n/u;
 
 export function signedParts(signed, limit = 4000) {
   const text = String(signed ?? "");
@@ -355,7 +358,7 @@ export function signedParts(signed, limit = 4000) {
   if (!text.endsWith(footer)) return splitMarkdown(text, limit);
   const pieces = splitMarkdown(text.slice(0, -footer.length), Math.max(500, limit - footer.length - 30));
   if (pieces.length <= 1) return [text];
-  return pieces.map((piece, i) => `(بخش ${FA_DIGITS(i + 1)} از ${FA_DIGITS(pieces.length)})\n${piece}${footer}`);
+  return pieces.map((piece, i) => `${tr("(بخش {index} از {total})", { index: num(i + 1), total: num(pieces.length) })}\n${piece}${footer}`);
 }
 
 /** «(بخش ۲ از ۳)» at the head of a part → { index: 2, total: 3, body }; null for a whole message. */
@@ -371,16 +374,15 @@ export function partOf(text) {
 
 // "⏱ ۰۹:۳۴ · ۲۳ث": when the answer arrived (Tehran clock) and how long the run took. The owner
 // wanted to see both under every answer (2026-09-24).
-const STAMP_CLOCK = new Intl.DateTimeFormat("fa-IR", { timeZone: DEFAULT_TZ, hour: "2-digit", minute: "2-digit", hour12: false });
+const stampClock = () => new Intl.DateTimeFormat(currentLang() === "fa" ? "fa-IR" : "en-GB", { timeZone: DEFAULT_TZ, hour: "2-digit", minute: "2-digit", hour12: false });
 
 export function answerStamp(run) {
   const end = new Date(run?.endedAt || NaN);
   if (Number.isNaN(end.getTime())) return "";
   const start = new Date(run?.startedAt || NaN);
   const seconds = Number.isNaN(start.getTime()) ? null : Math.max(1, Math.round((end - start) / 1000));
-  const fa = (n) => n.toLocaleString("fa-IR");
-  const took = seconds == null ? "" : seconds < 60 ? `${fa(seconds)}ث` : `${fa(Math.floor(seconds / 60))}د${seconds % 60 ? ` ${fa(seconds % 60)}ث` : ""}`;
-  return `⏱ ${STAMP_CLOCK.format(end)}${took ? ` · ${took}` : ""}`;
+  const took = seconds == null ? "" : seconds < 60 ? tr("{s}ث", { s: num(seconds) }) : seconds % 60 ? tr("{m}د {s}ث", { m: num(Math.floor(seconds / 60)), s: num(seconds % 60) }) : tr("{m}د", { m: num(Math.floor(seconds / 60)) });
+  return `⏱ ${stampClock().format(end)}${took ? ` · ${took}` : ""}`;
 }
 
 // The parts of a run worth delivering: final answer text plus files and charts produced by tools.

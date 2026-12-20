@@ -5,6 +5,7 @@ import { consentText } from "../consent-text.mjs";
 import { createCustomAgent, MAX_INSTRUCTIONS } from "./create.mjs";
 import { publicProfile, resolveEnabledTools, SELF_MGMT_TOOLS, unique } from "./profiles.mjs";
 import { normalizeProvider, PROVIDERS } from "../providers/index.mjs";
+import { tr } from "../i18n.mjs";
 
 // mayRename(chatId): may this chat rename its agent? A name reaches every prompt and signature, so a
 // chat that read someone else's content (a colleague, Telegram, the web) cannot set it.
@@ -23,7 +24,7 @@ import { normalizeProvider, PROVIDERS } from "../providers/index.mjs";
 const isCustom = (profile) => Boolean(profile?.meta?.custom) || (profile != null && !profile.built_in);
 
 // Where the owner makes an agent by hand (Settings → Assistant → Agents, «ایجنت تازه»).
-const AGENTS_PAGE = "the agents page (Settings → دستیار → ایجنت‌ها, button «ایجنت تازه»)";
+const AGENTS_PAGE = "the agents page (Settings → دستیار → ایجنت‌ها, button «ایجنت تازه»)"; // i18n-ignore: tool result for the model
 // The approval card's detail is cut at 4000 chars (asks.mjs); keep room for the header line.
 const DETAIL_MAX = 3800;
 
@@ -106,14 +107,14 @@ export function createAgentSettingsTools({ store, catalogNames, mayRename = (cha
         } catch (error) {
           return refuse(error.message);
         }
-        const question = `می‌خواهم یک ایجنت تازه بسازم: «${draft.label}» — ${draft.domain}\nابزارهایش: ${draft.tools.join("، ") || "—"}\nاوکیه؟`;
+        const question = tr("می‌خواهم یک ایجنت تازه بسازم: «{label}» — {domain}\nابزارهایش: {tools}\nاوکیه؟", { label: draft.label, domain: draft.domain, tools: draft.tools.join(tr("، ")) || "—" });
         let detail = null;
         if (!clean) {
           // This chat read files or someone's text: the instructions may carry words that are not his.
           // He sees all of them; ones too long for the card are made on the agents page instead.
           const instructions = String(draft.meta?.instructions ?? args?.instructions ?? "").trim();
           if (instructions.length > DETAIL_MAX) return refuse(`refused: this chat read files or other people's text, and instructions this long (${instructions.length} chars, the approval card shows ${DETAIL_MAX}) cannot be shown to the owner in full; make it on ${AGENTS_PAGE}, or shorten the instructions`);
-          detail = `این گفتگو فایل یا متن دیگران را خوانده؛ پیش از تأیید، دستورالعمل را ببینید:\n\n${instructions || "—"}`;
+          detail = tr("این گفتگو فایل یا متن دیگران را خوانده؛ پیش از تأیید، دستورالعمل را ببینید:\n\n{instructions}", { instructions: instructions || "—" });
         }
         const conf = await confirm(ctx?.chatId, question, detail);
         if (!said(conf)) return refuse(`the owner did not approve making «${draft.label}»${conf?.answer ? ` (answer: ${conf.answer})` : ""}; say what you would change instead`);
@@ -136,7 +137,7 @@ export function createAgentSettingsTools({ store, catalogNames, mayRename = (cha
         const target = store.getAgentProfile(String(args?.id || ""));
         if (!target) return refuse(`unknown agent: ${args?.id}`);
         if (target.built_in) return refuse("a built-in agent cannot be deleted");
-        const conf = await confirm(ctx?.chatId, `ایجنت «${target.label}» (${target.id}) را حذف کنم؟ گفتگوهای قبلی‌اش می‌مانند ولی دیگر قابل‌صدازدن نیست.`);
+        const conf = await confirm(ctx?.chatId, tr("ایجنت «{label}» ({id}) را حذف کنم؟ گفتگوهای قبلی‌اش می‌مانند ولی دیگر قابل‌صدازدن نیست.", { label: target.label, id: target.id }));
         if (!said(conf)) return refuse("the owner did not approve the deletion");
         store.deleteAgentProfile(target.id);
         store.bus?.emit?.("prefs", { kind: "agents" });
@@ -207,7 +208,7 @@ export function createAgentSettingsTools({ store, catalogNames, mayRename = (cha
           }
         }
         if (isOther) {
-          const stop = await ownerGate(ctx, `این ابزارها را به ایجنت «${profile.label}» بدهم؟\n${want.join("، ")}`);
+          const stop = await ownerGate(ctx, tr("این ابزارها را به ایجنت «{label}» بدهم؟\n{tools}", { label: profile.label, tools: want.join(tr("، ")) }));
           if (stop) return stop;
         }
         const next = store.enableAgentTools(profile.id, want);
@@ -255,7 +256,7 @@ export function createAgentSettingsTools({ store, catalogNames, mayRename = (cha
           };
         }
         if (isOther) {
-          const stop = await ownerGate(ctx, `این ابزارها را از ایجنت «${profile.label}» بگیرم؟\n${want.join("، ")}`);
+          const stop = await ownerGate(ctx, tr("این ابزارها را از ایجنت «{label}» بگیرم؟\n{tools}", { label: profile.label, tools: want.join(tr("، ")) }));
           if (stop) return stop;
         }
         const next = store.disableAgentTools(profile.id, want);
@@ -342,16 +343,16 @@ export function createAgentSettingsTools({ store, catalogNames, mayRename = (cha
         }
         if (identityChange) {
           const lines = [];
-          if (patch.label) lines.push(`نام: «${profile.label}» ← «${patch.label}»`);
-          if (typeof patch.domain === "string" && patch.domain !== (profile.domain ?? "")) lines.push(`کار: ${patch.domain || "—"}`);
-          if (typeof patch.blurb === "string" && patch.blurb !== (profile.blurb ?? "")) lines.push(`معرفی: ${patch.blurb || "—"}`);
+          if (patch.label) lines.push(tr("نام: «{from}» ← «{to}»", { from: profile.label, to: patch.label }));
+          if (typeof patch.domain === "string" && patch.domain !== (profile.domain ?? "")) lines.push(tr("کار: {domain}", { domain: patch.domain || "—" }));
+          if (typeof patch.blurb === "string" && patch.blurb !== (profile.blurb ?? "")) lines.push(tr("معرفی: {blurb}", { blurb: patch.blurb || "—" }));
           const instructions = patch.meta?.instructions;
           const newInstructions = typeof instructions === "string" && instructions !== (profile.meta?.instructions ?? "");
-          if (newInstructions) lines.push("دستورالعمل تازه (زیر کارت)");
+          if (newInstructions) lines.push(tr("دستورالعمل تازه (زیر کارت)"));
           if (newInstructions && !mayRename(ctx?.chatId) && instructions.length > DETAIL_MAX) {
             return refuse(`refused: this chat read files or other people's text, and instructions this long (${instructions.length} chars, the approval card shows ${DETAIL_MAX}) cannot be shown to the owner in full; edit them on ${AGENTS_PAGE}`);
           }
-          const stop = await ownerGate(ctx, `ایجنت «${profile.label}» را این‌طور تغییر بدهم؟\n${lines.join("\n") || "تنظیمات دیگر"}`, newInstructions ? instructions : null);
+          const stop = await ownerGate(ctx, tr("ایجنت «{label}» را این‌طور تغییر بدهم؟\n{changes}", { label: profile.label, changes: lines.join("\n") || tr("تنظیمات دیگر") }), newInstructions ? instructions : null);
           if (stop) return stop;
         }
         const next = store.updateAgentProfile(profile.id, patch);

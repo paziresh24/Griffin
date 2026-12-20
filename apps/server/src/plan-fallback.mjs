@@ -7,6 +7,7 @@ import { DEFAULT_TZ } from "./jobs/cron.mjs";
 import { ASK_TOOL } from "./asks.mjs";
 import { maskText } from "./redact.mjs";
 import { isCreditError } from "./engine-state.mjs";
+import { currentLang, num, tr } from "./i18n.mjs";
 
 // Which way the install goes when a plan limit stops an owner's chat: "auto" (default again since
 // owner 2026-10-20: every instance moves on to the next engine account by itself) or "ask" (a card
@@ -41,6 +42,7 @@ export const autoMovesOn = (message, limit = null) => Boolean(limit) || AUTO_FAL
 
 // The rerun's note after a same-model move between accounts that could not keep the session.
 export const accountMoveNote = (hop, done = null) =>
+  // i18n-ignore-next-line
   `(سیستم) ${hop.why === "auth" ? `ورود حساب ${hop.from} پذیرفته نشد` : `سقف پلن حساب ${hop.from} پر شد`} و همین مدل روی حساب ${hop.account} ادامه می‌دهد، ولی جلسهٔ قبلی به این حساب نرسید: گفت‌وگوی قبلی را نمی‌بینی و اجرای قبلی ممکن است بخشی از کار را کرده باشد. پیش از تکرار هر کار بیرونی وضعیت را بررسی کن.` + doneLines(done);
 
 // Z.ai says when it resets: «Your limit will reset at 2026-10-13 18:00:00» (Inferred: Beijing time).
@@ -84,7 +86,7 @@ export const FALLBACK_OFFERS_KEY = "plan-fallback-offers";
 const faNumber = (n) => Number(n).toLocaleString("fa-IR");
 const tehranAt = (ms, now) => {
   const far = ms - now > 20 * 60 * 60_000;
-  return new Intl.DateTimeFormat("fa-IR", { timeZone: DEFAULT_TZ, hour: "2-digit", minute: "2-digit", hour12: false, ...(far ? { weekday: "long" } : {}) }).format(new Date(ms));
+  return new Intl.DateTimeFormat(currentLang() === "en" ? "en-US" : "fa-IR", { timeZone: DEFAULT_TZ, hour: "2-digit", minute: "2-digit", hour12: false, ...(far ? { weekday: "long" } : {}) }).format(new Date(ms));
 };
 
 // Tools that only look: listed after everything that may have acted (sent, written, ran).
@@ -129,6 +131,7 @@ export function doneTools(store, runId) {
   return { count: calls.length, list, more: calls.length - list.length };
 }
 
+// i18n-ignore-start: notes for the model
 export function doneLines(done) {
   if (!done?.list?.length) return "";
   const more = done.more > 0 ? `\nو ${faNumber(done.more)} کار دیگر` : "";
@@ -142,6 +145,7 @@ export const fallbackNote = (to, done = null) =>
     ? `(سیستم) سقف پلن ${to.fromName} هم پر شد و مالک گفت به ${to.name} برگردیم. این همان جلسهٔ قبلی توست، ولی در این فاصله مدل دیگری روی این گفتگو کار کرده که آن را نمی‌بینی: پیش از تکرار هر کار بیرونی وضعیت را بررسی کن.`
     : `(سیستم) سقف پلن ${to.fromName} پر شد و مالک گفت با ${to.name} ادامه بدهیم. گفت‌وگوی قبلی را نمی‌بینی و اجرای قبلی ممکن است بخشی از کار را کرده باشد: پیش از تکرار هر کار بیرونی (push، ارسال پیام، دیپلوی) وضعیت را بررسی کن، و اگر پیام زیر بدون آن گفت‌وگو روشن نیست، بپرس.`) + doneLines(done);
 
+// i18n-ignore-end
 export const withLeadNote = (message, note) => (typeof message === "string" ? `${note}\n\n${message}` : { ...message, text: `${note}\n\n${message?.text || ""}` });
 
 // Kept in the store with the offer: the text only. Pictures and files stay in memory; after a
@@ -151,34 +155,41 @@ export function storableMessage(message) {
   const dropped = (message?.images?.length || 0) + (message?.files?.length || 0);
   return dropped ? { text: String(message?.text || ""), dropped } : { text: String(message?.text || "") };
 }
+// i18n-ignore-next-line: note for the model
 export const droppedNote = (n) => `(سیستم) پیام اصلی ${faNumber(n)} پیوست (تصویر یا فایل) داشت که پس از ری‌استارت سرور به این اجرا نرسید؛ اگر لازم است، از مالک بخواه دوباره بفرستد.`;
 
+// The card's two answers, in the reader's language; an answer is matched in either (the card may be
+// written in one language and answered in the other).
+// i18n-dynamic-start
 export const waitLabel = "صبر کن";
-export const goLabel = (to) => `با ${to.name} ادامه بده`;
+// i18n-dynamic-end
+const waitIn = (lang) => tr(waitLabel, undefined, lang);
+export const goLabel = (to, lang) => tr("با {name} ادامه بده", { name: to.name }, lang);
+const inEither = (label, picked) => ["fa", "en"].some((lang) => label(lang) === picked);
 export const CARD_KIND = "plan-fallback";
 
 // The card's text. to: { name, fromName, back? }; resetsAt: when the limited plan opens, if known.
 export function fallbackQuestion(to, resetsAt, now = Date.now(), doneCount = 0) {
-  const until = resetsAt && resetsAt > now ? `ساعت ${tehranAt(resetsAt, now)}` : "باز شدن سقف";
-  const did = doneCount > 0 ? ` اجرای قبلی ${faNumber(doneCount)} کار انجام داده بود.` : "";
-  const history = to.back ? "(به جلسهٔ قبلی همین گفتگو برمی‌گردد و کارهای این فاصله را نمی‌بیند)" : "(این مدل تاریخچهٔ این گفتگو را نمی‌بیند)";
+  const until = resetsAt && resetsAt > now ? tr("ساعت {time}", { ctx: "until", time: tehranAt(resetsAt, now) }) : tr("باز شدن سقف");
+  const did = doneCount > 0 ? tr(" اجرای قبلی {count} کار انجام داده بود.", { count: num(doneCount) }) : "";
+  const history = to.back ? tr("(به جلسهٔ قبلی همین گفتگو برمی‌گردد و کارهای این فاصله را نمی‌بیند)") : tr("(این مدل تاریخچهٔ این گفتگو را نمی‌بیند)");
   return {
     // The history does not carry over to another engine: said up front, never found out later.
-    question: `سقف پلن ${to.fromName} پر شده.${did} با ${to.name} ادامه بدهم؟ ${history} یا تا ${until} صبر کنم؟`,
+    question: tr("سقف پلن {from} پر شده.{did} با {to} ادامه بدهم؟ {history} یا تا {until} صبر کنم؟", { from: to.fromName, did, to: to.name, history, until }),
     options: [
       {
         label: goLabel(to),
-        description: to.back ? "به جلسهٔ قبلی همین گفتگو برمی‌گردد و همین پیام دوباره اجرا می‌شود؛ کارهای این فاصله را نمی‌بیند." : "همین پیام با این مدل دوباره اجرا می‌شود؛ گفت‌وگوی قبلی به این مدل نمی‌رسد.",
+        description: to.back ? tr("به جلسهٔ قبلی همین گفتگو برمی‌گردد و همین پیام دوباره اجرا می‌شود؛ کارهای این فاصله را نمی‌بیند.") : tr("همین پیام با این مدل دوباره اجرا می‌شود؛ گفت‌وگوی قبلی به این مدل نمی‌رسد."),
       },
-      { label: waitLabel, description: "مثل همیشه منتظر باز شدن سقف می‌ماند." },
+      { label: waitIn(), description: tr("مثل همیشه منتظر باز شدن سقف می‌ماند.") },
     ],
     // The web card shows no free-text box for this kind and is never clickable once closed.
     kind: CARD_KIND,
   };
 }
 
-export const saidYes = (selected, to) => Array.isArray(selected) && selected[0] === goLabel(to);
-export const saidWait = (selected) => Array.isArray(selected) && selected[0] === waitLabel;
+export const saidYes = (selected, to) => Array.isArray(selected) && inEither((lang) => goLabel(to, lang), selected[0]);
+export const saidWait = (selected) => Array.isArray(selected) && inEither(waitIn, selected[0]);
 
 // Which candidate runs (index.mjs routeModel). auto: the first usable one (enabled, keyed, not at
 // its plan limit), so a limit moves the chat by itself. ask: a limited account is NOT skipped —

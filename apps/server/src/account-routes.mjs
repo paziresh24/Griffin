@@ -8,6 +8,7 @@
 // A Claude login here is Griffin's setup-token sign-in (claude-signin.mjs), not
 // `claude auth login` into a config folder per account: Griffin keeps each account's token in the
 // secret store. No response and no log line carries a key, token or pasted code.
+import { tr } from "./i18n.mjs";
 
 const KEY_RE = /^[\x21-\x7e]{1,4096}$/;
 const SHORT_KEYED = ["zai", "openrouter", "custom", "cursor"];
@@ -32,11 +33,11 @@ export function checkCustomEndpoint(body) {
     try {
       u = new URL(baseUrl);
     } catch {
-      return { error: "آدرس درست نیست؛ آدرس کامل سرویس را مثل https://api.example.com/anthropic بگذار." };
+      return { error: tr("آدرس درست نیست؛ آدرس کامل سرویس را مثل https://api.example.com/anthropic بگذار.") };
     }
     const local = ["localhost", "127.0.0.1", "[::1]"].includes(u.hostname);
-    if (u.protocol !== "https:" && !(local && u.protocol === "http:")) return { error: "آدرس باید https باشد (http فقط روی همین سرور، localhost)." };
-    if (u.username || u.password) return { error: "نام کاربری یا رمز را در آدرس نگذار؛ کلید را جدا ذخیره کن." };
+    if (u.protocol !== "https:" && !(local && u.protocol === "http:")) return { error: tr("آدرس باید https باشد (http فقط روی همین سرور، localhost).") };
+    if (u.username || u.password) return { error: tr("نام کاربری یا رمز را در آدرس نگذار؛ کلید را جدا ذخیره کن.") };
   }
   return { config: { baseUrl, model, smallModel, ...(contextWindow ? { contextWindow } : {}) } };
 }
@@ -68,14 +69,14 @@ export function accountRoutes(api, { engines, signin, zaiAccount = null, zaiQuot
     };
   };
   const known = (id) => engines.claudeAccounts().find((a) => a.id === id) || null;
-  const noAccount = (c) => c.json({ error: "این حساب Claude پیدا نشد؛ فهرست حساب‌ها را دوباره باز کن." }, 404);
+  const noAccount = (c) => c.json({ error: tr("این حساب Claude پیدا نشد؛ فهرست حساب‌ها را دوباره باز کن.") }, 404);
 
   api.get("/api/providers/claude/accounts", (c) => c.json(listAccounts()));
   api.post("/api/providers/claude/accounts", async (c) => {
     const body = await c.req.json().catch(() => ({}));
     const id = body?.id ? claudeAccountId(body.id) : null;
-    if (body?.id && (!id || id === "claude")) return c.json({ error: "نام حساب فقط حروف انگلیسی کوچک و عدد باشد (مثلاً work)." }, 400);
-    if (id && known(id)) return c.json({ error: "حسابی با این نام هست؛ نام دیگری بگذار." }, 409);
+    if (body?.id && (!id || id === "claude")) return c.json({ error: tr("نام حساب فقط حروف انگلیسی کوچک و عدد باشد (مثلاً work).") }, 400);
+    if (id && known(id)) return c.json({ error: tr("حسابی با این نام هست؛ نام دیگری بگذار.") }, 409);
     const made = engines.addAccount("claude", { slug: id ? id.slice("claude-".length) : "", label: String(body?.label || "").slice(0, 40) });
     return c.json({ id: made, ...listAccounts() }, 201);
   });
@@ -89,9 +90,9 @@ export function accountRoutes(api, { engines, signin, zaiAccount = null, zaiQuot
   });
   api.delete("/api/providers/claude/accounts/:id", (c) => {
     const id = claudeAccountId(c.req.param("id"));
-    if (id === "claude") return c.json({ error: "حساب اصلی Claude حذف نمی‌شود؛ می‌توانی در «موتورها» خاموشش کنی." }, 400);
+    if (id === "claude") return c.json({ error: tr("حساب اصلی Claude حذف نمی‌شود؛ می‌توانی در «موتورها» خاموشش کنی.") }, 400);
     if (!known(id)) return noAccount(c);
-    if (engines.inUse(id)) return c.json({ error: "گفتگویی همین حالا روی این حساب کار می‌کند؛ صبر کن تمام شود و دوباره حذف کن." }, 409);
+    if (engines.inUse(id)) return c.json({ error: tr("گفتگویی همین حالا روی این حساب کار می‌کند؛ صبر کن تمام شود و دوباره حذف کن.") }, 409);
     if (signin?.pending(id)) signin.cancel();
     engines.removeAccount(id);
     return c.json(listAccounts());
@@ -109,11 +110,11 @@ export function accountRoutes(api, { engines, signin, zaiAccount = null, zaiQuot
   api.post("/api/providers/claude/login/start", async (c) => {
     const id = pick(c);
     if (!id) return noAccount(c);
-    if (!signin?.available()) return c.json({ error: "برنامهٔ Claude روی این سرور نصب نیست؛ به‌جای ورود، توکن یا کلید را در «موتورها» بگذار." }, 501);
+    if (!signin?.available()) return c.json({ error: tr("برنامهٔ Claude روی این سرور نصب نیست؛ به‌جای ورود، توکن یا کلید را در «موتورها» بگذار.") }, 501);
     try {
       return c.json(await signin.start(id));
     } catch (e) {
-      return c.json({ error: `صفحهٔ ورود Claude باز نشد (${plain(e)})؛ چند ثانیه بعد دوباره «ورود» را بزن.` }, 502);
+      return c.json({ error: tr("صفحهٔ ورود Claude باز نشد ({reason})؛ چند ثانیه بعد دوباره «ورود» را بزن.", { reason: plain(e) }) }, 502);
     }
   });
   api.post("/api/providers/claude/login/code", async (c) => {
@@ -123,8 +124,8 @@ export function accountRoutes(api, { engines, signin, zaiAccount = null, zaiQuot
     try {
       await signin.submit(id, typeof body?.code === "string" ? body.code.trim() : "");
     } catch (e) {
-      if (e.restarted) return c.json({ ...statusOf(known(id)), restarted: true, url: e.restarted.url, error: "ورود قبلی تمام شده بود؛ ورود تازه شروع شد. از همین آدرس تازه وارد شو و کد تازه را بچسبان." }, 409);
-      return c.json({ ...statusOf(known(id)), error: `کد پذیرفته نشد (${plain(e)})؛ «ورود» را از نو بزن و کد تازه را بچسبان.` }, 400);
+      if (e.restarted) return c.json({ ...statusOf(known(id)), restarted: true, url: e.restarted.url, error: tr("ورود قبلی تمام شده بود؛ ورود تازه شروع شد. از همین آدرس تازه وارد شو و کد تازه را بچسبان.") }, 409);
+      return c.json({ ...statusOf(known(id)), error: tr("کد پذیرفته نشد ({reason})؛ «ورود» را از نو بزن و کد تازه را بچسبان.", { reason: plain(e) }) }, 400);
     }
     return c.json(statusOf(known(id)));
   });
@@ -144,22 +145,22 @@ export function accountRoutes(api, { engines, signin, zaiAccount = null, zaiQuot
   };
   api.put("/api/providers/:id/key", async (c) => {
     const raw = c.req.param("id");
-    if (!SHORT_KEYED.includes(raw) && !engines.isAccount(raw)) return c.json({ error: "چنین موتوری نیست؛ از «موتورها» یکی را انتخاب کن." }, 400);
+    if (!SHORT_KEYED.includes(raw) && !engines.isAccount(raw)) return c.json({ error: tr("چنین موتوری نیست؛ از «موتورها» یکی را انتخاب کن.") }, 400);
     const body = await c.req.json().catch(() => ({}));
     const key = String(body?.key ?? "").trim();
-    if (!KEY_RE.test(key)) return c.json({ error: "کلید درست نیست؛ کلید را بدون فاصله و خط تازه دوباره بچسبان." }, 400);
+    if (!KEY_RE.test(key)) return c.json({ error: tr("کلید درست نیست؛ کلید را بدون فاصله و خط تازه دوباره بچسبان.") }, 400);
     const id = target(raw, true);
     try {
       engines.setKey(id, key);
     } catch (e) {
-      return c.json({ error: `کلید ذخیره نشد (${plain(e)}).` }, 400);
+      return c.json({ error: tr("کلید ذخیره نشد ({reason}).", { reason: plain(e) }) }, 400);
     }
     return c.json({ ok: true, id });
   });
   api.delete("/api/providers/:id/key", (c) => {
     const raw = c.req.param("id");
     const id = target(raw, false);
-    if (!id) return c.json({ error: "برای این موتور کلیدی ذخیره نشده است." }, 404);
+    if (!id) return c.json({ error: tr("برای این موتور کلیدی ذخیره نشده است.") }, 404);
     engines.removeKey(id);
     return c.json({ ok: true, id });
   });
@@ -205,7 +206,7 @@ export function accountRoutes(api, { engines, signin, zaiAccount = null, zaiQuot
     body.resets = zaiAccount ? await zaiAccount.resetSummary() : { connected: false };
     return c.json(body);
   });
-  const noZai = (c) => c.json({ error: "ورود Z.ai روی این نصب فعال نیست." }, 503);
+  const noZai = (c) => c.json({ error: tr("ورود Z.ai روی این نصب فعال نیست.") }, 503);
   api.post("/api/usage/zai/reset", async (c) => {
     c.header("cache-control", "no-store");
     if (!zaiAccount) return noZai(c);
@@ -228,12 +229,12 @@ export function accountRoutes(api, { engines, signin, zaiAccount = null, zaiQuot
     try {
       return c.json(await zaiAccount.start());
     } catch (e) {
-      return c.json({ error: `صفحهٔ ورود Z.ai باز نشد (${plain(e)})؛ چند ثانیه بعد دوباره بزن.` }, 502);
+      return c.json({ error: tr("صفحهٔ ورود Z.ai باز نشد ({reason})؛ چند ثانیه بعد دوباره بزن.", { reason: plain(e) }) }, 502);
     }
   });
   api.get("/api/auth/zai/poll", async (c) => {
     c.header("cache-control", "no-store");
-    if (!zaiAccount) return c.json({ status: "failed", error: "ورود Z.ai روی این نصب فعال نیست." });
+    if (!zaiAccount) return c.json({ status: "failed", error: tr("ورود Z.ai روی این نصب فعال نیست.") });
     try {
       return c.json(await zaiAccount.poll());
     } catch (e) {

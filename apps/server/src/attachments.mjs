@@ -12,6 +12,7 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { inertText } from "./redact.mjs";
+import { tr } from "./i18n.mjs";
 
 export const MAX_FILES = 4;
 // A text file may be up to 10 MB (only its first MAX_ATTACHED_TEXT characters reach the model).
@@ -48,7 +49,7 @@ export function pdfBudgetProblem(store, chatId, files = []) {
   const bytes = used.bytes + pdfs.reduce((sum, file) => sum + base64Bytes(file.data), 0);
   const pages = used.pages + pdfs.reduce((sum, file) => sum + (file.pages || 0), 0);
   if (bytes > MAX_PDF_CHAT_BYTES || pages > MAX_PDF_CHAT_PAGES) {
-    return "این گفتگو دیگر جای PDF ندارد (روی هم ۱۵ مگابایت یا ۱۰۰ صفحه در همهٔ پیام‌ها)؛ برای PDF بیشتر گفتگوی تازه‌ای باز کنید";
+    return tr("این گفتگو دیگر جای PDF ندارد (روی هم ۱۵ مگابایت یا ۱۰۰ صفحه در همهٔ پیام‌ها)؛ برای PDF بیشتر گفتگوی تازه‌ای باز کنید");
   }
   return null;
 }
@@ -160,40 +161,40 @@ const keptFile = ({ name, mimeType, data }) => ({ name, mimeType, data, kept: tr
  */
 export function parseFiles(raw, { strict = false, maxFiles = MAX_FILES } = {}) {
   if (raw == null) return { files: [] };
-  if (!Array.isArray(raw)) return { error: "فایل‌های پیوست باید فهرست باشند" };
-  if (raw.length > maxFiles) return { error: `بیش از ${MAX_FILES} فایل نمی‌شود پیوست کرد` };
+  if (!Array.isArray(raw)) return { error: tr("فایل‌های پیوست باید فهرست باشند") };
+  if (raw.length > maxFiles) return { error: tr("بیش از {max} فایل نمی‌شود پیوست کرد", { max: MAX_FILES }) };
   const files = [];
   let pdfBytes = 0;
   let pdfPagesTotal = 0;
   let total = 0;
   for (const file of raw) {
-    if (typeof file?.data !== "string") return { error: "محتوای یکی از فایل‌ها خراب رسیده است" };
+    if (typeof file?.data !== "string") return { error: tr("محتوای یکی از فایل‌ها خراب رسیده است") };
     const name = cleanName(file.name);
     const mimeType = cleanMime(file.mimeType);
-    if (strict && !isAttachableFile(mimeType)) return { error: "فقط فایل PDF و فایل متنی را می‌شود پیوست کرد" };
+    if (strict && !isAttachableFile(mimeType)) return { error: tr("فقط فایل PDF و فایل متنی را می‌شود پیوست کرد") };
     const cap = strict ? MAX_FILE_BYTES : MAX_KEPT_FILE_BYTES;
-    const tooBig = strict ? "فایل بزرگ‌تر از ۱۰ مگابایت است" : "هر فایل حداکثر ۵۰ مگابایت می‌تواند باشد";
+    const tooBig = strict ? tr("فایل بزرگ‌تر از ۱۰ مگابایت است") : tr("هر فایل حداکثر ۵۰ مگابایت می‌تواند باشد");
     if (file.data.length > Math.ceil(cap / 3) * 4 + 4096) return { error: tooBig };
     // A file that is not what it says would come back as an API error on every later turn.
     const clean = cleanBytes(file.data);
-    if (!clean) return { error: "محتوای یکی از فایل‌ها خراب رسیده است" };
+    if (!clean) return { error: tr("محتوای یکی از فایل‌ها خراب رسیده است") };
     const { bytes } = clean;
     if (bytes.length > cap) return { error: tooBig };
     total += bytes.length;
-    if (total > MAX_MESSAGE_FILE_BYTES) return { error: "فایل‌های یک پیام روی هم حداکثر ۸۰ مگابایت می‌توانند باشند" };
+    if (total > MAX_MESSAGE_FILE_BYTES) return { error: tr("فایل‌های یک پیام روی هم حداکثر ۸۰ مگابایت می‌توانند باشند") };
     // Padded, one line, exactly what was checked.
     const data = clean.base64;
     const keep = (error) => (strict ? { error } : { file: keptFile({ name, mimeType, data }) });
     let out;
     if (isPdf(mimeType)) {
-      if (bytes.subarray(0, 5).toString("latin1") !== "%PDF-") return { error: "فایلی که PDF نام دارد واقعاً PDF نیست" };
+      if (bytes.subarray(0, 5).toString("latin1") !== "%PDF-") return { error: tr("فایلی که PDF نام دارد واقعاً PDF نیست") };
       const pages = bytes.length > MAX_PDF_BYTES ? 0 : pdfPages(bytes);
-      if (bytes.length > MAX_PDF_BYTES) out = keep("هر PDF حداکثر ۵ مگابایت می‌تواند باشد");
-      else if (pdfBytes + bytes.length > MAX_PDF_TOTAL_BYTES) out = keep("PDFهای یک پیام روی هم بیش از ۱۲ مگابایت است");
-      else if (pages > MAX_PDF_PAGES) out = keep("یک PDF بیش از ۱۰۰ صفحه دارد");
+      if (bytes.length > MAX_PDF_BYTES) out = keep(tr("هر PDF حداکثر ۵ مگابایت می‌تواند باشد"));
+      else if (pdfBytes + bytes.length > MAX_PDF_TOTAL_BYTES) out = keep(tr("PDFهای یک پیام روی هم بیش از ۱۲ مگابایت است"));
+      else if (pages > MAX_PDF_PAGES) out = keep(tr("یک PDF بیش از ۱۰۰ صفحه دارد"));
       // The page cap is per message, whichever route sends it (a new chat, a side chat, a message).
-      else if (pdfPagesTotal + pages > MAX_PDF_CHAT_PAGES) out = keep("PDFهای یک پیام روی هم بیش از ۱۰۰ صفحه دارند");
-      else if (!pages && bytes.length > MAX_UNCOUNTED_PDF_BYTES) out = keep("PDFی که شمار صفحه‌هایش خوانده نمی‌شود حداکثر ۲ مگابایت می‌تواند باشد");
+      else if (pdfPagesTotal + pages > MAX_PDF_CHAT_PAGES) out = keep(tr("PDFهای یک پیام روی هم بیش از ۱۰۰ صفحه دارند"));
+      else if (!pages && bytes.length > MAX_UNCOUNTED_PDF_BYTES) out = keep(tr("PDFی که شمار صفحه‌هایش خوانده نمی‌شود حداکثر ۲ مگابایت می‌تواند باشد"));
       else {
         pdfBytes += bytes.length;
         pdfPagesTotal += pages;
@@ -201,11 +202,11 @@ export function parseFiles(raw, { strict = false, maxFiles = MAX_FILES } = {}) {
       }
     } else if (isAttachableFile(mimeType)) {
       const text = bytes.length > MAX_FILE_BYTES ? null : textOf(bytes);
-      if (bytes.length > MAX_FILE_BYTES) out = keep("فایل بزرگ‌تر از ۱۰ مگابایت است");
-      else if (text == null) out = keep("فایل متنی باید UTF-8 یا UTF-16 باشد");
+      if (bytes.length > MAX_FILE_BYTES) out = keep(tr("فایل بزرگ‌تر از ۱۰ مگابایت است"));
+      else if (text == null) out = keep(tr("فایل متنی باید UTF-8 یا UTF-16 باشد"));
       else out = { file: { name, mimeType, data: Buffer.from(text, "utf8").toString("base64") } };
     } else {
-      out = keep("فقط فایل PDF و فایل متنی را می‌شود پیوست کرد");
+      out = keep(tr("فقط فایل PDF و فایل متنی را می‌شود پیوست کرد"));
     }
     if (out.error) return { error: out.error };
     files.push(out.file);
