@@ -1,4 +1,4 @@
-import { t } from "./i18n.js";
+import { locale, t } from "./i18n.js";
 // Settings → MCP: the live servers of the most recently used open Claude Code
 // process (GET /api/mcp).
 const STATUS = {
@@ -31,8 +31,8 @@ const REASON = {
 export function mcpCheckLine(result) {
   if (!result?.checked) return null;
   if (result.ok) {
-    const ms = Number(result.ms).toLocaleString("fa-IR");
-    const tools = result.tools != null ? t(" · {toLocaleString} ابزار", { toLocaleString: Number(result.tools).toLocaleString("fa-IR") }) : "";
+    const ms = Number(result.ms).toLocaleString(locale);
+    const tools = result.tools != null ? t(" · {toLocaleString} ابزار", { toLocaleString: Number(result.tools).toLocaleString(locale) }) : "";
     return { tone: "ok", text: t("وصل است · {ms} میلی‌ثانیه{tools}", { ms, tools }) };
   }
   return { tone: "bad", text: t("وصل نیست: {v}", { v: REASON[result.reason] || result.reason || t("نامشخص") }) };
