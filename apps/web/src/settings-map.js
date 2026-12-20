@@ -33,7 +33,7 @@ export const SETTINGS_PAGES = [
     blurb: t("نام، زبان، ورود دومرحله‌ای، نشست‌ها و سکرت‌ها"),
     sections: [
       { id: "account", label: t("حساب و نشست‌ها"), description: t("نام شما در منو، زبان رابط، ورود دومرحله‌ای و نشست‌های فعال.") },
-      { id: "users", ownerOnly: true, label: t("کاربران"), description: t("افزودن همکاران و اعضای تیم با توکن شخصی؛ چت‌ها و یادداشت‌های هر کاربر جداست و موتورها مشترک‌اند.") },
+      { id: "users", ownerOnly: true, label: t("تیم"), description: t("افراد این نصب و نقش‌هایشان، لینک دعوت، دسترسی و سقف مصرف هر نفر، مصرف همه و گزارش تغییرات. گفتگوهای هر نفر جداست و موتورها مشترک‌اند.") },
       { id: "secrets", ownerOnly: true, label: t("سکرت‌ها"), description: t("کلیدهای موتورها و ابزارها، رمزنگاری‌شده روی همین سرور.") },
     ],
   },
@@ -131,17 +131,19 @@ const ALIASES = {
   links: "connections",
   extend: "market",
   reports: "feedback",
+  team: "users",
 };
 
 export const FIRST_SECTION = "health";
 export const DEFAULT_SECTION = "providers";
 
 const MEMBER_SECTIONS = new Set(["appearance", "account"]);
-export const pagesFor = (hub = false, member = false) =>
+// admin: a team admin (server team.mjs) also has «تیم».
+export const pagesFor = (hub = false, member = false, admin = false) =>
   SETTINGS_PAGES.map((page) => ({
     ...page,
     sections: page.sections.filter((s) => {
-      if (member) return MEMBER_SECTIONS.has(s.id);
+      if (member) return MEMBER_SECTIONS.has(s.id) || (admin && s.id === "users");
       return hub || !s.hubOnly;
     }),
   })).filter((page) => page.sections.length > 0);

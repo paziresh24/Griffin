@@ -6,6 +6,7 @@ import { PublicChat, shareToken } from "./Public.jsx";
 import { PeerStatus, peerStatusToken } from "./PeerStatus.jsx";
 import { GuestChat } from "./Guest.jsx";
 import { guestToken } from "./guest.js";
+import { InviteAccept, inviteCode } from "./components/Invite.jsx";
 import "./styles.css";
 import "./karsara.css";
 import { BRAND, applyCachedBrand, loadBrand } from "./brand.js";
@@ -36,8 +37,9 @@ try {
 const token = shareToken();
 const statusToken = peerStatusToken();
 const guest = guestToken();
+const invite = inviteCode();
 window.addEventListener("hashchange", () => {
-  if (shareToken() !== token || peerStatusToken() !== statusToken || guestToken() !== guest) window.location.reload();
+  if (shareToken() !== token || peerStatusToken() !== statusToken || guestToken() !== guest || inviteCode() !== invite) window.location.reload();
 });
 
 // The ticketing page was #/support before it became a module (#/m/tickets/tickets): old links and
@@ -135,6 +137,8 @@ const start = () => {
           <GuestChat token={guest} />
         ) : statusToken ? (
           <PeerStatus token={statusToken} />
+        ) : invite ? (
+          <InviteAccept code={invite} />
         ) : (
           <AuthGate>
             <App />

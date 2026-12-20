@@ -1,19 +1,21 @@
 import { useCallback, useEffect, useState } from "react";
 import { Switch as UiSwitch } from "./Switch.jsx";
-import { Bot, Check, Copy, Cpu, FolderGit2, KeyRound, Loader2, LogOut, Pencil, Plus, ShieldAlert, ShieldCheck, ShieldOff, Trash2, UserRound, X } from "lucide-react";
+import { Bot, Check, Copy, Cpu, FolderGit2, KeyRound, Link2, Loader2, LogOut, Pencil, Plus, ShieldAlert, ShieldCheck, ShieldOff, SlidersHorizontal, UserRound, X } from "lucide-react";
 import { api } from "../api.js";
 import { exactTime } from "../elapsed.js";
 import { num, t } from "../i18n.js";
 import { toast } from "sonner";
 import { askConfirm } from "../dialog.jsx";
 import { copyText } from "../copy.js";
+import { ROLE_LABEL, RoleChip, UsageBar, UserDrawer } from "./TeamAdmin.jsx";
 
 function CopyTokenBanner({ entry, onClose }) {
   const [copied, setCopied] = useState(false);
-  if (!entry?.token) return null;
+  const text = entry?.url || entry?.token;
+  if (!text) return null;
   // Said only when it really copied (plain HTTP has no clipboard API: copyText falls back).
   const copy = async () => {
-    if (!(await copyText(entry.token))) return toast.error(t("کپی نشد؛ متن را دستی انتخاب کنید."));
+    if (!(await copyText(text))) return toast.error(t("کپی نشد؛ متن را دستی انتخاب کنید."));
     setCopied(true);
     setTimeout(() => setCopied(false), 1800);
   };
@@ -22,10 +24,10 @@ function CopyTokenBanner({ entry, onClose }) {
       <div className="mb-2 flex items-start justify-between gap-2">
         <div className="min-w-0">
           <p className="text-sm font-medium">
-            {t("توکن ورود برای {name}", { name: entry.displayName })}
+            {entry.url ? t("لینک دعوت برای {name}", { name: entry.displayName }) : t("توکن ورود برای {name}", { name: entry.displayName })}
           </p>
           <p className="mt-0.5 text-xs text-muted-foreground">
-            {t("این توکن فقط همین یک بار نشان داده می‌شود؛ آن را به همکار بدهید تا وارد شود.")}
+            {entry.url ? t("این لینک را برای همکار بفرستید؛ یک بار کار می‌کند و تا {when} معتبر است. با آن وارد می‌شود و توکن شخصی‌اش را می‌گیرد.", { when: exactTime(entry.expiresAt) }) : t("این توکن فقط همین یک بار نشان داده می‌شود؛ آن را به همکار بدهید تا وارد شود.")}
           </p>
         </div>
         <button type="button" onClick={onClose} aria-label={t("بستن")} className="press rounded-lg p-1 text-muted-foreground hover:bg-muted">
@@ -33,7 +35,7 @@ function CopyTokenBanner({ entry, onClose }) {
         </button>
       </div>
       <div className="flex items-center gap-2 rounded-xl border bg-background px-3 py-2">
-        <code className="min-w-0 flex-1 select-all truncate font-mono text-xs" dir="ltr">{entry.token}</code>
+        <code className="min-w-0 flex-1 select-all truncate font-mono text-xs" dir="ltr">{text}</code>
         <button type="button" onClick={copy} className="press inline-flex shrink-0 items-center gap-1 rounded-lg bg-primary px-2.5 py-1 text-xs font-medium text-primary-foreground">
           {copied ? <Check className="size-3.5" /> : <Copy className="size-3.5" />}
           {copied ? t("کپی شد") : t("کپی")}
@@ -107,10 +109,20 @@ export function UsersSection() {
   const [engines, setEngines] = useState([]);
   const [editEngines, setEditEngines] = useState([]);
   const [busyId, setBusyId] = useState(null);
+  const [role, setRole] = useState("member");
+  const [you, setYou] = useState(null); // "owner" or "admin": an admin manages members and viewers only
+  const [usage, setUsage] = useState({});
+  const [people, setPeople] = useState([]);
+  const [openId, setOpenId] = useState(null);
 
   const load = useCallback(() => {
+    api("/api/team/usage").then((d) => setUsage(Object.fromEntries((d.people || []).filter((p) => p.id).map((p) => [p.id, p]))), () => {});
+    api("/api/team/people").then((d) => setPeople(d.people || []), () => {});
     api("/api/users")
-      .then((d) => setUsers(d.users || []))
+      .then((d) => {
+        setUsers(d.users || []);
+        setYou(d.you || "owner");
+      })
       .catch((e) => {
         toast.error(e.message);
         setUsers([]);
@@ -129,7 +141,7 @@ export function UsersSection() {
     if (!name || creating) return;
     setCreating(true);
     try {
-      const body = { displayName: name, repos, allowedEngines: engines };
+      const body = { displayName: name, repos, allowedEngines: engines, role };
       if (username.trim()) body.username = username.trim();
       if (assistantName.trim()) body.assistantName = assistantName.trim();
       if (assistantLatin.trim()) body.assistantLatin = assistantLatin.trim();
@@ -141,7 +153,8 @@ export function UsersSection() {
       setAssistantLatin("");
       setRepos([]);
       setEngines([]);
-      setFreshToken({ displayName: res.user.displayName, token: res.token });
+      setRole("member");
+      setFreshToken({ displayName: res.user.displayName, ...res.invite });
       toast.success(t("کاربر ساخته شد"));
     } catch (e) {
       toast.error(e.message);
@@ -231,23 +244,39 @@ export function UsersSection() {
     }
   };
 
-  const remove = async (user) => {
-    if (!(await askConfirm(t("کاربر «{name}» حذف شود؟ دسترسی‌اش فوراً قطع می‌شود.", { name: user.displayName }), { danger: true, yes: t("حذف") }))) return;
+  // A fresh single-use invite link (the older one stops working).
+  const reinvite = async (user) => {
     setBusyId(user.id);
     try {
-      await api(`/api/users/${user.id}`, { method: "DELETE" });
-      setUsers((prev) => (prev || []).filter((u) => u.id !== user.id));
-      toast.success(t("کاربر حذف شد"));
+      const res = await api(`/api/users/${user.id}/invite`, { method: "POST" });
+      setFreshToken({ displayName: user.displayName, ...res.invite });
     } catch (e) {
       toast.error(e.message);
     } finally {
       setBusyId(null);
     }
   };
+  const owner = you === "owner";
+  const manageable = (u) => owner || u.role !== "admin";
+  const open = (users || []).find((u) => u.id === openId) || null;
 
   return (
     <div className="space-y-6">
       <CopyTokenBanner entry={freshToken} onClose={() => setFreshToken(null)} />
+      {open ? (
+        <UserDrawer
+          user={open}
+          usage={usage[open.id]}
+          people={people}
+          canOwn={owner}
+          onClose={() => setOpenId(null)}
+          onChanged={(next) => setUsers((prev) => (prev || []).map((x) => (x.id === next.id ? next : x)))}
+          onRemoved={(id) => {
+            setOpenId(null);
+            setUsers((prev) => (prev || []).filter((x) => x.id !== id));
+          }}
+        />
+      ) : null}
 
       <section>
         <h3 className="mb-2 px-1 text-xs font-medium text-muted-foreground">{t("افزودن کاربر")}</h3>
@@ -287,6 +316,12 @@ export function UsersSection() {
             </div>
           </div>
           <div>
+            <label className="mb-1 block text-xs text-muted-foreground" htmlFor="new-user-role">{t("نقش")}</label>
+            <select id="new-user-role" value={role} onChange={(e) => setRole(e.target.value)} className={inputClass}>
+              {["member", "viewer", ...(owner ? ["admin"] : [])].map((r) => <option key={r} value={r}>{ROLE_LABEL[r]()}</option>)}
+            </select>
+          </div>
+          <div>
             <label className="mb-1.5 block text-xs text-muted-foreground">{t("ریپوهایی که در آن‌ها کار می‌کند")}</label>
             <RepoSelect all={allRepos} value={repos} onChange={setRepos} />
           </div>
@@ -296,7 +331,7 @@ export function UsersSection() {
           </div>
           <div className="flex items-center justify-between gap-3">
             <p className="text-xs text-muted-foreground">
-              {t("هر کاربر دستیار، یادداشت‌ها، جاب‌ها و گفتگوهای خودش را دارد، فقط در ریپوهای انتخاب‌شده کار می‌کند و از موتورهای مشترک استفاده می‌کند. اسم و لوگوی دستیارش را خودش هم می‌تواند عوض کند.")}
+              {t("هر کاربر دستیار، یادداشت‌ها، جاب‌ها و گفتگوهای خودش را دارد، فقط در ریپوهای انتخاب‌شده کار می‌کند و از موتورهای مشترک استفاده می‌کند. بعد از ساخت، یک لینک دعوت یک‌بارمصرف می‌گیرید که برایش بفرستید.")}
             </p>
             <button
               type="submit"
@@ -364,6 +399,8 @@ export function UsersSection() {
                         <div className="flex flex-wrap items-center gap-2">
                           <span className="truncate text-sm font-medium">{u.displayName}</span>
                           <code className="rounded bg-muted px-1.5 py-0.5 font-mono text-[11px] text-muted-foreground" dir="ltr">@{u.username}</code>
+                          <RoleChip role={u.role} />
+                          {u.invitePending ? <span className="rounded-full bg-warn/12 px-2 py-0.5 text-[11px] text-warn">{t("دعوت هنوز پذیرفته نشده")}</span> : null}
                           {!u.enabled ? (
                             <span className="rounded-full bg-bad/12 px-2 py-0.5 text-[11px] text-bad">{t("غیرفعال")}</span>
                           ) : null}
@@ -389,10 +426,17 @@ export function UsersSection() {
                         {t("{count} گفتگو", { count: num(u.chatCount || 0) })}
                         {" · "}
                         {u.lastLoginAt ? t("آخرین ورود: {when}", { when: exactTime(u.lastLoginAt) }) : t("هنوز وارد نشده")}
+                        {usage[u.id]?.lastRunAt ? ` · ${t("آخرین کار: {when}", { when: exactTime(usage[u.id].lastRunAt) })}` : ""}
                       </p>
+                      {!editing && usage[u.id] ? (
+                        <div className="mt-1.5 grid max-w-sm grid-cols-2 gap-3">
+                          <UsageBar used={usage[u.id].day.tokens} cap={u.policy?.dailyTokens} label={t("۲۴ ساعت")} />
+                          <UsageBar used={usage[u.id].week.tokens} cap={u.policy?.weeklyTokens} label={t("۷ روز")} />
+                        </div>
+                      ) : null}
                     </div>
                   </div>
-                  <div className="flex shrink-0 items-center gap-1.5">
+                  {manageable(u) ? <div className="flex shrink-0 items-center gap-1.5">
                     <UiSwitch
                       checked={Boolean(u.enabled)}
                       disabled={busy}
@@ -423,14 +467,24 @@ export function UsersSection() {
                     <button
                       type="button"
                       disabled={busy}
+                      onClick={() => reinvite(u)}
+                      title={t("لینک دعوت تازه")}
+                      aria-label={t("لینک دعوت تازه")}
+                      className="press rounded-lg p-1.5 text-muted-foreground hover:bg-muted hover:text-foreground disabled:opacity-50"
+                    >
+                      <Link2 className="size-4" />
+                    </button>
+                    {owner ? <button
+                      type="button"
+                      disabled={busy}
                       onClick={() => signOut(u)}
                       title={t("خروج از همهٔ دستگاه‌ها")}
                       aria-label={t("خروج از همهٔ دستگاه‌ها")}
                       className="press rounded-lg p-1.5 text-muted-foreground hover:bg-muted hover:text-foreground disabled:opacity-50"
                     >
                       <LogOut className="size-4" />
-                    </button>
-                    {u.security?.twoStep || u.security?.passkeys ? (
+                    </button> : null}
+                    {owner && (u.security?.twoStep || u.security?.passkeys) ? (
                       <button
                         type="button"
                         disabled={busy}
@@ -445,14 +499,14 @@ export function UsersSection() {
                     <button
                       type="button"
                       disabled={busy}
-                      onClick={() => remove(u)}
-                      title={t("حذف کاربر")}
-                      aria-label={t("حذف کاربر")}
-                      className="press rounded-lg p-1.5 text-muted-foreground hover:bg-bad/10 hover:text-bad disabled:opacity-50"
+                      onClick={() => setOpenId(u.id)}
+                      title={t("دسترسی، سقف‌ها و حذف")}
+                      aria-label={t("دسترسی، سقف‌ها و حذف")}
+                      className="press rounded-lg p-1.5 text-muted-foreground hover:bg-muted hover:text-foreground disabled:opacity-50"
                     >
-                      <Trash2 className="size-4" />
+                      <SlidersHorizontal className="size-4" />
                     </button>
-                  </div>
+                  </div> : null}
                 </div>
               );
             })}

@@ -7,6 +7,7 @@ import { api } from "../api.js";
 import { BRAND } from "../brand.js";
 import { isRtl, locale, num, t } from "../i18n.js";
 import { downloadChatMarkdown } from "../chat-export.js";
+import { TeamSharePanel } from "./TeamShare.jsx";
 import { afterRefusal, confirmMatches, failedInviteNotes, needsConfirm, sourceLabel } from "../share-confirm.js";
 
 export function shareUrl(token) {
@@ -72,6 +73,7 @@ export function SharePanel({ chatId, privateShare = false }) {
   if (!chatId) return null;
   return (
     <div className="text-sm">
+      <TeamSharePanel chatId={chatId} />
       <PrivateShares chatId={chatId} canInvite={privateShare} />
       <div className="flex items-center gap-2">
         <span className={`flex size-8 items-center justify-center rounded-lg ${share ? "bg-primary/15 text-primary" : "bg-muted text-muted-foreground"}`}>

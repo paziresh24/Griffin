@@ -25,3 +25,9 @@ export function codeDigits(value) {
     .replace(/\D/g, "")
     .slice(0, 6);
 }
+
+// #/invite/<code>: a team invite (server one-time-codes.mjs, components/Invite.jsx). The code sits after
+// the «#», so it never reaches a server log or a link preview; it is used only when the person presses the button.
+export function inviteCode(hash = window.location.hash) {
+  return hash.match(/^#\/invite\/([A-Za-z0-9_-]{20,80})$/)?.[1] || null;
+}

@@ -40,7 +40,7 @@ import { ProxyStep } from "./Setup.jsx";
 import { UpdateNotice } from "./UpdateNotice.jsx";
 import { SettingsSuggestions, useSettingsAsk } from "./SettingsSuggest.jsx";
 import { TwoStepSection } from "./TwoStep.jsx";
-import { UsersSection } from "./UsersSection.jsx";
+import { MyUsage, TeamSection } from "./TeamAdmin.jsx";
 import { MyAssistantSection } from "./MyAssistant.jsx";
 import { useAuthMe } from "../auth-me.js";
 import { lang, locale, setLang, t } from "../i18n.js";
@@ -76,7 +76,9 @@ const restingSection = (fromStatus) => (fromStatus ? FIRST_SECTION : sectionId(r
 // no scroll of its own, so on a short screen the rows past its end could not be reached).
 export function SettingsPage({ onBack, onSection, theme, onTheme, modal = false }) {
   const me = useAuthMe();
-  const member = me?.role === "member";
+  // Any app user (admin, member, viewer) sees their own pages; an admin also «تیم».
+  const member = Boolean(me?.role);
+  const admin = me?.role === "admin";
   const fromStatus = useFlag("settingsList"); // «تنظیمات همیشه از «وضعیت» باز شود» (ui-prefs.js)
   const flat = useLook() === "karsara";
   const hash = useHash();
@@ -95,7 +97,7 @@ export function SettingsPage({ onBack, onSection, theme, onTheme, modal = false 
       alive = false;
     };
   }, [member]);
-  const pages = useMemo(() => pagesFor(hub, member), [hub, member]);
+  const pages = useMemo(() => pagesFor(hub, member, admin), [hub, member, admin]);
   const groupedPages = useMemo(
     () => SETTINGS_GROUPS.map((g) => ({ ...g, pages: pages.filter((p) => p.group === g.id) })).filter((g) => g.pages.length),
     [pages],
@@ -400,12 +402,13 @@ export function SettingsPage({ onBack, onSection, theme, onTheme, modal = false 
               <SttSection />
             ) : current.id === "appearance" ? (
               <AppearanceSection onSection={setSection} theme={theme} onTheme={onTheme} focus={focus} />
-            ) : current.id === "users" && !member ? (
-              <UsersSection />
+            ) : current.id === "users" && (!member || admin) ? (
+              <TeamSection />
             ) : current.id === "market" ? (
               <ModulesSection />
             ) : (
               <div className="space-y-6">
+                {member ? <MyUsage /> : null}
                 {member ? <MyAssistantSection /> : null}
                 {member ? <MyMessengersSection /> : null}
                 <ProfileSection member={member} username={me?.user?.username} />
@@ -423,7 +426,7 @@ export function SettingsPage({ onBack, onSection, theme, onTheme, modal = false 
 
 // The box above the pages. While something is typed its results stand in for the list below it.
 function SettingsSearch({ pages, onOpen, children, compact = false }) {
-  const member = useAuthMe()?.role === "member";
+  const member = Boolean(useAuthMe()?.role);
   const [query, setQuery] = useState("");
   const [rows, setRows] = useState(null);
   const asked = useRef(false);

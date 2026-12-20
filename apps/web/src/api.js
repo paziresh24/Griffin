@@ -3,6 +3,7 @@ import { setEnterKey } from "./touch.js";
 import { startTransition, useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { emptyTimeline } from "@griffin/timeline";
 import { createTimelineMemo } from "./timeline-memo.js";
+import { lang } from "./i18n.js";
 import { keepOpen } from "./stream-keeper.js";
 import { goHash } from "./lib/back-stack.js";
 import { catchUpTimeline, openTimeline, PAGE } from "./timeline-stream.js";
@@ -10,7 +11,8 @@ import { keepSameRows, readChatsCache, writeChatsCache } from "./chats-cache.js"
 
 export class ApiError extends Error {
   constructor(status, body) {
-    super(body?.error || `http ${status}`);
+    // A person's limit (team.mjs) comes in both languages.
+    super((lang === "en" && body?.errorEn) || body?.error || `http ${status}`);
     this.status = status;
     this.body = body;
   }

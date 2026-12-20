@@ -31,6 +31,7 @@ import { PageSkeleton } from "./components/Skeleton.jsx";
 import { AgentGlyph, ThemeToggle, familyOf } from "./components/Controls.jsx";
 import { modelRunnable } from "./model-runnable.js";
 import { ShareButton, SharePanel } from "./components/Share.jsx";
+import { SharedBanner } from "./components/TeamShare.jsx";
 import { ModuleChatActions } from "./components/ModuleChatActions.jsx";
 import { Toaster, toast } from "sonner";
 import { FeedbackButton, FeedbackDialogs } from "./components/Feedback.jsx";
@@ -264,7 +265,13 @@ function HeaderTokenPill({ usage, billed, showBilled = false }) {
 
 export default function App() {
   const me = useAuthMe();
-  const member = me?.role === "member";
+  // Any app user (admin, member, viewer): their own chats and pages, never the owner's install.
+  const member = Boolean(me?.role);
+  const viewer = me?.role === "viewer";
+  // A chat moved to or from this person, or shared with them (team.mjs): said once, on load.
+  useEffect(() => {
+    api("/api/team/notices").then((d) => (d.notices || []).forEach((n) => toast(n.text)), () => {});
+  }, []);
   const chatId = useRoute();
   // Clicking an existing chat paints its selected sidebar row and header frame on frame 1 (< 8 ms),
   // then mounts SokanRuntime + Thread on the next animation frame inside startTransition so heavy
@@ -971,6 +978,7 @@ export default function App() {
                     {/* One live region that stays in the page, so a screen reader hears each change once. */}
                     <span className="sr-only" role="status" aria-live="polite">{chatId && notice && notice.tone !== "muted" ? notice.text || "" : ""}</span>
                   </header>
+                  {chat?.shared ? <SharedBanner chat={chat} canRun={!viewer} /> : null}
                   {nova ? (
                     <div className="g-nova-notice-dock" role="region" aria-label={t("اعلان‌ها")}>
                       <div className="g-nova-banners">
@@ -1002,7 +1010,7 @@ export default function App() {
                   </>
                 }
                 runInfo={paneChat ? <PlanInChat part="waiting" plan={chatPlan} act={planAct} onRefine={refinePlan} onOpen={() => paneDispatch({ type: "tab", id: "plan" })} /> : null}
-                readOnly={chat?.caller === "task" || Boolean(chat?.parentChatId)}
+                readOnly={chat?.caller === "task" || Boolean(chat?.parentChatId) || Boolean(chat?.shared) || viewer}
                 canSide={Boolean(sideParent)}
                 agentLabel={agentMeta(settings.agent).label}
                 agent={settings.agent}
