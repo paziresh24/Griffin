@@ -319,6 +319,22 @@ test("no engine at all is told at once", async () => {
   assert.match(sent[0], /هیچ موتوری کار نمی‌کند/);
 });
 
+test("an engine connected by a CLI sign-in is not «no engine»", async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "doctor-"));
+  const doctor = createDoctor({
+    store: openStore(path.join(dir, "t.sqlite")),
+    runner: {},
+    providers: {},
+    providerKey: () => "",
+    providerConfig: () => ({}),
+    engineIds: ["codex"],
+    engineConnected: () => true,
+    dataDir: dir,
+  });
+  const r = await doctor.report();
+  assert.equal(r.checks.find((c) => c.id === "engines"), undefined);
+});
+
 test("endpoint health probe strips [1m] context suffix before calling v1/messages", async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "doctor-"));
   const store = openStore(path.join(dir, "t.sqlite"));

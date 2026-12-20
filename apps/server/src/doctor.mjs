@@ -154,7 +154,7 @@ export function healTarget(info, from, working) {
   return others.find((id) => engineFamily(info, from, id)) || others[0] || null;
 }
 
-export function createDoctor({ store, runner, providers, providerKey, providerConfig, openaiBaseUrl = () => "", engineIds, dataDir, integrations = null, backups = null, mcpServers = null, getCapabilities = null, fetchImpl = globalThis.fetch, now = () => Date.now(), onProbe = () => {}, notify = null }) {
+export function createDoctor({ store, runner, providers, providerKey, providerConfig, openaiBaseUrl = () => "", engineIds, dataDir, integrations = null, backups = null, mcpServers = null, getCapabilities = null, engineConnected = () => false, fetchImpl = globalThis.fetch, now = () => Date.now(), onProbe = () => {}, notify = null }) {
   const engineInfo = (id) => {
     const p = providers[id];
     return p ? { kind: p.kind || id, plan: p.plan || "", endpoint: p.endpoint?.id || p.endpoint?.baseUrl || "" } : null;
@@ -345,7 +345,8 @@ export function createDoctor({ store, runner, providers, providerKey, providerCo
     const checks = [];
     const add = (check) => checks.push({ level: "ok", ...check });
 
-    if (!working.length) {
+    // A sign-in held by a vendor CLI probes as «no key» here but runs fine (engineConnected, index.mjs).
+    if (!working.length && !engineConnected()) {
       add({ id: "engines", level: "error", title: "هیچ موتوری کار نمی‌کند — ایجنت‌ها نمی‌توانند جواب بدهند", fix: { id: "wizard", title: "راه‌اندازی موتور", manual: true } });
     }
     let company = null;
