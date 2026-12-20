@@ -10,7 +10,7 @@ import { Hono } from "hono";
 import { createAsks } from "../src/asks.mjs";
 import { openStore } from "../src/db.mjs";
 import { createIntegrations, integrationRoutes } from "../src/integrations/manager.mjs";
-import { memberSource } from "../src/integrations/member-account.mjs";
+import { memberSource, ownerPerson } from "../src/integrations/member-account.mjs";
 import { createRunner } from "../src/runner.mjs";
 import { gateRunner, openTeam } from "../src/team.mjs";
 import { memberApiGuard, publicAppUser } from "../src/users.mjs";
@@ -221,6 +221,37 @@ test("Saved Messages talk to her own assistant; disconnecting removes her Telegr
     assert.equal((await ctx.call(ctx.maryam, "DELETE", "/api/me/telegram-account")).status, 200);
     assert.equal(ctx.store.listPersonsLight({ source: memberSource(ctx.maryam.id) }).length, 0);
     assert.equal(ctx.store.getChat(chat.id).user_id, ctx.maryam.id, "her chats stay hers");
+  } finally {
+    await ctx.cleanup();
+  }
+});
+
+test("by id too: the owner's person routes refuse a member's person, and a member's never return the owner's", async () => {
+  const ctx = setup();
+  try {
+    const { body } = await connect(ctx, ctx.maryam);
+    const integ = ctx.store.getIntegration(body.integration.id);
+    const ch = ctx.channels.find((c) => c.integration.id === integ.id);
+    const reza = await ch.bridge.upsertPerson(integ.id, "555", { name: "Reza" });
+    const ownersContact = ctx.store.upsertPerson({ externalId: "777", name: "Owner contact", data: { platform: "telegram" } });
+
+    for (const url of [`/api/telegram/persons/${reza.id}/messages`, `/api/telegram/persons/${reza.id}/chats`, `/api/telegram/persons/${reza.id}/threads`, `/api/telegram/persons/${reza.id}/photo`]) {
+      assert.equal((await ctx.call(null, "GET", url)).status, 404, url);
+    }
+    assert.equal((await ctx.call(null, "PATCH", `/api/telegram/persons/${reza.id}`, { notes: "x" })).status, 404);
+    assert.equal((await ctx.call(null, "POST", `/api/telegram/persons/${reza.id}/session-note`, { text: "x" })).status, 404);
+    assert.equal((await ctx.call(null, "POST", "/api/telegram/threads/t1/join", { person: reza.id })).status, 404);
+    assert.equal(ownerPerson(ctx.store, reza.id), null);
+    assert.equal(ctx.integrations.bridge.getPerson(reza.id), null);
+    // The owner's own contact still works for him.
+    assert.equal((await ctx.call(null, "GET", `/api/telegram/persons/${ownersContact.id}/messages`)).status, 200);
+
+    // The inverse: Maryam's routes and bridge never hand out the owner's contact.
+    assert.equal((await ctx.call(ctx.maryam, "PATCH", `/api/me/telegram-account/people/${ownersContact.id}`, { watch: true })).status, 404);
+    assert.equal((await ctx.call(ctx.maryam, "GET", `/api/me/telegram-account/people/${ownersContact.id}/messages`)).status, 404);
+    assert.equal(ch.bridge.getPerson(ownersContact.id), null);
+    assert.equal(ch.bridge.personByExternal("777"), null);
+    assert.equal(ch.bridge.addPersonMessage(ownersContact.id, { direction: "in", text: "x" }), null);
   } finally {
     await ctx.cleanup();
   }

@@ -113,6 +113,7 @@ function isViewerAllowedRoute(method, path) {
   if (method === "GET" && (
     ["/api/health", "/api/version", "/api/brand", "/api/public/brand/info", "/api/announcement", "/api/stream", "/api/models", "/api/providers", "/api/agents", "/api/commands", "/api/chats", "/api/chats/search", "/api/team/me", "/api/team/people", "/api/team/notices", "/api/me/assistant"].includes(path) ||
     path.startsWith("/api/chats/") ||
+    /^\/api\/agents\/[^/]+$/.test(path) ||
     /^\/api\/(media|charts)\/[^/]+$/.test(path)
   )) return true;
   if (["/api/profile", "/api/ui-prefs", "/api/list-prefs", "/api/seen"].includes(path) && ["GET", "PUT"].includes(method)) return true;
@@ -155,6 +156,7 @@ function isMemberAllowedRoute(method, path) {
     path === "/api/models" ||
     path === "/api/providers" ||
     path === "/api/agents" ||
+    /^\/api\/agents\/[^/]+$/.test(path) ||
     path === "/api/repos" ||
     path === "/api/commands" ||
     path === "/api/stt" ||

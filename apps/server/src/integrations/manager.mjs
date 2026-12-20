@@ -21,7 +21,7 @@ import { ensureGlobal, ensureMother, isGlobalChat, joinThread, motherChatId, mig
 import { createDesk } from "./desk.mjs";
 import { isWatched } from "../viewers.mjs";
 import { userCaller } from "../users.mjs";
-import { behalfOf, memberAccountBridge, memberAccountRoutes, memberSource } from "./member-account.mjs";
+import { behalfOf, memberAccountBridge, memberAccountRoutes, memberSource, ownerPerson } from "./member-account.mjs";
 
 // Bridges messenger channels (Telegram/Bale bots; Telegram account) to Griffin chats: incoming
 // messages become runs, finished runs and ask_owner questions go back to the linked messenger chat.
@@ -512,7 +512,7 @@ export function createIntegrations({ store, runner, timelines = null, asks, netw
       return saved;
     },
     listPersons: (options) => store.listPersons(options),
-    getPerson: (id) => store.getPerson(id),
+    getPerson: (id) => ownerPerson(store, id),
     listPersonMessages: (id, limit) => store.listPersonMessages(id, limit),
     listPersonChats: (id, archived = false) => store.listChatsForPerson(id, { archived }),
     updatePerson: (id, patch) => store.updatePerson(id, patch),
@@ -1462,7 +1462,7 @@ export function createIntegrations({ store, runner, timelines = null, asks, netw
     // A session took a colleague's issue over without writing to them (POST …/persons/:id/session-note).
     sessionNote(personId, text) {
       const id = accountEntry()?.[0];
-      const person = store.getPerson(personId);
+      const person = ownerPerson(store, personId);
       if (!id || !person) return false;
       desk.ownerLine(id, String(person.external_id), { text: String(text || ""), by: "session", person, sent: false, claim: true });
       return true;
@@ -1546,6 +1546,14 @@ export function integrationRoutes(app, integrations, { fillNames = null } = {}) 
   app.delete("/api/me/messengers/:id", (c) => (ownBot(c) && integrations.remove(c.req.param("id")) ? c.json({ ok: true }) : c.json({ error: "not found" }, 404)));
   // The list carries no message history: with it the response was ~8MB for 70 people and the
   // Telegram page came up empty behind the CDN (2026-09-24). History has its own endpoint.
+  // A member's own Telegram people (member-account.mjs) do not exist here, not even by id.
+  const hideMemberPerson = async (c, next) => {
+    const person = integrations.store.getPerson(c.req.param("id"));
+    if (person && !ownerPerson(integrations.store, person.id)) return c.json({ error: "not found" }, 404);
+    return next();
+  };
+  app.use("/api/telegram/persons/:id", hideMemberPerson);
+  app.use("/api/telegram/persons/:id/*", hideMemberPerson);
   app.get("/api/telegram/persons", (c) => c.json({
     persons: integrations.bridge.listPersons({ query: c.req.query("q") || "", category: c.req.query("category") || null })
       .map(({ history, history_json, access_json, meta_json, ...person }) => person),
@@ -1624,7 +1632,7 @@ export function integrationRoutes(app, integrations, { fillNames = null } = {}) 
   app.post("/api/telegram/threads/:id/join", async (c) => {
     const { store, runner } = integrations;
     const body = await c.req.json().catch(() => ({}));
-    const person = store.getPerson(String(body.person || ""));
+    const person = ownerPerson(store, String(body.person || ""));
     if (!person) return c.json({ error: "شخص پیدا نشد" }, 404);
     if (!watching(person)) return c.json({ error: "واچر این شخص خاموش است" }, 409);
     const chatId = await integrations.desk.setWatch(person.id, true);

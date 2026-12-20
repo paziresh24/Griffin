@@ -9,6 +9,13 @@ import { normalizePhone, validTelegramApp } from "./telegram-app.mjs";
 import { userCaller } from "../users.mjs";
 
 export const memberSource = (userId) => `telegram:u:${userId}`;
+/** A person from some member's own account: never shown to or used by the owner's side. */
+export const isMemberPerson = (person) => String(person?.source || "").startsWith("telegram:u:");
+/** store.getPerson for the owner's routes and desk: null for a member's person, even by its id. */
+export const ownerPerson = (store, id) => {
+  const person = id ? store.getPerson(String(id)) : null;
+  return person && !isMemberPerson(person) ? person : null;
+};
 const CHAT_KEY = "member-tg:chat:"; // member-tg:chat:<integrationId>:<peer> -> chatId
 const BEHALF_KEY = "member-tg:behalf:"; // member-tg:behalf:<chatId> -> { integrationId, key, name, userId }
 const DECISION_KEY = "member-tg:watch:"; // member-tg:watch:<personId> -> { on, msgId, at }

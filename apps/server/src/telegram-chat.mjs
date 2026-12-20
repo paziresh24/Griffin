@@ -3,6 +3,7 @@
 // keeps who sent it here (the person's history: the assistant, one of the owner's chats, him) when it
 // can be matched. Owner-only routes: react, edit, delete, mark read, and a message's picture or file.
 import { isVoiceMessage, transcribeTelegramMessage } from "./integrations/telegram-voice.mjs";
+import { ownerPerson } from "./integrations/member-account.mjs";
 
 const MAX_FILE = 20 * 1024 * 1024;
 const SAME_LINE_MS = 5 * 60_000;
@@ -81,7 +82,7 @@ export function rowOf(m, { index = historyIndex([]), readOutboxMaxId = 0, group 
 }
 
 export function telegramChatRoutes(api, { integrations, store, transcribe = null, voiceCache = null }) {
-  const person = (c) => store.getPerson(c.req.param("id"));
+  const person = (c) => ownerPerson(store, c.req.param("id"));
   async function peer(c) {
     const client = integrations.accountClient();
     if (!client) throw Object.assign(new Error("اکانت تلگرام وصل نیست"), { status: 503 });

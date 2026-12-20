@@ -25,6 +25,15 @@ export function memberKnowledgeRoot(dataDir, userId) {
   return path.join(memberDir(dataDir, userId), "knowledge");
 }
 
+/**
+ * An agent as an app user sees it (GET /api/agents, /api/agents/:id): its name, engine and model —
+ * never the owner's instructions, tools or callers. The main agent carries the member's own assistant.
+ */
+export function memberAgentView(view, persona, isMain) {
+  const { id, label, domain, blurb, provider, model, effort, route, updatedAt } = view;
+  return { id, label, domain, blurb, provider, model, effort, route, updatedAt, ...(persona && isMain ? { label: persona.name, ...(persona.logo ? { icon: persona.logo } : {}) } : {}) };
+}
+
 /** The assistant a member talks to: their own name and logo, or a plain default that names them. */
 export function memberPersona(row) {
   if (!row) return null;

@@ -11,6 +11,7 @@ import { openStore } from "../src/db.mjs";
 import { consumeCode, mintCode } from "../src/one-time-codes.mjs";
 import { gateRunner, narrowTools, openTeam } from "../src/team.mjs";
 import { isAllowedRoute } from "../src/users.mjs";
+import { memberAgentView } from "../src/member-space.mjs";
 
 function makeFixture() {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "griffin-team-"));
@@ -378,4 +379,16 @@ test("window shares: a person's part of a subscription window from this install'
   assert.equal(mine.length, 1, "a window already reset is skipped");
   assert.equal(mine[0].share, 12);
   assert.equal(teamApi.windowShares(null, plans, now)[0].share, 28);
+});
+
+test("app users read the agent they talk to, never the owner's instructions", () => {
+  for (const role of ["admin", "member", "viewer"]) assert.equal(isAllowedRoute(role, "GET", "/api/agents/griffin"), true, role);
+  assert.equal(isAllowedRoute("member", "PATCH", "/api/agents/griffin"), false);
+  assert.equal(isAllowedRoute("member", "DELETE", "/api/agents/griffin"), false);
+  const full = { id: "griffin", label: "Griffin", domain: "all", blurb: "", instructions: "owner's private playbook", provider: "claude", model: "sonnet", effort: "high", tools: ["ssh_exec"], callers: [{ id: "team" }], route: { provider: "claude", model: "sonnet" } };
+  const view = memberAgentView(full, { name: "Sara's assistant", logo: null }, true);
+  assert.equal(view.label, "Sara's assistant");
+  assert.equal(view.model, "sonnet");
+  for (const k of ["instructions", "tools", "callers"]) assert.equal(k in view, false, k);
+  assert.equal(memberAgentView({ ...full, id: "coder", label: "Coder" }, { name: "Sara's assistant" }, false).label, "Coder");
 });
