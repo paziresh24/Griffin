@@ -172,7 +172,7 @@ function NovaNeedsYou({ items }) {
   );
 }
 // What a row can be settled with from the home page: the buttons its full card had, as small icons
-// (Mr. Sadr 2026-12-09: the access card of the new theme had no way to close it). A question or an
+// (2026-12-09: the access card of the new theme had no way to close it). A question or an
 // approval is answered in its own chat, where the row opens.
 function novaActions(item) {
   const post = (path, body) => () => api(path, { method: "POST", body });

@@ -125,7 +125,7 @@ export function createUsageHistory(db) {
    * Models are kept per UTC day, so the day a window opens in holds hours from before it. The hourly rows know how much of that day
    * (by cost, else by tokens) falls at or after `sinceIso`: { day, share: Map install → 0..1 }. The model rows of that day are scaled by it
    * (assuming the mix of the day is even), so a reset late in the UTC day no longer counts the hours before it
-   * (2026-12-13: Mr. Beigi's «Opus ۴۸٪» counted all of the reset day).
+   * (2026-12-13: an «Opus ۴۸٪» counted all of the reset day).
    */
   function boundaryShare(match, sinceIso) {
     const w = whose(match);

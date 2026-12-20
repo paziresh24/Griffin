@@ -475,8 +475,8 @@ test("a peer's chain asks the Owner in Telegram; a clarification does not", asyn
     store.updateIntegration(added.id, {
       settings: { pairedChats: ["777"], pairedNames: { 777: "Owner" }, username: "griffinops_bot" },
     });
-    store.createPeerUser({ id: "reza-nouri", label: "آقای رضایی" });
-    const chat = store.createChat({ title: "peer", caller: "peer:reza-nouri", agent: "griffin" });
+    store.createPeerUser({ id: "reza-amini", label: "آقای رضایی" });
+    const chat = store.createChat({ title: "peer", caller: "peer:reza-amini", agent: "griffin" });
 
     store.appendEvent(chat.id, "r", "ask.pending", { question: "دسترسی VPN صادر شود؟", options: [{ label: "بله" }, { label: "نه" }] });
     await until(() => bot.sent().some((c) => /دسترسی VPN صادر شود/.test(c.body.text || "")));

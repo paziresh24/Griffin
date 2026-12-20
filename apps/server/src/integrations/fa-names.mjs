@@ -13,7 +13,7 @@ const NUMERIC = /^-?\d+$/;
 function promptOf(rows, hints) {
   const lines = [
     "Write each Telegram name below in Persian script, the way an Iranian colleague would write it.",
-    "- People: their real name in natural Persian spelling (Kaveh Nouri → کاوه نوری, Leila Ahmadi → لیلا احمدی); translate extra words (Infra → زیرساخت).",
+    "- People: their real name in natural Persian spelling (Kaveh Amini → کاوه امینی, Leila Ahmadi → لیلا احمدی); translate extra words (Infra → زیرساخت).",
     "- Groups and channels: a natural Persian title (Build Alerts → هشدارهای بیلد, Backend Team → تیم بک‌اند).",
     "- No آقای/خانم, no emoji, no quotes.",
   ];

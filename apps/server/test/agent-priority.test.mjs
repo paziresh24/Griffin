@@ -19,7 +19,7 @@ test("GRIFFIN_AGENT_NICE: 10 by default, 0/off turns the wrapper off, clamped to
   assert.equal(lowPriorityExecutable("", { env: {}, dir: tmp() }), null);
 });
 
-test("Claude Code and what it starts run below the app: lower CPU priority, first for the OOM killer (a colleague, Mohammadi 2026-11-24)", { skip: process.platform !== "linux" }, () => {
+test("Claude Code and what it starts run below the app: lower CPU priority, first for the OOM killer (2026-11-24)", { skip: process.platform !== "linux" }, () => {
   const dir = tmp();
   // A stand-in for the binary: a shell that starts a child (like a build) and reports the child's priority.
   const real = path.join(dir, "fake claude's bin");

@@ -20,8 +20,7 @@ const PENDING_SETUP_MS = 10 * 60_000;
 
 // Local owner auth with no external identity provider, so it keeps working when external auth
 // (and Authentik) is down. The owner token lives in the data volume (0600).
-// Two-step sign-in (a colleague 2026-10-24: «هر کسی اون سکرت رو داشته باشه می‌تونه لاگین کنه… کل
-// پذیرش رو»): once the owner turns it on, the token alone no longer opens Griffin from the network —
+// Two-step sign-in (whoever holds the token could otherwise sign in from anywhere): once the owner turns it on, the token alone no longer opens Griffin from the network —
 // a sign-in also needs the 6-digit code of an authenticator app (or a one-time recovery code), and
 // the token as a Bearer header works only from this machine itself (its own scripts, the CLI on the
 // server). A request from this machine needs no code: whoever can send one already has the data folder.

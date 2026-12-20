@@ -1436,12 +1436,12 @@ function reconfigureProviders() {
 // on Cursor and stayed there after the wizard set up Claude: four installs had «ایجنت روی cursor است
 // که کار نمی‌کند» and one had no engine its agent could use (2026-10-21).
 // An account out of credit counts as dead too (it stays so until a new key), but only an account
-// that can answer now takes the agent then (2026-10-21: Mr. Sadr's MR explainer moved from Cursor
-// onto his out-of-credit «claude»).
+// that can answer now takes the agent then (2026-10-21: a colleague's MR explainer moved from Cursor
+// onto an out-of-credit «claude»).
 function rehomeProfiles() {
   if (demo) return;
   // Claude first, then the profile's own kind, then anything: an agent on Claude never lands on GLM
-  // while another Claude account answers (Mr. Sadr's moved to his «openai» first, 2026-10-21).
+  // while another Claude account answers (one moved to «openai» first, 2026-10-21).
   const all = accounts().filter((a) => a.enabled && a.kind !== PROVIDER_CURSOR);
   const pick = (kind, ok) => all.find((a) => a.kind === PROVIDER_CLAUDE && ok(a)) || all.find((a) => a.kind === kind && ok(a)) || all.find(ok);
   for (const profile of store.listAgentProfiles()) {

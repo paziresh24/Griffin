@@ -4,11 +4,11 @@ import { systemNote } from "../src/system-note.js";
 
 test("a network answer: who, status, reason and the answer — the agent's instructions folded", () => {
   const raw =
-    "[گزارش خودکار زیرکارها — شبکهٔ ایجنت‌ها — پاسخ «راوی (آناهیتا منصوری)» به درخواست taskId ecb516d2-f973؛ این پیام را سیستم فرستاده، نه Owner]\n\n" +
+    "[گزارش خودکار زیرکارها — شبکهٔ ایجنت‌ها — پاسخ «راوی (آناهیتا شریفی)» به درخواست taskId ecb516d2-f973؛ این پیام را سیستم فرستاده، نه Owner]\n\n" +
     "وضعیت: failed (the owner did not approve in time)\n\nPipeline سبز شده است.\n\nاین نتیجه را برای کسی که کار را خواسته جمع‌بندی کن (نتیجه اول).";
   const note = systemNote(raw);
   assert.equal(note.kind, "network");
-  assert.match(note.title, /راوی \(آناهیتا منصوری\)/);
+  assert.match(note.title, /راوی \(آناهیتا شریفی\)/);
   assert.doesNotMatch(note.title, /taskId|سیستم/);
   assert.equal(note.status, "failed");
   assert.equal(note.reason, "the owner did not approve in time");

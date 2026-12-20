@@ -107,8 +107,8 @@ test("send_to_person refuses «به سارا سپردم» until the conversation
   integrations.desk.caughtUp(acc.id);
   try {
     const p = store.upsertPerson({ integrationId: acc.id, externalId: "3001", name: "نوری", data: { platform: "telegram" } });
-    const nouri = store.updatePerson(p.id, { access: { watch: true } });
-    await integrations.desk.colleague(acc.id, "3001", { person: nouri, text: "کی وقت دارید صحبت کنیم؟", messageId: 9 });
+    const person = store.updatePerson(p.id, { access: { watch: true } });
+    await integrations.desk.colleague(acc.id, "3001", { person: person, text: "کی وقت دارید صحبت کنیم؟", messageId: 9 });
     const mother = sends[0].chatId;
     const tools = createMotherTools({ store, runner, chatId: mother, name: "نوری", sendToPerson: (t) => integrations.desk.sendToPerson(mother, t) });
     store.startRun(mother);

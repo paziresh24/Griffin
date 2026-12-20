@@ -28,7 +28,7 @@ export const AUTH_RETRY_MS = 30 * 60_000;
 // A login Anthropic says can never be renewed («this login reached its time limit and cannot be renewed»)
 // does not come back with time: it stays out of routing until a sign-in, a new key or a passing test
 // clears it. Retrying it every 30 minutes only failed the first turn of every hourly job (a colleague's
-// install, 2026-11-19: «کلاد خانم دهقان» refused the :00 run of each job, every hour).
+// install, 2026-11-19: one Claude account refused the :00 run of each job, every hour).
 const AUTH_FINAL = new RegExp(`cannot be renewed|reached its time limit|${AGY_ACCESS_BLOCKED.source}|${AGY_VERIFY_TEXT.source}`, "i");
 export const isFinalAuthError = (text) => AUTH_FINAL.test(String(text || ""));
 

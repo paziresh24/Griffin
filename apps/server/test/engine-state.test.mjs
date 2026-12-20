@@ -130,7 +130,7 @@ test("the maintainer's inbox: a network member's report with its picture; suppor
   // The public route takes only a member of the agents' network.
   const { Hono } = await import("hono");
   const app = new Hono();
-  const peerAuth = { authenticate: (h) => (h === "Bearer net" ? { userId: "net-node-3", label: "یارا" } : h === "Bearer colleague" ? { userId: "sadr", label: "x" } : { error: "invalid token", status: 401 }) };
+  const peerAuth = { authenticate: (h) => (h === "Bearer net" ? { userId: "net-node-3", label: "یارا" } : h === "Bearer colleague" ? { userId: "nik", label: "x" } : { error: "invalid token", status: 401 }) };
   fb.routes(app, peerAuth);
   const call = (auth) => app.request("/api/public/network/feedback", { method: "POST", headers: { authorization: auth, "content-type": "application/json" }, body: JSON.stringify({ report: { ...report, kind: "feedback" } }) });
   assert.equal((await call("Bearer nope")).status, 401);

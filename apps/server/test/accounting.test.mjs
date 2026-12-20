@@ -538,7 +538,7 @@ test("buildReport splits Tehran-today usage and formatHourlyDigest ranks top use
       ],
       accounts: [{ id: "claude", kind: "claude", enabled: true, fingerprint: "aaaa1111bbbb", org: uuid, email: "team@example.com", label: "TeamA", windowsAt: tNow.toISOString(), windows: { five_hour: { percent: 42, resetsAt: "2026-11-30T08:30:00Z" }, seven_day: { percent: 60, resetsAt: "2026-12-03T00:00:00Z" } } }],
       install: "a.example.com",
-      owner: "آیدا اردانی",
+      owner: "آیدا تهرانی",
       now: tNow,
     }),
     tNow,
@@ -548,7 +548,7 @@ test("buildReport splits Tehran-today usage and formatHourlyDigest ranks top use
       rows: [{ at: "2026-11-30T04:00:00Z", provider: "claude", model: "claude-sonnet-4-5", usage: { input_tokens: 50_000, output_tokens: 10_000 } }],
       accounts: [{ id: "claude", kind: "claude", enabled: true, fingerprint: "aaaa1111bbbb", org: uuid, email: "team@example.com", label: "TeamA", windows: { five_hour: { percent: 42, resetsAt: "2026-11-30T08:30:00Z" } } }],
       install: "b.example.com",
-      owner: "علیرضا صدر",
+      owner: "علیرضا نیک",
       now: tNow,
     }),
     tNow,
@@ -562,9 +562,9 @@ test("buildReport splits Tehran-today usage and formatHourlyDigest ranks top use
   assert.match(digest, /team@example\.com/);
   assert.match(digest, /۵س: 42٪/);
   assert.match(digest, /۷ر: 60٪/);
-  assert.match(digest, /🥇 آیدا اردانی/);
-  assert.match(digest, /🥈 علیرضا صدر/);
-  assert.ok(digest.indexOf("آیدا اردانی") < digest.indexOf("علیرضا صدر"));
+  assert.match(digest, /🥇 آیدا تهرانی/);
+  assert.match(digest, /🥈 علیرضا نیک/);
+  assert.ok(digest.indexOf("آیدا تهرانی") < digest.indexOf("علیرضا نیک"));
 
   // sendHourly deduplicates within the same Tehran hour.
   const sent = [];
@@ -676,7 +676,7 @@ test("aggregateFleet keeps Team seats with different emails separate and include
       rows: [{ at: "2026-11-30T05:30:00Z", provider: "claude", model: "claude-sonnet-4-5", usage: { input_tokens: 100_000, output_tokens: 50_000 } }],
       accounts: [{ id: "claude", kind: "claude", enabled: true, fingerprint: "1111aaaa2222", org: teamOrg, email: "seat1@silverliffey.com", windowsAt: tNow.toISOString(), windows: { five_hour: { percent: 15, resetsAt: "2026-11-30T10:00:00Z" } } }],
       install: "seat1.example.com",
-      owner: "صدر",
+      owner: "نیک",
       now: tNow,
     }),
     tNow,
@@ -696,7 +696,7 @@ test("aggregateFleet keeps Team seats with different emails separate and include
       rows: [{ at: "2026-11-30T06:10:00Z", provider: "openai-antigravity", model: "gemini-4-hydrogen", usage: { input_tokens: 2_000_000, output_tokens: 500_000 } }],
       accounts: [{ id: "openai-antigravity", kind: "openai", plan: "antigravity", label: "dana-ag", enabled: true, fingerprint: "5555cccc6666", email: "dana@gmail.com" }],
       install: "dana.example.com",
-      owner: "بیگی",
+      owner: "دانایی",
       now: tNow,
     }),
     tNow,
@@ -709,8 +709,8 @@ test("aggregateFleet keeps Team seats with different emails separate and include
   assert.match(digest, /seat1@silverliffey\.com/);
   assert.match(digest, /seat2@silverliffey\.com/);
   assert.match(digest, /\[Antigravity\]/);
-  // Beigi used 2.5M fresh tokens on Antigravity (zero USD) and should still rank #1 by fresh tokens.
-  assert.match(digest, /🥇 بیگی/);
+  // Danaei used 2.5M fresh tokens on Antigravity (zero USD) and should still rank #1 by fresh tokens.
+  assert.match(digest, /🥇 دانایی/);
 });
 
 // PULL (2026-12-06): the hub reads every connected install itself. Seven installs had gone silent for six days

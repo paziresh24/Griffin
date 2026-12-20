@@ -72,19 +72,19 @@ test("clear errors when not configured or misconfigured", async () => {
 
 test("create_project makes one per person, is create-only, and refuses odd names", async () => {
   const { tools, calls } = setup({ items: { "infisical__universal-auth": cfg } });
-  const made = await tools.infisical_create_project.execute({ name: "reza-nouri" });
+  const made = await tools.infisical_create_project.execute({ name: "reza-amini" });
   assert.equal(made.action, "created");
-  assert.equal(made.name, "reza-nouri");
+  assert.equal(made.name, "reza-amini");
   assert.ok(made.projectId);
   assert.ok(made.environments.includes("prod"));
 
   // Calling again finds the existing one instead of creating a second.
-  const again = await tools.infisical_create_project.execute({ name: "reza-nouri" });
+  const again = await tools.infisical_create_project.execute({ name: "reza-amini" });
   assert.equal(again.action, "exists");
   assert.equal(again.projectId, made.projectId);
   assert.equal(calls.filter((c) => c.path === "/api/v2/workspace" && c.method === "POST").length, 1);
 
-  await assert.rejects(() => tools.infisical_create_project.execute({ name: "Nouri Project" }), /invalid project name/);
+  await assert.rejects(() => tools.infisical_create_project.execute({ name: "Amini Project" }), /invalid project name/);
   await assert.rejects(() => tools.infisical_create_project.execute({ name: "../etc" }), /invalid project name/);
 });
 

@@ -24,7 +24,7 @@ test("recent chats: owner's own, newest first, not this one, no side/archived/co
 test("rows: sections in order, each filtered", () => {
   const rows = mentionRows({
     own: [{ kind: "agent", id: "platform", name: "پلتفرم‌بان" }],
-    network: [{ id: "n1", name: "یارا", owner: "صدر" }],
+    network: [{ id: "n1", name: "یارا", owner: "نیک" }],
     chats: [{ kind: "chat", id: "c1", name: "پلتفرم و دیسک" }, { kind: "chat", id: "c2", name: "دیگر" }],
     query: "پلتفرم",
   });

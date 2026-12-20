@@ -75,7 +75,7 @@ const inputSchema = {
     question: {
       type: "string",
       description:
-        "One short question in everyday Persian, the way you would ask a colleague out loud: who wants what, what you would do, OK? — e.g. «خانم اردانی می‌خوان … ؛ برای این کار باید روی گیت‌وی cilium یه route اضافه کنم. اوکیه؟». No table/column/pod/tool names, IDs or JSON; the detail goes in `detail` or lives in the chat link.",
+        "One short question in everyday Persian, the way you would ask a colleague out loud: who wants what, what you would do, OK? — e.g. «خانم تهرانی می‌خوان … ؛ برای این کار باید روی گیت‌وی cilium یه route اضافه کنم. اوکیه؟». No table/column/pod/tool names, IDs or JSON; the detail goes in `detail` or lives in the chat link.",
     },
     detail: {
       type: "string",

@@ -1917,7 +1917,7 @@ function errorText(body, rawText = "") {
   if (message) {
     const hint = item?.error?.hint ? ` (${item.error.hint})` : "";
     // Google (Antigravity) asks the account holder to verify the account — «Verify your account to continue.»
-    // with the link only in details; without it the person cannot act (Ms. Mansouri, 2026-11-22).
+    // with the link only in details; without it the person cannot act (2026-11-22).
     const verify = (Array.isArray(item?.error?.details) ? item.error.details : []).map((d) => d?.metadata?.validation_url).find((u) => typeof u === "string" && /^https:\/\/accounts\.google\.com\//.test(u));
     const link = verify ? ` — حساب گوگل باید یک بار تأیید شود: این لینک را با همان حساب باز کنید: ${verify}` : "";
     return `${String(message)}${hint}${link}`;

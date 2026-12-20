@@ -39,7 +39,7 @@ import { isOwnersMessage } from "./owner-chat-tools.mjs";
 import { materializeTaskChat } from "./tasks.mjs";
 import { buildInbox, removeOwnerTask } from "./inbox.mjs";
 import { currentProduct } from "./identity.mjs";
-import { OWNER, PERSONA } from "./persona.mjs";
+import { PERSONA } from "./persona.mjs";
 import { explainRun } from "./why.mjs";
 import { aggregateTokenUsage, chatsByDay, dayWindowUtc, isDateKey, ownerTimeZone, tokenUsageSince, TOKEN_USAGE_MAX_DAYS } from "./token-usage.mjs";
 import { registerGuestRoutes, registerOwnerShareRoutes } from "./private-share.mjs";
@@ -1855,9 +1855,8 @@ export function createApp({ store, runner, heldToDefaults = () => false, modelUn
   app.get("/api/usage/tokens", (c) => {
     const asked = Number(c.req.query("days"));
     const date = c.req.query("date");
-    // Trial: the per-chat day breakdown is shown only on Mohammad's install until it is rolled out.
-    // GRIFFIN_DAY_BREAKDOWN=on|off overrides; otherwise it follows the owner identity of this install.
-    const dayBreakdown = process.env.GRIFFIN_DAY_BREAKDOWN ? process.env.GRIFFIN_DAY_BREAKDOWN === "on" : OWNER.fullName === "SeyedMohammad Mohammadi";
+    // Trial: the per-chat day breakdown is shown only where GRIFFIN_DAY_BREAKDOWN=on until it is rolled out.
+    const dayBreakdown = process.env.GRIFFIN_DAY_BREAKDOWN === "on";
     if (date !== undefined && !dayBreakdown) return c.json({ error: "not available" }, 404);
     if (date !== undefined && !isDateKey(date)) return c.json({ error: "date must be YYYY-MM-DD" }, 400);
     const timeZone = ownerTimeZone();
