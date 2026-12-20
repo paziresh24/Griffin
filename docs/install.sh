@@ -81,7 +81,7 @@ main() {
     *UTF-8*|*utf-8*|*UTF8*|*utf8*) OK="✓" NO="✗" BAR="│" TOP="┌─" BOT="└─" SPIN="⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏" WIDE=3 FRAMES=10 ;;
     *) OK="ok" NO="x" BAR="|" TOP="+-" BOT="+-" SPIN="|/-\\" WIDE=1 FRAMES=4 ;;
   esac
-  STEP=0
+  STEP=0 SOFT=0
   LOG=$(mktemp "${TMPDIR:-/tmp}/griffin-install.XXXXXX")
   TMPF=""
   trap 'rm -f "$TMPF" "$TMPF.2"' EXIT
@@ -333,7 +333,7 @@ run() {
   elif "$@" >>"$LOG" 2>&1; then
     ok "$_label"; return 0
   fi
-  printf '  %s%s%s %s\n' "$RED" "$NO" "$R0" "$_label"
+  [ "${SOFT:-0}" = 1 ] || printf '  %s%s%s %s\n' "$RED" "$NO" "$R0" "$_label"
   return 1
 }
 # Questions come from the terminal, even under `curl | sh` (stdin is the script there).
@@ -523,19 +523,23 @@ pull_help() {
 # Docker pulls through its daemon, which does not see this shell's proxy.
 docker_proxy() {
   have systemctl && [ -d /run/systemd/system ] || return 1
+  _conf=/etc/systemd/system/docker.service.d/griffin-proxy.conf
+  _want=$(printf '[Service]\nEnvironment="HTTP_PROXY=%s" "HTTPS_PROXY=%s" "NO_PROXY=localhost,127.0.0.1,::1"' "$PROXY" "$PROXY")
+  # Already pointed there: the pull that just failed went through it, a restart would not help.
+  [ "$(as_root cat "$_conf" 2>/dev/null || true)" != "$_want" ] || return 1
   as_root mkdir -p /etc/systemd/system/docker.service.d
-  printf '[Service]\nEnvironment="HTTP_PROXY=%s" "HTTPS_PROXY=%s" "NO_PROXY=localhost,127.0.0.1,::1"\n' "$PROXY" "$PROXY" \
-    | put 644 /etc/systemd/system/docker.service.d/griffin-proxy.conf
+  printf '%s\n' "$_want" | put 644 "$_conf"
   as_root systemctl daemon-reload
   as_root systemctl restart docker
   start_docker
 }
 
-pull() {
+pull() { # pull IMAGE TRIES
   _t=1
-  while [ $_t -le 3 ]; do
+  while [ $_t -le "$2" ]; do
     D pull -q "$1" && return 0
-    sleep $((_t * 3)); _t=$((_t + 1))
+    [ $_t -ge "$2" ] || sleep $((_t * 3))
+    _t=$((_t + 1))
   done
   return 1
 }
@@ -543,10 +547,14 @@ pull() {
 # fetch_image IMAGE LABEL: pull (through the daemon proxy if needed); an image that exists only on
 # this machine (a local test build) is used as it is.
 fetch_image() {
-  run "Downloading $2  $DIM$1$R0" pull "$1" && return 0
+  _have=0
+  D image inspect "$1" >/dev/null 2>&1 && _have=1
+  SOFT=$_have
+  if run "Downloading $2  $DIM$1$R0" pull "$1" $((3 - 2 * _have)); then SOFT=0; return 0; fi
+  SOFT=0
   if [ -n "$PROXY" ] && run "Pointing Docker's downloads at the proxy (restarts Docker)" docker_proxy \
-    && run "Downloading $2 through the proxy" pull "$1"; then return 0; fi
-  if D image inspect "$1" >/dev/null 2>&1; then note "Using the copy of $1 already on this machine"; return 0; fi
+    && run "Downloading $2 through the proxy" pull "$1" 3; then return 0; fi
+  if [ "$_have" = 1 ]; then ok "Using $2 already on this machine  $DIM$1$R0"; return 0; fi
   return 1
 }
 
@@ -580,7 +588,8 @@ write_env() {
 healthz() {
   D exec "$1" node -e 'const h=process.env.HOST;fetch("http://"+(h&&h!=="0.0.0.0"&&h!=="::"?h:"127.0.0.1")+":"+(process.env.PORT||3100)+"/healthz").then(r=>r.text()).then(t=>process.stdout.write(t),()=>process.exit(1))' 2>/dev/null
 }
-running() { [ "$(D container inspect -f '{{.State.Running}}' "$1" 2>/dev/null)" = true ]; }
+# Running, and not in a crash loop (a restarting container also reports Running).
+running() { [ "$(D container inspect -f '{{.State.Running}} {{.State.Restarting}}' "$1" 2>/dev/null)" = "true false" ]; }
 spec_of() { D container inspect -f '{{index .Config.Labels "griffin.spec"}}' "$1" 2>/dev/null || true; }
 wait_healthy() {
   _i=0
@@ -660,7 +669,7 @@ update_app() {
   run "Putting the database back" db_copy restore || warn "The database copy is in the griffin-data volume, folder .pre-update."
   D rename "$NAME-previous" "$NAME"
   run "Starting the previous version again" D start "$NAME" || true
-  die "The new version did not come up healthy, so it was rolled back: Griffin runs the previous version." "Its log is in $LOG. Please report it: https://github.com/paziresh24/Griffin/issues"
+  die "The new version did not come up healthy, so it was rolled back: Griffin runs the previous version." "Please report it, with the log below: https://github.com/paziresh24/Griffin/issues"
 }
 
 # The broker keeps tool secrets in its own volume and talks to Griffin over a unix socket on the
@@ -753,7 +762,7 @@ update_caddy() {
       note "In the CDN: send $DOMAIN to ${PUBLIC_IP:-this server}, port 443, over HTTPS, origin certificate not checked."
       note "And make sure your cloud provider's firewall lets the CDN reach port 443."
     fi
-  elif ! run "Getting the HTTPS certificate from Let's Encrypt" wait_https; then
+  elif ! run "HTTPS certificate from Let's Encrypt" wait_https; then
     D logs --tail 30 "$CNAME" >>"$LOG" 2>&1 || true
     _dns=""
     [ "$ACCESS" != domain ] || _dns="

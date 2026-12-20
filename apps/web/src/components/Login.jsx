@@ -18,17 +18,6 @@ export function AuthGate({ children }) {
   useEffect(() => {
     let alive = true;
     let timer = null;
-    // A one-time sign-in link (https://host/#login=<code>, from the installer or `griffin login-link`):
-    // the code leaves the address bar at once and is spent once; then the normal check runs.
-    const linkCode = loginLinkCode(window.location.hash);
-    if (linkCode) {
-      window.history.replaceState(null, "", window.location.pathname + window.location.search);
-      post("/api/auth/login-link/use", { code: linkCode })
-        .then(async (r) => { if (!r.ok && alive) setLinkError(r.status === 429 ? loginError(429, await r.json().catch(() => ({}))) : t("این لینک ورود قبلاً استفاده شده یا منقضی شده است. روی سرور یک لینک تازه بسازید: docker exec griffin griffin login-link")); })
-        .catch(() => {})
-        .finally(() => { if (alive) setRound((n) => n + 1); });
-      return () => { alive = false; };
-    }
     // Only a real "not signed in" answer shows the login page. A server that is restarting or
     // unreachable is retried quietly, so a signed-in owner never meets a surprise login screen.
     const check = () =>
@@ -40,7 +29,9 @@ export function AuthGate({ children }) {
           setOffline(true);
           timer = setTimeout(check, 3000);
         });
-    check();
+    // A one-time sign-in link is spent before the first check (linkSpent below).
+    if (linkSpent) linkSpent.then((message) => { if (!alive) return; if (message) setLinkError(message); check(); });
+    else check();
     const onUnauthorized = () => { setAuthMe(null); setState("out"); };
     const onSetup = () => setState("setup");
     window.addEventListener("griffin:unauthorized", onUnauthorized);
@@ -105,6 +96,18 @@ function RequiredTwoStep({ onDone }) {
 
 const post = (url, body) =>
   fetch(url, { method: "POST", credentials: "same-origin", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+
+// A one-time sign-in link (https://host/#login=<code>, from the installer or `griffin login-link`):
+// the code leaves the address bar at once and is spent once, at load (not in an effect: development's
+// StrictMode runs effects twice). Resolves to an error message for the login page, or null.
+const linkSpent = (() => {
+  const code = typeof window === "undefined" ? null : loginLinkCode(window.location.hash);
+  if (!code) return null;
+  window.history.replaceState(null, "", window.location.pathname + window.location.search);
+  return post("/api/auth/login-link/use", { code })
+    .then(async (r) => (r.ok ? null : r.status === 429 ? loginError(429, await r.json().catch(() => ({}))) : t("این لینک ورود قبلاً استفاده شده یا منقضی شده است. روی سرور یک لینک تازه بسازید: docker exec griffin griffin login-link")))
+    .catch(() => null);
+})();
 
 function Login({ onDone, notice = null }) {
   const [token, setToken] = useState("");
