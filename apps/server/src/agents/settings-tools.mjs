@@ -1,6 +1,7 @@
 import { agentNameError } from "../identity.mjs";
 import { renameAssistant } from "../persona.mjs";
 import { thirdPartyKey } from "../related.mjs";
+import { consentText } from "../consent-text.mjs";
 import { createCustomAgent, MAX_INSTRUCTIONS } from "./create.mjs";
 import { publicProfile, resolveEnabledTools, SELF_MGMT_TOOLS, unique } from "./profiles.mjs";
 import { normalizeProvider, PROVIDERS } from "../providers/index.mjs";
@@ -28,7 +29,7 @@ const DETAIL_MAX = 3800;
 
 export function createAgentSettingsTools({ store, catalogNames, mayRename = (chatId) => !store.getKv?.(thirdPartyKey(chatId)), ownerChat = null, confirm = null, engine = {} }) {
   const refuse = (text) => ({ isError: true, content: [{ type: "text", text }] });
-  const said = (conf) => /^(بله|yes|ok|اوکی|باشه)/i.test(String(conf?.answer || conf?.selected?.[0] || "").trim());
+  const said = (conf) => consentText(conf?.answer || conf?.selected?.[0]) === "yes";
   // Editing an agent (its name, line of work, instructions, another agent's tools) from a chat that
   // is not clean: the owner's own chat asks him with the exact change; any other chat is refused.
   // null = go ahead; otherwise the refusal to return.

@@ -15,6 +15,7 @@ import {
 } from "../../web/src/ui-flags.js";
 import { agentNameError } from "./identity.mjs";
 import { PERSONA, saveAssistantName } from "./persona.mjs";
+import { consentText } from "./consent-text.mjs";
 
 const FLAG_KEYS = FLAGS.map((f) => f.key);
 
@@ -58,7 +59,8 @@ function isApproved(conf) {
   if (conf === true) return true;
   if (!conf || typeof conf !== "object") return false;
   if (conf.answered === false) return false;
-  return /^(بله|yes|ok|اوکی|باشه|حذف)/i.test(String(conf.answer || conf.selected?.[0] || "").trim());
+  const said = String(conf.answer || conf.selected?.[0] || "").trim();
+  return consentText(said) === "yes" || /^حذف(\s*کن)?$/.test(said);
 }
 
 export function createAppSettingsTools({

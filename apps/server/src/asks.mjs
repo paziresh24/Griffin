@@ -17,6 +17,7 @@
 
 import { randomBytes } from "node:crypto";
 import { maskText } from "./redact.mjs";
+import { consentText } from "./consent-text.mjs";
 import { motherInfo } from "./integrations/mother.mjs";
 
 export const ASK_TOOL = "ask_owner";
@@ -31,19 +32,16 @@ export const REQUESTER = "requester";
 // waiting for a second click (handoff.mjs; owner 2026-10-28: «بهش دسترسی میدم میگه تو دادی ولی من
 // نمیکنم … هی خودم مجبورم … روی دکمه چت جدید بزنم»).
 export const OWNER_YES_KEY = (rootChatId) => `owneryes:${rootChatId}`;
-const NO_RE = /^\s*(نه|خیر|نکن|نزن|نمی|رد|لغو|کنسل|صبر|فعلا|فعلاً|فعلن|بعدا|بعداً|بعدن|وایسا|دست ?نگه|هنوز ?نه|no\b|nope|cancel|deny|reject|wait\b|stop\b|later\b)/iu;
-const YES_RE = /^\s*(بله|بلی|آره|اره|آری|باشه|اوکی|ok|okay|yes|yep|sure|تأیید|تایید|موافق|انجام|بزن|بکن|بده|برو|حله|درسته|شروع|اجازه|مجاز|go\b)/iu;
-// A hold slipped after a yes-word («باشه ولی فعلاً نه», «اوکی، بعداً», «بله صبر کن») is not a go.
-const HOLD_ANYWHERE = /لغو|صبر کن|دست نگه|فعلاً نه|فعلا نه|بعداً|بعدا(?!\p{L})|نکن|نزن|بی ?خیال|لازم نیست/iu;
 
-/** The owner's answer reads as a yes: a plain affirmative, or the first (recommended) option unless it is a no. */
+/** The owner's answer reads as a yes (consent-text.mjs, Persian or English): a clear consent, or
+ *  exactly the first (recommended) option unless it is a no. */
 export function ownerSaidYes(answer, options = null) {
   const text = String(answer || "").trim();
-  if (!text || NO_RE.test(text) || HOLD_ANYWHERE.test(text)) return false;
-  if (YES_RE.test(text)) return true;
+  const kind = consentText(text);
+  if (kind !== "other") return kind === "yes";
   const first = Array.isArray(options) && options.length ? options[0] : null;
   const label = String(first && typeof first === "object" ? (first.label ?? "") : (first ?? "")).trim();
-  return Boolean(label) && label === text && !NO_RE.test(label);
+  return Boolean(label) && label === text && consentText(label) !== "no";
 }
 
 /** Who should answer this question. Used both here and by the Telegram bridge, which sees only
