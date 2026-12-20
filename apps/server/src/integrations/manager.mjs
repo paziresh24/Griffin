@@ -21,6 +21,7 @@ import { ensureGlobal, ensureMother, isGlobalChat, joinThread, motherChatId, mig
 import { createDesk } from "./desk.mjs";
 import { isWatched } from "../viewers.mjs";
 import { userCaller } from "../users.mjs";
+import { behalfOf, memberAccountBridge, memberAccountRoutes, memberSource, ownerPerson } from "./member-account.mjs";
 
 // Bridges messenger channels (Telegram/Bale bots; Telegram account) to Griffin chats: incoming
 // messages become runs, finished runs and ask_owner questions go back to the linked messenger chat.
@@ -36,7 +37,7 @@ const OWNER_ASK_WAIT_MS = 3 * 60_000;
 const CHAT_MENU_SIZE = 8;
 const CHAT_LAST_MAX = 1500;
 
-export function createIntegrations({ store, runner, timelines = null, asks, network = null, peerAuth = null, publicUrl = "", fetchImpl = fetch, telegramProxy = null, channelFactories = {}, login = null, pendingWork = () => 0, burstMs = 0, watched = isWatched, ownerAskWaitMs = OWNER_ASK_WAIT_MS, telegramApp = () => null, ownerJobApprovals = () => false, telegramBotApi: telegramBotApiRaw = "", inbox = null, sendFiles = () => true, modelChoices = null, transcribe = null, voiceCache = null, voiceSettings = () => ({}), log = console }) {
+export function createIntegrations({ store, runner, timelines = null, asks, network = null, peerAuth = null, publicUrl = "", fetchImpl = fetch, telegramProxy = null, channelFactories = {}, login = null, pendingWork = () => 0, burstMs = 0, watched = isWatched, ownerAskWaitMs = OWNER_ASK_WAIT_MS, telegramApp = () => null, saveTelegramApp = null, ownerJobApprovals = () => false, telegramBotApi: telegramBotApiRaw = "", inbox = null, sendFiles = () => true, modelChoices = null, transcribe = null, voiceCache = null, voiceSettings = () => ({}), log = console }) {
   const channels = new Map(); // integrationId -> channel
   const partsHeld = new Map(); // `${integrationId}:${externalChat}` -> { total, parts, at, timer, args } (receivePeerAgent)
   // Each ask_owner gets a short id embedded in Telegram callback_data so buttons cannot
@@ -257,7 +258,9 @@ export function createIntegrations({ store, runner, timelines = null, asks, netw
       model: store.getIntegration(id)?.settings?.model || null,
     });
   }
-  const accountEntry = () => [...channels.entries()].find(([, ch]) => ch.kind === "telegram_account") || null;
+  // The owner's own Telegram account; a member's (member-account.mjs) is never his.
+  const ownerAccount = (ch) => ch?.kind === "telegram_account" && !ch.member;
+  const accountEntry = () => [...channels.entries()].find(([, ch]) => ownerAccount(ch)) || null;
   const desk = createDesk({
     store, runner, timelines, pendingWork, burstMs, log, motherChat, network,
     channelOf: (id) => channels.get(id),
@@ -509,7 +512,7 @@ export function createIntegrations({ store, runner, timelines = null, asks, netw
       return saved;
     },
     listPersons: (options) => store.listPersons(options),
-    getPerson: (id) => store.getPerson(id),
+    getPerson: (id) => ownerPerson(store, id),
     listPersonMessages: (id, limit) => store.listPersonMessages(id, limit),
     listPersonChats: (id, archived = false) => store.listChatsForPerson(id, { archived }),
     updatePerson: (id, patch) => store.updatePerson(id, patch),
@@ -1037,7 +1040,8 @@ export function createIntegrations({ store, runner, timelines = null, asks, netw
     }
     const results = [];
     for (const link of links) {
-      const person = store.listPersons({ source: "telegram" }).find((p) => p.external_id === String(link.external_chat));
+      const linkedTo = store.getIntegration(link.integration_id);
+      const person = store.findPerson(link.external_chat, linkedTo?.owner_user_id ? memberSource(linkedTo.owner_user_id) : "telegram");
       if (person && text) store.addPersonMessage({ personId: person.id, direction: "out", text, data: { chatId } });
       const channel = channels.get(link.integration_id);
       if (!channel) {
@@ -1073,7 +1077,7 @@ export function createIntegrations({ store, runner, timelines = null, asks, netw
     );
     const bot = preferOwnerBot();
     const ownerId = ownerChatOn(bot);
-    const account = [...channels.entries()].find(([, ch]) => ch.kind === "telegram_account");
+    const account = accountEntry();
     const fail = (where) => (error) => log.error?.(`[integrations] owner-ask ${where}: ${error.message}`);
     const send = () => {
       if (bot && ownerId) {
@@ -1102,6 +1106,15 @@ export function createIntegrations({ store, runner, timelines = null, asks, netw
     if (!channels.size) return;
     const chat = store.getChat(chatId);
     const question = questionFromEvent(event);
+    // A member's «answer for me» chat (member-account.mjs): only its final answer goes, to that person
+    // from the member's own account. Its questions stay in the member's own chat, never the owner's Telegram.
+    const behalf = behalfOf(store, chatId);
+    if (behalf) {
+      if (event.type === "run.finished" && !event.data?.retrying && !event.data?.continues && channels.has(behalf.integrationId)) {
+        deliverRun(chatId, [{ integration_id: behalf.integrationId, external_chat: behalf.key }]).catch((error) => log.error?.(`[integrations] member answer: ${error.message}`));
+      }
+      return;
+    }
     const links = store.linksForChat(chatId).filter((l) => channels.has(l.integration_id));
     if (question) {
       // An approval from a job the owner wrote (jobs/owner-jobs.mjs) does reach him: asks.mjs
@@ -1152,7 +1165,7 @@ export function createIntegrations({ store, runner, timelines = null, asks, netw
   
           const bot = preferOwnerBot();
           const ownerId = ownerChatOn(bot);
-          const account = [...channels.entries()].find(([, ch]) => ch.kind === "telegram_account");
+          const account = accountEntry();
   
           if (bot && ownerId) {
             ensureBotPaired(bot.id, ownerId);
@@ -1228,7 +1241,7 @@ export function createIntegrations({ store, runner, timelines = null, asks, netw
   const accountAlerted = new Map(); // integration id -> lastError already reported
   async function watchAccounts() {
     for (const [id, channel] of channels) {
-      if (channel.kind !== "telegram_account") continue;
+      if (!ownerAccount(channel)) continue;
       const { state, lastError } = channel.status || {};
       if (state !== "error") {
         accountAlerted.delete(id);
@@ -1254,7 +1267,13 @@ export function createIntegrations({ store, runner, timelines = null, asks, netw
     if (!integration.enabled) return;
     const factory = factories[integration.kind];
     if (!factory) return;
-    const channel = factory(integration, bridge);
+    // A member's own Telegram account runs on a bridge of its own (member-account.mjs).
+    const memberAccount = integration.kind === "telegram_account" && integration.owner_user_id;
+    const channel = factory(integration, memberAccount ? memberAccountBridge({ store, runner, integration, receive: (id, externalChat, opts) => {
+      const member = memberOf(store.getIntegration(id));
+      return member ? receiveForMember(id, externalChat, member, opts) : null;
+    }, log }) : bridge);
+    if (memberAccount) channel.member = integration.owner_user_id;
     channels.set(integration.id, channel);
     Promise.resolve(channel.start()).catch((error) => {
       channel.status.state = "error";
@@ -1301,6 +1320,7 @@ export function createIntegrations({ store, runner, timelines = null, asks, netw
     login: login || createAccountLogin({ proxy: telegramProxy }),
     // The host's default Telegram client app ({apiId, apiHash} or null); see telegram-app.mjs.
     telegramApp,
+    saveTelegramApp,
     kinds: { ...Object.fromEntries(Object.entries(BOT_KINDS).map(([k, v]) => [k, v.label])), telegram_account: "اکانت تلگرام" },
 
     startAll() {
@@ -1329,16 +1349,18 @@ export function createIntegrations({ store, runner, timelines = null, asks, netw
       return view(store.getIntegration(integration.id));
     },
 
-    add(kind, { name, secret, settings }) {
-      const integration = store.createIntegration({ kind, name, secret, settings });
+    add(kind, { name, secret, settings, ownerUserId = null }) {
+      const integration = store.createIntegration({ kind, name, secret, settings, ownerUserId });
       startChannel(integration);
       return view(store.getIntegration(integration.id));
     },
 
     find: (id) => store.getIntegration(id),
     // The newest Telegram account integration of this Telegram user, if one is here already.
-    accountFor: (meId) =>
-      store.listIntegrations().filter((i) => i.kind === "telegram_account" && String(i.settings?.me?.id || "") === String(meId)).at(-1) || null,
+    accountFor: (meId, userId = null) =>
+      store.listIntegrations({ userId }).filter((i) => i.kind === "telegram_account" && String(i.settings?.me?.id || "") === String(meId)).at(-1) || null,
+    // Is this Telegram user connected here already, by anyone (the owner or a member)?
+    accountTaken: (meId) => store.listIntegrations().some((i) => i.kind === "telegram_account" && String(i.settings?.me?.id || "") === String(meId)),
 
     // A fresh session for an existing Telegram account integration; links and settings stay
     //. Two integrations of one user would run one account twice (AUTH_KEY_DUPLICATED).
@@ -1440,7 +1462,7 @@ export function createIntegrations({ store, runner, timelines = null, asks, netw
     // A session took a colleague's issue over without writing to them (POST …/persons/:id/session-note).
     sessionNote(personId, text) {
       const id = accountEntry()?.[0];
-      const person = store.getPerson(personId);
+      const person = ownerPerson(store, personId);
       if (!id || !person) return false;
       desk.ownerLine(id, String(person.external_id), { text: String(text || ""), by: "session", person, sent: false, claim: true });
       return true;
@@ -1458,7 +1480,7 @@ export function createIntegrations({ store, runner, timelines = null, asks, netw
 
 // The first connected Telegram account: its client goes to the agent tools, its profile to the sidebar.
 function runningAccount(channels) {
-  for (const channel of channels) if (channel.kind === "telegram_account" && channel.client && channel.status.state === "polling") return channel;
+  for (const channel of channels) if (channel.kind === "telegram_account" && !channel.member && channel.client && channel.status.state === "polling") return channel;
   return null;
 }
 
@@ -1484,7 +1506,9 @@ export function integrationRoutes(app, integrations, { fillNames = null } = {}) 
     const result = await integrations.handleBotWebhook(c.req.param("id"), update, c.req.header("x-telegram-bot-api-secret-token") || "");
     return c.json({ ok: result.ok }, result.status);
   });
-  app.get("/api/integrations", (c) => c.json({ integrations: integrations.list(), kinds: integrations.kinds }));
+  // A member's own Telegram account is theirs alone (member-account.mjs): not on this list, not changed here.
+  const memberAccount = (integ) => integ?.kind === "telegram_account" && Boolean(integ.owner_user_id || integ.ownerUserId);
+  app.get("/api/integrations", (c) => c.json({ integrations: integrations.list().filter((i) => !memberAccount(i)), kinds: integrations.kinds }));
   // A member's own messenger bots (owner's plan 2026-12-06, step 3): a Telegram or Bale bot of their
   // own, paired to their own assistant. They see and change only theirs; the owner's never appear.
   const memberOf = (c) => c.get?.("authUser") || null;
@@ -1522,6 +1546,14 @@ export function integrationRoutes(app, integrations, { fillNames = null } = {}) 
   app.delete("/api/me/messengers/:id", (c) => (ownBot(c) && integrations.remove(c.req.param("id")) ? c.json({ ok: true }) : c.json({ error: "not found" }, 404)));
   // The list carries no message history: with it the response was ~8MB for 70 people and the
   // Telegram page came up empty behind the CDN (2026-09-24). History has its own endpoint.
+  // A member's own Telegram people (member-account.mjs) do not exist here, not even by id.
+  const hideMemberPerson = async (c, next) => {
+    const person = integrations.store.getPerson(c.req.param("id"));
+    if (person && !ownerPerson(integrations.store, person.id)) return c.json({ error: "not found" }, 404);
+    return next();
+  };
+  app.use("/api/telegram/persons/:id", hideMemberPerson);
+  app.use("/api/telegram/persons/:id/*", hideMemberPerson);
   app.get("/api/telegram/persons", (c) => c.json({
     persons: integrations.bridge.listPersons({ query: c.req.query("q") || "", category: c.req.query("category") || null })
       .map(({ history, history_json, access_json, meta_json, ...person }) => person),
@@ -1600,7 +1632,7 @@ export function integrationRoutes(app, integrations, { fillNames = null } = {}) 
   app.post("/api/telegram/threads/:id/join", async (c) => {
     const { store, runner } = integrations;
     const body = await c.req.json().catch(() => ({}));
-    const person = store.getPerson(String(body.person || ""));
+    const person = ownerPerson(store, String(body.person || ""));
     if (!person) return c.json({ error: "شخص پیدا نشد" }, 404);
     if (!watching(person)) return c.json({ error: "واچر این شخص خاموش است" }, 409);
     const chatId = await integrations.desk.setWatch(person.id, true);
@@ -1669,12 +1701,23 @@ export function integrationRoutes(app, integrations, { fillNames = null } = {}) 
     }
   });
   app.patch("/api/integrations/:id", async (c) => {
+    if (memberAccount(integrations.find(c.req.param("id")))) return c.json({ error: "not found" }, 404);
     const updated = integrations.update(c.req.param("id"), await c.req.json().catch(() => ({})));
     return updated ? c.json({ integration: updated }) : c.json({ error: "not found" }, 404);
   });
   // Whether this server has a default Telegram app, so the form can ask for the phone only. The ids
   // themselves never reach the browser.
   app.get("/api/integrations/telegram-account/app", (c) => c.json({ preset: Boolean(integrations.telegramApp?.()) }));
+  // The install's Telegram app, set once by the owner or an admin so everyone's account login needs only
+  // a phone. Write-only: the ids are never sent back.
+  app.put("/api/integrations/telegram-account/app", async (c) => {
+    const body = await c.req.json().catch(() => ({}));
+    if (!validTelegramApp(body.apiId, body.apiHash)) return c.json({ error: "api_id و api_hash (از my.telegram.org) درست نیست", errorEn: "api_id and api_hash (from my.telegram.org) are not valid" }, 400);
+    if (!integrations.saveTelegramApp) return c.json({ error: "not available" }, 501);
+    integrations.saveTelegramApp({ apiId: String(body.apiId), apiHash: String(body.apiHash) });
+    return c.json({ preset: true });
+  });
+  memberAccountRoutes(app, integrations);
   // Telegram account login: the owner types phone, code and (if set) 2FA password in the UI. api_id
   // and api_hash come from the form when typed there, else from the server's default app.
   app.post("/api/integrations/telegram-account/login", async (c) => {
@@ -1716,7 +1759,7 @@ export function integrationRoutes(app, integrations, { fillNames = null } = {}) 
     }
   });
 
-  app.delete("/api/integrations/:id", (c) => (integrations.remove(c.req.param("id")) ? c.json({ ok: true }) : c.json({ error: "not found" }, 404)));
+  app.delete("/api/integrations/:id", (c) => (!memberAccount(integrations.find(c.req.param("id"))) && integrations.remove(c.req.param("id")) ? c.json({ ok: true }) : c.json({ error: "not found" }, 404)));
 }
 
 /** Agent persona for /agent coverage: the person's access.agent when it may serve a colleague. */

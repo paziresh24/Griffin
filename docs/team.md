@@ -17,8 +17,11 @@ Everything here lives in **Settings → Account & security → Team** (`#/settin
 | Set someone's access and limits | everyone | members and viewers | — | — |
 | See everyone's usage and the change log | yes | yes | own usage only | own usage only |
 | Read another person's chat | any chat | only if shared with them | only if shared with them | only if shared with them |
-| Install settings, engines, secrets, Telegram account, peers, incidents, workbench | yes | — | — | — |
-| Sign a person out everywhere, reset their 2FA | yes | — | — | — |
+| Engine accounts and sign-ins, usage and quota, advanced configuration | yes | yes, never a secret's value | — | — |
+| The owner's own switches (who may sign in, 2FA rule, guards, network) | yes | — | — | — |
+| Secrets vault, the owner's Telegram, MCP, agents, knowledge, peers, incidents, workbench | yes | — | — | — |
+| Sign a person out everywhere, reset their 2FA | everyone | members and viewers | — | — |
+| Their own Telegram account | yes (the install's) | their own | their own | — |
 
 The owner is not a row in the users table, so nobody can demote or delete the owner. An admin cannot
 create, change or remove another admin, and cannot change their own role.
@@ -59,7 +62,10 @@ the person who owns the main chat. Runs from before this feature are filled in o
 the server starts on the new version.
 
 A Claude subscription has no dollar price. The **Usage** tab therefore shows tokens, and each person's
-share of the install's tokens over the last 7 days. Plan windows stay on the owner's **Usage & limits** page.
+share of the install's tokens over the last 7 days. It also shows each person's part of every
+subscription window (5-hour and weekly): the window's use, multiplied by their share of this install's
+tokens on that account since the window opened. An account that other installs also use therefore
+shows a higher share than it really is.
 
 Limits per person (empty = no limit):
 
@@ -125,6 +131,8 @@ outside person through a code sent to their Telegram.
 - it cannot go to a viewer. Only the owner can move a chat into the owner's own chats, because the
   owner's chain runs with full tools;
 - it cannot move while it is running;
+- a person's files are kept per person (`WORKSPACE/users/<id>`), not per chat, so nothing on disk is
+  moved. A chat on a repo keeps its worktree, and the new owner's runs can reach it;
 - ownership moves, together with its side chats. The worktree and files stay where they are. Its
   folder group and its shares are dropped, so the new owner decides those. Past runs still count for
   whoever ran them;
@@ -135,18 +143,53 @@ When you delete a person you can first move all their chats to someone else (the
 **Leaving the team**, or `DELETE /api/users/:id?transferTo=<id>|owner`). Without that, their chats
 are kept but appear in nobody's list. `?deleteChats=1` deletes them.
 
+## What an admin runs, and never sees
+
+An admin opens **Engines** (accounts, sign-ins, models), **Usage & quota**, **Advanced configuration**
+and **Features**. Every answer an admin gets on those routes goes through `scrubSecrets`
+(`users.mjs`): key, token, password and cookie fields are removed, and a URL keeps its host but loses
+the user and password in it. An admin can *replace* a key (`PUT /api/providers/:id/key`), but never
+read one. An admin can point an account at another address or proxy only together with a new key, so
+a stored key is never sent to an address the admin chose.
+
+These configuration keys stay the owner's own and are hidden from an admin, who cannot change them:
+`SETUP_ACCESS`, `INSTALL_MODE`, `REQUIRE_2FA`, `PUBLIC_URL`, `OWNER_INFISICAL_PROJECTS`,
+`OWNER_CHAT_TOOLS`, `PLAN_APPROVAL`, the `NETWORK*` keys, `PEER_SELF_SERVE`, `KNOWLEDGE_AUTO_APPROVE`,
+`TELEGRAM_DM_MODE`, `MODULES`, and every `*_GUARD`. The secrets vault, other admins, the owner's
+account and the owner's Telegram stay with the owner. Messengers, MCP, agents, knowledge and the
+health page are the owner's too.
+
 ## Messengers are separate per person
 
 - A person's own Telegram or Bale **bot** (Settings → My messengers) reaches only that person's
   assistant and chats. The owner's questions, notices and job reports never go through it. Other
   people cannot list, change or remove it.
 - The owner's **Telegram account** integration, its people and contacts, the Telegram module and its
-  inbox are owner-only. No app user role reaches `/api/integrations`, `/api/telegram/*` or the
+  inbox are owner-only. No app user role reaches `/api/integrations` (an admin only its write-only Telegram app setting), `/api/telegram/*` or the
   Telegram module's pages, and the modules list only ever shows a person their own jobs.
-- People cannot connect a personal Telegram **user account** (a login, not a bot). The install's
-  Telegram account has a single session and a single people/inbox/desk model, all tied to the owner.
-  Keeping it apart per person would need a separate MTProto session, contact list, desk and watch list
-  for each person. Until that exists, a person who wants Telegram uses their own bot.
+- Each person can connect their own Telegram **user account** (Settings → Account → My Telegram
+  account): phone, code, and their two-step password if they have one. It runs the same account
+  channel as the owner's account (`telegram-account.mjs`), with a bridge of its own
+  (`integrations/member-account.mjs`):
+  - **Session:** its own session, stored in its own integration row the same way as the owner's,
+    marked with the person's id (`owner_user_id`). The owner's integrations page does not list it, and
+    the owner's routes can neither change it nor remove it. One Telegram account belongs to one person
+    on an install: connecting an account that someone else already uses answers 409.
+  - **People:** the people who write to it are stored under their own source, `telegram:u:<userId>`,
+    so the owner's people list, desk, watchers and inbox never see them, and nor does any teammate.
+  - **Saved Messages:** a message that starts with `/ask` or `.` goes to their own assistant, in their
+    own chat. The reply comes back to Saved Messages.
+  - **Answer for me:** off for everyone by default. For a person it is turned on for, their messages go
+    into one chat of the member's (`تلگرام: <name>`). The assistant's final answer is sent from the
+    member's account, and status lines and questions are never sent. When the member writes in that
+    conversation themselves, the assistant stops.
+  - **Runs** are the member's: they count toward the member's limits, and a run over a limit sends
+    nothing. Turning off the person's *messengers* section closes these routes, and the account then
+    answers nobody.
+  - The `api_id`/`api_hash` app comes from the install: the owner or an admin sets it once under
+    Team → Defaults (`PUT /api/integrations/telegram-account/app`, write-only). A person can also
+    enter their own.
+  - Disconnecting ends the session and removes their Telegram people. Their chats stay theirs.
 
 ## Change log
 
@@ -166,3 +209,7 @@ continues. Each entry shows who did it, to whom and when. Names are kept as they
 | `POST /api/team/chats/:id/transfer` `{ to }` | the chat's owner, admin, owner |
 | `POST /api/team/chats/:id/continue` | someone it is shared with as "continue" (not a viewer) |
 | `POST /api/auth/invite` `{ code }` | anyone holding a valid invite (rate-limited) |
+| `POST /api/users/:id/sign-out`, `POST /api/users/:id/2fa/reset` | owner, admin (not on admins or themselves) |
+| `/api/providers*`, `/api/config`, `/api/usage*`, `PUT /api/engine-switch`, `POST /api/admin/restart` | owner, admin (answers scrubbed) |
+| `GET/PUT /api/integrations/telegram-account/app` | owner, admin |
+| `/api/me/telegram-account*` (login, PATCH, DELETE, people) | that person only |

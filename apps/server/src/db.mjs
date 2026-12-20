@@ -2750,7 +2750,9 @@ export function openStore(file, { seedProvider, coalesceMs = Number(process.env.
       return row && named({ ...row, access: JSON.parse(row.access_json), history: JSON.parse(row.history_json), meta: JSON.parse(row.meta_json || "{}") });
     },
     listPersons({ source = null, query = "", category = null } = {}) {
-      const rows = db.prepare(`SELECT * FROM persons WHERE (? IS NULL OR source = ?) AND (? = '' OR display_name LIKE '%' || ? || '%' OR fa_name LIKE '%' || ? || '%' OR username LIKE '%' || ? || '%' OR external_id = ?) AND (? IS NULL OR category = ?) ORDER BY updated_at DESC`).all(source, source, query, query, query, query, query, category, category);
+      // No source: the owner's people only — a member's own Telegram people (source telegram:u:<id>,
+      // integrations/member-account.mjs) are theirs and never listed here.
+      const rows = db.prepare(`SELECT * FROM persons WHERE ((? IS NULL AND source NOT LIKE 'telegram:u:%') OR source = ?) AND (? = '' OR display_name LIKE '%' || ? || '%' OR fa_name LIKE '%' || ? || '%' OR username LIKE '%' || ? || '%' OR external_id = ?) AND (? IS NULL OR category = ?) ORDER BY updated_at DESC`).all(source, source, query, query, query, query, query, category, category);
       return rows.map((row) => named({ ...row, access: JSON.parse(row.access_json), history: JSON.parse(row.history_json), meta: JSON.parse(row.meta_json || "{}") }));
     },
     // One person by Telegram id, without scanning (and parsing the history of) everyone.

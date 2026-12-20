@@ -62,7 +62,8 @@ import { hasLiveBorrower, treeBorrowers, treeOwnerId, treeToRelease } from "./tr
 import { chatTreeState, cleanupChatWorktree, currentWorktree, ensureChatWorktree, isValidRepoName, listRepos, parkedTrees, shortId, staleTreeChats, sweepChatWorktrees, switchChatWorktree, worktreeCreationSettled } from "./worktrees.mjs";
 import { brokerGitTools, createRepoChatTools, PUSH_UNAVAILABLE, repoRules } from "./repo-tools.mjs";
 import { createIntegrations, integrationRoutes } from "./integrations/manager.mjs";
-import { readTelegramApp } from "./integrations/telegram-app.mjs";
+import { ownerPerson } from "./integrations/member-account.mjs";
+import { readTelegramApp, writeTelegramApp } from "./integrations/telegram-app.mjs";
 import { createJobs } from "./jobs/index.mjs";
 import { jobRoutes } from "./jobs/routes.mjs";
 import { createJobTools } from "./jobs/tools.mjs";
@@ -83,7 +84,7 @@ import { createLocalTools } from "./providers/local-tools.mjs";
 import { canUserAccessChat, userIdFromCaller } from "./users.mjs";
 import { gateRunner, narrowTools, openTeam, policyOf } from "./team.mjs";
 import { createTeamAsk } from "./team-ask.mjs";
-import { createMemberSpaces, memberEngines, memberPersona, memberRepos, networkMemberFor, networkMembers } from "./member-space.mjs";
+import { createMemberSpaces, memberEngines, memberAgentView, memberPersona, memberRepos, networkMemberFor, networkMembers } from "./member-space.mjs";
 import { createMcpClientManager } from "./mcp-client-tools.mjs";
 import { buildSkills } from "./skills-map.mjs";
 import { RELATED_TOOL, channelOf, createPeerChatTools, createRelatedTool, lastHop, openWorkFor, relatedRules, thirdPartyKey } from "./related.mjs";
@@ -4295,6 +4296,7 @@ const integrations = createIntegrations({
   // A burst of a colleague's messages waits this long after the latest one and becomes one turn.
   burstMs: Number(genv("TG_BURST_SECONDS", "45")) * 1000,
   telegramApp: () => readTelegramApp(DATA),
+  saveTelegramApp: (app) => writeTelegramApp(DATA, app),
   // TELEGRAM_FILES=off: messengers get text only; read per answer, so it is live.
   sendFiles: () => genv("TELEGRAM_FILES", "on") !== "off",
   // /model from the messengers (bots.mjs → manager.mjs modelMenu): the models this chat may run on.
@@ -4775,8 +4777,9 @@ watchHandoffs({
 // Griffin can tell whether it already knew (a machine signal covered it) or it was a miss.
 store.bus.on("person.message", ({ personId, direction, text }) => {
   if (opsRoom.mode === "off" || direction !== "in") return;
-  const person = store.getPerson(personId);
-  if (!isTeamReport(person, text)) return;
+  // A member's own Telegram people are theirs, never the owner's ops signals.
+  const person = ownerPerson(store, personId);
+  if (!person || !isTeamReport(person, text)) return;
   const change = incidents.recordHuman({ personId, name: person.display_name, text });
   if (change) opsRoom.push([change]);
 });
@@ -6239,22 +6242,19 @@ const app = createApp({
     api.get("/api/health", async (c) => c.json(await health()));
     // `route`: the engine/model an unpinned chat of this agent runs on now (its own provider may be off),
     // so the model and effort menus open on that engine, not on a turned-off one (owner 2026-10-16).
-    api.get("/api/agents", (c) => {
-      // A member's mother agent is their own assistant (member-space.mjs): its name, not the owner's.
-      const member = c.get("authUser");
-      const persona = member ? memberPersona(store.getAppUser(member.id)) : null;
-      return c.json({
-        agents: store.listAgentProfiles().map((p) => {
-          const { provider, model } = routeModel({ agent: p.id, caller: "owner" });
-          const view = { ...publicProfile(p), route: { provider, model } };
-          return persona && p.id === DEFAULT_AGENT ? { ...view, label: persona.name, ...(persona.logo ? { icon: persona.logo } : {}) } : view;
-        }),
-      });
-    });
+    // An app user (a team member, admin or viewer) sees an agent as they meet it: their own assistant's
+    // name and logo for the main agent (member-space.mjs), its engine and model — never the owner's
+    // instructions, tools or who else may call it.
+    const agentViewFor = (member, p) => {
+      const { provider, model } = routeModel({ agent: p.id, caller: "owner" });
+      const view = { ...publicProfile(p), route: { provider, model } };
+      return member ? memberAgentView(view, memberPersona(store.getAppUser(member.id)), p.id === DEFAULT_AGENT) : view;
+    };
+    api.get("/api/agents", (c) => c.json({ agents: store.listAgentProfiles().map((p) => agentViewFor(c.get("authUser"), p)) }));
     api.get("/api/agents/:id", (c) => {
       const profile = store.getAgentProfile(c.req.param("id"));
       if (!profile) return c.json({ error: "not found" }, 404);
-      return c.json({ agent: publicProfile(profile) });
+      return c.json({ agent: agentViewFor(c.get("authUser"), profile) });
     });
     const apiCatalogNames = async () =>
       uniqueTools([

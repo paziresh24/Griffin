@@ -474,7 +474,7 @@ export function UsersSection() {
                     >
                       <Link2 className="size-4" />
                     </button>
-                    {owner ? <button
+                    {manageable(u) ? <button
                       type="button"
                       disabled={busy}
                       onClick={() => signOut(u)}
@@ -484,7 +484,7 @@ export function UsersSection() {
                     >
                       <LogOut className="size-4" />
                     </button> : null}
-                    {owner && (u.security?.twoStep || u.security?.passkeys) ? (
+                    {manageable(u) && (u.security?.twoStep || u.security?.passkeys) ? (
                       <button
                         type="button"
                         disabled={busy}

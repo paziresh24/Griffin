@@ -164,6 +164,27 @@ function createTeam(store) {
       const lastAt = rows.reduce((m, r) => (r.lastAt && (!m || r.lastAt > m) ? r.lastAt : m), null);
       return { ...windows, topModels: [...byModel.values()].sort((a, b) => b.tokens - a.tokens).slice(0, 5), lastRunAt: lastAt };
     },
+    /**
+     * A person's part of each subscription window (Claude 5-hour and weekly): the window's use times
+     * their share of this install's tokens on that account since the window opened. userId null = the owner.
+     * ponytail: counts only this install's runs; an account shared with other installs reads high.
+     */
+    windowShares(userId, plans = [], now = Date.now()) {
+      const out = [];
+      for (const plan of plans) {
+        for (const w of plan?.windows || []) {
+          const percentage = Number(w?.percentage);
+          const resetAt = Number(w?.resetAt);
+          if (!Number.isFinite(percentage) || !Number.isFinite(resetAt) || resetAt <= now) continue;
+          const span = /۵|5/.test(String(w.label || "")) ? 5 * 3600_000 : 7 * DAY;
+          const since = new Date(resetAt - span).toISOString();
+          const all = Number(db.prepare("SELECT COALESCE(SUM(tokens), 0) AS t FROM runs WHERE provider = ? AND started_at >= ?").get(plan.id, since).t);
+          const mine = Number(db.prepare(`SELECT COALESCE(SUM(tokens), 0) AS t FROM runs WHERE provider = ? AND started_at >= ? AND ${userId ? "user_id = ?" : "user_id IS NULL"}`).get(plan.id, since, ...(userId ? [userId] : [])).t);
+          out.push({ account: plan.id, label: plan.label || plan.id, window: w.label, percentage, resetAt, share: all ? Math.round((percentage * mine) / all * 10) / 10 : 0 });
+        }
+      }
+      return out;
+    },
     /** Every token of the install in a window (owner + users): the share a person took of it. */
     installTokens(ms, now = Date.now()) {
       return Number(db.prepare("SELECT COALESCE(SUM(tokens), 0) AS t FROM runs WHERE started_at >= ?").get(sinceIso(ms, now)).t);
@@ -293,20 +314,35 @@ function notify(store, userId, text, chatId = null) {
  * a chat's shares, transfer and «continue». users.mjs's guard decides which roles reach which route;
  * each handler still checks the chat or person it touches.
  */
-export function registerTeamRoutes(app, { store, readJson, isActive = () => false, publicChat = (_s, chat) => chat }) {
+export function registerTeamRoutes(app, { store, readJson, isActive = () => false, publicChat = (_s, chat) => chat, usage = null }) {
   const team = openTeam(store);
+  // The install's subscription accounts with their windows (index.mjs usage), read at most once a minute.
+  let plansAt = 0;
+  let plansCache = [];
+  const plans = async () => {
+    if (!usage || Date.now() - plansAt < 60_000) return plansCache;
+    plansAt = Date.now();
+    try {
+      const report = await Promise.race([usage(), new Promise((resolve) => setTimeout(() => resolve(null), 4000).unref?.())]);
+      if (report) plansCache = (report.providers || []).filter((p) => p?.windows?.length).map((p) => ({ id: p.id, label: p.label, windows: p.windows }));
+    } catch {
+      /* the last reading stands */
+    }
+    return plansCache;
+  };
   const actorOf = (c) => c.get?.("authUser") || null;
   const manager = (c) => ["owner", "admin"].includes(roleOf(actorOf(c)));
   const person = (row) => ({ id: row.id, displayName: row.display_name, username: row.username, role: ROLES.includes(row.role) ? row.role : "member", enabled: Boolean(row.enabled) });
   const activeOf = (userId) => team.rootChatsOf(userId).filter((id) => isActive(id)).length;
 
-  app.get("/api/team/me", (c) => {
+  app.get("/api/team/me", async (c) => {
     const actor = actorOf(c);
     const row = actor ? store.getAppUser(actor.id) : null;
     return c.json({
       role: roleOf(actor),
       policy: row ? policyOf(row) : null,
       usage: team.summary(actor?.id || null),
+      windows: team.windowShares(actor?.id || null, await plans()),
       active: actor ? activeOf(actor.id) : null,
       install: { day: team.installTokens(DAY), week: team.installTokens(7 * DAY) },
     });
@@ -321,11 +357,12 @@ export function registerTeamRoutes(app, { store, readJson, isActive = () => fals
   // Names to share with or transfer to: everyone enabled on this install, the owner first.
   app.get("/api/team/people", (c) => c.json({ people: [{ id: "owner", displayName: "مالک نصب", role: "owner", enabled: true }, ...store.listAppUsers().filter((r) => r.enabled).map(person)] }));
 
-  app.get("/api/team/usage", (c) => {
+  app.get("/api/team/usage", async (c) => {
     if (!manager(c)) return c.json({ error: "owner or admin access required" }, 403);
+    const known = await plans();
     const people = [
-      { id: null, displayName: "مالک نصب", role: "owner", enabled: true, ...team.summary(null), active: null, policy: null },
-      ...store.listAppUsers().map((row) => ({ ...person(row), lastLoginAt: row.last_login_at || null, policy: policyOf(row), ...team.summary(row.id), active: activeOf(row.id) })),
+      { id: null, displayName: "مالک نصب", role: "owner", enabled: true, ...team.summary(null), windows: team.windowShares(null, known), active: null, policy: null },
+      ...store.listAppUsers().map((row) => ({ ...person(row), lastLoginAt: row.last_login_at || null, policy: policyOf(row), ...team.summary(row.id), windows: team.windowShares(row.id, known), active: activeOf(row.id) })),
     ];
     return c.json({ people, install: { day: team.installTokens(DAY), week: team.installTokens(7 * DAY), month: team.installTokens(30 * DAY) } });
   });

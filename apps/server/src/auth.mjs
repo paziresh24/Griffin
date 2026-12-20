@@ -588,21 +588,31 @@ export function createAuth({
 
       // The owner, for one member: sign them out of every device, or reset their second step (a lost
       // phone) so their next sign-in sets it up again. Only the owner's own login cookie.
+      // The owner, or a team admin for a member or viewer (never another admin, never themselves).
+      async function teamManagerFor(c, row) {
+        if (await session(c)) return { actor: null, denied: null };
+        const state = await userSession(c);
+        if (!state) return { denied: c.json({ error: "unauthorized" }, 401) };
+        if (state.row.role !== "admin" || !row || row.role === "admin" || row.id === state.row.id) return { denied: c.json({ error: "owner access required" }, 403) };
+        return { actor: state.user, denied: null };
+      }
       app.post("/api/users/:id/sign-out", async (c) => {
-        const { denied } = await requireOwnerSession(c);
-        if (denied) return denied;
         const row = store.getAppUser?.(c.req.param("id"));
+        const { actor, denied } = await teamManagerFor(c, row);
+        if (denied) return denied;
         if (!row) return c.json({ error: "کاربر پیدا نشد." }, 404);
         store.updateAppUser(row.id, { bumpSessionVersion: true });
+        openTeam(store).audit(actor, "user.signout", row.id, { targetName: row.display_name });
         return c.json({ ok: true });
       });
       app.post("/api/users/:id/2fa/reset", async (c) => {
-        const { denied } = await requireOwnerSession(c);
-        if (denied) return denied;
         const row = store.getAppUser?.(c.req.param("id"));
+        const { actor, denied } = await teamManagerFor(c, row);
+        if (denied) return denied;
         if (!row) return c.json({ error: "کاربر پیدا نشد." }, 404);
         resetMemberTwoStep(row.id);
         store.updateAppUser(row.id, { bumpSessionVersion: true });
+        openTeam(store).audit(actor, "user.2fa_reset", row.id, { targetName: row.display_name });
         return c.json({ ok: true });
       });
 

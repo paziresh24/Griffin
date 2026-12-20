@@ -138,12 +138,13 @@ export const FIRST_SECTION = "health";
 export const DEFAULT_SECTION = "providers";
 
 const MEMBER_SECTIONS = new Set(["appearance", "account"]);
-// admin: a team admin (server team.mjs) also has «تیم».
+// admin: a team admin (server users.mjs) also has «تیم» and runs the install: engines, usage, configuration.
+const ADMIN_SECTIONS = new Set(["users", "providers", "tokens", "config", "features"]);
 export const pagesFor = (hub = false, member = false, admin = false) =>
   SETTINGS_PAGES.map((page) => ({
     ...page,
     sections: page.sections.filter((s) => {
-      if (member) return MEMBER_SECTIONS.has(s.id) || (admin && s.id === "users");
+      if (member) return MEMBER_SECTIONS.has(s.id) || (admin && ADMIN_SECTIONS.has(s.id));
       return hub || !s.hubOnly;
     }),
   })).filter((page) => page.sections.length > 0);

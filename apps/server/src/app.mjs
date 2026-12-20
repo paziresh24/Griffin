@@ -340,7 +340,7 @@ export function createApp({ store, runner, heldToDefaults = () => false, modelUn
   app.use("/api/chats/:id", enforceChatOwner);
   app.use("/api/chats/:id/*", enforceChatOwner);
   registerUserRoutes(app, { store, readJson, memberSpaces, isValidRepo, publicUrl, security: auth?.memberSecurity || null, isCentral: () => genv("INSTALL_MODE", "") === "central" });
-  registerTeamRoutes(app, { store, readJson, isActive: (id) => Boolean(runner.isActive?.(id)), publicChat: (s, chat) => publicChat(s, chat) });
+  registerTeamRoutes(app, { store, readJson, isActive: (id) => Boolean(runner.isActive?.(id)), publicChat: (s, chat) => publicChat(s, chat), usage });
   // The running version and what changed (the web shows the news once after an update).
   let changes;
   app.get("/api/version", (c) => {
