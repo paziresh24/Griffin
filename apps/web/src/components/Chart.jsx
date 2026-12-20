@@ -6,7 +6,7 @@ import { api } from "../api.js";
 import { useApiBase } from "../base.js";
 import { isRtlText, textDir } from "../dir.js";
 import { SourceBadge } from "./Tool.jsx";
-import { num, t } from "../i18n.js";
+import { locale, num, t } from "../i18n.js";
 
 // Categorical slots from the dataviz reference palette, validated against this app's card
 // surfaces (#ffffff light, #12161c dark): fixed order, never cycled.
