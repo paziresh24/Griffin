@@ -1,5 +1,5 @@
-// The agents' network (owner 2026-10-17: «ایجنت دیسکاوری… بشه ایجنتای بقیه بچه ها رو دید و باهاشون چت کرد.
-// توی شبکه هر کس ایجنتایی که دیسکاور کرده رو به بقیه هم معرفی کنه»).
+// The agents' network: discover colleagues' agents, see them and chat with them; every member
+// introduces the agents it discovered to the others.
 //
 // Every install has a public card (/api/public/network/card) and lists the agents it is connected
 // to (/peers). Two installs connect with a handshake in which a token only ever travels to the
@@ -18,10 +18,10 @@
 //
 // A request the member did not finish within network_ask's wait (still working, or waiting for its
 // own owner's approval) is followed in the background, and its end wakes the chat that asked, the
-// way a delegated subtask does (2026-10-19: a colleague's agent asked Iris, got «auth-required», ended
-// its turn; Iris finished 12 minutes later and nobody on his side ever heard of it).
+// way a delegated subtask does (otherwise an asker that got «auth-required» ends its turn, the member
+// finishes minutes later, and nobody on the asking side ever hears of it).
 //
-// Presence (owner 2026-10-20: «ایجنتا نمیفهمن که ایجنتی در حال آپدیته … و سریع می‌رن سراغ تلگرام»): the card
+// Presence (agents must know a member is updating instead of rushing to Telegram): the card
 // says whether an install is ready or updating, a member that stops to restart tells the others
 // first (POST /status on SIGTERM, and «ready» when it is back), and every minute each member's card
 // is read, so «ready / updating / unreachable / down» is known before anyone asks. A message to a
@@ -93,6 +93,27 @@ export function allowedOrigin(raw, domains) {
   return domains.some((d) => host === d || host.endsWith(`.${d}`)) ? `https://${host}` : null;
 }
 
+// Second-level labels under a country TLD that are not a registrable name on their own (example.co.uk).
+const SHARED_SLD = new Set(["co", "com", "net", "org", "ac", "gov", "edu", "id", "sch"]);
+/**
+ * The registrable domain of an https URL, as the default network domain list: [] for an IP, a
+ * single-label host or anything not https.
+ * ponytail: a short heuristic, not the Public Suffix List; set NETWORK_DOMAINS when it guesses wrong.
+ */
+export function ownDomain(raw) {
+  let u;
+  try {
+    u = new URL(String(raw || "").trim());
+  } catch {
+    return [];
+  }
+  const host = u.hostname.toLowerCase();
+  if (u.protocol !== "https:" || !host.includes(".") || /^[\d.]+$/.test(host) || host.includes(":")) return [];
+  const labels = host.split(".");
+  const take = labels.length >= 3 && labels.at(-1).length === 2 && SHARED_SLD.has(labels.at(-2)) ? 3 : 2;
+  return [labels.slice(-take).join(".")];
+}
+
 /** "<agent> (<owner>)": how a member's peer user is labelled on this install. */
 const memberLabel = (theirs, id) => `${String(theirs.name || id).slice(0, 40)}${theirs.owner ? ` (${String(theirs.owner).slice(0, 36)})` : ""}`;
 
@@ -120,11 +141,13 @@ export const splitAgent = (raw) => {
 };
 
 export function createNetwork({ store, peerAuth, secrets, runner = null, env = {}, trustedProxies = DEFAULT_TRUSTED_PROXIES, publicUrl = () => "", brandColor = () => null, skills = () => null, enabled = () => true, admit = () => "auto", presence = () => ({}), members = () => [], fetchFn = globalThis.fetch, log = console, now = () => Date.now(), pollGapMs = 5_000, retryMs = 30_000, relinkMs = 20_000, probeMs = PROBE_MS, inboxDir = null, sendRoots = [] }) {
-  const domains = String(env.GRIFFIN_NETWORK_DOMAINS || "").split(",").map((d) => d.trim().toLowerCase()).filter(Boolean);
+  const configured = String(env.GRIFFIN_NETWORK_DOMAINS || "").split(",").map((d) => d.trim().toLowerCase()).filter(Boolean);
+  // Unset: the install's own registrable domain (PUBLIC_URL), read live so a later PUBLIC_URL counts.
+  const domains = () => (configured.length ? configured : ownDomain(publicUrl()));
   const seeds = String(env.GRIFFIN_NETWORK_SEEDS ?? "").split(",").map((s) => s.trim()).filter(Boolean);
   // Off (config NETWORK=off, e.g. a trial install beside the live one of the same owner): no card,
   // every hello and token refused, nothing asked — as if this install had no public address.
-  const self = () => (enabled() ? allowedOrigin(publicUrl(), domains) : null);
+  const self = () => (enabled() ? allowedOrigin(publicUrl(), domains()) : null);
   const agents = () => store.getKv(KV) || {};
   const saveAgent = (id, patch) => {
     const all = agents();
@@ -173,11 +196,11 @@ export function createNetwork({ store, peerAuth, secrets, runner = null, env = {
   }
   async function syncCard(id) {
     const a = agents()[id];
-    const origin = allowedOrigin(a?.url, domains);
+    const origin = allowedOrigin(a?.url, domains());
     if (!origin) return;
     const token = secrets.get(secretName(id));
     const theirs = await getJson(`${origin}/api/public/network/card`, token ? { headers: { authorization: `Bearer ${token}` } } : {});
-    if (allowedOrigin(theirs?.url, domains) !== origin) throw new Error("card address mismatch");
+    if (allowedOrigin(theirs?.url, domains()) !== origin) throw new Error("card address mismatch");
     followLabel(id, theirs);
     saveAgent(id, { name: theirs.name || a.name, latin: theirs.latin || a.latin, owner: theirs.owner || a.owner, product: theirs.product || a.product, color: safeColor(theirs.color), skills: cleanSkills(theirs.skills), members: cleanMembers(theirs.agents), lastSeen: new Date(now()).toISOString(), lastError: null });
     try {
@@ -189,17 +212,17 @@ export function createNetwork({ store, peerAuth, secrets, runner = null, env = {
   }
   // A member whose public name moved (its old name answers GETs with a redirect, app.mjs OLD_HOSTS):
   // follow it once, check the new name's card says so itself, and carry the entry over — the token
-  // we hold, the logo — so the list does not keep a dead twin (2026-10-24: karsara-* → griffin-*).
+  // we hold, the logo — so the list does not keep a dead twin (e.g. a fleet of installs renamed).
   async function movedTo(id) {
     const a = agents()[id];
-    const origin = allowedOrigin(a?.url, domains);
+    const origin = allowedOrigin(a?.url, domains());
     if (!origin) return null;
     const res = await fetchFn(`${origin}/api/public/network/card`, { headers: { accept: "application/json" }, signal: AbortSignal.timeout(15_000), redirect: "manual" });
     if (![301, 302, 307, 308].includes(res.status)) return null;
-    const to = allowedOrigin(new URL(res.headers.get("location") || "", origin).origin, domains);
+    const to = allowedOrigin(new URL(res.headers.get("location") || "", origin).origin, domains());
     if (!to || to === origin || to === self()) return null;
     const theirs = await getJson(`${to}/api/public/network/card`);
-    if (allowedOrigin(theirs?.url, domains) !== to) return null;
+    if (allowedOrigin(theirs?.url, domains()) !== to) return null;
     const newId = agentId(new URL(to).host);
     store.setKv(MOVED, { ...(store.getKv(MOVED) || {}), [id]: newId });
     const all = agents();
@@ -216,8 +239,8 @@ export function createNetwork({ store, peerAuth, secrets, runner = null, env = {
     return newId;
   }
   // Is the peer user `userId` (a token this install gave) the member now at `host`? Its own id, or an
-  // id it moved from: the token stays named after the old address (2026-10-27: every karsara-* → griffin-*
-  // member had its usage reports refused with 403 for three days). A move this install did not follow
+  // id it moved from: the token stays named after the old address (otherwise a renamed
+  // member has its usage reports refused with 403). A move this install did not follow
   // itself is checked the same way movedTo does: the old address must redirect to `host`.
   const notMoved = new Map(); // old id -> when it last did not redirect (no fetch per request)
   async function memberIs(userId, host) {
@@ -229,14 +252,14 @@ export function createNetwork({ store, peerAuth, secrets, runner = null, env = {
     const moved = store.getKv(MOVED) || {};
     if (moved[old]) return moved[old] === id;
     if (now() - (notMoved.get(old) || 0) < 3600_000) return false;
-    for (const d of domains) {
+    for (const d of domains()) {
       const suffix = `-${agentId(d)}`;
       const label = old.endsWith(suffix) ? old.slice(0, -suffix.length) : "";
-      const origin = /^[a-z0-9][a-z0-9-]*$/.test(label) ? allowedOrigin(`https://${label}.${d}`, domains) : null;
+      const origin = /^[a-z0-9][a-z0-9-]*$/.test(label) ? allowedOrigin(`https://${label}.${d}`, domains()) : null;
       if (!origin) continue;
       try {
         const res = await fetchFn(`${origin}/api/public/network/card`, { headers: { accept: "application/json" }, signal: AbortSignal.timeout(15_000), redirect: "manual" });
-        const to = [301, 302, 307, 308].includes(res.status) ? allowedOrigin(new URL(res.headers.get("location") || "", origin).origin, domains) : null;
+        const to = [301, 302, 307, 308].includes(res.status) ? allowedOrigin(new URL(res.headers.get("location") || "", origin).origin, domains()) : null;
         if (to && agentId(new URL(to).host) === id) {
           store.setKv(MOVED, { ...(store.getKv(MOVED) || {}), [old]: id });
           return true;
@@ -248,9 +271,8 @@ export function createNetwork({ store, peerAuth, secrets, runner = null, env = {
     notMoved.set(old, now());
     return false;
   }
-  // A new name for a member the owner already admitted (2026-11-30: karsara-* → griffin-* made seven
-  // colleagues «strangers» held for approval; their tokens never worked and reports stopped for six
-  // days). Proven the way memberIs proves it: an enabled member's old address answers with a redirect to
+  // A new name for a member the owner already admitted (a renamed member must not come back as a
+  // «stranger» held for approval, with its token never working). Proven the way memberIs proves it: an enabled member's old address answers with a redirect to
   // the new one. Returns the old member's id, or null.
   const provenAt = new Map(); // new host -> { at, from }
   async function provenMoveFrom(host) {
@@ -260,14 +282,14 @@ export function createNetwork({ store, peerAuth, secrets, runner = null, env = {
     const known = (store.listPeerUsers?.() || []).filter((u) => String(u.id).startsWith("net-") && u.enabled && u.id !== `net-${id}`.slice(0, 41));
     const check = async (u) => {
       const old = String(u.id).replace(/^net-/, "");
-      for (const d of domains) {
+      for (const d of domains()) {
         const suffix = `-${agentId(d)}`;
         const label = old.endsWith(suffix) ? old.slice(0, -suffix.length) : "";
-        const origin = /^[a-z0-9][a-z0-9-]*$/.test(label) ? allowedOrigin(`https://${label}.${d}`, domains) : null;
+        const origin = /^[a-z0-9][a-z0-9-]*$/.test(label) ? allowedOrigin(`https://${label}.${d}`, domains()) : null;
         if (!origin) continue;
         try {
           const res = await fetchFn(`${origin}/api/public/network/card`, { headers: { accept: "application/json" }, signal: AbortSignal.timeout(6_000), redirect: "manual" });
-          const to = [301, 302, 307, 308].includes(res.status) ? allowedOrigin(new URL(res.headers.get("location") || "", origin).origin, domains) : null;
+          const to = [301, 302, 307, 308].includes(res.status) ? allowedOrigin(new URL(res.headers.get("location") || "", origin).origin, domains()) : null;
           if (to && agentId(new URL(to).host) === id) return old;
         } catch {
           // the old address does not answer: no proof from it
@@ -307,7 +329,7 @@ export function createNetwork({ store, peerAuth, secrets, runner = null, env = {
 
   /** Ask an install to join (seed, a member's list, or the owner typing an address). */
   async function hello(raw) {
-    const origin = allowedOrigin(raw, domains);
+    const origin = allowedOrigin(raw, domains());
     const me = self();
     if (!origin || !me || origin === me) return { ok: false, reason: !me ? "this install has no public https address" : "address not allowed" };
     store.setKv(pendingKey(new URL(origin).host), now());
@@ -322,13 +344,13 @@ export function createNetwork({ store, peerAuth, secrets, runner = null, env = {
 
   // Someone says hello: their card from their own address, a token for them to their own address.
   async function onHello(raw) {
-    const origin = allowedOrigin(raw, domains);
+    const origin = allowedOrigin(raw, domains());
     const me = self();
     if (!origin || !me || origin === me) return;
     const host = new URL(origin).host;
     const id = agentId(host);
     const theirs = await getJson(`${origin}/api/public/network/card`);
-    if (allowedOrigin(theirs?.url, domains) !== origin) throw new Error("card address mismatch");
+    if (allowedOrigin(theirs?.url, domains()) !== origin) throw new Error("card address mismatch");
     const user = `net-${id}`.slice(0, 41);
     if (!store.getPeerUser(user)) {
       peerAuth.createUser({ id: user, label: memberLabel(theirs, id) });
@@ -369,7 +391,7 @@ export function createNetwork({ store, peerAuth, secrets, runner = null, env = {
 
   // A token for us: only from an address we said hello to, and only one that opens its /mcp.
   async function onToken({ from, token }) {
-    const origin = allowedOrigin(from, domains);
+    const origin = allowedOrigin(from, domains());
     if (!enabled()) throw new Error("network is off on this install");
     if (!origin || typeof token !== "string" || !/^grf_[\w-]{20,}$/.test(token)) throw new Error("bad token");
     const host = new URL(origin).host;
@@ -393,7 +415,7 @@ export function createNetwork({ store, peerAuth, secrets, runner = null, env = {
     const list = await getJson(`${origin}/api/public/network/peers`, token ? { headers: { authorization: `Bearer ${token}` } } : {});
     const known = agents();
     for (const a of Array.isArray(list?.agents) ? list.agents : []) {
-      const o = allowedOrigin(a?.url, domains);
+      const o = allowedOrigin(a?.url, domains());
       if (!o || o === self()) continue;
       const id = agentId(new URL(o).host);
       if (known[id] && secrets.get(secretName(id))) continue;
@@ -490,7 +512,7 @@ export function createNetwork({ store, peerAuth, secrets, runner = null, env = {
       const theirs = await getJson(`${a.url}/api/public/network/card`, { timeoutMs: 6_000 });
       // The card read every minute carries the name: a rename shows now, not at the 30-minute refresh
       // (2026-10-24: a renamed «جرقه» stayed «مانا» on the other installs meanwhile).
-      if (theirs?.name && allowedOrigin(theirs.url, domains) === allowedOrigin(a.url, domains) && (theirs.name !== a.name || theirs.owner !== a.owner || theirs.latin !== a.latin)) {
+      if (theirs?.name && allowedOrigin(theirs.url, domains()) === allowedOrigin(a.url, domains()) && (theirs.name !== a.name || theirs.owner !== a.owner || theirs.latin !== a.latin)) {
         saveAgent(a.id, { name: theirs.name, latin: theirs.latin || a.latin, owner: theirs.owner || a.owner });
         followLabel(a.id, theirs);
       }
@@ -831,7 +853,7 @@ export function createNetwork({ store, peerAuth, secrets, runner = null, env = {
   async function refresh() {
     if (!self()) return;
     for (const s of seeds) {
-      const o = allowedOrigin(s, domains);
+      const o = allowedOrigin(s, domains());
       if (o && o !== self() && !secrets.get(secretName(agentId(new URL(o).host)))) await hello(o).catch(() => {});
     }
     await syncCards({ force: true });
@@ -862,7 +884,7 @@ export function createNetwork({ store, peerAuth, secrets, runner = null, env = {
     app.post("/api/public/network/hello", async (c) => {
       if (limited(clientAddress(c.env?.incoming, trustedProxies))) return c.json({ error: "rate limited" }, 429);
       const body = await c.req.json().catch(() => ({}));
-      if (!allowedOrigin(body.url, domains)) return c.json({ error: "address not allowed" }, 400);
+      if (!allowedOrigin(body.url, domains())) return c.json({ error: "address not allowed" }, 400);
       // Answered at once; the token goes to the caller's own address (onHello).
       onHello(body.url).catch((e) => log.error?.(`[network] hello from ${body.url}: ${e.message}`));
       return c.json({ ok: true });
@@ -873,7 +895,7 @@ export function createNetwork({ store, peerAuth, secrets, runner = null, env = {
       const who = peerAuth.authenticate(c.req.header("authorization"));
       if (who.error) return c.json({ error: who.error }, who.status);
       const body = await c.req.json().catch(() => ({}));
-      const origin = allowedOrigin(body.from, domains);
+      const origin = allowedOrigin(body.from, domains());
       const id = origin ? agentId(new URL(origin).host) : null;
       if (!id || !(await memberIs(who.userId, new URL(origin).host))) return c.json({ error: "not that member" }, 403);
       if (!["updating", "ready"].includes(body.state)) return c.json({ error: "bad state" }, 400);
@@ -889,7 +911,7 @@ export function createNetwork({ store, peerAuth, secrets, runner = null, env = {
       if (!inboxDir) return c.json({ error: "this install takes no files" }, 404);
       const who = peerAuth.authenticate(c.req.header("authorization"));
       if (who.error) return c.json({ error: who.error }, who.status);
-      const origin = allowedOrigin(c.req.header("x-network-from"), domains);
+      const origin = allowedOrigin(c.req.header("x-network-from"), domains());
       const id = origin ? agentId(new URL(origin).host) : null;
       if (!id || !(await memberIs(who.userId, new URL(origin).host))) return c.json({ error: "not that member" }, 403);
       if (Number(c.req.header("content-length") || 0) > MAX_NETWORK_FILE_BYTES) return c.json({ error: "file too large" }, 413);

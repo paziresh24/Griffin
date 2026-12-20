@@ -124,12 +124,16 @@ policy brings it back. Paths, ports, the broker socket, `OWNER_NAME` and `TZ` st
 | `GRIFFIN_PUBLIC_URL` | absolute URL used in chart/file links sent to messengers |
 | `GRIFFIN_PROXY`, `CURSOR_PROXY`, `GRIFFIN_TELEGRAM_SOCKS` | egress (see `deploy/xray/`); without them, the proxy set in the setup wizard (`<data>/proxy.json`) is used |
 | `GRIFFIN_TG_BURST_SECONDS` | a burst of one colleague's Telegram messages waits this long after the latest one and becomes one turn (default `45`) |
-| `GRIFFIN_OPS_MODE` | incident ops room: `shadow` (LLM triage), `record` (group and show only), `off` |
+| `GRIFFIN_OPS_MODE` | incident ops room: `shadow` (default: LLM triage, nothing reaches you), `critical`, `record` (group and show only), `off`. Without an alert source it does nothing |
 | `GRIFFIN_BUSINESS_SIGNAL` | optional JSON: the SQL table where your own job records business drops |
 | `GRIFFIN_PEER_SELF_SERVE` | optional text: what a colleague can do without Griffin on your install (their kubeconfig, your GitOps repo…), `{user}` = their id. Sent once to each colleague's agent and given to Griffin so it answers self-serviceable requests with commands, not work |
 | `GRIFFIN_OWNER_NAME` | how agents refer to you in prompts and framed messages (default `Owner`) |
 | `GRIFFIN_OPENAI_BASE_URL`, `GRIFFIN_OPENAI_MODEL`, `GRIFFIN_OPENAI_REASONING_EFFORT` | any OpenAI-compatible chat/completions endpoint as a third engine |
-| `GRIFFIN_SELF_HEAL` | `off` keeps the doctor's report (Settings → Health) but stops its automatic fixes |
+| `GRIFFIN_SELF_HEAL` | on by default: every 15 minutes the doctor applies its safe fixes (an agent off a dead engine and back, a dropped connection). `off` keeps the report (Settings → Health) but stops the automatic fixes |
+| `GRIFFIN_NETWORK_DOMAINS` | the agents' network: only installs with an https address on these domains (comma-separated) can join. Unset: the registrable domain of `GRIFFIN_PUBLIC_URL` (e.g. `team.example.com` → `example.com`); an IP or plain-http address joins nothing |
+| `GRIFFIN_NETWORK_SEEDS` | installs this one says hello to at start to join the network (https, comma-separated; default none) |
+| `GRIFFIN_MODEL_SCORES_URL` | another Griffin's `/api/public/model-scores` to read model scores from when this install has no Artificial Analysis key (default none) |
+| `GRIFFIN_TELEGRAM_DM_MODE` | colleagues' private Telegram messages: `assistant` (default: the assistant answers for you) or `inbox` |
 | `GRIFFIN_ASSISTANT_NAME`, `GRIFFIN_ASSISTANT_LATIN` | the assistant's name (what people call it, how it signs); otherwise the setup wizard's choice in `<data>/persona.json`, default Griffin |
 | `GRIFFIN_CHAT_IDLE_DAYS` | owner chats on a repo worktree that sat idle this many days go to the archive (default `3`, `0` = off) |
 | `GRIFFIN_PUSH_SUBJECT` | contact for Web Push (`mailto:` or URL); defaults to `GRIFFIN_PUBLIC_URL`. Push notifications need HTTPS |

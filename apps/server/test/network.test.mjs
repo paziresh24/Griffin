@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { Hono } from "hono";
-import { agentId, allowedOrigin, cleanMembers, createNetwork, splitAgent } from "../src/network.mjs";
+import { agentId, allowedOrigin, cleanMembers, createNetwork, ownDomain, splitAgent } from "../src/network.mjs";
 
 const DOMAINS = ["example.com", "example.org"];
 
@@ -177,7 +177,7 @@ test("an install with the network off has no card, refuses hello and token, and 
 
 // 2026-10-19: a colleague's agent asked, got «auth-required», ended its turn and never heard the answer.
 test("an answer that outlives network_ask wakes the chat that asked", async () => {
-  const kv = new Map([["network:agents", { "b-example-com": { id: "b-example-com", url: "https://b.example.com", name: "آیریس", owner: "صاحب‌کار" } }]]);
+  const kv = new Map([["network:agents", { "b-example-com": { id: "b-example-com", url: "https://b.example.com", name: "نیلا", owner: "صاحب‌کار" } }]]);
   const store = { getKv: (k) => kv.get(k) ?? null, setKv: (k, v) => kv.set(k, v), deleteKv: (k) => kv.delete(k), getChat: (id) => (id === "chat-1" ? { id } : null) };
   const secrets = { get: () => "grf_tokenforbxxxxxxxxxxxxxxxx", set() {} };
   let polls = 0;
@@ -233,7 +233,7 @@ test("a member's rename, colour and logo are read again from its card, not only 
   const store = { getKv: (k) => kv.get(k) ?? null, setKv: (k, v) => kv.set(k, v), deleteKv: (k) => kv.delete(k), getPeerUser: (id) => users.get(id) || null, setPeerUserLabel: (id, label) => (users.get(id).label = label) };
   const secrets = { get: () => "grf_tokenforbxxxxxxxxxxxxxxxx", set() {}, delete() {} };
   const svg = '<svg viewBox="0 0 64 64"><rect width="64" height="64" fill="#0f766e"/><script>alert(1)</script></svg>';
-  const card = { url: "https://b.example.com", name: "نو", latin: "Nou", owner: "همکار ب", product: "Karsara", color: "#0f766e" };
+  const card = { url: "https://b.example.com", name: "نو", latin: "Nou", owner: "همکار ب", product: "Griffin", color: "#0f766e" };
   const fetchFn = async (url) => {
     const path = new URL(url).pathname;
     if (path === "/api/public/network/card") return new Response(JSON.stringify(card), { headers: { "content-type": "application/json" } });
@@ -399,7 +399,7 @@ test("only the member itself may announce its state, and only by the token it wa
 });
 
 test("the follow of a task keeps waiting while its member restarts, instead of giving up", async () => {
-  const kv = new Map([["network:agents", { "b-example-com": { id: "b-example-com", url: "https://b.example.com", name: "آیریس" } }]]);
+  const kv = new Map([["network:agents", { "b-example-com": { id: "b-example-com", url: "https://b.example.com", name: "نیلا" } }]]);
   const store = { getKv: (k) => kv.get(k) ?? null, setKv: (k, v) => kv.set(k, v), deleteKv: (k) => kv.delete(k), getChat: () => ({ id: "chat-1" }) };
   const secrets = { get: () => "grf_tokenforbxxxxxxxxxxxxxxxx", set() {} };
   let phase = 0;
@@ -637,4 +637,14 @@ test("three failed requests to one member stop a chat's automatic re-asking unti
   a.kv.set("netfail:chat-1:b-example-com", [t - 3000, t - 2000]);
   const ok = await a.n.tools("chat-1").network_ask.execute({ agent: "b-example-com", message: "دوباره" });
   assert.equal(ok.state, "completed");
+});
+
+test("ownDomain: the network's default domain comes from the public address", () => {
+  assert.deepEqual(ownDomain("https://team.example.com"), ["example.com"]);
+  assert.deepEqual(ownDomain("https://example.com/"), ["example.com"]);
+  assert.deepEqual(ownDomain("https://a.b.example.co.uk"), ["example.co.uk"]);
+  assert.deepEqual(ownDomain("http://team.example.com"), [], "plain http joins nothing");
+  assert.deepEqual(ownDomain("https://10.0.0.5:3100"), [], "an IP joins nothing");
+  assert.deepEqual(ownDomain("https://localhost"), []);
+  assert.deepEqual(ownDomain(""), []);
 });
