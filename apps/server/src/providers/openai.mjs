@@ -149,7 +149,7 @@ export function promisesWork(text) {
   if (!clean) return false;
   // Only the closing sentence counts: an offer («اگر خواستید اعمال می‌کنم») or a question is fine.
   const last = clean.split(/(?<=[.!؟?\n])\s+/u).filter(Boolean).slice(-2).join(" ").slice(-220);
-  // An offer, a question, or a decision left to a human («بگویید و اجرا می‌کنم», «با تأیید عرفان») is fine.
+  // An offer, a question, or a decision left to a human («بگویید و اجرا می‌کنم», «با تأیید سارا») is fine.
   if (/[؟?]\s*$/.test(last) || /(^|\s)(اگر|اگه|در صورت|if you|بگویید|بگید|با شماست|تأیید|تایید)(\s|$)/i.test(last)) return false;
   return PROMISE_TAIL.test(last);
 }

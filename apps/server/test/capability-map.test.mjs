@@ -43,8 +43,8 @@ test("an unknown tool still shows, with its description's first sentence", () =>
 });
 
 test("the subagent brief carries the binding rules and the map, and the hook hands it over", async () => {
-  const brief = subagentBrief(["infisical_upsert", "kube_get"], { ownerName: "Erfan" });
-  assert.match(brief, /subagent of Iris/);
+  const brief = subagentBrief(["infisical_upsert", "kube_get"], { ownerName: "Alex", assistantName: "Nova" });
+  assert.match(brief, /subagent of Nova, Alex's assistant/);
   assert.match(brief, /Secrets move only through Infisical/);
   assert.match(brief, /owner's local time/);
   assert.match(brief, /Report ONCE/);

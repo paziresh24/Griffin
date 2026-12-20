@@ -1,4 +1,4 @@
-// Streamed text/thinking pieces (2026-10-29: 6.7M of .46's 7.1M event rows, folded one by one on
+// Streamed text/thinking pieces (2026-10-29: 6.7M of a busy install's 7.1M event rows, folded one by one on
 // every cold open): new ones are held and written as one row (db.mjs appendEvent, coalesceMs), old
 // ones are joined in place (compactStreamStep). Either way every chat folds exactly as before.
 import test from "node:test";

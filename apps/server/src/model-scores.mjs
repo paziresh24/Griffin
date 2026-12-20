@@ -35,10 +35,10 @@ export async function fetchScores({ key, fetchImpl = globalThis.fetch, url = SCO
   return rows;
 }
 
-// The same table from another Griffin's public API (GET /api/public/model-scores): the installs without their own key
-// read the owner's install, so one Artificial Analysis key serves every Griffin and no key is ever copied.
-export const SHARED_SCORES_URL = "https://iris.p24cloud.ir/api/public/model-scores";
-export async function fetchSharedScores({ url = SHARED_SCORES_URL, fetchImpl = globalThis.fetch, timeoutMs = 20_000 } = {}) {
+// The same table from another Griffin's public API (GET /api/public/model-scores, env MODEL_SCORES_URL):
+// installs without their own key can read one that has it, so one Artificial Analysis key serves them
+// all and no key is ever copied. No default: off unless MODEL_SCORES_URL names such an install.
+export async function fetchSharedScores({ url, fetchImpl = globalThis.fetch, timeoutMs = 20_000 } = {}) {
   const res = await fetchImpl(url, { headers: { accept: "application/json" }, signal: AbortSignal.timeout(timeoutMs) });
   if (!res.ok) throw new Error(`shared model scores answered ${res.status}`);
   const body = await res.json();

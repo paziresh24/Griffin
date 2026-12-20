@@ -8,8 +8,8 @@ import { linkSharedMemory, ownerClaudeInstructions, projectSlug, repoMemoryRules
 test("a worktree chat shares its repo's memory; notes it already wrote are merged in", () => {
   const conf = fs.mkdtempSync(path.join(os.tmpdir(), "mem-"));
   const repo = "/workspace/repos/platform-gitops";
-  const wt = "/workspace/repos/_wt/iris-1234abcd";
-  assert.equal(projectSlug(wt), "-workspace-repos--wt-iris-1234abcd");
+  const wt = "/workspace/repos/_wt/nila-1234abcd";
+  assert.equal(projectSlug(wt), "-workspace-repos--wt-nila-1234abcd");
   const shared = path.join(conf, "projects", projectSlug(repo), "memory");
   fs.mkdirSync(shared, { recursive: true });
   fs.writeFileSync(path.join(shared, "MEMORY.md"), "- [a](a.md)\n");

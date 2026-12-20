@@ -1,4 +1,4 @@
-// «دانلود گفتگو به‌صورت Markdown» (Ghane 2026-12-09): the chat's own messages and the assistant's
+// «دانلود گفتگو به‌صورت Markdown»: the chat's own messages and the assistant's
 // answers as one .md file. Tool calls are left out (they are noise in a transcript); a user's attached
 // files are listed by name.
 import { t } from "./i18n.js";

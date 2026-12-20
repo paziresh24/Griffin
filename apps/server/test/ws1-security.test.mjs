@@ -154,11 +154,11 @@ test("Critical-5: the install's control plane asks in a guarded chat, appearance
 });
 
 test("Critical-2: a member gets an allowlist — nothing with the owner's infrastructure credentials", () => {
-  const catalog = ["web_search", "web_fetch", "browser_open", "knowledge_write", "show_media", "sepidar_query", "pg_query", "gitlab_file", "s3_get", "kube_get", "arvan_domains", "grafana_query", "metrics_query", "http_check", "new_broker_tool"];
+  const catalog = ["web_search", "web_fetch", "browser_open", "knowledge_write", "show_media", "pg_query", "gitlab_file", "s3_get", "kube_get", "arvan_domains", "grafana_query", "metrics_query", "http_check", "new_broker_tool"];
   const allowed = resolveEnabledTools({ meta: { allPlatform: true }, tools: [] }, { caller: "user:u1", catalogNames: catalog });
   for (const name of allowed) assert.ok(MEMBER_TOOL_NAMES.includes(name), name);
   for (const name of ["web_search", "browser_open", "knowledge_write", "show_media"]) assert.ok(allowed.includes(name), name);
-  for (const name of ["sepidar_query", "pg_query", "gitlab_file", "s3_get", "kube_get", "arvan_domains", "grafana_query", "http_check", "new_broker_tool"]) assert.equal(allowed.includes(name), false, name);
+  for (const name of ["pg_query", "gitlab_file", "s3_get", "kube_get", "arvan_domains", "grafana_query", "http_check", "new_broker_tool"]) assert.equal(allowed.includes(name), false, name);
 });
 
 test("network_cancel is a network tool: a peer chain never gets it", () => {
@@ -226,11 +226,11 @@ test("High-6: fence files are protected; the registry takes only plain, non-sens
 });
 
 test("Medium: a WebSocket from another site's page is refused", () => {
-  assert.equal(sameOriginUpgrade({ host: "iris.example.ir", origin: "https://iris.example.ir" }), true);
-  assert.equal(sameOriginUpgrade({ host: "10.0.0.5:8080", "x-forwarded-host": "iris.example.ir", origin: "https://iris.example.ir" }), true);
-  assert.equal(sameOriginUpgrade({ host: "iris.example.ir" }), true, "no Origin: a script, the ticket decides");
-  assert.equal(sameOriginUpgrade({ host: "iris.example.ir", origin: "https://evil.example" }), false);
-  assert.equal(sameOriginUpgrade({ host: "iris.example.ir", origin: "null" }), false);
+  assert.equal(sameOriginUpgrade({ host: "app.example.ir", origin: "https://app.example.ir" }), true);
+  assert.equal(sameOriginUpgrade({ host: "10.0.0.5:8080", "x-forwarded-host": "app.example.ir", origin: "https://app.example.ir" }), true);
+  assert.equal(sameOriginUpgrade({ host: "app.example.ir" }), true, "no Origin: a script, the ticket decides");
+  assert.equal(sameOriginUpgrade({ host: "app.example.ir", origin: "https://evil.example" }), false);
+  assert.equal(sameOriginUpgrade({ host: "app.example.ir", origin: "null" }), false);
 });
 
 test("High-5: history import refuses an archive whose links leave its folder", () => {
@@ -297,8 +297,8 @@ test("High-4: griffin-owner exec — ops room and intermediate chats are checked
     store.appendEvent(ops.id, null, "tool.started", { callId: "2", name: "web_fetch", args: {} });
     assert.equal(trust(ops.id), false);
     const own = store.createChat({ title: "own", agent: "griffin" });
-    const mid = store.createChat({ title: "mid", agent: "sokan-ban", caller: "griffin", parentChatId: own.id });
-    const leaf = store.createChat({ title: "leaf", agent: "griffin", caller: "sokan-ban", parentChatId: mid.id });
+    const mid = store.createChat({ title: "mid", agent: "helper", caller: "griffin", parentChatId: own.id });
+    const leaf = store.createChat({ title: "leaf", agent: "griffin", caller: "helper", parentChatId: mid.id });
     assert.equal(trust(leaf.id), true);
     store.appendEvent(mid.id, null, "tool.started", { callId: "3", name: "gitlab_mr_changes", args: {} });
     assert.equal(trust(leaf.id), false, "an intermediate chat that read an MR taints the leaf");

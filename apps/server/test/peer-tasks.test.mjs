@@ -331,11 +331,11 @@ test("what the agent wrote before its question to the owner never reaches the re
 test("a question carrying what the owner asked to see is not refused as a repeat", async () => {
   const { store, asks } = setup(async () => {});
   const chat = store.createChat({ title: "t", caller: "peer:team-a" });
-  const first = asks.tool(chat.id).execute({ question: "فیش حقوقی را به آیریس بدهم؟" });
+  const first = asks.tool(chat.id).execute({ question: "فیش حقوقی را به نیلا بدهم؟" });
   await tick();
   asks.answer(chat.id, { answer: "اول نشانم بده", selected: ["اول نشانم بده"] });
   await first;
-  const again = asks.tool(chat.id).execute({ question: "فیش حقوقی را به آیریس بدهم؟", detail: "جدول" });
+  const again = asks.tool(chat.id).execute({ question: "فیش حقوقی را به نیلا بدهم؟", detail: "جدول" });
   await tick();
   assert.ok(asks.isWaiting(chat.id), "it waits for the owner");
   asks.answer(chat.id, { answer: "بده", selected: ["بده"] });

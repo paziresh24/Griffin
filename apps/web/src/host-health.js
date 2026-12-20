@@ -88,7 +88,7 @@ const CLEARED = { cpu: 70, memory: 85, disk: 80 };
 // mark, the next run on the dear one sets it again): it is forgotten only after this long without it.
 export const ENGINE_GRACE_MS = 30 * 60_000;
 // A login that expired / an account that is blocked stays so until a person acts: «متوجه شدم» holds for a day
-// (Ghane 2026-12-09: the same «ورود منقضی شده» line came back and had to be dismissed again and again).
+// (otherwise the same «ورود منقضی شده» line came back and had to be dismissed again and again).
 export const ENGINE_AUTH_GRACE_MS = 24 * 60 * 60_000;
 /** The dismissed list without what is over: an engine that has been usable for ENGINE_GRACE_MS, a load
  *  well below its level. Only a source that has been read counts (engines / host are null until their

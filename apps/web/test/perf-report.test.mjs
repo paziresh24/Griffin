@@ -6,7 +6,7 @@ import { normalizePath, rate, slowBucket, statusClass, timeFetches } from "../sr
 describe("perf report", () => {
   it("names an endpoint without ids", () => {
     assert.equal(normalizePath("/api/chats/0314cc1d-b41b-4b7d-979f-4dae90774b02/timeline?x=1"), "/api/chats/:id/timeline");
-    assert.equal(normalizePath("https://iris.example.ir/api/jobs/42/runs"), "/api/jobs/:id/runs");
+    assert.equal(normalizePath("https://agent.example.com/api/jobs/42/runs"), "/api/jobs/:id/runs");
     assert.equal(normalizePath("/api/providers"), "/api/providers");
   });
 

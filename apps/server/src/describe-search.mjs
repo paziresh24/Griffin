@@ -1,4 +1,4 @@
-// «جستجوی توصیفی» (Ghane 2026-12-12): the person describes a chat in words — «همان چتی که دربارهٔ
+// «جستجوی توصیفی»: the person describes a chat in words — «همان چتی که دربارهٔ
 // QuestDB بود و آیدا پیام داده بود» — and a cheap model picks it out of the list. The model sees only a
 // digest of each chat — its title, when, the opening of its first message, its latest messages and the
 // end of its latest answer (db.mjs chatDigests, one query for the list) — never whole conversations,

@@ -107,8 +107,8 @@ describe("codex-cli provider", () => {
 
   it("gives Codex's shell the chat's commit identity", async () => {
     const p = createCodexCliProvider({ id: idOf("openai-t11"), dataDir, spawnImpl, env });
-    const set = JSON.parse(await textOf(p, "SHOWCFG", { gitAuthor: { name: "Erfan", email: "e@x.y" } }));
-    assert.deepEqual(set, { GIT_AUTHOR_NAME: "Erfan", GIT_AUTHOR_EMAIL: "e@x.y", GIT_COMMITTER_NAME: "Erfan", GIT_COMMITTER_EMAIL: "e@x.y" });
+    const set = JSON.parse(await textOf(p, "SHOWCFG", { gitAuthor: { name: "Alex", email: "e@x.y" } }));
+    assert.deepEqual(set, { GIT_AUTHOR_NAME: "Alex", GIT_AUTHOR_EMAIL: "e@x.y", GIT_COMMITTER_NAME: "Alex", GIT_COMMITTER_EMAIL: "e@x.y" });
     const plain = createCodexCliProvider({ id: idOf("openai-t11b"), dataDir, spawnImpl, env });
     assert.equal(await textOf(plain, "SHOWCFG"), "null", "no identity, no override");
   });

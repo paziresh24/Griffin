@@ -4,7 +4,7 @@ import { t } from "../i18n.js";
 // What the chat list says while it holds nothing: loading (with placeholder rows), a read that
 // failed (with a retry), or, only once the server answered, that there really are no chats. An
 // empty list that stays silent looks like deleted chats.
-export function ListStatus({ loading = false, failed = false, onRetry = null, empty = true, k = false, children = null }) {
+export function ListStatus({ loading = false, failed = false, onRetry = null, empty = true, compact = false, children = null }) {
   if (loading) {
     return (
       <div className="px-2 py-3" role="status" aria-live="polite">
@@ -15,7 +15,7 @@ export function ListStatus({ loading = false, failed = false, onRetry = null, em
         <div className="space-y-2" aria-hidden>
           {[78, 56, 68, 44, 62].map((width, i) => (
             <div key={i} className="flex items-center gap-2 px-2 py-1.5">
-              <span className={`size-4 shrink-0 animate-pulse bg-muted ${k ? "rounded" : "rounded-md"}`} />
+              <span className={`size-4 shrink-0 animate-pulse bg-muted ${compact ? "rounded" : "rounded-md"}`} />
               <span className="h-3 animate-pulse rounded bg-muted" style={{ width: `${width}%`, animationDelay: `${i * 120}ms` }} />
             </div>
           ))}

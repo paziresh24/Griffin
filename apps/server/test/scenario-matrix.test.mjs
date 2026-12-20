@@ -330,7 +330,7 @@ describe("scenario matrix: provider context management", () => {
   it("a compacted session starts its summary with the deterministic checkpoint (ids and open asks survive)", async () => {
     const cwd = tempWorkspace();
     mock.play([
-      { type: "tool", name: "echo", args: { text: "MR !681 روی iris/f83a7b67 و /srv/app/index.mjs" } },
+      { type: "tool", name: "echo", args: { text: "MR !681 روی feat/f83a7b67 و /srv/app/index.mjs" } },
       { type: "text", text: "پاسخ ۱" },
       { type: "tool", name: "echo", args: { text: "پرسش دو" } },
       { type: "text", text: "پاسخ ۲", promptTokens: 200 },
@@ -345,7 +345,7 @@ describe("scenario matrix: provider context management", () => {
     assert.ok(summary, "a compaction summary message exists");
     assert.match(String(summary.content), /نقطهٔ بازیابی قطعی/);
     assert.match(String(summary.content), /!681/);
-    assert.match(String(summary.content), /iris\/f83a7b67/);
+    assert.match(String(summary.content), /feat\/f83a7b67/);
   });
 
   it("exact usage numbers (prompt_tokens) drive the pressure trigger on the next send", async () => {

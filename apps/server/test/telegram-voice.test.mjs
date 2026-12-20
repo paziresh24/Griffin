@@ -90,8 +90,8 @@ test("bot channel transcribes incoming voice messages and handles failures", asy
 
   await bot.handleUpdate({
     message: {
-      chat: { id: 100, first_name: "Erfan", type: "private" },
-      from: { id: 100, username: "erfan" },
+      chat: { id: 100, first_name: "Alex", type: "private" },
+      from: { id: 100, username: "alex" },
       caption: "لطفاً چک کن",
       voice: { file_id: "f1", file_size: 120, mime_type: "audio/ogg" },
     },
@@ -101,7 +101,7 @@ test("bot channel transcribes incoming voice messages and handles failures", asy
 
   await bot.handleUpdate({
     message: {
-      chat: { id: 100, first_name: "Erfan", type: "private" },
+      chat: { id: 100, first_name: "Alex", type: "private" },
       from: { id: 100 },
       voice: { file_id: "empty", file_size: 10, mime_type: "audio/ogg" },
     },

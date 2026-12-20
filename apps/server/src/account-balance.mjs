@@ -24,8 +24,8 @@ const UNKNOWN_LOAD = 50;
 export const ACCOUNT_KEY = (chatId) => `account:${chatId}`;
 
 // The 5-hour window refills within hours; the week is what runs out. It weighs in only once it is near
-// its own cap (owner 2026-11-24: «چرا اکانت خانم دهقان و آقای ساجدی باهم استفاده نمیشه»): after
-// Mahdieh's account reset its week, every install moved to it, its 5-hour window read ~35% while
+// its own cap (two accounts must be used together): after one
+// account reset its week, every install moved to it, its 5-hour window read ~35% while
 // a colleague's week read 32%, and a morning's batch of chats went to a colleague's, the fuller week.
 export const SESSION_HOT = 70;
 /** How much one window counts toward an account's load: the 5-hour one only once it is hot. */

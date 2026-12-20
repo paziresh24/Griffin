@@ -26,7 +26,7 @@ const SECRET_RE =
 
 // ---- One read per changed file ------------------------------------------------------------------
 // A run read every note file four times (auto-approve sweep, the rules, the manifest, knowledge_list —
-// 550+ files on .46, audit 2026-12). The text of a note is kept by its mtime/ctime/size: a folder is
+// 550+ files on a busy install, audit 2026-12). The text of a note is kept by its mtime/ctime/size: a folder is
 // listed and stat'ed, and only a file that changed is read again.
 const noteCache = new Map(); // dir -> Map(name -> { key, text, front })
 const statKey = (st) => `${st.mtimeMs}:${st.ctimeMs}:${st.size}`;

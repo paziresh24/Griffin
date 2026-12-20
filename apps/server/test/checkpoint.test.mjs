@@ -35,7 +35,7 @@ test("a system nudge is never the goal, alone or joined to the person's message"
 test("urls, paths, MR numbers, branches and commit ids are kept, once each", () => {
   const messages = [
     user("MR !681 و !681 را ببین: https://gitlab.example.com/acme/app/-/merge_requests/681"),
-    call("c1", "gitlab_file", { path: "apps/server/src/index.mjs", ref: "iris/f83a7b67" }),
+    call("c1", "gitlab_file", { path: "apps/server/src/index.mjs", ref: "feat/f83a7b67" }),
     result("c1", "commit ecf0979ee36c در /srv/griffin/data/db.sqlite"),
   ];
   const { text, stats } = buildCheckpoint(messages);
@@ -43,7 +43,7 @@ test("urls, paths, MR numbers, branches and commit ids are kept, once each", () 
   assert.match(resources, /!681/);
   assert.equal((resources.match(/!681/g) || []).length, 1);
   assert.match(text, /https:\/\/gitlab\.example\.com\/acme\/app/);
-  assert.match(text, /iris\/f83a7b67/);
+  assert.match(text, /feat\/f83a7b67/);
   assert.match(text, /ecf0979ee36c/);
   assert.match(text, /\/srv\/griffin\/data\/db\.sqlite/);
   assert.ok(stats.resources >= 5);
@@ -88,4 +88,18 @@ test("the block is bounded however long the middle is", () => {
   }
   const { text } = buildCheckpoint(messages);
   assert.ok(text.length < 9000, `bounded (${text.length})`);
+});
+
+test("a branch under this install's own prefix (GIT_BRANCH_PREFIX) is kept too", () => {
+  const before = process.env.GRIFFIN_GIT_BRANCH_PREFIX;
+  process.env.GRIFFIN_GIT_BRANCH_PREFIX = "nila";
+  try {
+    const { text } = buildCheckpoint([user("شاخهٔ nila/ab12cd34 و other/ab12cd34 را ببین")]);
+    const resources = text.split("\n").find((line) => line.startsWith("شناسه‌ها")) || "";
+    assert.match(resources, /nila\/ab12cd34/);
+    assert.doesNotMatch(resources, /other\/ab12cd34/);
+  } finally {
+    if (before === undefined) delete process.env.GRIFFIN_GIT_BRANCH_PREFIX;
+    else process.env.GRIFFIN_GIT_BRANCH_PREFIX = before;
+  }
 });

@@ -39,7 +39,7 @@ test("fitPrefix returns the longest prefix that fits and never splits a code poi
 // Real token counts of two fixed samples, measured 2026-12-06 with the open tokenizers
 // (o200k_base, DeepSeek-V3, GLM-4.5, Qwen3). The estimate may be a little high, never low.
 const S1 = "دیسک سرور پر شده بود و نوشتن بکاپ گفتگوها شکست خورد؛ بعد از آزادسازی فضا، بررسی سلامت دوباره سبز شد و کارهای نیمه‌تمام ادامه پیدا کردند. این یادداشت فقط برای ثبت علت و راه‌حل است تا دفعهٔ بعد سریع‌تر پیدا شود.";
-const S2 = "MR !681 روی iris/f83a7b67 مرج شد و CI سبز بود؛ بعد درخواست نصب روی .46 ثبت شد، ولی /healthz هنوز commit قبلی را نشان می‌دهد.";
+const S2 = "MR !681 روی feat/f83a7b67 مرج شد و CI سبز بود؛ بعد درخواست نصب روی سرور ثبت شد، ولی /healthz هنوز commit قبلی را نشان می‌دهد.";
 const MEASURED = { gpt: [65, 42], deepseek: [80, 50], glm: [81, 48], qwen: [119, 67] };
 
 test("per family the estimate stays within -5 % / +35 % of the measured token count on both samples", () => {

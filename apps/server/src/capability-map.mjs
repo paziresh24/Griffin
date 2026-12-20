@@ -1,4 +1,5 @@
 import { DEFAULT_TZ } from "./jobs/cron.mjs";
+import { PERSONA } from "./persona.mjs";
 // What this run can actually do, written from the tools it really has (2026-11-02).
 //
 // Claude Code shows every MCP tool but ~13 only as a bare name (deferred, ToolSearch loads the
@@ -40,7 +41,7 @@ const FAMILIES = [
   { names: ["later"], line: "later — wake THIS chat at a time (survives restarts): the way to keep a promise or check back; action list shows this chat's pending reminders and action cancel removes one by id; not ScheduleWakeup/sleep loops." },
   { names: ["jobs_create", "jobs_list", "jobs_update", "jobs_delete", "jobs_run"], line: "jobs_* — recurring scheduled jobs (every/cron) run by an agent." },
   // platform
-  { names: ["kube_status", "kube_get", "kube_logs", "kube_exec", "kube_df", "kube_secret", "kube_create", "kube_delete", "kube_copy_secret"], line: "kube_* — the Platform clusters (east/west/north): status, get (incl. CNPG clusters and backups), logs, exec in a pod, df, secret keys, create/delete, copy a Secret across clusters." },
+  { names: ["kube_status", "kube_get", "kube_logs", "kube_exec", "kube_df", "kube_secret", "kube_create", "kube_delete", "kube_copy_secret"], line: "kube_* — the platform's Kubernetes clusters: status, get (incl. CNPG clusters and backups), logs, exec in a pod, df, secret keys, create/delete, copy a Secret across clusters." },
   { names: ["cnpg_retry_bootstrap"], line: "cnpg_retry_bootstrap — let CNPG retry a failed bootstrap (deletes only its failed Jobs)." },
   { names: ["metrics_query", "alerts_active"], line: "metrics_query (PromQL per cluster) · alerts_active (firing Alertmanager alerts)." },
   { names: ["grafana_search", "grafana_dashboard", "grafana_panel_query", "grafana_query"], line: "grafana_* — find a dashboard, read a panel's data, run a datasource query." },
@@ -137,8 +138,8 @@ export function secretRule(tools = []) {
 
 // The rules a subagent (Claude Code's Agent tool) never gets: its prompt is the generic 2.7k one.
 // Kept short: it is added to every subagent's first turn.
-export function subagentBrief(tools, { descriptions = {}, chrome = null, ownerName = "the owner" } = {}) {
-  return `You are a subagent of Iris (آیریس), ${ownerName}'s assistant on this platform. Rules that also bind you:
+export function subagentBrief(tools, { descriptions = {}, chrome = null, ownerName = "the owner", assistantName = PERSONA.name } = {}) {
+  return `You are a subagent of ${assistantName}, ${ownerName}'s assistant on this platform. Rules that also bind you:
 ${secretRule(tools)}
 - Read-only unless your task says otherwise; anything irreversible (deleting data/PVCs/DNS, production writes, a push to a shared repo's main) is not yours to do — report it back.
 - Times you write are the owner's local time (${DEFAULT_TZ}), not UTC. Your report is read by the parent agent: facts first, short, what you checked vs what you infer.

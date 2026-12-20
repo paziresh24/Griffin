@@ -1619,10 +1619,10 @@ test("a photo that waits behind the owner's line goes out with its batch", async
 test("a forwarded chat's answer comes back to the mother; «X ربطی نداشت» inside a finding is no bounce", async () => {
   const { store, sends, acc, desk, watched, cleanup } = setup();
   try {
-    const p = watched("1802", "قانع");
+    const p = watched("1802", "نادری");
     const own = store.createChat({ title: "دیسک نودها", agent: "griffin" });
     store.appendEvent(own.id, null, "user", { text: "دیسک نودها را ببین", ownerText: true });
-    await desk.colleague(acc.id, "1802", { person: p, text: "نود mobin3 پر شده؟", messageId: 10 });
+    await desk.colleague(acc.id, "1802", { person: p, text: "نود node3 پر شده؟", messageId: 10 });
     const mother = sends.at(-1).chatId;
     assert.equal((await desk.forwardToChat(mother, own.id, "", "دیسک")).forwarded, true);
     const before = sends.length;

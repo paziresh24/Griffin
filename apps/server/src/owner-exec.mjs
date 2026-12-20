@@ -29,7 +29,7 @@ export const OUTSIDE_TEXT_TOOLS = Object.freeze([
 // chat's griffin-owner exec, not the ops room's (reading logs is how the room finds a cause).
 export const PLATFORM_TEXT_TOOLS = Object.freeze([
   "kube_logs", "gitlab_file", "gitlab_mr", "gitlab_mr_changes", "gitlab_search", "gitlab_commits",
-  "pg_query", "sepidar_query", "s3_get",
+  "pg_query", "s3_get",
 ]);
 const OWNER_TAINT_TOOLS = Object.freeze([...OUTSIDE_TEXT_TOOLS, ...PLATFORM_TEXT_TOOLS]);
 

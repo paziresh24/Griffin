@@ -1,6 +1,6 @@
 // Scans kv and the multi-GB events/blobs tables on a read-only connection in its own worker thread,
 // so finding orphan chat kv keys and unreferenced «چرا؟» rule blobs never blocks the server's HTTP
-// event loop (on .46's 12 GB database, running gcOrphanBlobs on the main thread stalled requests
+// event loop (on a busy install's 12 GB database, running gcOrphanBlobs on the main thread stalled requests
 // for 2-70 s and tripped Docker healthchecks 7 minutes after every restart).
 import { parentPort, workerData } from "node:worker_threads";
 import { DatabaseSync } from "node:sqlite";

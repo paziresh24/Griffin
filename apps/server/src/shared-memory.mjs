@@ -3,8 +3,8 @@ import path from "node:path";
 
 // Claude Code keeps its memory per working folder (<config>/projects/<slug of cwd>/memory). Every chat
 // on a repo works in its own worktree, so each new chat started with an empty memory while the repo's
-// own folder held all of it (2026-10-21: Iris 190 notes for platform-gitops, every one of 330 worktree
-// chats saw none; a colleague: «قبلا کامل منو میشناخت … هی باید حالیش کنم»). Before a run, the
+// own folder held all of it (hundreds of notes for one repo, and none of its worktree chats saw
+// them). Before a run, the
 // worktree's memory folder becomes a link to the repo's: one memory per repo, whichever chat or account.
 
 /** Claude Code's folder name for a working directory. */
