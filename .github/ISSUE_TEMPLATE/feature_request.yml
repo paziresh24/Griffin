@@ -2,6 +2,9 @@ name: Feature request
 description: Something Griffin should do
 labels: [enhancement]
 body:
+  - type: markdown
+    attributes:
+      value: For open-ended ideas or "how do I…" questions, [Discussions](https://github.com/paziresh24/Griffin/discussions) is a better place.
   - type: textarea
     id: problem
     attributes:
@@ -17,3 +20,9 @@ body:
     id: alternatives
     attributes:
       label: What you have tried instead
+  - type: checkboxes
+    id: help
+    attributes:
+      label: Contributing
+      options:
+        - label: I would like to work on this myself

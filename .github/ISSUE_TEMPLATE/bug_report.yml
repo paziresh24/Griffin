@@ -2,6 +2,11 @@ name: Bug report
 description: Something does not work as documented
 labels: [bug]
 body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting. Found a security problem? Please don't file it here; use
+        [private vulnerability reporting](https://github.com/paziresh24/Griffin/security/advisories/new).
   - type: textarea
     id: what
     attributes:
@@ -20,15 +25,32 @@ body:
     id: version
     attributes:
       label: Version or commit
-      placeholder: v0.1.0 / main@abc123 / ghcr.io/paziresh24/griffin:latest
+      description: The image tag or digest, or the commit you run.
+      placeholder: ghcr.io/paziresh24/griffin:latest (sha256:…) / main@abc123 / v0.1.0
+  - type: dropdown
+    id: install
+    attributes:
+      label: How you run Griffin
+      options: [Install script (install.sh), Docker image, Docker Compose (deploy/compose.yaml), From source, Not sure]
   - type: dropdown
     id: engine
     attributes:
       label: Model engine
-      options: [Claude, Cursor, OpenAI-compatible, Demo mode, Not sure]
+      options: [Claude (subscription), Claude (API key), ChatGPT / Codex, Cursor, OpenAI-compatible / OpenRouter / Ollama, Demo mode, Not sure]
+  - type: dropdown
+    id: where
+    attributes:
+      label: Where it happens
+      multiple: true
+      options: [Web panel, Phone, Telegram, Bale, MCP client, Terminal (bin/griffin.mjs), Installer, Scheduled job]
+  - type: input
+    id: os
+    attributes:
+      label: Server and browser
+      placeholder: Ubuntu 24.04 x86_64, Chrome 140
   - type: textarea
     id: logs
     attributes:
       label: Logs
-      description: Server output around the failure. Remove keys and tokens first.
+      description: Server output around the failure (`docker logs griffin --tail 200`). Remove keys, tokens and private data first.
       render: text
