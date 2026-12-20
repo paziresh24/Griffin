@@ -146,5 +146,6 @@
   "دوباره با": "Retry with",
   "روی موتور تازه دوباره اجرا شد": "Retried on the new engine",
   "این نوبت در حال اجرا روی این موتور است": "This turn is currently running on this engine",
-  "{what} از سهمیهٔ پلن بیشتر مصرف می‌کند. مطمئنی؟": "{what} uses more of the plan quota. Are you sure?"
+  "{what} از سهمیهٔ پلن بیشتر مصرف می‌کند. مطمئنی؟": "{what} uses more of the plan quota. Are you sure?",
+  "رفتن به آخر گفتگو": "Jump to the latest message"
 }

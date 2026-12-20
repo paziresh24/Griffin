@@ -388,9 +388,7 @@ function TabList({ section, chats, archived, groups, looseAt, loading, failed, o
         <SidebarSuggestions refreshKey={chats} onNavigate={onClose} />
         {query.trim() ? null : nav.sections}
 
-        <div className={nova ? "h-3" : "my-4 flex items-center justify-center"} aria-hidden>
-          <span className="size-1 rounded-full bg-border" />
-        </div>
+        <div className={nova ? "h-3" : "my-4"} aria-hidden />
 
         {section === "telegram" ? (
           <>
@@ -1538,7 +1536,8 @@ const ChatItem = memo(function ChatItem({ chat, active, onOpen, groups = [], onG
           <button
             type="button"
             data-no-drag=""
-            className="me-1 rounded p-1 text-muted-foreground opacity-100 hover:bg-background data-[state=open]:md:opacity-100 md:absolute md:end-2 md:top-1/2 md:me-0 md:-translate-y-1/2 md:opacity-0 md:focus-visible:opacity-100 md:group-hover:opacity-100 md:pointer-coarse:opacity-100"
+            data-row-options=""
+            className="g-hit relative me-1 rounded p-1 text-muted-foreground opacity-100 hover:bg-background data-[state=open]:md:opacity-100 md:absolute md:end-2 md:top-1/2 md:me-0 md:-translate-y-1/2 md:opacity-0 md:focus-visible:opacity-100 md:group-hover:opacity-100 md:pointer-coarse:opacity-100"
             aria-label={t("گزینه‌ها")}
           >
             <MoreHorizontal className="size-4" />

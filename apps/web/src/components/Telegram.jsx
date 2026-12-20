@@ -112,7 +112,7 @@ function TelegramConnect() {
   return (
     <div className="scrollbar-thin h-full overflow-y-auto">
       <header className="flex items-center gap-1 border-b px-2 py-1.5">
-        <button type="button" onClick={() => navigate(null)} className="press flex size-11 items-center justify-center rounded-full hover:bg-muted" aria-label={t("بازگشت")}>
+        <button type="button" onClick={() => navigate(null)} data-back="" className="press flex size-11 items-center justify-center rounded-full hover:bg-muted" aria-label={t("بازگشت")}>
           <ArrowRight className="rtl-mirror size-4" />
         </button>
         <h1 className="text-base font-semibold">{t("تلگرام")}</h1>

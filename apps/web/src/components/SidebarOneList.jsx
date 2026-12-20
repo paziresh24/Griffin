@@ -801,7 +801,8 @@ const ChatItem = memo(function ChatItem({ chat, active, activeId, onOpen, groups
           <button
             type="button"
             data-no-drag=""
-            className="kc-icon-btn !h-8 !w-8 data-[state=open]:opacity-100 md:opacity-0 md:group-hover:opacity-100 md:focus-visible:opacity-100"
+            data-row-options=""
+            className="g-hit relative kc-icon-btn !h-8 !w-8 data-[state=open]:opacity-100 md:opacity-0 md:group-hover:opacity-100 md:focus-visible:opacity-100"
             aria-label={t("گزینه‌ها")}
           >
             <MoreHorizontal />

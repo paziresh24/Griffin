@@ -235,7 +235,7 @@ export function AgentsPage({ onBack, embedded = false }) {
       <div className="scrollbar-thin h-full overflow-y-auto">
         <div className="mx-auto w-full max-w-2xl px-4 pb-16 pt-4 sm:px-6">
           <div className="mb-6 flex items-center gap-2">
-            <button type="button" onClick={() => setSelected(null)} className="press flex size-8 items-center justify-center rounded-full hover:bg-muted" aria-label={t("بازگشت")}>
+            <button type="button" onClick={() => setSelected(null)} data-back="" className="press flex size-8 items-center justify-center rounded-full hover:bg-muted" aria-label={t("بازگشت")}>
               <ArrowRight className="rtl-mirror size-4" />
             </button>
             <AgentGlyph id={detail.id} className="size-8" />
@@ -328,7 +328,7 @@ export function AgentsPage({ onBack, embedded = false }) {
         {embedded ? null : (
           <>
             <div className="mb-6 flex items-center gap-2">
-              <button type="button" onClick={onBack} className="press flex size-8 items-center justify-center rounded-full hover:bg-muted" aria-label={t("بازگشت")}>
+              <button type="button" onClick={onBack} data-back="" className="press flex size-8 items-center justify-center rounded-full hover:bg-muted" aria-label={t("بازگشت")}>
                 <ArrowRight className="rtl-mirror size-4" />
               </button>
               <h1 className="text-lg font-semibold">{t("ایجنت‌ها")}</h1>

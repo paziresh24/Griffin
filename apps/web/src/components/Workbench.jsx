@@ -26,7 +26,7 @@ export function WorkbenchPage({ onBack }) {
   return (
     <div className="flex h-full min-h-0 min-w-0 flex-1 flex-col">
       <header className="g-nova-wb-head flex items-center gap-2 border-b px-3 pb-2 pt-[max(env(safe-area-inset-top),0.6rem)] sm:px-4">
-        <button type="button" onClick={onBack} className="press flex size-9 shrink-0 items-center justify-center rounded-xl hover:bg-muted sm:size-8 sm:rounded-full" aria-label={t("بازگشت")}><ArrowRight className="rtl-mirror size-4" /></button>
+        <button type="button" onClick={onBack} data-back="" className="press flex size-9 shrink-0 items-center justify-center rounded-xl hover:bg-muted sm:size-8 sm:rounded-full" aria-label={t("بازگشت")}><ArrowRight className="rtl-mirror size-4" /></button>
         <h1 className="shrink-0 whitespace-nowrap font-semibold">{t("میز کار")}</h1>
         <span className="hidden truncate rounded-full bg-muted px-2.5 py-0.5 text-[11px] text-muted-foreground sm:inline-flex">{t("sandbox — بدون دسترسی به کلاستر")}</span>
         <nav className="ms-auto flex shrink-0 gap-1">

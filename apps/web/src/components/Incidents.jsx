@@ -61,7 +61,7 @@ export function IncidentsPage({ onBack }) {
     <div className="scrollbar-thin h-full overflow-y-auto">
       <div className="mx-auto w-full max-w-3xl px-4 pb-16 pt-4 sm:px-6">
         <div className="mb-4 flex items-center gap-2">
-          <button type="button" onClick={onBack} className="press flex size-8 items-center justify-center rounded-full hover:bg-muted" aria-label={t("بازگشت")}>
+          <button type="button" onClick={onBack} data-back="" className="press flex size-8 items-center justify-center rounded-full hover:bg-muted" aria-label={t("بازگشت")}>
             <ArrowRight className="rtl-mirror size-4" />
           </button>
           <h1 className="text-lg font-semibold">{t("حادثه‌ها")}</h1>

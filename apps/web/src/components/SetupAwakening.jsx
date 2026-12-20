@@ -155,7 +155,7 @@ const PACK_WIN = "tar -czf claude-history.tgz -C $env:USERPROFILE\\.claude proje
 const BOT_TOKEN_RE = /^\d{5,}:[\w-]{30,}$/;
 
 const PILL_PRIMARY =
-  "press inline-flex h-11 items-center justify-center gap-2 rounded-full bg-[#3478F6] px-8 text-[14px] font-medium text-white shadow-sm transition hover:bg-[#2767E3] active:bg-[#1E58C8] disabled:pointer-events-none disabled:opacity-50";
+  "press inline-flex h-11 items-center justify-center gap-2 rounded-full bg-[var(--wiz-accent,#3478F6)] px-8 text-[14px] font-medium text-white shadow-sm transition hover:brightness-110 active:brightness-95 disabled:pointer-events-none disabled:opacity-50";
 
 function themeTokens(isDark) {
   if (isDark) {
@@ -1353,8 +1353,8 @@ export function SetupAwakening({ onClose, theme: propTheme, onTheme }) {
     if (state?.needsEngine) {
       if (
         !(await askConfirm(
-          t("هنوز هیچ موتوری وصل نیست و بدون آن دستیار جواب نمی‌دهد. راه‌اندازی را نیمه‌کاره ببندید؟ دفعهٔ بعد دوباره باز می‌شود."),
-          { yes: t("فعلاً ببند") },
+          t("فعلاً رد شوید؟ تا یک مدل وصل نکنید، دستیارتان نمی‌تواند جواب بدهد."),
+          { yes: t("فعلاً رد شو"), no: t("وصل کردن مدل") },
         ))
       ) {
         return;
@@ -1409,7 +1409,8 @@ export function SetupAwakening({ onClose, theme: propTheme, onTheme }) {
   return (
     <div
       className={`relative flex h-dvh min-w-0 flex-1 flex-col overflow-y-auto transition-colors duration-300 selection:bg-[#3478F6]/30 ${ui.canvas}`}
-      style={{ colorScheme: darkChoice ? "dark" : "light" }}
+      // The primary buttons follow the signature colour picked on the workspace step (PILL_PRIMARY).
+      style={{ colorScheme: darkChoice ? "dark" : "light", "--wiz-accent": findPalette(paletteId)?.[darkChoice ? "dark" : "light"]?.brand }}
     >
       {/* Signature Antigravity Desktop bottom horizon radial glow */}
       <div
@@ -1986,9 +1987,11 @@ export function SetupAwakening({ onClose, theme: propTheme, onTheme }) {
                 key={idx}
                 type="button"
                 onClick={() => setStep(idx)}
+                // No jumping past the engine step: without a model the assistant cannot answer.
+                disabled={idx > step && !engineReady}
                 aria-label={t("گام {n}", { n: idx + 1 })}
                 aria-current={active ? "step" : undefined}
-                className={`press size-2 rounded-full transition-all duration-300 ${
+                className={`press size-2 rounded-full transition-all duration-300 disabled:cursor-not-allowed disabled:opacity-40 ${
                   active
                     ? "scale-110 bg-[#387FF5]"
                     : past

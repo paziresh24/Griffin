@@ -187,5 +187,8 @@
   "اشتراک Google AI Ultra": "Google AI Ultra plan",
   "Gemini 4 بدون Antigravity، با برنامهٔ رسمی OpenCode": "Gemini 4 without Antigravity, through the official OpenCode program",
   "با حسابی که پلن Google AI Ultra دارد وارد می‌شوی و Gemini 4 (Hydrogen، Neon، Carbon) را از سهمیهٔ ماهانهٔ پلن به کار می‌گیری؛ کلید API لازم نیست. گوگل درخواست‌های این مسیر را نگه می‌دارد و ممکن است افراد آن‌ها را بخوانند.": "Sign in with an account that has a Google AI Ultra plan and use Gemini 4 (Hydrogen, Neon, Carbon) from the plan's monthly allowance; no API key needed. Google keeps requests on this path and people may read them.",
-  "هزینهٔ جدا ندارد، همان پلن Google AI Ultra است؛ سهمیهٔ ماهانه دارد.": "No extra cost: it is your Google AI Ultra plan, with a monthly allowance."
+  "هزینهٔ جدا ندارد، همان پلن Google AI Ultra است؛ سهمیهٔ ماهانه دارد.": "No extra cost: it is your Google AI Ultra plan, with a monthly allowance.",
+  "فعلاً رد شوید؟ تا یک مدل وصل نکنید، دستیارتان نمی‌تواند جواب بدهد.": "Skip for now? Your assistant can't reply until you connect a model.",
+  "فعلاً رد شو": "Skip for now",
+  "وصل کردن مدل": "Connect a model"
 }

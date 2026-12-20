@@ -434,7 +434,7 @@ function WorkingRow({ row, nova = false }) {
             <button
               type="button"
               onClick={() => request(`/api/chats/${chat.id}/cancel`, "POST", t("متوقف شد"))}
-              className="g-nova-board-stop flex size-7 shrink-0 items-center justify-center rounded-lg border text-muted-foreground transition hover:border-bad/40 hover:bg-bad/10 hover:text-bad pointer-coarse:size-9"
+              className="g-nova-board-stop flex size-7 shrink-0 items-center justify-center rounded-full border text-muted-foreground transition hover:border-bad/40 hover:bg-bad/10 hover:text-bad pointer-coarse:size-9"
               aria-label={t("توقف")}
               title={t("توقف")}
             >
@@ -468,8 +468,9 @@ function WorkingRow({ row, nova = false }) {
         </span>
       </a>
       {row.stoppable ? (
-        <button type="button" onClick={() => request(`/api/chats/${chat.id}/cancel`, "POST", t("متوقف شد"))} className="g-icon-btn shrink-0 rounded-md p-2 text-muted-foreground hover:bg-bad/10 hover:text-bad pointer-coarse:min-h-11" aria-label={t("توقف")} title={t("توقف")}>
-          <Square className="size-3.5" />
+        <button type="button" onClick={() => request(`/api/chats/${chat.id}/cancel`, "POST", t("متوقف شد"))} className="g-icon-btn shrink-0 rounded-full p-2 text-muted-foreground hover:bg-bad/10 hover:text-bad pointer-coarse:min-h-11" aria-label={t("توقف")} title={t("توقف")}>
+          {/* Filled: a hollow square read as an unticked checkbox. */}
+          <Square className="size-3 fill-current" />
         </button>
       ) : null}
       {row.resumeAt ? (
