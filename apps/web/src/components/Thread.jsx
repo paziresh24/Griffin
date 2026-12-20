@@ -67,6 +67,7 @@ import { copyText } from "../copy.js";
 import { clockLabel, exactTime, fullAgo } from "../elapsed.js";
 import { answerTokens } from "../tokens-format.js";
 import { MentionPart } from "./Mention.jsx";
+import { layoutPending } from "../layout-hold.js";
 import { locale, t, isRtl } from "../i18n.js";
 
 const ChatContext = createContext({ chatId: null, readOnly: false, settled: { current: true } });
@@ -143,6 +144,50 @@ function useGlide(viewport, content, settled, follow = true) {
       view.removeEventListener("griffin:pin", pin);
     };
   }, [viewport, content, settled, follow]);
+}
+
+// A chat opening draws its messages hidden, at its end, and shows them once their size holds: the
+// height unchanged for SETTLE_FRAMES frames and nothing it waits for still loading (layout-hold.js: a
+// file's text, a chart), or SETTLE_MAX_MS at most — then one 120 ms fade. It used to show at once and
+// then jump as previews and charts took their size (CLS 0.27 over five switches). Messages that come
+// after this belong to useGlide and the message fade (useEntering).
+const SETTLE_FRAMES = 3;
+const SETTLE_MAX_MS = 450;
+function useSettle(viewport, content, settled, hasMessages, skip) {
+  useLayoutEffect(() => {
+    const view = viewport.current;
+    const box = content.current;
+    if (settled.current || !hasMessages || !view || !box) return undefined;
+    const reveal = () => {
+      settled.current = true;
+      box.style.visibility = "";
+      view.scrollTop = view.scrollHeight;
+      if (!window.matchMedia("(prefers-reduced-motion: reduce)").matches) box.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 120, easing: "ease-out" });
+    };
+    view.scrollTop = view.scrollHeight;
+    if (skip.current || typeof requestAnimationFrame === "undefined") {
+      settled.current = true;
+      return undefined;
+    }
+    box.style.visibility = "hidden";
+    const started = performance.now();
+    let last = -1;
+    let quiet = 0;
+    let frame = requestAnimationFrame(function check() {
+      const height = box.offsetHeight;
+      quiet = height === last && !layoutPending() ? quiet + 1 : 0;
+      last = height;
+      if (quiet >= SETTLE_FRAMES || performance.now() - started > SETTLE_MAX_MS) {
+        frame = 0;
+        reveal();
+      } else frame = requestAnimationFrame(check);
+    });
+    return () => {
+      if (!frame) return;
+      cancelAnimationFrame(frame);
+      box.style.visibility = "";
+    };
+  }, [viewport, content, settled, hasMessages, skip]);
 }
 
 const plugins = { code };
@@ -313,16 +358,14 @@ function ThreadBody({ runInfo, readOnly, agentLabel, agent, fresh, recentTitles,
   const homeBoard = useFlag("homeBoard") && !nova;
   const docked = showHero && !compact && homeBoard;
   const composerProps = { agentLabel, mode, model, agent, onModeChange, onModelChange, effort, onEffortChange, top: composerTop, compact, placeholder };
-  // A chat opens at its end in the frame it first draws, not at its top and then a jump down.
   const { settled } = useContext(ChatContext);
   const viewport = useRef(null);
   const count = useAuiState((s) => s.thread.messages.length);
-  useLayoutEffect(() => {
-    if (settled.current || !count) return;
-    settled.current = true;
-    if (viewport.current) viewport.current.scrollTop = viewport.current.scrollHeight;
-  }, [count, settled]);
   const content = useRef(null);
+  // The new chat page's first message is not «a chat opening»: it rises from the box at once.
+  const wasHero = useRef(false);
+  if (showHero) wasHero.current = true;
+  useSettle(viewport, content, settled, count > 0, wasHero);
   useGlide(viewport, content, settled, !showHero);
 
   return (
