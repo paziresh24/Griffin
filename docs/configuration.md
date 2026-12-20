@@ -98,6 +98,10 @@ agent's own engine → the other kind → any other account. A plan limit marks 
 resets and the run moves to the next candidate, so a second Claude account picks up when the first
 runs dry.
 
+Subscription Claude accounts have quiet-traffic switches (no background polling, a per-account
+concurrency cap, a warm-up for new accounts, one fixed exit per account); see
+[claude-hardening.md](claude-hardening.md).
+
 ## Configuration page
 
 **Settings → Configuration** (`griffin config list|set KEY VALUE`) stores in the app's database what
