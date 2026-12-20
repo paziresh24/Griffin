@@ -6,7 +6,7 @@ import { changeLabel, openKnowledgeNote, whyRows } from "../why.js";
 import { locale, t, isRtl } from "../i18n.js";
 
 // "Why?": under a finished reply, how it came about — fetched when opened, never before.
-const fa = (n) => num(n);
+const fa = (n) => Number(n).toLocaleString(locale);
 const DIR = isRtl ? "rtl" : "ltr";
 const seconds = (ms) => (ms == null ? null : formatDuration(Math.max(1, Math.round(ms / 1000)), { compact: true }));
 
@@ -171,7 +171,7 @@ function ManifestView({ manifest, tools }) {
         {manifest.seeded ? <div className="text-muted-foreground">{t("جلسه با {n} پیامِ قبلی گفتگو شروع شد", { n: fa(manifest.seeded) })}</div> : null}
       </Section>
       <Section title={t("قاعده‌ها و دانش")}>
-        <BlobRow name={t("قاعده‌های این جلسه ({n} نویسه)", { n: n(manifest.rules?.chars || 0) })} hash={manifest.rules?.hash} />
+        <BlobRow name={t("قاعده‌های این جلسه ({fa} نویسه)", { fa: fa(manifest.rules?.chars || 0) })} hash={manifest.rules?.hash} />
         {manifest.knowledge?.length ? (
           <div className="flex flex-wrap gap-x-2 gap-y-0.5 text-muted-foreground" dir="ltr">
             {manifest.knowledge.map((file) => (
@@ -181,7 +181,7 @@ function ManifestView({ manifest, tools }) {
             ))}
           </div>
         ) : <div className="text-muted-foreground">{t("یادداشت دانش تأییدشده‌ای نبود")}</div>}
-        {manifest.playbook ? <div className="text-muted-foreground">{t("فهرست playbook: {n} یادداشت", { n: n(manifest.playbook) })}</div> : null}
+        {manifest.playbook ? <div className="text-muted-foreground">{t("فهرست playbook: {fa} یادداشت", { fa: fa(manifest.playbook) })}</div> : null}
       </Section>
       <Section title={t("گاردها")}>
         <div className="text-muted-foreground">

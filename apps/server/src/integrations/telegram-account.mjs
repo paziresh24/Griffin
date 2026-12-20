@@ -667,6 +667,18 @@ export function createAccountChannel({ integration, bridge, proxy, transcribe = 
         }
       };
 
+      const seenEdits = new Set();
+      const lastTexts = new Map();
+      const rememberEdit = (k) => {
+        seenEdits.add(k);
+        if (seenEdits.size > 2000) seenEdits.delete(seenEdits.values().next().value);
+      };
+      const rememberText = (k, v) => {
+        if (lastTexts.has(k)) lastTexts.delete(k);
+        lastTexts.set(k, v);
+        if (lastTexts.size > 2000) lastTexts.delete(lastTexts.keys().next().value);
+      };
+
       // caughtUp: replayed after a restart (catchUpTeam) — the desk gets when it was written.
       // edited: live UpdateEditMessage / UpdateEditChannelMessage from Telegram (reactions without editDate are dropped).
       const onMessage = async (message, { caughtUp = false, edited = false } = {}) => {
@@ -695,6 +707,13 @@ export function createAccountChannel({ integration, bridge, proxy, transcribe = 
 
         if (edited && inSaved) return;
         const key = peerKey(message, meId);
+        const msgKey = `${key || message.chatId || ""}:${message.id}`;
+        const bodyKey = `${mediaLabel(message)}\n${text}`;
+        const editKey = edited ? `${msgKey}:${message.editDate}` : "";
+        if (edited) {
+          if (seenEdits.has(editKey)) return;
+          if (lastTexts.has(msgKey) && lastTexts.get(msgKey) === bodyKey) return;
+        }
 
         try {
           // Persist every incoming Telegram message under its stable person profile before routing/filtering.
@@ -738,9 +757,11 @@ export function createAccountChannel({ integration, bridge, proxy, transcribe = 
             // In a group, who wrote it; and the message it answers (the Telegram page quotes it).
             const sender = message.isGroup && !message.out ? await message.getSender?.().catch(() => null) : null;
             const replyTo = Number(message.replyTo?.replyToMsgId) || null;
-            if (person) bridge.addPersonMessage?.(person.id, { externalMessageId: message.id, direction: message.out ? "out" : "in", text, data: { chatId: key, ...(message.out ? { by: "owner" } : {}), ...(sender ? { from: entityName(sender, "") } : {}), ...(replyTo ? { replyTo } : {}) } });
+            if (person) bridge.addPersonMessage?.(person.id, { externalMessageId: message.id, direction: message.out ? "out" : "in", text, data: { chatId: key, ...(edited ? { edited: true, editDate: Number(message.editDate) } : {}), ...(message.out ? { by: "owner" } : {}), ...(sender ? { from: entityName(sender, "") } : {}), ...(replyTo ? { replyTo } : {}) } });
             if (person && entity) wantPhoto(person.id, entity);
           }
+          rememberText(msgKey, bodyKey);
+          if (edited) rememberEdit(editKey);
           // ——— Saved Messages: call word + answers to Owner asks from coverage ———
           if (inSaved) {
             let savedText = text;
