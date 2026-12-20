@@ -19,7 +19,8 @@ import { askConfirm } from "../dialog.jsx";
 export function useConfigData() {
   const [data, setData] = useState(null);
   const [accounts, setAccounts] = useState([]);
-  const load = useCallback(() => api("/api/config").then(setData).catch((e) => toast.error(e.message)), []);
+  // An admin (server users.mjs) gets the owner's own switches marked ownerOnly: not shown to them.
+  const load = useCallback(() => api("/api/config").then((d) => setData({ ...d, settings: (d.settings || []).filter((s) => !s.ownerOnly) })).catch((e) => toast.error(e.message)), []);
   useEffect(() => {
     load();
     api("/api/providers").then((d) => setAccounts(d.providers || [])).catch(() => {});
@@ -47,7 +48,7 @@ export async function restartGriffin(force = false) {
 export function useFeatureRows() {
   const [rows, setRows] = useState(null);
   const [busy, setBusy] = useState(null);
-  const load = useCallback(() => api("/api/config").then((d) => setRows(d.settings || []), (e) => toast.error(e.message)), []);
+  const load = useCallback(() => api("/api/config").then((d) => setRows((d.settings || []).filter((s) => !s.ownerOnly)), (e) => toast.error(e.message)), []);
   useEffect(() => {
     load();
     window.addEventListener(CONFIG_EVENT, load);

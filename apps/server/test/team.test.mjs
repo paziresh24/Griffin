@@ -36,7 +36,10 @@ function makeFixture() {
     auth,
     extraRoutes: (api) => {
       api.get("/api/secrets", (c) => c.json({ secrets: ["top-secret"] }));
-      api.get("/api/config", (c) => c.json({ config: {} }));
+      api.get("/api/config", (c) => c.json({ settings: [{ key: "LIVE_BROWSER_PROXY", value: "http://bob:hunter2@proxy.example:8080" }, { key: "REQUIRE_2FA", value: "on" }, { key: "SIDE_CHAT", value: "on" }], apiKey: "sk-live-1" }));
+      api.patch("/api/config", (c) => c.json({ restart: false }));
+      api.get("/api/providers/claude/accounts", (c) => c.json({ accounts: [{ id: "claude", email: "a@example.com", apiKey: "sk-ant-1", token: "t", proxyUrl: "socks5://u:p@h:1" }] }));
+      api.patch("/api/providers/:id", (c) => c.json({ ok: true }));
       api.get("/api/integrations", (c) => c.json({ integrations: [{ kind: "telegram_account" }] }));
       api.get("/api/telegram/people", (c) => c.json({ people: [{ name: "a contact" }] }));
       api.get("/api/modules", (c) => c.json({ modules: [{ id: "telegram" }, { id: "jobs" }, { id: "incidents" }] }));
@@ -126,7 +129,8 @@ test("roles: each role against representative routes", async () => {
     ["/api/team/me", 200, 200, 200, 200],
     ["/api/chats", 200, 200, 200, 200],
     ["/api/secrets", 200, 403, 403, 403],
-    ["/api/config", 200, 403, 403, 403],
+    ["/api/config", 200, 200, 403, 403],
+    ["/api/providers/claude/accounts", 200, 200, 403, 403],
     ["/api/integrations", 200, 403, 403, 403],
     ["/api/telegram/people", 200, 403, 403, 403],
     ["/api/jobs", null, null, null, 403],
@@ -316,4 +320,62 @@ test("migration: runs.user_id is filled from the chat chain; a member stays a me
   assert.equal(again.db.prepare("SELECT user_id FROM runs WHERE id = ?").get(run).user_id, u.id);
   assert.equal(again.getAppUser(u.id).role, "member");
   again.close();
+});
+
+test("admins run the install without ever seeing a secret, and sign members out", async () => {
+  const t = await team();
+  // Configuration: an admin reads it with credentials masked and the owner's switches marked.
+  const config = await (await t.admin.api.get("/api/config")).json();
+  assert.equal(JSON.stringify(config).includes("hunter2"), false);
+  assert.equal(config.apiKey, undefined);
+  assert.equal(config.settings.find((s) => s.key === "LIVE_BROWSER_PROXY").value, "http://***@proxy.example:8080");
+  assert.equal(config.settings.find((s) => s.key === "REQUIRE_2FA").ownerOnly, true);
+  assert.equal(config.settings.find((s) => s.key === "SIDE_CHAT").ownerOnly, undefined);
+  // The owner still reads everything as it is.
+  assert.equal((await (await t.owner.get("/api/config")).json()).apiKey, "sk-live-1");
+  assert.equal((await t.admin.api.patch("/api/config", { SIDE_CHAT: "off" })).status, 200);
+  assert.equal((await t.admin.api.patch("/api/config", { REQUIRE_2FA: "off" })).status, 403);
+  assert.equal((await t.admin.api.patch("/api/config", { STATE_GUARD: "off" })).status, 403);
+  assert.equal((await t.ali.api.patch("/api/config", { SIDE_CHAT: "off" })).status, 403);
+
+  // Engine accounts: names and emails yes, keys and proxy passwords never.
+  const accounts = await (await t.admin.api.get("/api/providers/claude/accounts")).json();
+  assert.equal(accounts.accounts[0].email, "a@example.com");
+  assert.equal(JSON.stringify(accounts).includes("sk-ant"), false);
+  assert.equal(accounts.accounts[0].proxyUrl, "socks5://***@h:1", "a proxy keeps its host, never its password");
+  // An account's stored key never goes to an address an admin chose; with a key of their own it may.
+  assert.equal((await t.admin.api.patch("/api/providers/openai", { baseUrl: "https://elsewhere.example" })).status, 403);
+  assert.equal((await t.admin.api.patch("/api/providers/openai", { baseUrl: "https://elsewhere.example", apiKey: "their-own-key" })).status, 200);
+  assert.equal((await t.admin.api.patch("/api/providers/openai", { label: "Team" })).status, 200);
+  // Still owner-only: the secrets vault and the Telegram app is write-only.
+  assert.equal((await t.admin.api.get("/api/secrets")).status, 403);
+
+  // Sign-out everywhere and 2FA reset: members and viewers, never an admin or themselves.
+  const other = await invited(t.app, t.owner, { displayName: "Admin Two", username: "admin2", role: "admin" });
+  assert.equal((await t.admin.api.post(`/api/users/${t.ali.user.id}/sign-out`)).status, 200);
+  assert.equal((await t.ali.api.get("/api/team/me")).status, 401, "the member's session ended");
+  assert.equal((await t.admin.api.post(`/api/users/${t.vic.user.id}/2fa/reset`)).status, 200);
+  assert.equal((await t.admin.api.post(`/api/users/${other.user.id}/sign-out`)).status, 403);
+  assert.equal((await t.admin.api.post(`/api/users/${t.admin.user.id}/2fa/reset`)).status, 403);
+  assert.equal((await t.sara.api.post(`/api/users/${t.vic.user.id}/sign-out`)).status, 403);
+  assert.equal((await t.owner.post(`/api/users/${other.user.id}/sign-out`)).status, 200);
+  const actions = (await (await t.owner.get("/api/team/audit")).json()).entries.map((e) => e.action);
+  assert.ok(actions.includes("user.signout") && actions.includes("user.2fa_reset"));
+});
+
+test("window shares: a person's part of a subscription window from this install's runs", () => {
+  const { store } = makeFixture();
+  const teamApi = openTeam(store);
+  const u = store.createAppUser({ username: "w", displayName: "W", tokenHash: "z", role: "member" });
+  const now = Date.now();
+  const chat = store.createChat({ title: "x", caller: `user:${u.id}`, userId: u.id });
+  const add = (userId, tokens, provider = "claude") => store.db.prepare("INSERT INTO runs (id, chat_id, status, started_at, tokens, provider, user_id) VALUES (?, ?, 'finished', ?, ?, ?, ?)").run(String(Math.random()), chat.id, new Date(now - 3600_000).toISOString(), tokens, provider, userId);
+  add(u.id, 300);
+  add(null, 700);
+  add(u.id, 999, "openai");
+  const plans = [{ id: "claude", label: "Claude", windows: [{ label: "۵ ساعته", percentage: 40, resetAt: now + 3600_000 }, { label: "هفتگی", percentage: 10, resetAt: now - 1 }] }];
+  const mine = teamApi.windowShares(u.id, plans, now);
+  assert.equal(mine.length, 1, "a window already reset is skipped");
+  assert.equal(mine[0].share, 12);
+  assert.equal(teamApi.windowShares(null, plans, now)[0].share, 28);
 });

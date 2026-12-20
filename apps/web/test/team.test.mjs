@@ -17,4 +17,7 @@ test("settings: the owner and admins have «تیم»; a member and a viewer do n
   assert.ok(ids(false, true, true).includes("users"));
   assert.equal(ids(false, true, false).includes("users"), false);
   assert.equal(ids(false, true, true).includes("secrets"), false, "an admin never sees the owner's secrets page");
+  for (const id of ["providers", "tokens", "config", "features"]) assert.ok(ids(false, true, true).includes(id), `an admin runs ${id}`);
+  for (const id of ["connections", "mcp", "agents", "knowledge"]) assert.equal(ids(false, true, true).includes(id), false, `${id} stays the owner's`);
+  assert.equal(ids(false, true, false).includes("providers"), false, "a member does not");
 });

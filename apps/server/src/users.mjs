@@ -102,7 +102,7 @@ const MEMBER_MODULES = ["jobs"];
 const SECTION_ROUTES = {
   jobs: /^\/api\/jobs(\/|$)/,
   notes: /^\/api\/notes(\/|$)/,
-  messengers: /^\/api\/me\/messengers(\/|$)/,
+  messengers: /^\/api\/me\/(messengers|telegram-account)(\/|$)/,
   knowledge: /^\/api\/me\/knowledge(\/|$)/,
   share: /^\/api\/(team\/chats\/[^/]+\/shares|chats\/[^/]+\/share)(\/|$)/,
 };
@@ -132,6 +132,11 @@ function isMemberAllowedRoute(method, path) {
   // Their own messenger bots (integrations/manager.mjs): list, add, change, remove only theirs.
   if (path === "/api/me/messengers" && (method === "GET" || method === "POST")) return true;
   if (/^\/api\/me\/messengers\/[^/]+$/.test(path) && (method === "PATCH" || method === "DELETE")) return true;
+  // Their own Telegram account (integrations/member-account.mjs): log in, switch, disconnect, who it answers.
+  if (path === "/api/me/telegram-account" && ["GET", "PATCH", "DELETE"].includes(method)) return true;
+  if (/^\/api\/me\/telegram-account\/login(\/[^/]+)?$/.test(path) && method === "POST") return true;
+  if (/^\/api\/me\/telegram-account\/people\/[^/]+$/.test(path) && method === "PATCH") return true;
+  if (/^\/api\/me\/telegram-account\/people\/[^/]+\/messages$/.test(path) && method === "GET") return true;
   // Their assistant's notes: read and delete their own.
   if (path === "/api/me/knowledge" && method === "GET") return true;
   if (/^\/api\/me\/knowledge\/[^/]+$/.test(path) && method === "DELETE") return true;
@@ -194,7 +199,36 @@ function isAdminRoute(method, path) {
   if (/^\/api\/users\/[^/]+\/(reset-token|invite|transfer-chats)$/.test(path) && method === "POST") return true;
   if (["/api/team/usage", "/api/team/audit"].includes(path) && method === "GET") return true;
   if (path === "/api/team/defaults" && (method === "GET" || method === "PUT")) return true;
+  return isInstallSettingsRoute(method, path);
+}
+
+// An admin also runs the install (owner 2026-12-20): engine accounts and their sign-ins, usage and
+// quota, and the advanced configuration. Never a secret's value (scrubSecrets on every answer), never
+// the owner-only switches below, never the secrets vault, the owner's Telegram or the team's admins.
+function isInstallSettingsRoute(method, path) {
+  if (/^\/api\/providers(\/|$)/.test(path)) return true;
+  if (path === "/api/engine-switch" && method === "PUT") return true;
+  if (/^\/api\/doctor\/engine\/[^/]+$/.test(path) && method === "GET") return true;
+  if ((path === "/api/usage" || path === "/api/usage/tokens") && method === "GET") return true;
+  if (path === "/api/config" && (method === "GET" || method === "PATCH")) return true;
+  if (path === "/api/admin/restart" && method === "POST") return true;
+  // The install's Telegram app for everyone's account login (write-only).
+  if (path === "/api/integrations/telegram-account/app" && (method === "GET" || method === "PUT")) return true;
   return false;
+}
+
+// Switches that decide who gets in and what the owner's own chains may do: the owner's alone.
+const OWNER_ONLY_CONFIG = new Set(["SETUP_ACCESS", "INSTALL_MODE", "REQUIRE_2FA", "PUBLIC_URL", "OWNER_INFISICAL_PROJECTS", "OWNER_CHAT_TOOLS", "PLAN_APPROVAL", "NETWORK", "NETWORK_ADMIT", "NETWORK_DOMAINS", "NETWORK_SEEDS", "PEER_SELF_SERVE", "KNOWLEDGE_AUTO_APPROVE", "TELEGRAM_DM_MODE", "MODULES"]);
+export const ownerOnlyConfig = (key) => OWNER_ONLY_CONFIG.has(key) || /GUARD$/.test(key);
+
+// Anything that could be a credential, taken out of an answer to an admin: key-like fields go, and a
+// URL keeps its host but loses the user and password in it.
+const SECRET_FIELD = /^(apiKey|apiKeys|token|accessToken|refreshToken|idToken|secret|password|credentials|cookie|acpEnvKeys|acpEnv|headers)$/i;
+export function scrubSecrets(value) {
+  if (typeof value === "string") return value.replace(/(\w+:\/\/)[^/@\s]+@/g, "$1***@");
+  if (Array.isArray(value)) return value.map(scrubSecrets);
+  if (!value || typeof value !== "object") return value;
+  return Object.fromEntries(Object.entries(value).filter(([k]) => !SECRET_FIELD.test(k)).map(([k, v]) => [k, scrubSecrets(v)]));
 }
 
 /** Is `method path` open to an app user of this role with these sections turned off? (Owner: everything.) */
@@ -251,7 +285,33 @@ export function memberApiGuard() {
       return c.json({ error: role === "viewer" ? "نقش «بیننده» فقط می‌خواند." : "این بخش برای حساب شما باز نیست." }, 403);
     }
 
+    // An admin's configuration change: never one of the owner's own switches.
+    if (role === "admin" && method === "PATCH" && path === "/api/config") {
+      const body = await c.req.json().catch(() => ({}));
+      const locked = Object.keys(body || {}).filter(ownerOnlyConfig);
+      if (locked.length) return c.json({ error: `فقط مالک نصب این‌ها را تغییر می‌دهد: ${locked.join("، ")}`, errorEn: `Only the install owner changes: ${locked.join(", ")}` }, 403);
+    }
+
+    // Pointing an account's stored key at another address would hand that key to whoever runs it:
+    // an admin moves an account only together with a key of their own.
+    if (role === "admin" && method === "PATCH" && /^\/api\/providers\/[^/]+$/.test(path)) {
+      const body = await c.req.json().catch(() => ({}));
+      const moves = ["baseUrl", "endpoint", "proxyUrl", "preset", "fallbackEndpoints", "securityProfile", "acpEnv", "acpEnvReplace", "codexCli"].filter((k) => body && k in body);
+      if (moves.length && !(typeof body.apiKey === "string" && body.apiKey.trim())) return c.json({ error: "تغییر آدرس یا پراکسی یک حساب فقط همراه کلید تازه؛ کلید فعلی به آدرس دیگری نمی‌رود.", errorEn: "Change an account's address or proxy only together with a new key; the current key is never sent elsewhere." }, 403);
+    }
+
     await next();
+
+    if (role === "admin" && isInstallSettingsRoute(method, path) && c.res?.headers?.get("content-type")?.includes("application/json")) {
+      try {
+        const body = scrubSecrets(await c.res.clone().json());
+        if (path === "/api/config" && Array.isArray(body.settings)) body.settings = body.settings.map((s) => (ownerOnlyConfig(s.key) ? { ...s, ownerOnly: true } : s));
+        c.res = c.json(body, c.res.status);
+      } catch {
+        c.res = c.json({ error: "unreadable" }, 500);
+      }
+      return;
+    }
 
     if (method === "GET" && path === "/api/providers" && c.res?.headers?.get("content-type")?.includes("application/json")) {
       try {
