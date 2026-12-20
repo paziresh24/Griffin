@@ -40,6 +40,7 @@ test("a login link is minted only from this machine with the owner token", async
     const rows = JSON.stringify(store.db.prepare("SELECT * FROM one_time_codes WHERE purpose = 'owner-login'").all());
     assert.ok(rows.length > 2 && !rows.includes(codeOf(url)), "only the hash is kept");
   } finally {
+    store.close();
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
