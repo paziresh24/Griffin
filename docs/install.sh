@@ -28,11 +28,14 @@
 
 # Everything is inside main(), so a download cut halfway runs nothing.
 main() {
-  set -Eeuo pipefail
+  # POSIX sh has no pipefail (and no -E); turn it on only where the shell has it, so both
+  # `| sh` and `| bash` work.
+  set -eu
+  (set -o pipefail) 2>/dev/null && set -o pipefail
 
   local ETC=/etc/griffin
   local IMAGE NAME PORT BIND PROXY PUBLIC_URL FORCE BROKER BROKER_IMAGE
-  local SUDO="" NET_ARGS=() BUILT=0
+  local SUDO="" BUILT=0
 
   say()  { printf '\033[1m==>\033[0m %s\n' "$*"; }
   info() { printf '    %s\n' "$*"; }
@@ -55,7 +58,10 @@ main() {
 
   # Remembered settings first, then the environment wins.
   if as_root test -f "$ETC/install.conf"; then
-    local line key value
+    local line key value tmpconf
+    # a temp file instead of <(...): process substitution is not in POSIX sh.
+    tmpconf=$(mktemp)
+    as_root cat "$ETC/install.conf" >"$tmpconf"
     while IFS= read -r line; do
       key=${line%%=*}; value=${line#*=}
       case "$key" in
@@ -63,7 +69,8 @@ main() {
         PUBLIC_URL) PUBLIC_URL=$value ;; IMAGE) IMAGE=$value ;; NAME) NAME=$value ;;
         BROKER) BROKER=$value ;;
       esac
-    done < <(as_root cat "$ETC/install.conf")
+    done <"$tmpconf"
+    rm -f "$tmpconf"
   fi
   IMAGE=${GRIFFIN_IMAGE:-${IMAGE:-ghcr.io/paziresh24/griffin:latest}}
   NAME=${GRIFFIN_NAME:-${NAME:-griffin}}
@@ -79,7 +86,7 @@ main() {
   if [ -n "$PROXY" ]; then
     export http_proxy="$PROXY" https_proxy="$PROXY" HTTP_PROXY="$PROXY" HTTPS_PROXY="$PROXY"
     export no_proxy="localhost,127.0.0.1,::1" NO_PROXY="localhost,127.0.0.1,::1"
-    say "Using the outgoing proxy ${PROXY/\/\/*@/\/\/***@}"
+    say "Using the outgoing proxy $(printf '%s' "$PROXY" | sed 's|//[^@]*@|//***@|')"
   fi
 
   local arch; arch=$(uname -m)
@@ -165,12 +172,6 @@ main() {
   fi
   BIND=${GRIFFIN_BIND:-$BIND}
 
-  # A proxy on this machine's loopback is reachable from the container only on the host network.
-  case "$PROXY" in
-    *://127.*|*://localhost*|*://\[::1\]*) NET_ARGS=(--network host -e "HOST=$BIND" -e "PORT=$PORT") ;;
-    *) NET_ARGS=(-p "$BIND:$PORT:3100" --add-host=host.docker.internal:host-gateway) ;;
-  esac
-
   local exists=0 running=0
   if as_root docker container inspect "$NAME" >/dev/null 2>&1; then
     exists=1
@@ -193,12 +194,13 @@ main() {
   fi
   if [ -n "$PROXY" ]; then printf 'GRIFFIN_PROXY=%s\n' "$PROXY" >>"$tmp"; fi
   if [ -n "$PUBLIC_URL" ]; then printf 'GRIFFIN_PUBLIC_URL=%s\n' "$PUBLIC_URL" >>"$tmp"; fi
-  local var
+  local var val
   for var in ANTHROPIC_API_KEY OPENAI_API_KEY GRIFFIN_OPENAI_BASE_URL CURSOR_API_KEY GRIFFIN_DEMO; do
-    if [ -n "${!var:-}" ]; then
+    eval "val=\${$var:-}"
+    if [ -n "$val" ]; then
       grep -v "^$var=" "$tmp" >"$tmp.2" || true
       mv -f "$tmp.2" "$tmp"
-      printf '%s=%s\n' "$var" "${!var}" >>"$tmp"
+      printf '%s=%s\n' "$var" "$val" >>"$tmp"
     fi
   done
   as_root install -m 600 -o root -g root "$tmp" "$envfile"
@@ -269,12 +271,12 @@ main() {
   # Griffin says «no broker» even with a broker running. No port, no engine keys.
   local BNAME="$NAME-broker"
   start_broker() {
-    local args=(-v griffin-run:/run/griffin -v griffin-broker-data:/broker-data -v griffin-workspace:/workspace
-      -e GRIFFIN_REPOS_ROOT=/workspace/repos)
-    if as_root test -f "$ETC/site.json"; then args+=(-v "$ETC/site.json:/config/site.json:ro" -e GRIFFIN_SITE_CONFIG=/config/site.json); fi
-    if [ -n "$PROXY" ]; then args+=(-e "HTTPS_PROXY=$PROXY" -e "HTTP_PROXY=$PROXY" -e NODE_USE_ENV_PROXY=1 -e "NO_PROXY=localhost,127.0.0.1,::1"); fi
+    set -- -v griffin-run:/run/griffin -v griffin-broker-data:/broker-data -v griffin-workspace:/workspace \
+      -e GRIFFIN_REPOS_ROOT=/workspace/repos
+    if as_root test -f "$ETC/site.json"; then set -- "$@" -v "$ETC/site.json:/config/site.json:ro" -e GRIFFIN_SITE_CONFIG=/config/site.json; fi
+    if [ -n "$PROXY" ]; then set -- "$@" -e "HTTPS_PROXY=$PROXY" -e "HTTP_PROXY=$PROXY" -e NODE_USE_ENV_PROXY=1 -e "NO_PROXY=localhost,127.0.0.1,::1"; fi
     as_root docker rm -f "$BNAME" >/dev/null 2>&1 || true
-    as_root docker run -d --name "$BNAME" --restart unless-stopped "${args[@]}" \
+    as_root docker run -d --name "$BNAME" --restart unless-stopped "$@" \
       --log-opt max-size=20m --log-opt max-file=3 "$BROKER_IMAGE" >/dev/null || return 1
     local i
     for i in $(seq 1 15); do
@@ -311,8 +313,13 @@ main() {
     return 1
   }
   run_container() {
-    as_root docker run -d --name "$NAME" --restart unless-stopped \
-      "${NET_ARGS[@]}" --env-file "$envfile" \
+    # A proxy on this machine's loopback is reachable from the container only on the host network.
+    set -- -d --name "$NAME" --restart unless-stopped
+    case "$PROXY" in
+      *://127.*|*://localhost*|*://\[::1\]*) set -- "$@" --network host -e "HOST=$BIND" -e "PORT=$PORT" ;;
+      *) set -- "$@" -p "$BIND:$PORT:3100" --add-host=host.docker.internal:host-gateway ;;
+    esac
+    as_root docker run "$@" --env-file "$envfile" \
       -v griffin-data:/data -v griffin-workspace:/workspace -v griffin-run:/run/griffin \
       --log-opt max-size=20m --log-opt max-file=3 \
       "$IMAGE" >/dev/null
