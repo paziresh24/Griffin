@@ -41,9 +41,19 @@ Caddy streams responses as they come (`flush_interval -1`), so chats, SSE and up
 buffered. The installer sets `GRIFFIN_PUBLIC_URL` (sign-in cookies, Web Push, links in messengers,
 MCP sign-in) and `GRIFFIN_TRUSTED_PROXIES`: Caddy's Docker network, plus — in `proxy` mode — the
 CDN's address ranges, so the sign-in limit counts real visitors and not the CDN's edges. Choose
-Cloudflare or ArvanCloud and their published ranges are downloaded; paste another CDN's ranges, or
-choose "I do not know its ranges" (`any`): then anyone who reaches the server directly could dodge the
-per-address limit (the overall limit still holds), so allow 443 only from the CDN in the firewall.
+Cloudflare, ArvanCloud or NSIN and their published ranges are downloaded
+(`cloudflare.com/ips-v4` + `ips-v6`, `arvancloud.ir/en/ips.txt`, `nsin.ir/ips.txt`); paste another CDN's
+ranges; or choose "I do not know its ranges" (`any`).
+
+With a known list the installer also offers (default yes) to let **only the CDN reach port 443**, so
+nobody can bypass it by calling the server's IP. Docker's published ports never pass ufw's rules, so
+this is an iptables chain, `GRIFFIN-CDN`, reached from `DOCKER-USER` (or from `INPUT` when Caddy runs
+on the host network) for port 443 only — SSH and every other port are never touched, and an empty list
+is refused. `griffin-cdn-firewall.timer` refreshes the ranges daily (a failed download keeps the last
+good list) and `griffin-cdn-firewall.service` rebuilds the rules at boot; the script is
+`/usr/local/lib/griffin/cdn-firewall.sh apply|remove`. `--reconfigure` to another mode, `--cdn-firewall
+off` and `--uninstall` take it out. With `any`, nothing is restricted: then anyone who reaches the
+server directly could dodge the per-address sign-in limit (the overall limit still holds).
 
 ### First sign-in, and later
 
@@ -76,18 +86,19 @@ systemd timer (`griffin-update.timer`, around 03:00) running a saved copy of the
 | `--access MODE` | `GRIFFIN_ACCESS` | `domain`, `ip`, `proxy` or `local` |
 | `--domain NAME` | `GRIFFIN_DOMAIN` | the domain (`domain`, `proxy`) |
 | `--email ADDRESS` | `GRIFFIN_EMAIL` | optional; Let's Encrypt's expiry notices |
-| `--trusted-proxies LIST` | `GRIFFIN_TRUSTED_PROXIES` | `proxy` mode: CIDRs (`a,b,c`), `cloudflare`, `arvancloud` or `any` |
+| `--trusted-proxies LIST` | `GRIFFIN_TRUSTED_PROXIES` | `proxy` mode: CIDRs (`a,b,c`), `cloudflare`, `arvancloud`, `nsin` or `any` |
+| `--cdn-firewall on\|off` | `GRIFFIN_CDN_FIREWALL` | `proxy` mode with known ranges: only the CDN reaches port 443 (default on) |
 | `--proxy URL` | `GRIFFIN_PROXY` | outgoing proxy (`http://`, `https://`, `socks5://`) for Docker's downloads and Griffin's own traffic, when ghcr.io, GitHub or api.anthropic.com are blocked. A proxy on this machine's loopback runs the containers on the host network |
 | `--auto-update on\|off` | `GRIFFIN_AUTO_UPDATE` | nightly updates |
 | `--reconfigure` | | ask the questions again |
-| `--uninstall` | | remove the containers, network and timer; **keep** the data volumes and `/etc/griffin` |
+| `--uninstall` | | remove the containers, network, timers and the port-443 rule; **keep** the data volumes and `/etc/griffin` |
 | `--purge` | | uninstall and delete all data (asks you to type DELETE unless `--yes`) |
 | | `GRIFFIN_PORT`, `GRIFFIN_BIND` | `local` mode: port and address (`127.0.0.1:3100`) |
 | | `GRIFFIN_TAG`, `GRIFFIN_IMAGE`, `GRIFFIN_BROKER_IMAGE`, `GRIFFIN_CADDY_IMAGE` | other images, e.g. a test build (an image that exists only on this machine is used as it is) |
 | | `GRIFFIN_BROKER=off` | no broker |
 | | `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `CURSOR_API_KEY` | an engine key up front; otherwise the setup wizard asks |
 
-Examples: `curl -fsSL https://griffin.paziresh24.com/install.sh | sh -s -- --yes --access proxy --domain griffin.example.com --trusted-proxies cloudflare`;
+Examples: `curl -fsSL https://griffin.paziresh24.com/install.sh | sh -s -- --yes --access proxy --domain griffin.example.com --trusted-proxies nsin`;
 uninstall: `curl -fsSL https://griffin.paziresh24.com/install.sh | sh -s -- --uninstall`.
 
 ## Do I need the broker?
