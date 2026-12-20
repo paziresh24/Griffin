@@ -250,5 +250,10 @@
   "این هفته {n} پیام شما تا تمام شدن کار در صف ماند؛ با این کلید پیام وسط کار همان لحظه به ایجنت می‌رسد.": "This week {n} of your messages waited in the queue until the work finished; with this switch a message sent mid-work reaches the agent right away.",
   "نام نمی‌تواند علامت نگارشی، گیومه یا پرانتز یا چند خط داشته باشد": "A name can't contain punctuation, quotes, parentheses or several lines",
   "دستیارِ {owner}": "{owner}'s assistant",
-  "دستیار هوشمند شخصی شما": "Your personal AI assistant"
+  "دستیار هوشمند شخصی شما": "Your personal AI assistant",
+  "Antigravity، مدل «Orchestrator»: مدل برنامه‌ریز (Planner)، مثلاً gemini-4-neon (خالی = پیش‌فرض خود agy). فهرست مدل‌ها با «agy models»؛ بعد از تغییر، اتصال Antigravity با نخستین پیام تازه می‌شود": "Antigravity, \"Orchestrator\" model: the planner model, e.g. gemini-4-neon (empty = agy's own default). List models with \"agy models\"; after a change, the Antigravity connection refreshes on the next message",
+  "Antigravity، Orchestrator: سطح تلاش Planner (خالی = پیش‌فرض agy)": "Antigravity, Orchestrator: planner effort (empty = agy's default)",
+  "Antigravity، مدل «Orchestrator»: مدل اجراکننده (Executor)، مثلاً gemini-helium (خالی = پیش‌فرض خود agy)": "Antigravity, \"Orchestrator\" model: the executor model, e.g. gemini-helium (empty = agy's own default)",
+  "Antigravity، Orchestrator: سطح تلاش Executor (خالی = پیش‌فرض agy)": "Antigravity, Orchestrator: executor effort (empty = agy's default)",
+  "Claude و GPT": "Claude and GPT"
 }
