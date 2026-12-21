@@ -3,7 +3,7 @@ import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useGradual } from "../gradual.js";
 import { readProfileCache, writeProfileCache } from "../profile.js";
 import { DropdownMenu, Popover } from "radix-ui";
-import { AlarmClock, Archive, BellRing, ArchiveRestore, ArrowDownAZ, ArrowUpDown, Bot, Check, ChevronDown, ChevronUp, ChevronRight, ExternalLink, Filter, FolderInput, FolderPlus, FolderTree, Inbox, LogOut, Mail, MailOpen, MoreHorizontal, Pencil, Pin, PinOff, Search, CircleHelp, Hourglass, PanelRightClose, Plus, Settings2, Trash2, Users, X, Zap } from "lucide-react";
+import { AlarmClock, Archive, BellRing, ArchiveRestore, ArrowDownAZ, ArrowRight, ArrowUpDown, Bot, Check, ChevronDown, ChevronUp, ChevronRight, ExternalLink, Filter, FolderInput, FolderPlus, FolderTree, Inbox, LogOut, Mail, MailOpen, MoreHorizontal, Pencil, Pin, PinOff, Search, CircleHelp, Hourglass, PanelRightClose, Plus, Settings2, Trash2, Users, X, Zap } from "lucide-react";
 import { api, navigate, usePolling } from "../api.js";
 import { FeedbackBarButton, PROFILE_ITEMS, profileAction } from "./Feedback.jsx";
 import { peoplePath } from "../inbox-people.js";
@@ -24,7 +24,7 @@ import { useListChoice, useSectionOrder } from "../list-prefs.js";
 import { PaletteKey, SectionMenuFoot, SectionMenuItems } from "./SectionNav.jsx";
 import { groupOrder, sectionDrag } from "../drag.js";
 import { chatDragProps, groupDragProps, useSectionDrop } from "./SidebarDrag.jsx";
-import { isRtl, locale, t } from "../i18n.js";
+import { isRtl, locale, num, t } from "../i18n.js";
 import { inboxRow } from "../shell-parts.js";
 import { askAlert, askConfirm, askPrompt } from "../dialog.jsx";
 import { runAction } from "../action.js";
@@ -199,7 +199,7 @@ export function OneList({ chats, archived, groups = [], looseAt = null, loading 
           </label>
           <div className="flex shrink-0 items-center gap-0.5 rounded-xl border border-border/60 bg-background/60 px-0.5 py-0.5">
             <SortMenu sort={sort} groupBy={groupBy} reverse={reverse === "yes"} onSort={setSort} onGroupBy={setGroupBy} onReverse={(on) => setReverse(on ? "yes" : "no")} />
-            <FilterMenu filter={filter} onFilter={setFilter} />
+            <FilterMenu filter={filter} onFilter={setFilter} archivedCount={archived.length} showArchived={showArchived} onArchived={setShowArchived} />
           </div>
         </div>
         <DescribeButton search={search} fullWidth />
@@ -216,14 +216,25 @@ export function OneList({ chats, archived, groups = [], looseAt = null, loading 
         {nova ? (
           <div className="g-nova-list-head mt-2 flex items-center gap-1">
             <h2 className="min-w-0 flex-1 truncate px-1 text-start text-xs font-medium text-muted-foreground">
-              {showArchived ? t("بایگانی") : t("گفتگوهای اخیر")}
+              {showArchived ? t("بایگانی ({length})", { length: num(archived.length) }) : t("گفتگوهای اخیر")}
             </h2>
             <div className="flex shrink-0 items-center gap-0.5">
               <SortMenu sort={sort} groupBy={groupBy} reverse={reverse === "yes"} onSort={setSort} onGroupBy={setGroupBy} onReverse={(on) => setReverse(on ? "yes" : "no")} />
-              <FilterMenu filter={filter} onFilter={setFilter} />
+              <FilterMenu filter={filter} onFilter={setFilter} archivedCount={archived.length} showArchived={showArchived} onArchived={setShowArchived} />
             </div>
           </div>
-        ) : showArchived ? <p className="mt-3 px-2 text-xs text-muted-foreground">{t("بایگانی")}</p> : null}
+        ) : null}
+        {/* The archive is opened from the filter menu (owner 2026-12-21: «برای بایگانی هم یه فکری بکن»); inside
+            it, the way back sits on top, not under a long list. */}
+        {showArchived ? (
+          <div className="mt-2 flex items-center gap-1">
+            <button type="button" onClick={() => setShowArchived(false)} className="kc-list-row min-w-0 flex-1 text-xs !text-[var(--kc-muted)]">
+              <ArrowRight className="size-3.5 shrink-0 ltr:rotate-180" aria-hidden />
+              <span className="truncate">{t("بازگشت به گفتگوها")}</span>
+            </button>
+            <span className="shrink-0 px-2 text-xs text-muted-foreground">{t("بایگانی ({length})", { length: num(archived.length) })}</span>
+          </div>
+        ) : null}
         <div className={nova ? "mt-1.5" : "mt-2"} />
         {inbox && !showArchived ? <InboxRow row={inbox} active={inbox.chatId === activeId} onOpen={open} /> : null}
         {sections.map((section) => (
@@ -253,17 +264,7 @@ export function OneList({ chats, archived, groups = [], looseAt = null, loading 
         {showArchived && list.length > 0 ? (
           <button type="button" onClick={() => deleteAllArchived(list.map((c) => c.id))} className="kc-list-row mt-2 w-full text-xs !text-[var(--kc-muted)]">
             <Trash2 className="size-3.5" />
-            {t("حذف دائم همه بایگانی ({length})", { length: list.length })}
-          </button>
-        ) : null}
-        {archived.length > 0 || showArchived ? (
-          <button
-            type="button"
-            onClick={() => setShowArchived(!showArchived)}
-            className="kc-list-row mt-2 w-full text-xs !text-[var(--kc-muted)]"
-          >
-            <Archive className="size-3.5" />
-            {showArchived ? t("بازگشت به گفتگوها") : t("بایگانی ({length})", { length: archived.length })}
+            {t("حذف دائم همه بایگانی ({length})", { length: num(list.length) })}
           </button>
         ) : null}
       </nav>
@@ -306,9 +307,9 @@ function SortMenu({ sort, groupBy, reverse, onSort, onGroupBy, onReverse }) {
   );
 }
 
-function FilterMenu({ filter, onFilter }) {
+function FilterMenu({ filter, onFilter, archivedCount = 0, showArchived = false, onArchived = null }) {
   const [open, setOpen] = useState(false);
-  const active = filter !== "all";
+  const active = filter !== "all" || showArchived;
   return (
     <Popover.Root open={open} onOpenChange={setOpen}>
       <Popover.Trigger asChild>
@@ -326,6 +327,12 @@ function FilterMenu({ filter, onFilter }) {
           {FILTERS.map((item) => (
             <MenuPick key={item.id} label={item.label} selected={filter === item.id} onClick={() => { onFilter(item.id); setOpen(false); }} />
           ))}
+          {onArchived && (archivedCount > 0 || showArchived) ? (
+            <>
+              <div role="separator" className="my-1 h-px bg-border/60" />
+              <MenuPick icon={Archive} label={t("بایگانی ({length})", { length: num(archivedCount) })} selected={showArchived} onClick={() => { onArchived(!showArchived); setOpen(false); }} />
+            </>
+          ) : null}
         </Popover.Content>
       </Popover.Portal>
     </Popover.Root>

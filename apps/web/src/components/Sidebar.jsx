@@ -2,7 +2,7 @@ import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useGradual } from "../gradual.js";
 import { readProfileCache, writeProfileCache } from "../profile.js";
 import { DropdownMenu, Popover } from "radix-ui";
-import { Archive, ArchiveRestore, ArrowDownAZ, ArrowUpDown, Bot, Check, ChevronDown, ChevronRight, BellRing, CircleHelp, ExternalLink, Filter, FolderInput, FolderPlus, FolderTree, ListFilter, Mail, MailOpen, MoreHorizontal, Pencil, Pin, PinOff, Plus, RotateCcw, Search, ChevronLeft, Inbox, LayoutDashboard, Moon, PanelRightClose, Settings2, Store, Sun, Trash2, Users, X } from "lucide-react";
+import { Archive, ArchiveRestore, ArrowDownAZ, ArrowRight, ArrowUpDown, Bot, Check, ChevronDown, ChevronRight, ChevronUp, BellRing, CircleHelp, ExternalLink, Filter, FolderInput, FolderPlus, FolderTree, ListFilter, Mail, MailOpen, MoreHorizontal, Pencil, Pin, PinOff, Plus, RotateCcw, Search, ChevronLeft, Inbox, LayoutDashboard, Moon, PanelRightClose, Settings2, Store, Sun, Trash2, Users, X } from "lucide-react";
 import { toast } from "sonner";
 import { api, navigate, usePolling } from "../api.js";
 import { BRAND, agentMeta, iconUrl, readSetting, writeSetting } from "../brand.js";
@@ -360,7 +360,7 @@ function TabList({ section, chats, archived, groups, looseAt, loading, failed, o
           {showSortFilter ? (
             <div className="flex h-9 shrink-0 items-center gap-0.5 rounded-xl border border-border/60 bg-background/60 px-1">
               <SortMenu sort={sort} groupBy={groupBy} defaultGroupBy={defaultGroupBy} onSort={setSort} onGroupBy={setGroupBy} />
-              <FilterMenu filter={filter} onFilter={setFilter} />
+              <FilterMenu filter={filter} onFilter={setFilter} archivedCount={archivedHere.length} showArchived={showArchived} onArchived={setShowArchived} />
             </div>
           ) : null}
         </div>
@@ -431,9 +431,17 @@ function TabList({ section, chats, archived, groups, looseAt, loading, failed, o
             </div>
           ) : (
             <h2 className="truncate px-1 text-start text-xs font-medium text-muted-foreground">
-              {showArchived ? t("بایگانی") : SECTIONS[section].label}
+              {showArchived ? t("بایگانی ({length})", { length: num(archivedHere.length) }) : SECTIONS[section].label}
             </h2>
           )}
+          {/* The archive is opened from the filter menu (owner 2026-12-21: «برای بایگانی هم یه فکری بکن»); inside
+              it, the way back sits on top, not under a long list. */}
+          {showArchived ? (
+            <button type="button" onClick={() => setShowArchived(false)} className="mt-1 flex w-full items-center gap-2 rounded-lg px-3 py-1.5 text-xs text-muted-foreground hover:bg-muted hover:text-foreground">
+              <ArrowRight className="size-3.5 shrink-0 ltr:rotate-180" aria-hidden />
+              <span className="truncate">{t("بازگشت به گفتگوها")}</span>
+            </button>
+          ) : null}
           <div className={nova ? "mt-1.5" : "mt-2"} />
           {nova && listFolded ? null : (
             <>
@@ -532,17 +540,7 @@ function TabList({ section, chats, archived, groups, looseAt, loading, failed, o
               className="mt-2 flex w-full items-center gap-2 rounded-lg px-3 py-2 text-xs text-muted-foreground hover:bg-muted"
             >
               <Trash2 className="size-3.5" />
-              {t("حذف دائم همه بایگانی ({length})", { length: archivedHere.length })}
-            </button>
-          ) : null}
-          {archivedHere.length > 0 || showArchived ? (
-            <button
-              type="button"
-              onClick={() => setShowArchived(!showArchived)}
-              className="mt-2 flex w-full items-center gap-2 rounded-lg px-3 py-2 text-xs text-muted-foreground hover:bg-muted"
-            >
-              <Archive className="size-3.5" />
-              {showArchived ? t("بازگشت") : t("بایگانی ({length})", { length: archivedHere.length })}
+              {t("حذف دائم همه بایگانی ({length})", { length: num(archivedHere.length) })}
             </button>
           ) : null}
           </>
@@ -862,9 +860,9 @@ function SortMenu({ sort, groupBy, defaultGroupBy = "none", onSort, onGroupBy, n
   );
 }
 
-function FilterMenu({ filter, onFilter, nova = false }) {
+function FilterMenu({ filter, onFilter, nova = false, archivedCount = 0, showArchived = false, onArchived = null }) {
   const [open, setOpen] = useState(false);
-  const active = filter !== "all";
+  const active = filter !== "all" || showArchived;
   return (
     <Popover.Root open={open} onOpenChange={setOpen}>
       <Popover.Trigger asChild>
@@ -886,6 +884,12 @@ function FilterMenu({ filter, onFilter, nova = false }) {
           {FILTERS.map((item) => (
             <MenuPick key={item.id} label={item.label} selected={filter === item.id} onClick={() => { onFilter(item.id); setOpen(false); }} />
           ))}
+          {onArchived && (archivedCount > 0 || showArchived) ? (
+            <>
+              <div role="separator" className="my-1 h-px bg-border/60" />
+              <MenuPick icon={Archive} label={t("بایگانی ({length})", { length: num(archivedCount) })} selected={showArchived} onClick={() => { onArchived(!showArchived); setOpen(false); }} />
+            </>
+          ) : null}
         </Popover.Content>
       </Popover.Portal>
     </Popover.Root>
@@ -1409,7 +1413,13 @@ function MoreButton({ steps, opened, onMore }) {
         <span className="truncate">{label}</span>
         {next && left > next.chats.length ? <span className="shrink-0">{t("· {n} مانده", { n: num(left) })}</span> : null}
       </button>
-      {next && opened ? <button type="button" onClick={() => onMore(0)} className={MORE_ROW}>{t("کمتر")}</button> : null}
+      {/* «کمتر» from the first click on, drawn like «بیشتر» so it is seen (owner 2026-12-21: «تا همش رو باز نکنی دکمه کمتر نمیاد»). */}
+      {next && opened ? (
+        <button type="button" onClick={() => onMore(0)} className={`${MORE_ROW} shrink-0 border-s border-border/60`}>
+          <ChevronUp className="size-3 shrink-0" aria-hidden />
+          {t("کمتر")}
+        </button>
+      ) : null}
     </div>
   );
 }
