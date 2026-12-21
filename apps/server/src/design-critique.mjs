@@ -23,6 +23,11 @@ export const CHECKLIST = [
   ["consistency", "looks like the rest of the product: same components, radii, shadows, icon set"],
 ];
 const SEVERITIES = ["blocking", "major", "minor"];
+// Models known to read pictures. Griffin keeps no capability list per model, so anything else is not asked:
+// a text-only model would "review" screenshots it never saw.
+const VISION_MODEL = /claude|sonnet|opus|haiku|fable|gpt-4o|gpt-4\.1|gpt-5|\bo[34](-mini)?\b|gemini|vision|[-_]vl\b|\bvl[-_]|qwen[\d.]*-?vl|kimi-k2\.[5-9]|kimi-k3|glm-5\.4|glm-5\.3-flash|grok-4|llama-4|pixtral/i;
+/** Does this helper engine's model take images? Claude's every model does; others by name. */
+export const knownVision = (family, model) => family === "claude" || VISION_MODEL.test(String(model || ""));
 const MAX_IMAGES = 6;
 
 // i18n-ignore-start: prompt for the model
@@ -80,13 +85,13 @@ export function critiqueReport(parsed, { reviewer, sameVendor }) {
   ].filter(Boolean).join("\n");
 }
 
-/** The owner's own words for this chat's current work: the last message he typed. */
+/** The person's own words for this chat's current work: the last message the owner (or the member) typed. */
 export function ownerTask(store, chatId) {
   const rows = store.db.prepare("SELECT data FROM events WHERE chat_id = ? AND type = 'user' ORDER BY id DESC LIMIT 50").all(chatId);
   for (const row of rows) {
     try {
       const data = JSON.parse(row.data);
-      if (data?.ownerText && data.text) return String(data.text);
+      if ((data?.ownerText || data?.typed) && data.text) return String(data.text);
     } catch {
       // a broken row: skip
     }
@@ -117,7 +122,7 @@ export function designCritiqueTool({ store, chatId, roots, outRoot, ask }) {
     async execute(args) {
       try {
         // This chat's own screenshots folder (design-check.mjs writes <outRoot>/<chat>/<run>/), never another chat's.
-        const allowed = [...roots, path.join(outRoot, String(chatId).replace(/[^\w-]/g, "_"))].map((r) => { try { return fs.realpathSync(r); } catch { return null; } }).filter(Boolean);
+        const allowed = [...(typeof roots === "function" ? roots() : roots), path.join(outRoot, String(chatId).replace(/[^\w-]/g, "_"))].map((r) => { try { return fs.realpathSync(r); } catch { return null; } }).filter(Boolean);
         const within = (file) => allowed.some((r) => file === r || file.startsWith(r + path.sep));
         const readInside = (p, max) => {
           const file = fs.realpathSync(path.resolve(String(p)));
@@ -126,7 +131,9 @@ export function designCritiqueTool({ store, chatId, roots, outRoot, ask }) {
         };
         const paths = (Array.isArray(args?.images) && args.images.length ? args.images : store.getKv(lastCheckKey(chatId))?.shots || []).slice(0, MAX_IMAGES);
         if (!paths.length) return ok({ report: "design_critique: unavailable — no screenshots: run design_check on the page first (or pass images)." });
-        const images = paths.map((p) => ({ data: readInside(p, 8 * 1024 * 1024).toString("base64"), mimeType: /\.jpe?g$/i.test(p) ? "image/jpeg" : "image/png" }));
+        // Within the providers' limit for one picture (5 MB of base64 at Anthropic): a bigger one is left out.
+        const images = paths.map((p) => ({ data: readInside(p, 8 * 1024 * 1024).toString("base64"), mimeType: /\.jpe?g$/i.test(p) ? "image/jpeg" : "image/png" })).filter((i) => i.data.length <= 3_500_000);
+        if (!images.length) return ok({ report: "design_critique: unavailable — the screenshots are too big to send to a model; run design_check with fewer or smaller viewports." });
         const brief = args?.brief ? (path.isAbsolute(String(args.brief)) && !/\n/.test(args.brief) ? readInside(args.brief, 60_000).toString("utf8") : String(args.brief)) : "";
         const tokens = args?.tokens ? readInside(args.tokens, 40_000).toString("utf8") : "";
         const task = ownerTask(store, chatId) || String(args?.task || "");

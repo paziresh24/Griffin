@@ -17,6 +17,7 @@ test("touchedPaths and isUiPath: every engine's file tools, UI files only", () =
   assert.deepEqual(touchedPaths("Edit", { file_path: "/w/src/App.tsx" }), ["/w/src/App.tsx"]);
   assert.deepEqual(touchedPaths("repo_write", { path: "src/a.css", content: "" }), ["src/a.css"]);
   assert.deepEqual(touchedPaths("apply_patch", { input: "*** Begin Patch\n*** Update File: web/page.vue\n@@\n*** Add File: web/x.ts\n" }), ["web/page.vue", "web/x.ts"]);
+  assert.deepEqual(touchedPaths("apply_patch", { changes: [{ path: "/w/src/Card.tsx", kind: "update" }, { path: "/w/x.py" }] }), ["/w/src/Card.tsx", "/w/x.py"], "Codex fileChange");
   assert.deepEqual(touchedPaths("Bash", { command: "sed -i s/a/b/ App.tsx" }), [], "shell edits are not seen (ponytail ceiling)");
   assert.deepEqual(["a.jsx", "b.tsx", "c.vue", "d.svelte", "e.css", "f.scss", "g.html", "tailwind.config.ts", "h.ts", "README.md"].filter(isUiPath), ["a.jsx", "b.tsx", "c.vue", "d.svelte", "e.css", "f.scss", "g.html", "tailwind.config.ts"]);
 });
@@ -119,9 +120,14 @@ test("runner: a gate that never passes stops after three rounds and one honest r
   await new Promise((resolve) => setTimeout(resolve, 80));
   assert.equal(sends.length, DESIGN_GATE_ROUNDS + 2, "the owner's turn, three fix rounds, one report");
   assert.match(sends.at(-1), /صادقانه/);
+  // A report or reminder that is no one's typed message does not reset the count.
+  await runner.send(chat.id, { text: "گزارش زیرکار", intent: "queue" });
+  await until(() => sends.length === DESIGN_GATE_ROUNDS + 3);
+  await new Promise((resolve) => setTimeout(resolve, 80));
+  assert.equal(sends.length, DESIGN_GATE_ROUNDS + 3, "no new rounds after the report");
   // The owner's next message starts a fresh count.
   await runner.send(chat.id, { text: "دوباره", ownerText: true });
-  await until(() => sends.length === DESIGN_GATE_ROUNDS * 2 + 4);
+  await until(() => sends.length === DESIGN_GATE_ROUNDS * 2 + 5);
 });
 
 test("runner: no gate when it is off or the turn edited no UI file", async () => {

@@ -391,6 +391,9 @@ export const codexGitEnv = (author) =>
 const limitCodes = new Set(["usageLimitExceeded", "rateLimitExceeded", "sessionBudgetExceeded", "serverOverloaded"]);
 const errorInfoName = (info) => (typeof info === "string" ? info : info && typeof info === "object" ? Object.keys(info)[0] || "" : "");
 
+// A tool call's arguments as the timeline and the design gate read them: a file change carries its paths in
+// `changes` (it has no command).
+const argsOf = (it) => (it.type === "mcpToolCall" ? it.arguments : it.type === "fileChange" ? { changes: it.changes || [] } : { command: it.command });
 const mcpTool = (name, args) => ({ type: "mcp", args: { providerIdentifier: "custom-user-tools", toolName: String(name || "tool"), args: args && typeof args === "object" ? args : {} } });
 // An MCP result's content blocks as the text the tool returned, never the JSON of the block list; a non-text
 // block (an image) becomes a short marker, an error object its message.
@@ -574,7 +577,7 @@ export function createCodexCliProvider({ id, defaultModel = DEFAULT_CODEX_CLI_MO
                   if (it.type === "mcpToolCall" || it.type === "commandExecution" || it.type === "fileChange") {
                     items.set(it.id, it);
                     const name = it.type === "mcpToolCall" ? it.tool : it.type === "commandExecution" ? "shell" : "apply_patch";
-                    emit({ type: "tool-call-started", callId: it.id, toolCall: mcpTool(name, it.type === "mcpToolCall" ? it.arguments : { command: it.command }) });
+                    emit({ type: "tool-call-started", callId: it.id, toolCall: mcpTool(name, argsOf(it)) });
                   }
                   break;
                 }
@@ -582,7 +585,7 @@ export function createCodexCliProvider({ id, defaultModel = DEFAULT_CODEX_CLI_MO
                   const it = p.item || {};
                   if (items.has(it.id)) {
                     const name = it.type === "mcpToolCall" ? it.tool : it.type === "commandExecution" ? "shell" : "apply_patch";
-                    emit({ type: "tool-call-completed", callId: it.id, toolCall: { ...mcpTool(name, it.type === "mcpToolCall" ? it.arguments : { command: it.command }), result: toolResult(it) } });
+                    emit({ type: "tool-call-completed", callId: it.id, toolCall: { ...mcpTool(name, argsOf(it)), result: toolResult(it) } });
                   }
                   break;
                 }

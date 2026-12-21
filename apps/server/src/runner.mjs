@@ -1528,11 +1528,15 @@ export function createRunner({
     // the text as written.
     // files: PDFs and text files the owner attached (attachments.mjs); a text file goes inside the text.
     // note: for the agent only (the agents tagged with «@»): it rides on the message, the thread shows the text.
-    async send(chatId, { text, images = [], files = [], intent = "send", clientId = null, from = null, ownerText = false, note = "" }) {
+    // typed: a person wrote it in the composer (the owner, or a member: ownerText is false for a member).
+    async send(chatId, { text, images = [], files = [], intent = "send", clientId = null, from = null, ownerText = false, typed = ownerText, note = "" }) {
       nudged.delete(chatId);
       wakeRetried.delete(chatId);
-      designStates.delete(chatId);
-      designRounds.delete(chatId);
+      // The design gate counts its rounds per message a person typed, not per subtask report or reminder.
+      if (typed) {
+        designStates.delete(chatId);
+        designRounds.delete(chatId);
+      }
       const current = active.get(chatId);
       let effective = intent;
       if (current && effective === "send" && isSoftBusy(chatId)) effective = "queue";
@@ -1551,7 +1555,7 @@ export function createRunner({
       // The pictures and files stay in the chat's media (the event holds only their ids), so the thread
       // can show them later — not just say that the message «has a picture».
       const stored = keepAttachments(chatId, images, files);
-      const userData = { text, images: images.length, ...(stored.imageIds.length ? { imageIds: stored.imageIds } : {}), ...(files.length ? { files: fileMeta(files).map((meta, i) => (stored.fileIds[i] ? { ...meta, mediaId: stored.fileIds[i] } : meta)) } : {}), ...(current ? { intent: effective } : {}), ...(clientId ? { clientId } : {}), ...(from ? { from } : {}), ...(ownerText ? { ownerText: true } : {}) };
+      const userData = { text, images: images.length, ...(stored.imageIds.length ? { imageIds: stored.imageIds } : {}), ...(files.length ? { files: fileMeta(files).map((meta, i) => (stored.fileIds[i] ? { ...meta, mediaId: stored.fileIds[i] } : meta)) } : {}), ...(current ? { intent: effective } : {}), ...(clientId ? { clientId } : {}), ...(from ? { from } : {}), ...(ownerText ? { ownerText: true } : typed ? { typed: true } : {}) };
       // tracked: user.queue events settle this «در صف» label (older ones the timeline settles).
       const queueEvent = () => store.appendEvent(chatId, null, "user", { ...userData, intent: "queue", tracked: true }).id;
       store.deleteKv?.(resumesKey(chatId));

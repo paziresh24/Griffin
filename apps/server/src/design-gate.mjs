@@ -21,7 +21,9 @@ export const isUiPath = (file) => UI_FILE.test(String(file || "")) || TAILWIND_C
 // the file tools. Parsing shell commands for redirects is the upgrade if Bash edits turn out common.
 export function touchedPaths(name, args) {
   if (!WRITE_TOOLS.has(name) || !args || typeof args !== "object") return [];
-  const out = [args.file_path, args.path, args.filePath, args.notebook_path].filter((p) => typeof p === "string");
+  // Codex's fileChange: { changes: [{ path, kind, diff }] } (providers/codex-cli.mjs).
+  const changes = Array.isArray(args.changes) ? args.changes.map((c) => c?.path) : [];
+  const out = [args.file_path, args.path, args.filePath, args.notebook_path, ...changes].filter((p) => typeof p === "string");
   for (const value of Object.values(args)) {
     if (typeof value !== "string") continue;
     for (const m of value.matchAll(/^\*\*\* (?:Add|Update) File: (.+)$/gm)) out.push(m[1].trim());

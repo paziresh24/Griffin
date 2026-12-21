@@ -624,7 +624,7 @@ export function createApp({ store, runner, heldToDefaults = () => false, modelUn
     // Over a cap: refused before an empty chat is made (the send below checks it again, team.mjs).
     if (authUser) team.admitUser(authUser.id, { isActive: (id) => Boolean(runner.isActive?.(id)) });
     const chat = createChatWith(settings, typeof body.title === "string" && body.title ? body.title : titleFrom(input.text));
-    const sent = await runner.send(chat.id, { ...input, clientId: clientIdOf(body), ownerText: !authUser, note: tagged(input.text, chat) });
+    const sent = await runner.send(chat.id, { ...input, clientId: clientIdOf(body), ownerText: !authUser, typed: true, note: tagged(input.text, chat) });
     notePdfs(store, chat.id, input.files);
     return c.json({ chat: publicChat(store, store.getChat(chat.id)), ...sent }, 201);
   });
@@ -694,12 +694,12 @@ export function createApp({ store, runner, heldToDefaults = () => false, modelUn
         if (!chat || (ownerUserId && chat.user_id !== ownerUserId)) return await fail(tr("چتِ مقصد دیگر وجود ندارد"), 404);
         const reminder = reminderMessage(row);
         if (reminder) await runner.send(chat.id, { text: reminder, images: [], intent: "queue", from: { kind: "reminder" } });
-        else await runner.send(chat.id, { ...ownerFramed(chat, { text: row.text, images: [] }), intent: "queue", ownerText: !ownerUserId });
+        else await runner.send(chat.id, { ...ownerFramed(chat, { text: row.text, images: [] }), intent: "queue", ownerText: !ownerUserId, typed: true });
       } else {
         const settings = newChatSettings(row.options ? JSON.parse(row.options) : {}, { userId: ownerUserId });
         if (settings.error) return await fail(settings.error);
         chat = created = createChatWith(settings, titleFrom(row.text));
-        await runner.send(chat.id, { text: row.text, images: [], ownerText: !ownerUserId });
+        await runner.send(chat.id, { text: row.text, images: [], ownerText: !ownerUserId, typed: true });
       }
       const note = publicNote(store.finishNote(row.id, { startedChatId: chat.id }));
       const fresh = store.getChat(chat.id);
@@ -1128,7 +1128,7 @@ export function createApp({ store, runner, heldToDefaults = () => false, modelUn
       if (input.files?.length) {
         // The answer is in; the files must not be lost silently if they cannot follow it.
         try {
-          await runner.send(chat.id, { ...ownerFramed(chat, { text: "فایل‌های پیوستِ پاسخِ قبلی:", images: [] }), files: input.files, intent: "queue", ownerText: !c.get?.("authUser") }); // i18n-ignore: message for the model
+          await runner.send(chat.id, { ...ownerFramed(chat, { text: "فایل‌های پیوستِ پاسخِ قبلی:", images: [] }), files: input.files, intent: "queue", ownerText: !c.get?.("authUser"), typed: true }); // i18n-ignore: message for the model
           notePdfs(store, chat.id, input.files);
         } catch (error) {
           return c.json({ delivered: "answer", filesError: String(error?.message || error) }, 202);
@@ -1145,7 +1145,7 @@ export function createApp({ store, runner, heldToDefaults = () => false, modelUn
         try {
           const authUser = c.get?.("authUser") || null;
           if (!authUser && chat.caller !== "owner") noteOwnerOrder(store, chat.id, input.text);
-          const out = await runner.send(chat.id, { ...framed, intent, clientId, ownerText: !authUser, note: tagged(input.text, chat) });
+          const out = await runner.send(chat.id, { ...framed, intent, clientId, ownerText: !authUser, typed: true, note: tagged(input.text, chat) });
           notePdfs(store, chat.id, input.files);
           return { status: 202, body: out };
         } catch (error) {
@@ -1370,7 +1370,7 @@ export function createApp({ store, runner, heldToDefaults = () => false, modelUn
     if (parentOk) store.setKv(heavyKey(chat.id), parentOk);
     // Changes files unless the owner turned «اجازهٔ تغییر فایل» off for this side chat (literal false).
     setSideAllowEdits(store, chat.id, body?.allowEdits !== false);
-    const sent = await runner.send(chat.id, { ...input, ownerText: !c.get?.("authUser"), note: tagged(input.text, chat) });
+    const sent = await runner.send(chat.id, { ...input, ownerText: !c.get?.("authUser"), typed: true, note: tagged(input.text, chat) });
     notePdfs(store, chat.id, input.files);
     return c.json({ chat: publicChat(store, store.getChat(chat.id)), ...sent }, 201);
   });
@@ -1462,7 +1462,7 @@ export function createApp({ store, runner, heldToDefaults = () => false, modelUn
     if (input.error) return c.json({ error: input.error }, 400);
     try {
       // A member's edit is the member's words, never the owner's (audit Medium: was ownerText: true).
-      return c.json({ ...(await runner.send(chat.id, { ...input, ownerText: !c.get?.("authUser"), note: tagged(input.text, chat) })), ...fileResult }, 202);
+      return c.json({ ...(await runner.send(chat.id, { ...input, ownerText: !c.get?.("authUser"), typed: true, note: tagged(input.text, chat) })), ...fileResult }, 202);
     } catch (error) {
       if (error instanceof BusyError) return c.json({ error: "busy" }, 409);
       throw error;

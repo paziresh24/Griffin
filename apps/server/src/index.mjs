@@ -26,7 +26,7 @@ import { createVisualizer, VISUALIZE_TOOL } from "./charts.mjs";
 import { createShowMedia, SHOW_MEDIA_TOOL } from "./media.mjs";
 import { SKILL_TOOL, installBundledSkills, listSkills, skillTool, skillsPromptBlock } from "./skills.mjs";
 import { DESIGN_CHECK_TOOL, designCheckTool } from "./design-check.mjs";
-import { DESIGN_CRITIQUE_TOOL, designCritiqueTool } from "./design-critique.mjs";
+import { DESIGN_CRITIQUE_TOOL, designCritiqueTool, knownVision } from "./design-critique.mjs";
 import { loadPlaywright } from "./gemini-browser.mjs";
 import { createEngineIcon } from "./engine-icon.mjs";
 import { createGeminiWebSidecars, findBinary as findGeminiWebBinary, portOfBaseUrl as geminiWebPort, nextPort as geminiWebNextPort, geminiWebBaseUrl, cookieProblem as geminiWebCookieProblem, authUserOf as geminiWebAuthUser, GEMINI_WEB_PRESET, GEMINI_WEB2API_PRESET, GEMINI_WEB3_PRESET, isGeminiWebPreset, findWeb2apiDir, findChromium } from "./gemini-web.mjs";
@@ -527,21 +527,23 @@ const defaultRepoName = () => {
 const showMedia = createShowMedia({
   store,
   workspace: WORKSPACE,
-  resolveRoots: (chatId) => {
-    const chat = store.getChat(chatId);
-    // A chat on a repo also shows files from its own worktree (a side chat or fork: its main chat's);
-    // a host install keeps worktrees outside WORKSPACE, so they were never inside the roots.
-    const tree = store.getChat(treeOwnerId(store, chatId) || chatId)?.worktree_path || chat?.worktree_path;
-    // Whose files (audit Critical-1): the owner's chains see the whole workspace; a member only
-    // their own folder (WORKSPACE/users/<id>); anyone else (a peer, a colleague's chain, a job) only
-    // the agent's folder and the chat's own worktree — never another person's files.
-    const rootCaller = chat ? rootCallerOf(store, chat) : "owner";
-    const memberId = userIdFromCaller(rootCaller);
-    if (memberId) return [path.join(WORKSPACE, "users", memberId), ...(tree ? [tree] : [])];
-    if (rootCaller !== "owner") return [agentCwd(WORKSPACE, chat?.agent || DEFAULT_AGENT), ...(tree ? [tree] : [])];
-    return [agentCwd(WORKSPACE, chat?.agent || DEFAULT_AGENT), WORKSPACE, ...(tree ? [tree] : [])];
-  },
+  resolveRoots: (chatId) => chatFileRoots(chatId),
 });
+// The folders a chat's tools may open files from (show_media, design_check, design_critique).
+function chatFileRoots(chatId) {
+  const chat = store.getChat(chatId);
+  // A chat on a repo also shows files from its own worktree (a side chat or fork: its main chat's);
+  // a host install keeps worktrees outside WORKSPACE, so they were never inside the roots.
+  const tree = store.getChat(treeOwnerId(store, chatId) || chatId)?.worktree_path || chat?.worktree_path;
+  // Whose files (audit Critical-1): the owner's chains see the whole workspace; a member only
+  // their own folder (WORKSPACE/users/<id>); anyone else (a peer, a colleague's chain, a job) only
+  // the agent's folder and the chat's own worktree — never another person's files.
+  const rootCaller = chat ? rootCallerOf(store, chat) : "owner";
+  const memberId = userIdFromCaller(rootCaller);
+  if (memberId) return [path.join(WORKSPACE, "users", memberId), ...(tree ? [tree] : [])];
+  if (rootCaller !== "owner") return [agentCwd(WORKSPACE, chat?.agent || DEFAULT_AGENT), ...(tree ? [tree] : [])];
+  return [agentCwd(WORKSPACE, chat?.agent || DEFAULT_AGENT), WORKSPACE, ...(tree ? [tree] : [])];
+}
 // Live previews (previews.mjs): apps an agent runs in the sandbox, shown in the chat. The sandbox runs
 // the processes (the same box debug_exec uses); /p/<token>/… is proxied to it. exec reaches the broker
 // lazily (callBrokerTool is defined further down), so this can be created before the runner.
@@ -629,6 +631,7 @@ function helperEngineOf(id) {
       id,
       family: "claude",
       label: "Claude",
+      model: "sonnet",
       directHttp: false,
       call: (prompt, model, effort = "low", timeoutMs, images = []) => claudeOneShot({ apiKey: key, model: model || "sonnet", prompt, effort, egress, timeoutMs, images }),
     };
@@ -641,6 +644,7 @@ function helperEngineOf(id) {
       id,
       family: endpoint.id,
       label: endpoint.label,
+      model: cfg.model || endpoint.defaultModel || "",
       directHttp: true,
       call: (prompt, model, wanted, timeoutMs, images = []) => chatCompletion({ baseUrl, key, model, prompt, effort: ZAI_EFFORT[wanted] ?? null, timeoutMs, images }),
     };
@@ -656,6 +660,7 @@ function helperEngineOf(id) {
     // The Z.ai OpenAI-compatible account and the GLM Claude-endpoint account are one vendor.
     family: HELPER_MODELS[preset?.id] ? preset.id : "openai",
     label: preset?.label || id,
+    model: model || "",
     directHttp: true,
     call: (prompt, m, wanted, timeoutMs, images = []) => chatCompletion({ baseUrl, key, model: m || model, prompt, effort: effort ? wanted || "low" : null, timeoutMs, images }),
   };
@@ -856,19 +861,38 @@ async function suggestNextPrompt({ userText, assistantText }) {
   return cleanSuggestedPrompt(raw);
 }
 
+// Who gets design_check / design_critique (and so the design gate): the browser must be on; the owner's chains
+// always, a member's own chats only where the page runs in the sandbox (previewLocal = this install has none).
+function designToolsFor(chat, { asOwner }) {
+  if (genv("BROWSER", "on") === "off" || genv("DEMO") === "1") return false;
+  return Boolean(asOwner) || (!previewLocal && Boolean(userIdFromCaller(rootCallerOf(store, chat))));
+}
+
 // design_critique's reviewer (design-critique.mjs): an account of another vendor than the chat's own engine
 // first — the critic should not share the builder's habits — then the same vendor, in a fresh context. Only
 // accounts that answer a one-shot question (helperEngineList) and take images; null when none answers.
 async function critiqueAsk(chat, prompt, images) {
   const route = runModel(chat).provider;
   const own = helperEngineOf(route)?.family || kindOf(route);
-  const engines = helperEngineList();
+  // A member's screenshots go only to the engines the owner allowed them (an empty list = all), on the
+  // model named there when the entry is account:model.
+  const memberId = userIdFromCaller(rootCallerOf(store, chat));
+  const allowed = memberId ? memberEngines(store.getAppUser(memberId)) : [];
+  const engines = helperEngineList()
+    .map((e) => {
+      if (!allowed.length) return { e, model: null };
+      const entry = allowed.find((a) => a === e.id || a.startsWith(`${e.id}:`));
+      return entry ? { e, model: entry.includes(":") ? entry.slice(e.id.length + 1) : null } : null;
+    })
+    .filter(Boolean)
+    // Only models known to read pictures: a text-only one would review screenshots it never saw.
+    .filter(({ e, model }) => knownVision(e.family, model || e.model));
   const until = Date.now() + 180_000;
-  for (const e of [...engines.filter((x) => x.family !== own), ...engines.filter((x) => x.family === own)]) {
+  for (const { e, model } of [...engines.filter((x) => x.e.family !== own), ...engines.filter((x) => x.e.family === own)]) {
     if (Date.now() > until - 5_000) break;
     try {
-      const text = String((await e.call(prompt, null, "medium", Math.min(120_000, until - Date.now()), images)) || "").trim();
-      if (text) return { text, reviewer: `${e.label} (${e.id})`, sameVendor: e.family === own };
+      const text = String((await e.call(prompt, model, "medium", Math.min(120_000, until - Date.now()), images)) || "").trim();
+      if (text) return { text, reviewer: `${e.label} (${e.id}${model || e.model ? ` · ${model || e.model}` : ""})`, sameVendor: e.family === own };
     } catch (error) {
       markHelperFailure(e.id, error);
     }
@@ -3018,7 +3042,7 @@ const runner = createRunner({
   // A turn that changed UI files goes on until design_check passes and design_critique ran (design-gate.mjs):
   // the owner's chains and a member's own, sub-chats included; not jobs (nobody reads them live), not a consult
   // (it never edits). Config DESIGN_GATE=off turns it off.
-  designGate: (chat) => genv("DESIGN_GATE", "on") !== "off" && !chat.job_id && !consultOf(store, chat.id) && /^(owner$|user:)/.test(rootCallerOf(store, chat)),
+  designGate: (chat) => genv("DESIGN_GATE", "on") !== "off" && !store.getChat(store.rootChatId(chat.id))?.job_id && !consultOf(store, chat.id) && designToolsFor(chat, { asOwner: rootCallerOf(store, chat) === "owner" }),
   // The answer a colleague's agent (or a colleague's thread) receives may not say the owner was told,
   // or leave a decision with him, unless this conversation reached him (owner-reach.mjs). A mother
   // chat's text is a report to him, never sent: its send_to_person is checked instead (desk.mjs), and
@@ -3583,13 +3607,24 @@ const runner = createRunner({
     filtered.later = laterTool({ store, chatId: chat.id });
     // Skills for every engine (skills.mjs): the owner's own Claude skills only in his chains, the bundled ones everywhere.
     filtered[SKILL_TOOL] = skillTool({ userDir: access.asOwner ? USER_SKILLS_DIR : null });
-    // The design process (design-check.mjs, design-critique.mjs): where someone builds UI — the owner's chains,
-    // and a member's own chat, which opens only files of the member's folder.
-    const designMember = userIdFromCaller(rootCaller);
-    if (access.asOwner || designMember) {
-      const designRoots = designMember ? [path.join(WORKSPACE, "users", designMember)] : [WORKSPACE, REPOS_ROOT];
+    // The design process (design-check.mjs, design-critique.mjs): where someone builds UI — the owner's chains and
+    // a member's own chat, which opens only the member's files. The page runs in the sandbox's browser (browser_*'s,
+    // with its isolation); an install with no sandbox renders in the app, so there only for the owner.
+    if (designToolsFor(chat, { asOwner: access.asOwner })) {
+      const designMember = userIdFromCaller(rootCaller);
+      const designRoots = () => (designMember ? chatFileRoots(chat.id) : [...chatFileRoots(chat.id), REPOS_ROOT]);
       const outRoot = path.join(DATA, "design-check");
-      filtered[DESIGN_CHECK_TOOL] = designCheckTool({ store, chatId: chat.id, roots: designRoots, outRoot, loadChromium: loadPlaywright, chromiumPath: findChromium() });
+      filtered[DESIGN_CHECK_TOOL] = designCheckTool({
+        store,
+        chatId: chat.id,
+        roots: designRoots,
+        outRoot,
+        sandbox: previewLocal ? null : browser.call,
+        sandboxRoots: [REPOS_ROOT],
+        member: Boolean(designMember),
+        previewPorts: () => previews.list({ chatId: chat.id }).filter((r) => r.status === "running").map((r) => r.port),
+        local: previewLocal ? { loadChromium: loadPlaywright, chromiumPath: findChromium() } : null,
+      });
       filtered[DESIGN_CRITIQUE_TOOL] = designCritiqueTool({ store, chatId: chat.id, roots: designRoots, outRoot, ask: (prompt, images) => critiqueAsk(chat, prompt, images) });
     }
     if (offersOwnerTask(ownerJob ? { rootCaller: "owner", unattended: false } : { rootCaller, unattended })) filtered[OWNER_TASK_TOOL] = ownerTaskTool({ store, chatId: rootChatId, askedIn: chat.id, agent });

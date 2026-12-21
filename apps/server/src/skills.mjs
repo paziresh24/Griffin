@@ -82,9 +82,17 @@ export function readSkill({ userDir, bundledDir = BUNDLED_SKILLS_DIR, name, file
     throw new Error(`no file "${rel}" in skill "${name}"`);
   }
   if (target !== root && !target.startsWith(root + path.sep)) throw new Error("file must be a relative path inside the skill folder");
-  if (!fs.statSync(target).isFile()) throw new Error(`"${rel}" is not a file`);
-  const raw = fs.readFileSync(target, "utf8");
-  const text = raw.length > READ_MAX ? `${raw.slice(0, READ_MAX)}\n… [truncated: ${raw.length - READ_MAX} more characters]` : raw;
+  const stat = fs.statSync(target);
+  if (!stat.isFile()) throw new Error(`"${rel}" is not a file`);
+  // Only the first READ_MAX bytes are read, however big the file is.
+  const buf = Buffer.alloc(Math.min(stat.size, READ_MAX));
+  const fd = fs.openSync(target, "r");
+  try {
+    fs.readSync(fd, buf, 0, buf.length, 0);
+  } finally {
+    fs.closeSync(fd);
+  }
+  const text = stat.size > READ_MAX ? `${buf.toString("utf8")}\n… [truncated: ${stat.size - READ_MAX} more bytes]` : buf.toString("utf8");
   return { name, file: rel, source: skill.source, text, ...(rel === "SKILL.md" ? { files: filesOf(root) } : {}) };
 }
 

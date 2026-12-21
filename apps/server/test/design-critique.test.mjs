@@ -5,7 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import { openStore } from "../src/db.mjs";
 import { lastCheckKey } from "../src/design-check.mjs";
-import { critiquePrompt, critiqueReport, designCritiqueTool, parseCritique } from "../src/design-critique.mjs";
+import { critiquePrompt, critiqueReport, designCritiqueTool, knownVision, ownerTask, parseCritique } from "../src/design-critique.mjs";
 
 // design_critique: the reviewer sees the screenshots, the brief and the owner's own words — never the builder's.
 const tmp = () => fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "griffin-dcr-")));
@@ -56,4 +56,16 @@ test("design_critique: reviews the last check's screenshots with the owner's own
   // No engine that can look at images: said plainly, the gate does not loop on it.
   const none = designCritiqueTool({ store, chatId: chat.id, roots: [root], outRoot: out, ask: async () => null });
   assert.match(parse(await none.execute({})).report, /^design_critique: unavailable/);
+});
+
+test("knownVision and ownerTask: only models that read pictures; a member's own typed words count", () => {
+  assert.equal(knownVision("claude", ""), true);
+  assert.equal(knownVision("openai", "gpt-5.4"), true);
+  assert.equal(knownVision("zai", "glm-5.3"), false);
+  assert.equal(knownVision("openai", ""), false);
+  const store = openStore(path.join(tmp(), "db.sqlite"));
+  const chat = store.createChat({ title: "t" });
+  store.appendEvent(chat.id, null, "user", { text: "member's task", typed: true });
+  store.appendEvent(chat.id, null, "user", { text: "a subtask report" });
+  assert.equal(ownerTask(store, chat.id), "member's task");
 });

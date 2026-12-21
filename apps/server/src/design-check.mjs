@@ -1,7 +1,7 @@
 import dns from "node:dns/promises";
 import fs from "node:fs";
 import path from "node:path";
-import { pathToFileURL } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { assertPublicUrl, storeMedia } from "./media.mjs";
 
 // design_check: the objective half of the design process (owner 2026-12-21: designs from every engine came
@@ -104,9 +104,13 @@ export function checkSnapshot(snap, { theme = "light", dir = "auto", selectors =
     for (const e of els.filter((x) => x.primary)) byRegion.set(e.region || "page", [...(byRegion.get(e.region || "page") || []), e]);
     for (const [region, list] of byRegion) if (list.length > 1) add("WARN", "primary-actions", list.map((e) => e.sel).join(", "), `${list.length} primary buttons in one region (${region}); keep one`);
   }
-  // 7. the page's own errors
-  for (const text of (snap.console || []).slice(0, 5)) add("FAIL", "console-error", null, String(text).slice(0, 300));
-  for (const text of (snap.pageErrors || []).slice(0, 5)) add("FAIL", "page-error", null, String(text).slice(0, 300));
+  // 7. the page's own errors. When design_check itself refused some of the page's requests, an error may be
+  // its doing and nothing the page can fix: a WARN that says so, never a FAIL the gate would loop on.
+  const refused = (snap.blocked || []).length;
+  const errSeverity = refused ? "WARN" : "FAIL";
+  const because = refused ? ` (design_check refused ${refused} of this page's requests, e.g. ${snap.blocked[0]}; this error may come from that)` : "";
+  for (const text of (snap.console || []).slice(0, 5)) add(errSeverity, "console-error", null, String(text).slice(0, 300) + because);
+  for (const text of (snap.pageErrors || []).slice(0, 5)) add(errSeverity, "page-error", null, String(text).slice(0, 300) + because);
   // 8. values outside the tokens (only when a tokens file was given)
   if (snap.tokens) out.push(...offTokens(els, snap.tokens).map((f) => ({ ...f, viewport: vp, theme })));
   // 9. RTL hygiene
@@ -397,86 +401,175 @@ function outline(marks) {
 }
 
 // --- running it ------------------------------------------------------------------------------------
-/** The URL to open: an http(s) URL, or an .html file under one of `roots` (as file://). */
+const inside = (file, roots) => roots.some((r) => file === r || file.startsWith(r.endsWith(path.sep) ? r : r + path.sep));
+const realRoots = (roots) => [...new Set(roots.map((r) => { try { return fs.realpathSync(r); } catch { return null; } }).filter(Boolean))];
+const realInside = (file, roots) => {
+  try {
+    return inside(fs.realpathSync(file), roots);
+  } catch {
+    return false;
+  }
+};
+
+/** The URL to open: an http(s) URL, or an .html file under one of `roots` (as file://, after realpath). */
 export function resolveTarget(target, roots) {
   const t = String(target || "").trim();
   if (/^https?:\/\//i.test(t)) return new URL(t);
   if (!path.isAbsolute(t)) throw new Error("target must be an http(s) URL or an absolute path to an .html file in the workspace");
   const real = fs.realpathSync(t);
-  if (!roots.some((r) => real === r || real.startsWith(r.endsWith(path.sep) ? r : r + path.sep))) throw new Error("target file is outside the workspace");
+  if (!inside(real, realRoots(roots))) throw new Error("target file is outside the workspace");
   if (!/\.html?$/i.test(real)) throw new Error("target file must be .html");
   return pathToFileURL(real);
 }
 
 /**
- * Renders `target` at every viewport × theme and returns { findings, shots }. The page's own scripts run:
- * requests to private addresses other than the target's own origin are refused (the app's network
- * stays out of reach), and file:// only inside `roots`. Always closes the browser; `timeoutMs` bounds all of it.
+ * May the page load `href`? Only for the in-app browser (no sandbox, the owner only): data/blob/about,
+ * file:// whose real path is inside `roots`, the target's own host name on any port (his dev server and
+ * its API on another port), anything else only on a public address.
  */
-export async function runDesignCheck({ target, viewports = DEFAULT_VIEWPORTS, themes = ["light", "dark"], dir = "auto", selectors = {}, tokens = null, roots, outDir, loadChromium, executablePath, timeoutMs = RUN_MS, lookup = dns.lookup }) {
-  const url = resolveTarget(target, roots);
-  const chromium = await loadChromium();
-  const browser = await chromium.launch({ executablePath, headless: true, args: ["--no-sandbox", "--disable-dev-shm-usage", "--disable-gpu", "--no-first-run"] });
-  let timer = null;
-  const work = (async () => {
-    const findings = [];
-    const shots = [];
-    const blocked = new Set();
-    const publicHost = new Map();
-    fs.mkdirSync(outDir, { recursive: true });
-    for (const theme of themes) {
-      for (const vp of viewports) {
-        const context = await browser.newContext({ viewport: { width: vp.width, height: vp.height }, colorScheme: theme === "dark" ? "dark" : "light", deviceScaleFactor: 1 });
+export async function requestAllowed(href, { target, roots, lookup = dns.lookup, cache = new Map() }) {
+  let u;
+  try {
+    u = new URL(href);
+  } catch {
+    return false;
+  }
+  if (["data:", "blob:", "about:"].includes(u.protocol)) return true;
+  if (u.protocol === "file:") return realInside(decodeURIComponent(u.pathname), roots);
+  if (!/^(https?|wss?):$/.test(u.protocol)) return false;
+  if (/^https?:$/.test(target.protocol) && u.hostname === target.hostname) return true;
+  const host = u.hostname;
+  if (!cache.has(host)) cache.set(host, assertPublicUrl(`http://${u.host}/`, { lookup }).then(() => true, () => false));
+  return cache.get(host);
+}
+
+// Where the page runs. sandboxDriver: the browser_* daemon in the sandbox (browser-daemon.mjs design-*), which
+// has no credentials and cannot reach the app — the isolation browser_* has. localDriver: the image's own
+// Chromium inside the app, for an install with no sandbox, the owner's chats only, behind requestAllowed.
+export function sandboxDriver({ call, run }) {
+  const ask = async (body) => {
+    const out = await call({ ...body, run });
+    if (out?.error) throw new Error(`sandbox browser: ${out.error}`);
+    return out;
+  };
+  return {
+    open: async (req) => (await ask({ action: "design-open", ...req, collect: String(collect) })).snaps,
+    shoot: async (marks) => (await ask({ action: "design-shoot", outline: String(outline), marks, quality: 80 })).shots,
+    close: () => ask({ action: "design-close" }).catch(() => {}),
+  };
+}
+
+export function localDriver({ loadChromium, executablePath, roots, lookup = dns.lookup }) {
+  let browser = null;
+  const pages = [];
+  return {
+    async open({ url, combos, args }) {
+      const target = new URL(url);
+      const chromium = await loadChromium();
+      browser = await chromium.launch({ executablePath, headless: true, args: ["--no-sandbox", "--disable-dev-shm-usage", "--disable-gpu", "--no-first-run"] });
+      const cache = new Map();
+      const snaps = [];
+      for (const c of combos) {
+        // No service workers: their requests would not pass the route below.
+        const context = await browser.newContext({ viewport: { width: c.width, height: c.height }, colorScheme: c.theme === "dark" ? "dark" : "light", deviceScaleFactor: 1, serviceWorkers: "block" });
+        const blocked = [];
+        const allowed = (href) => requestAllowed(href, { target, roots, lookup, cache });
         await context.route("**/*", async (route) => {
-          const req = new URL(route.request().url());
-          const allowed = req.protocol === "data:" || req.protocol === "blob:" || req.origin === url.origin && req.protocol !== "file:"
-            || (req.protocol === "file:" && roots.some((r) => decodeURIComponent(req.pathname).startsWith(r)))
-            || (/^https?:$/.test(req.protocol) && (publicHost.get(req.host) ?? publicHost.set(req.host, await assertPublicUrl(req.href, { lookup }).then(() => true, () => false)).get(req.host)));
-          if (allowed) return route.continue();
-          blocked.add(req.href);
-          return route.abort("blockedbyclient");
+          const href = route.request().url();
+          if (!(await allowed(href))) {
+            blocked.push(href);
+            return route.abort("blockedbyclient");
+          }
+          if (!/^https?:/i.test(href)) return route.continue();
+          // Fetched here, every redirect hop checked like the first: Chromium follows a redirect it is given
+          // (route.continue, or a fulfilled 3xx) without passing it through this route again. The final answer is
+          // served under the first URL, so a redirected page resolves its relative links against that one.
+          // ponytail: the name is resolved once for the check and again for the fetch (DNS rebinding window);
+          // pinning the address needs a filtering proxy in front of Chromium.
+          try {
+            let at = href;
+            for (let hop = 0; ; hop += 1) {
+              const response = await route.fetch({ url: at, maxRedirects: 0 });
+              const next = response.status() >= 300 && response.status() < 400 ? response.headers().location : null;
+              if (!next) return await route.fulfill({ response });
+              at = new URL(next, at).href;
+              if (hop >= 5 || !(await allowed(at))) {
+                blocked.push(at);
+                return await route.abort("blockedbyclient");
+              }
+            }
+          } catch {
+            return route.abort().catch(() => {});
+          }
+        });
+        await context.routeWebSocket(() => true, async (ws) => {
+          if (await allowed(ws.url())) ws.connectToServer();
+          else {
+            blocked.push(ws.url());
+            ws.close();
+          }
         });
         const page = await context.newPage();
+        pages.push(page);
         const consoleErrors = [];
         const pageErrors = [];
-        page.on("console", (m) => {
-          if (m.type() === "error" && !blocked.has(m.location()?.url || "") && !/ERR_BLOCKED_BY_CLIENT/.test(m.text())) consoleErrors.push(m.text());
-        });
-        page.on("pageerror", (e) => pageErrors.push(String(e?.message || e)));
-        await page.goto(url.href, { waitUntil: "load", timeout: 30_000 });
+        page.on("console", (m) => { if (m.type() === "error" && !/ERR_BLOCKED_BY_CLIENT/.test(m.text())) consoleErrors.push(m.text().slice(0, 300)); });
+        page.on("pageerror", (e) => pageErrors.push(String(e?.message || e).slice(0, 300)));
+        await page.goto(target.href, { waitUntil: "load", timeout: 30_000 });
         await page.waitForTimeout(400);
-        const snap = await page.evaluate(collect, { primary: selectors.primary || [], protect: selectors.protect || [], tokenValues: tokens });
-        snap.console = consoleErrors;
-        snap.pageErrors = pageErrors;
-        const found = checkSnapshot(snap, { theme, dir, selectors });
-        findings.push(...found);
-        const bySel = new Map(snap.elements.map((e) => [e.sel, e.i]));
-        // FAILs last, so their red wins over a warning's orange on the same element.
-        const marks = found.filter((f) => f.selector && f.severity !== "INFO").sort((a, b) => (a.severity === "FAIL") - (b.severity === "FAIL")).flatMap((f) => f.selector.split(", ").map((s) => [bySel.get(s), f.severity === "FAIL" ? "#e11d48" : "#f59e0b"])).filter(([i]) => i != null);
-        await page.evaluate(outline, marks);
-        const file = path.join(outDir, `${vp.width}x${vp.height}-${theme}.png`);
-        // The whole page (an overflow shows as the extra width), up to four screens tall. No clip: on an rtl page
-        // that overflows, page x 0 is the empty far left.
-        const tall = (await page.evaluate(() => document.documentElement.scrollHeight)) > vp.height * 4;
-        await page.screenshot({ path: file, fullPage: !tall });
-        shots.push({ path: file, viewport: `${vp.width}x${vp.height}`, theme, fail: found.filter((f) => f.severity === "FAIL").length });
-        await context.close();
+        snaps.push({ ...(await page.evaluate(collect, args)), console: consoleErrors, pageErrors, blocked: blocked.slice(0, 10) });
       }
-    }
-    return { findings, shots, blocked: [...blocked].slice(0, 10) };
+      return snaps;
+    },
+    async shoot(marks) {
+      const shots = [];
+      for (const [i, page] of pages.entries()) {
+        await page.evaluate(outline, marks[i] || []);
+        const { w, h } = await page.evaluate(() => ({ w: document.documentElement.scrollWidth, h: document.documentElement.scrollHeight }));
+        const big = h > SHOT_MAX_HEIGHT || w > SHOT_MAX_WIDTH;
+        const jpeg = await page.screenshot({ type: "jpeg", quality: 80, fullPage: true, ...(big ? { clip: { x: 0, y: 0, width: Math.min(w, SHOT_MAX_WIDTH), height: Math.min(h, SHOT_MAX_HEIGHT) } } : {}) });
+        shots.push(jpeg.toString("base64"));
+      }
+      return shots;
+    },
+    close: () => browser?.close().catch(() => {}),
+  };
+}
+const SHOT_MAX_HEIGHT = 8000;
+const SHOT_MAX_WIDTH = 4000;
+
+/**
+ * Renders the target at every viewport × theme through `driver` and returns { findings, shots, blocked }:
+ * shots are base64 JPEGs with the flagged elements outlined. Always closes the driver; `timeoutMs` bounds it all.
+ */
+export async function runDesignCheck({ driver, url = null, html = null, fileRoot = null, viewports = DEFAULT_VIEWPORTS, themes = ["light", "dark"], dir = "auto", selectors = {}, tokens = null, timeoutMs = RUN_MS }) {
+  let timer = null;
+  const combos = themes.flatMap((theme) => viewports.map((vp) => ({ ...vp, theme }))).slice(0, 8);
+  const work = (async () => {
+    const snaps = await driver.open({ url, html, fileRoot, combos, args: { primary: selectors.primary || [], protect: selectors.protect || [], tokenValues: tokens } });
+    const findings = [];
+    const marks = [];
+    snaps.forEach((snap, i) => {
+      const found = checkSnapshot(snap, { theme: combos[i].theme, dir, selectors });
+      findings.push(...found);
+      const bySel = new Map(snap.elements.map((e) => [e.sel, e.i]));
+      // FAILs last, so their red wins over a warning's orange on the same element.
+      marks.push(found.filter((f) => f.selector && f.severity !== "INFO").sort((a, b) => (a.severity === "FAIL") - (b.severity === "FAIL")).flatMap((f) => f.selector.split(", ").map((sel) => [bySel.get(sel), f.severity === "FAIL" ? "#e11d48" : "#f59e0b"])).filter(([n]) => n != null));
+    });
+    const images = await driver.shoot(marks);
+    const shots = combos.map((c, i) => ({ data: images[i], viewport: `${c.width}x${c.height}`, theme: c.theme, fail: findings.filter((f) => f.viewport === `${c.width}x${c.height}` && f.theme === c.theme && f.severity === "FAIL").length }));
+    return { findings, shots, blocked: [...new Set(snaps.flatMap((s) => s.blocked || []))].slice(0, 10) };
   })();
   try {
     return await Promise.race([work, new Promise((_, reject) => { timer = setTimeout(() => reject(new Error(`design_check took longer than ${Math.round(timeoutMs / 1000)} s`)), timeoutMs); })]);
   } finally {
     clearTimeout(timer);
     work.catch(() => {});
-    await browser.close().catch(() => {});
+    await driver.close();
   }
 }
 
 // --- the tool ----------------------------------------------------------------------------------------
-const inside = (file, roots) => roots.some((r) => file === r || file.startsWith(r + path.sep));
-const realRoots = (roots) => [...new Set(roots.map((r) => { try { return fs.realpathSync(r); } catch { return null; } }).filter(Boolean))];
 function viewportsOf(list) {
   if (!Array.isArray(list) || !list.length) return DEFAULT_VIEWPORTS;
   return list.slice(0, 6).map((v) => {
@@ -488,21 +581,27 @@ function viewportsOf(list) {
 
 /** Where the last design_check of a chat left its screenshots (design_critique reads them). */
 export const lastCheckKey = (chatId) => `design-check:${chatId}`;
+// What one picture may weigh to go to a model (Anthropic's limit is 5 MB of base64).
+const MODEL_IMAGE_MAX = 3_500_000;
+const INLINE_HTML_MAX = 600_000;
 
 /**
- * design_check for one chat. roots: the folders whose files it may open (the workspace, or a member's own
- * folder); outRoot: where screenshots go (<data>/design-check). chromiumPath null = no browser on this install.
+ * design_check for one chat.
+ *   roots      the folders whose files it may open (the owner's workspace, or a member's own folder and worktree)
+ *   outRoot    where screenshots go (<data>/design-check)
+ *   sandbox    browser.call of the sandbox's browser daemon, or null on an install without a sandbox
+ *   sandboxRoots  the folders the sandbox sees at the same path (the repos), opened there as file://
+ *   member     a member's chat: a URL must be public or one of this chat's own previews (previewPorts)
+ *   local      { loadChromium, chromiumPath } for the in-app browser (no sandbox; index.mjs offers it to the owner only)
  */
-export function designCheckTool({ store, chatId, roots, outRoot, loadChromium, chromiumPath }) {
-  const storeShot = (s) => {
-    const { raw, ...media } = storeMedia(store, { chatId, name: path.basename(s.path), mimeType: "image/png", data: fs.readFileSync(s.path), meta: { source: "design_check", title: `${s.viewport} ${s.theme}` } });
-    return { mediaId: media.mediaId, media };
-  };
+export function designCheckTool({ store, chatId, roots, outRoot, sandbox = null, sandboxRoots = [], member = false, previewPorts = () => [], local = null, lookup = dns.lookup }) {
   const ok = (value, images = []) => ({ content: [{ type: "text", text: JSON.stringify(value) }, ...images] });
   const fail = (error) => ({ isError: true, content: [{ type: "text", text: JSON.stringify({ error: String(error?.message || error) }) }] });
+  const unavailable = (why) => ok({ report: `design_check: unavailable — ${why}; review the page by hand and say so in your answer.` });
   return {
     description:
-      "Objective design check of a page you built: renders it in a real Chromium at desktop/tablet/phone (default 1440x900, 768x1024, 375x812) in light and dark, and reports FAIL/WARN/INFO for horizontal overflow, clipped text, controls covered by other elements, tap targets under 24/44px on phones, WCAG AA text contrast, console/page errors, more than one primary button per region (selectors.primary), colours/radii/font sizes outside a tokens file (tokens), and RTL hygiene (dir: rtl). files: also lints changed source files (raw colours, physical Tailwind utilities, inline SVG icons with lucide-react, hand-rolled dialogs with Radix/shadcn, raw @keyframes with motion). Returns a report and screenshots with failing elements outlined. Run it after every UI change, fix every FAIL, run it again.",
+      "Objective design check of a page you built: renders it in a real Chromium" + (sandbox ? " in the SANDBOX (like browser_*: localhost there is the sandbox — serve the app with preview_start, or give an .html path)" : "") +
+      " at desktop/tablet/phone (default 1440x900, 768x1024, 375x812) in light and dark, and reports FAIL/WARN/INFO for horizontal overflow, clipped text, controls covered by other elements, tap targets under 24/44px on phones, WCAG AA text contrast, console/page errors, more than one primary button per region (selectors.primary), colours/radii/font sizes outside a tokens file (tokens), and RTL hygiene (dir: rtl). files: also lints changed source files (raw colours, physical Tailwind utilities, inline SVG icons with lucide-react, hand-rolled dialogs with Radix/shadcn, raw @keyframes with motion). Returns a report and screenshots with failing elements outlined. Run it after every UI change, fix every FAIL, run it again.",
     inputSchema: {
       type: "object",
       properties: {
@@ -518,14 +617,15 @@ export function designCheckTool({ store, chatId, roots, outRoot, loadChromium, c
     },
     async execute(args) {
       try {
-        const allowed = realRoots(roots);
+        // A function: a chat's worktree is made on its first run, after the tools are.
+        const allowed = realRoots(typeof roots === "function" ? roots() : roots);
         if (!args?.target && !args?.files?.length) return fail("give target (a URL or an .html path) and/or files to lint");
         const lint = [];
         for (const raw of (args.files || []).slice(0, 50)) {
           const file = path.resolve(String(raw));
           let real;
           try { real = fs.realpathSync(file); } catch { lint.push({ severity: "INFO", rule: "missing-file", file, line: 0, detail: "not found" }); continue; }
-          if (!inside(real, allowed)) return fail(`${raw} is outside the workspace`);
+          if (!inside(real, allowed)) { lint.push({ severity: "INFO", rule: "outside-workspace", file, line: 0, detail: "not linted: outside the folders this chat may read" }); continue; }
           if (fs.statSync(real).size > 400_000) continue;
           lint.push(...lintSource(real, fs.readFileSync(real, "utf8"), projectOf(real, allowed.find((r) => inside(real, [r])))));
         }
@@ -533,25 +633,51 @@ export function designCheckTool({ store, chatId, roots, outRoot, loadChromium, c
           const report = reportMarkdown({ target: null, findings: [], lint }).replace(/^design_check:/, "design_check (lint only):");
           return ok({ report, lint });
         }
-        if (!chromiumPath) return ok({ report: "design_check: unavailable — this install has no Chromium; review the page by hand and say so in your answer.", lint });
+        if (!sandbox && !local?.chromiumPath) return unavailable("this install has no browser for it");
+        const target = resolveTarget(args.target, allowed);
+        let open = { url: target.href };
+        if (target.protocol === "file:") {
+          const file = fileURLToPath(target);
+          const seen = realRoots(sandboxRoots).find((r) => inside(file, [r]));
+          if (sandbox && !seen) {
+            // A file the sandbox cannot see goes in as its text: a self-contained page renders, relative assets do not.
+            if (fs.statSync(file).size > INLINE_HTML_MAX) return fail("this .html is outside the repos the sandbox sees and too big to send inline; serve it with preview_start");
+            open = { html: fs.readFileSync(file, "utf8") };
+          } else if (sandbox) {
+            // file:// in the sandbox only inside the target's own repo folder (<repos>/<repo> or <repos>/_wt/<tree>).
+            const rel = path.relative(seen, file).split(path.sep);
+            open.fileRoot = path.join(seen, ...rel.slice(0, Math.min(rel[0] === "_wt" ? 2 : 1, rel.length - 1)));
+          }
+        } else if (member) {
+          const own = ["127.0.0.1", "localhost"].includes(target.hostname) && previewPorts().map(String).includes(target.port);
+          if (!own) await assertPublicUrl(target.href, { lookup });
+        }
         let tokens = null;
         if (args.tokens) {
-          const file = fs.realpathSync(path.resolve(String(args.tokens)));
-          if (!inside(file, allowed)) return fail("tokens file is outside the workspace");
-          tokens = parseTokens(fs.readFileSync(file, "utf8"), file);
+          const file = path.resolve(String(args.tokens));
+          if (!realInside(file, allowed)) return fail("tokens file is outside the workspace");
+          tokens = parseTokens(fs.readFileSync(fs.realpathSync(file), "utf8"), file);
         }
         const themes = (Array.isArray(args.themes) && args.themes.length ? args.themes : ["light", "dark"]).filter((t) => t === "light" || t === "dark");
+        const run = `dc-${String(chatId).replace(/[^\w-]/g, "").slice(0, 40)}-${Date.now()}`;
+        const driver = sandbox ? sandboxDriver({ call: sandbox, run }) : localDriver({ loadChromium: local.loadChromium, executablePath: local.chromiumPath, roots: allowed, lookup });
+        const { findings, shots, blocked } = await runDesignCheck({ driver, ...open, viewports: viewportsOf(args.viewports), themes, dir: args.dir || "auto", selectors: args.selectors || {}, tokens });
         const outDir = path.join(outRoot, String(chatId).replace(/[^\w-]/g, "_"), String(Date.now()));
-        const { findings, shots, blocked } = await runDesignCheck({ target: args.target, viewports: viewportsOf(args.viewports), themes, dir: args.dir || "auto", selectors: args.selectors || {}, tokens, roots: allowed, outDir, loadChromium, executablePath: chromiumPath });
-        const media = shots.map((s) => ({ ...s, ...storeShot(s) }));
+        fs.mkdirSync(outDir, { recursive: true });
+        const media = shots.filter((s) => s.data).map((s) => {
+          const file = path.join(outDir, `${s.viewport}-${s.theme}.jpg`);
+          const bytes = Buffer.from(s.data, "base64");
+          fs.writeFileSync(file, bytes);
+          const { raw, ...summary } = storeMedia(store, { chatId, name: path.basename(file), mimeType: "image/jpeg", data: bytes, meta: { source: "design_check", title: `${s.viewport} ${s.theme}` } });
+          return { path: file, viewport: s.viewport, theme: s.theme, fail: s.fail, mediaId: summary.mediaId, media: summary, b64: s.data };
+        });
         // The chat keeps its pictures in its media; on disk only the last few runs stay (design_critique reads the newest).
-        const runs = fs.readdirSync(path.dirname(outDir)).sort();
-        for (const old of runs.slice(0, -5)) fs.rmSync(path.join(path.dirname(outDir), old), { recursive: true, force: true });
-        store.setKv(lastCheckKey(chatId), { at: new Date().toISOString(), target: String(args.target), shots: shots.map((s) => s.path), ...summarize(findings) });
+        for (const old of fs.readdirSync(path.dirname(outDir)).sort().slice(0, -5)) fs.rmSync(path.join(path.dirname(outDir), old), { recursive: true, force: true });
+        store.setKv(lastCheckKey(chatId), { at: new Date().toISOString(), target: String(args.target), shots: media.map((s) => s.path), ...summarize(findings) });
         const worst = [...media].sort((a, b) => b.fail - a.fail);
-        const images = worst.slice(0, 2).map((s) => ({ type: "image", data: fs.readFileSync(s.path).toString("base64"), mimeType: "image/png" }));
+        const images = worst.filter((s) => s.b64.length <= MODEL_IMAGE_MAX).slice(0, 2).map((s) => ({ type: "image", data: s.b64, mimeType: "image/jpeg" }));
         return ok({
-          report: reportMarkdown({ target: args.target, findings, lint, shots }),
+          report: reportMarkdown({ target: args.target, findings, lint, shots: media }),
           summary: summarize([...findings, ...lint]),
           findings: findings.slice(0, 200),
           lint,
@@ -561,8 +687,8 @@ export function designCheckTool({ store, chatId, roots, outRoot, loadChromium, c
         }, images);
       } catch (error) {
         // No playwright-core or a Chromium that will not start: nothing to check with, not a design failure.
-        if (/playwright-core is not installed|Failed to launch|Executable doesn't exist|browserType\.launch/i.test(String(error?.message))) {
-          return ok({ report: `design_check: unavailable — the browser did not start (${String(error.message).split("\n")[0].slice(0, 160)}); review the page by hand and say so in your answer.` });
+        if (/playwright-core is not installed|Failed to launch|Executable doesn't exist|browserType\.launch|could not (prepare|read)|did not start in the sandbox|ENOENT \/sandbox-keys/i.test(String(error?.message))) {
+          return unavailable(`the browser did not start (${String(error.message).split("\n")[0].slice(0, 160)})`);
         }
         return fail(error);
       }
