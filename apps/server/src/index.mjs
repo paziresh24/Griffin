@@ -25,6 +25,7 @@ import { brokerPaths, claudeCodeOptions, createOwnerJobs, jobWriterOf, migrateJo
 import { createVisualizer, VISUALIZE_TOOL } from "./charts.mjs";
 import { createShowMedia, SHOW_MEDIA_TOOL } from "./media.mjs";
 import { SKILL_TOOL, installBundledSkills, listSkills, skillTool, skillsPromptBlock } from "./skills.mjs";
+import { estimateTextTokens } from "./token-estimate.mjs";
 import { DESIGN_CHECK_TOOL, designCheckTool } from "./design-check.mjs";
 import { DESIGN_CRITIQUE_TOOL, designCritiqueTool, knownVision } from "./design-critique.mjs";
 import { loadPlaywright } from "./gemini-browser.mjs";
@@ -117,7 +118,7 @@ import { equivalentModel, equivalentTwins, scoreOf, setModelLabeler, setScoreTab
 import { refreshScores, SCORES_KEY } from "./model-scores.mjs";
 import { DEFAULT_EFFORT, clampCandidate, dropMissingModels, heavyKey, isHeavyModel, keepPinnedModel, modelHoldOn, modelOff, parseOffModels } from "./model-policy.mjs";
 const modelHold = () => modelHoldOn(genv("MODEL_HOLD", "off"));
-import { configuredWindow, modelContextWindow, parseContextWindows } from "./model-window.mjs";
+import { configuredWindow, modelContextWindow, parseContextWindows, reportedWindow } from "./model-window.mjs";
 import { CLAUDE_ENDPOINTS, endpointChatBase, endpointOf, endpointSettings, isEndpointPlanLimit } from "./providers/claude-endpoint.mjs";
 import { HELPER_MODELS, helperAttempts, reviewerPlan } from "./helper-engine.mjs";
 import { laneOf } from "./work-lanes.mjs";
@@ -1166,7 +1167,13 @@ const listedWindowOf = (id, model) => {
   const size = Number(row?.contextWindow || row?.context);
   return size > 0 ? Math.floor(size) : null;
 };
-const windowOf = (id, model) => contextWindowOf(id, model) || listedWindowOf(id, model);
+// Per chat, what its turns send besides the messages (agentOptions), in estimated tokens.
+// ponytail: in memory, filled again by the chat's next run after a restart.
+const contextParts = new Map();
+// The one rule for a model's window, read by the gauge, the Engines page and every engine's run
+// (compaction, Claude Code's env): the owner's number, else what the engine reported for it while
+// running, else its own model list; modelContextWindow adds the family table as the last resort.
+const windowOf = (id, model) => contextWindowOf(id, model) || reportedWindow(id, model) || listedWindowOf(id, model);
 
 // Engine accounts (kv "engines"): the three base accounts plus any the owner adds (a second Claude
 // account, an OpenRouter one …). Each can be switched off; a switched-off account is never routed to.
@@ -1407,9 +1414,8 @@ function buildProviders() {
         ...(preset?.headers ? { headers: preset.headers } : {}),
         ...(preset?.sessionHeader ? { sessionHeader: preset.sessionHeader } : {}),
         fallbackPool,
-        // The owner's own context window per model on this account (Engines page): the gauge and the
-        // compaction threshold read it before the model family's default.
-        contextWindows: contextWindowsOf(id),
+        // This account's window per model (windowOf above): its runs compact on the same number the gauge shows.
+        windowOf: (model) => windowOf(id, model),
         // This account's own fixed exit and clock (claude.mjs accountEgressEnv): empty for an account
         // nobody pinned, so it behaves exactly as before.
         egress: { proxyUrl: config.proxyUrl || "", timezone: config.timezone || "" },
@@ -3928,15 +3934,17 @@ const runner = createRunner({
     // then the knowledge (changes when a note is written), then what is this chat's own (its repo and
     // branch, its folder, its open work elsewhere, live phone/Chrome state), and last the mode notes
     // that override every rule above («بدون پرسیدن», a full-access grant).
+    // Claude Code lists its skills by itself; every other engine reads them through `skill`.
+    const skillsBlock = !usingClaudeCode && SKILL_TOOL in filtered ? skillsPromptBlock(listSkills({ userDir: access.asOwner ? USER_SKILLS_DIR : null })) : "";
+    const knowledge = knowledgeBlock(ruleOptions);
     const rules =
       buildRules({ ...ruleOptions, knowledgeRoot: null }) +
       sharedContext +
-      // Claude Code lists its skills by itself; every other engine reads them through `skill`.
-      (!usingClaudeCode && SKILL_TOOL in filtered ? skillsPromptBlock(listSkills({ userDir: access.asOwner ? USER_SKILLS_DIR : null })) : "") +
+      skillsBlock +
       (mother ? motherContext(mother.name) : desk ? globalContext() : "") +
       (inboxChat ? INBOX_PROMPT : "") +
       (RUN_WORKERS_TOOL in filtered ? ORCHESTRATOR_NOTE : "") +
-      knowledgeBlock(ruleOptions) +
+      knowledge +
       (repoContext ? `\n\n${repoRules(repoContext)}` : "") +
       workDirLine +
       relatedRules(relatedOpen, channelOf(store, chat)) +
@@ -3945,6 +3953,16 @@ const runner = createRunner({
       (shellHeldHere ? SHELL_HELD_NOTE : "") +
       (fullGrant ? fullAccessNote(fullGrant) : "") +
       (ownerBypass ? BYPASS_NOTE : "");
+    // What each turn sends besides the messages, for the /context breakdown of engines that count none
+    // themselves (app.mjs): memory = the owner's CLAUDE.md/memory and the knowledge notes.
+    const memory = estimateTextTokens(sharedContext) + estimateTextTokens(knowledge);
+    const skills = estimateTextTokens(skillsBlock);
+    contextParts.set(chat.id, {
+      system_prompt: Math.max(0, estimateTextTokens(rules) - memory - skills),
+      system_tools: estimateTextTokens(Object.entries(filtered).map(([name, def]) => `${name} ${def?.description || ""} ${JSON.stringify(def?.inputSchema || {})}`).join("\n")),
+      skills,
+      memory,
+    });
     const seedMessages = chat.agent_id ? null : seedTurns(chat);
     // «چرا؟»: what this session starts with, kept on the chat (manifest.mjs). Never fails the run.
     try {
@@ -5254,9 +5272,12 @@ const app = createApp({
   repoDirOf: chatDir,
   // The same chats modelCandidates clamps: what the picker shows is what runs (model-policy.mjs).
   heldToDefaults: (chat, provider) => modelHold() && plainClaude(provider) && !consultOf(store, chat.id),
-  // The context gauge's window: the owner's number for that model on that engine, else the engine's model
-  // list, else the family's.
+  // The context gauge's window: windowOf (the owner's number, else what the engine reported, else its model
+  // list), else the family's.
   contextWindowOf: windowOf,
+  // The /context breakdown: Griffin's estimate of what a chat's turns send, and where its engine compacts.
+  contextPartsOf: (chatId) => contextParts.get(chatId) || null,
+  compactAtOf: (id, window) => providers[id]?.compactAt?.(window) ?? null,
   previews,
   uploadsDir: path.join(DATA, "uploads"),
   updates,

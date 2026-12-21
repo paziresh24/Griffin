@@ -277,4 +277,8 @@ test("Synthetic runs Claude Code on its native Anthropic API with syn: aliases a
   assert.equal(env.ANTHROPIC_DEFAULT_HAIKU_MODEL, "syn:small:text");
   assert.equal(env.CLAUDE_CODE_AUTO_COMPACT_WINDOW, "512000");
   assert.equal(env.ANTHROPIC_API_KEY, undefined);
+  // The account's own window (windowOf: the owner's number) beats the preset's in Claude Code's env.
+  const own = endpointEnv(preset, "KEY", "syn:large:vision", {}, 300_000);
+  assert.equal(own.CLAUDE_CODE_AUTO_COMPACT_WINDOW, "300000");
+  assert.equal(own.CLAUDE_CODE_MAX_CONTEXT_TOKENS, "300000");
 });

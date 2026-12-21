@@ -188,6 +188,13 @@ describe("securityProfile isolation & OpenCode provider", () => {
     assert.ok(!isolatedContent.includes(fakeSecret), "isolated mode must redact secrets before model sees tool output");
   });
 
+  it("Zen's free model list carries each model's own window (limit.context)", async () => {
+    const fetchImpl = async () => ({ ok: true, status: 200, json: async () => ({ data: [{ id: "big-pickle", cost: { text: { input: { price: 0 } } }, limit: { context: 200000 } }, { id: "no-size", cost: { text: { input: { price: 0 } } } }] }) });
+    const models = await createOpenCodeProvider({ id: "opencode", fetchImpl }).listModels();
+    assert.equal(models.find((m) => m.id === "big-pickle").contextWindow, 200000);
+    assert.equal("contextWindow" in models.find((m) => m.id === "no-size"), false);
+  });
+
   it("a key in the OpenCode card sends the gateway's client headers (a Go key otherwise answers MissingSessionID)", async () => {
     const seen = [];
     const fetchImpl = async (url, init = {}) => {

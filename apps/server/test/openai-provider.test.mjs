@@ -7,6 +7,7 @@ import path from "node:path";
 import { createOpenAIProvider, looksLikeLeakedContext } from "../src/providers/openai.mjs";
 import { normalizeProvider, PROVIDER_OPENAI } from "../src/providers/ids.mjs";
 import { createProviders } from "../src/providers/index.mjs";
+import { modelContextWindow } from "../src/model-window.mjs";
 
 // A tiny OpenAI-compatible mock: scripted responses, request journal, SSE support.
 
@@ -176,6 +177,31 @@ describe("openai-compatible provider", () => {
     assert.equal(models.find((m) => m.id === "deepseek/deepseek-v4.1-flash-1214").contextWindow, 1048576);
     assert.equal(models.find((m) => m.id === "x/y").contextWindow, 64000);
     assert.equal("contextWindow" in models.find((m) => m.id === "no/size"), false);
+  });
+
+  it("the run compacts at the window the gauge shows: windowOf (owner → reported → listed) beats the family table", async () => {
+    // The gauge reads modelContextWindow({ configWindow: windowOf(model) }) and compactAt(window) (app.mjs);
+    // the run must trip its pressure compaction at exactly that number, not at the family table's.
+    const cwd = tempWorkspace();
+    const sseBody = textChunks("ok").map((e) => `data: ${JSON.stringify(e)}\n\n`).join("") + "data: [DONE]\n\n";
+    const fetchImpl = async () => new Response(sseBody, { status: 200, headers: { "content-type": "text/event-stream" } });
+    const big = "a ".repeat(90_000); // ~60k estimated tokens
+    const compacted = async (windowOf) => {
+      const provider = createOpenAIProvider({ apiKey: "k", baseUrl: "https://example.test/v1", defaultModel: "deepseek-chat", windowOf, fetchImpl, log: { error() {}, warn() {} } });
+      const gaugeWindow = modelContextWindow({ model: "deepseek-chat", configWindow: windowOf("deepseek-chat") });
+      const { updates } = await runSend(provider.create({ cwd, model: { id: "deepseek-chat" } }), big);
+      return { gaugeWindow, compactAt: provider.compactAt(gaugeWindow), summarized: updates.some((u) => u.type === "summary-started") };
+    };
+    const small = await compacted(() => 50_000);
+    assert.deepEqual(small, { gaugeWindow: 50_000, compactAt: 40_000, summarized: true });
+    const large = await compacted(() => 1_048_576);
+    assert.deepEqual(large, { gaugeWindow: 1_048_576, compactAt: 600_000, summarized: false });
+  });
+
+  it("OpenCode Zen's /models limit.context is a listed window too", async () => {
+    mock.on((req) => (req.url === "/v1/models" ? { body: { data: [{ id: "big-pickle", limit: { context: 200000 } }] } } : { status: 404 }));
+    const models = await providerFor(baseUrl).listModels();
+    assert.equal(models[0].contextWindow, 200000);
   });
 
   it("a refused key is unhealthy (but reachable: it has a status), and reports missing config", async () => {

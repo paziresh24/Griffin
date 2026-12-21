@@ -17,7 +17,7 @@ import { autoTitle } from "./titles.mjs";
 import { servingHeaders } from "./media.mjs";
 import { AGENTS, DEFAULT_AGENT } from "./agents/registry.mjs";
 import { DEFAULT_PROVIDER, normalizeProvider, PROVIDERS } from "./providers/index.mjs";
-import { modelContextWindow } from "./model-window.mjs";
+import { contextCategories, modelContextWindow } from "./model-window.mjs";
 import { EFFORTS, accountModel, effortOf, splitModel } from "./providers/ids.mjs";
 import { chatAdvice, spendAdvice } from "./usage-advice.mjs";
 import { heavyKey, isHeavyEffort, isHeavyModel, modelHoldOn, needsConfirm, shownChoice } from "./model-policy.mjs";
@@ -122,7 +122,7 @@ let live = null;
 let bootCommit;
 const runningCommit = () => (bootCommit === undefined ? (bootCommit = readBuildCommit()) : bootCommit);
 
-export function createApp({ store, runner, heldToDefaults = () => false, modelUnavailable = () => false, concurrentAdvice = () => null, describeSearch = null, timelines = createTimelineCache({ store }), isValidRepo = () => false, defaultRepo = () => null, folderSwitch = null, asks, models = async () => [], usage = async () => ({ providers: [] }), contextWindowOf = () => null, extraRoutes, auth, version = "dev", uploadsDir = join(tmpdir(), `griffin-uploads-${process.pid}`), movedHosts = [], publicUrl = "", onNoteRun = null, sideChat = () => true, privateShare = () => false, guestTelegram = null, onGuestActivity = null, nextStepReturns = () => false, enterKey = () => "enter", searchMessages = () => false, iconVersion = () => "", buildCommit = runningCommit(), sessionRecheckMs = 60_000, updates = null, previews = null, mentionNote = () => "", repoDirOf = null, memberSpaces = null, onModeChosen = () => {}, onClientError = () => {}, engineName = (id) => id }) {
+export function createApp({ store, runner, heldToDefaults = () => false, modelUnavailable = () => false, concurrentAdvice = () => null, describeSearch = null, timelines = createTimelineCache({ store }), isValidRepo = () => false, defaultRepo = () => null, folderSwitch = null, asks, models = async () => [], usage = async () => ({ providers: [] }), contextWindowOf = () => null, contextPartsOf = () => null, compactAtOf = () => null, extraRoutes, auth, version = "dev", uploadsDir = join(tmpdir(), `griffin-uploads-${process.pid}`), movedHosts = [], publicUrl = "", onNoteRun = null, sideChat = () => true, privateShare = () => false, guestTelegram = null, onGuestActivity = null, nextStepReturns = () => false, enterKey = () => "enter", searchMessages = () => false, iconVersion = () => "", buildCommit = runningCommit(), sessionRecheckMs = 60_000, updates = null, previews = null, mentionNote = () => "", repoDirOf = null, memberSpaces = null, onModeChosen = () => {}, onClientError = () => {}, engineName = (id) => id }) {
   const app = new Hono();
   const sendingByClientId = new Map(); // "<chatId>:<clientId>" -> the send still in flight
   const uploads = createUploads(uploadsDir);
@@ -843,8 +843,8 @@ export function createApp({ store, runner, heldToDefaults = () => false, modelUn
   });
 
   // Context gauge (engine-agnostic): the last run's prompt tokens over the window.
-  // The window is the owner's own number for that model (Engines page), else the model family's real
-  // window (model-window.mjs), else GRIFFIN_CONTEXT_WINDOW. «خلاصه‌سازی» is the existing /compact command.
+  // The window is index.mjs windowOf (the owner's number, else what the engine reported or listed for
+  // that model), else the model family's window (model-window.mjs), else GRIFFIN_CONTEXT_WINDOW. «خلاصه‌سازی» is the existing /compact command.
   app.get("/api/chats/:id/context", async (c) => {
     const chat = store.getChat(c.req.param("id"));
     if (!chat) return c.json({ error: "not found" }, 404);
@@ -862,15 +862,26 @@ export function createApp({ store, runner, heldToDefaults = () => false, modelUn
     const exact = runner.contextUsage?.(chat.id);
     const sameModel = exact?.model && (!model || String(exact.model).includes(model.replace(/\[1m\]$/, "")));
     if (sameModel && Number(exact.totalTokens) >= 0 && Number(exact.rawMaxTokens || exact.maxTokens) > 0) {
-      // The model's own window (1M); the session compacts at CLAUDE_COMPACT_WINDOW inside it.
-      const window = Number(exact.rawMaxTokens || exact.maxTokens);
+      // The model's own window (1M); the session compacts at CLAUDE_COMPACT_WINDOW inside it. The owner's
+      // number or the endpoint's listed one (what its run's env told Claude Code) still comes first.
+      const window = Number(contextWindowOf?.(provider, model)) || Number(exact.rawMaxTokens || exact.maxTokens);
       const used = Number(exact.totalTokens);
-      return c.json({ available: true, exact: true, used, window, percent: Math.min(100, Math.round((used / window) * 100)), model: exact.model || null });
+      // Where this run compacts: Griffin's own trigger (claude.mjs) or Claude Code's, whichever is first.
+      const own = Number(exact.isAutoCompactEnabled !== false && exact.autoCompactThreshold) || 0;
+      const ats = [Number(compactAtOf?.(provider, window)) || 0, own].filter((n) => n > 0);
+      const compactAt = ats.length ? Math.min(...ats) : null;
+      const sdk = Array.isArray(exact.categories) && exact.categories.length ? exact.categories : null;
+      const categories = contextCategories({ window, used, compactAt, ...(sdk ? { sdk } : { parts: contextPartsOf?.(chat.id) }) });
+      return c.json({ available: true, exact: true, used, window, percent: Math.min(100, Math.round((used / window) * 100)), model: exact.model || null, categories, compactAt, estimated: !sdk });
     }
     const window = modelContextWindow({ model, configWindow: contextWindowOf?.(provider, model), envWindow: process.env.GRIFFIN_CONTEXT_WINDOW });
     const used = Number(exact?.totalTokens) >= 0 && exact?.model ? Number(exact.totalTokens) : Number(last?.usage?.context) || 0;
-    if (!last && !exact) return c.json({ available: false, used: 0, window, percent: 0, model: model || null });
-    return c.json({ available: true, used, window, percent: Math.min(100, Math.round((used / window) * 100)), model: model || null });
+    // Every other engine: Griffin's estimate of what it sends (index.mjs contextParts), scaled to the
+    // engine-reported total. compactAt null: the engine compacts by itself, at a point it does not say.
+    const compactAt = Number(compactAtOf?.(provider, window)) || null;
+    const breakdown = { categories: contextCategories({ window, used, parts: contextPartsOf?.(chat.id), compactAt }), compactAt, estimated: true };
+    if (!last && !exact) return c.json({ available: false, used: 0, window, percent: 0, model: model || null, ...breakdown });
+    return c.json({ available: true, used, window, percent: Math.min(100, Math.round((used / window) * 100)), model: model || null, ...breakdown });
   });
 
   // The quiet nudges under the composer (usage-advice.mjs): this install's day is far above its usual

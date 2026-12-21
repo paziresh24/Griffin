@@ -291,7 +291,8 @@ function withMcpSync(env, on) {
 // GIT_AUTHOR_*/GIT_COMMITTER_* beat any user.name/email config, `git -c` included.
 export const gitAuthorEnv = (author) =>
   author?.email ? { GIT_AUTHOR_NAME: author.name || author.email, GIT_AUTHOR_EMAIL: author.email, GIT_COMMITTER_NAME: author.name || author.email, GIT_COMMITTER_EMAIL: author.email } : {};
-const runEnv = (apiKey, endpoint, modelId) => (endpoint ? endpointEnv(endpoint, apiKey, modelId) : withCompactWindow(claudeAuthEnv(apiKey)));
+// windowOf (index.mjs): the account's window for the model; on an endpoint it beats the preset's.
+const runEnv = (apiKey, endpoint, modelId, windowOf = null) => (endpoint ? endpointEnv(endpoint, apiKey, modelId, process.env, windowOf?.(modelId)) : withCompactWindow(claudeAuthEnv(apiKey)));
 // Resolved per send (not at boot) so a change in Settings takes effect on the next message.
 const claudeSafetyFlags = () => claudeSafety(genv);
 
@@ -468,7 +469,7 @@ const cliStatus = (env, timeoutMs = 15_000) =>
     execFile(bin, ["auth", "status", "--json"], { env, timeout: timeoutMs, maxBuffer: 65_536 }, (error, stdout) => resolve(error ? null : stdout));
   });
 
-export function createClaudeProvider({ apiKey, defaultModel = "sonnet", queryImpl = query, endpoint = null, fetchImpl = fetch, statusImpl = cliStatus, egress = null } = {}) {
+export function createClaudeProvider({ apiKey, defaultModel = "sonnet", queryImpl = query, endpoint = null, fetchImpl = fetch, statusImpl = cliStatus, egress = null, windowOf = null } = {}) {
   // Last plan windows this account's runs saw (one subscription per account).
   const lastLimits = { windows: null, at: null };
   const zai = Boolean(endpoint && /\bz\.ai\b/.test(endpoint.baseUrl));
@@ -498,6 +499,14 @@ export function createClaudeProvider({ apiKey, defaultModel = "sonnet", queryImp
     id: PROVIDER_CLAUDE,
     defaultModel: endpoint ? endpointModel(endpoint, defaultModel) : defaultModel,
     endpoint,
+    // Where Griffin compacts a session on a window of this size (makeAgent: CLAUDE_COMPACT_AT of the window,
+    // or compactWindow tokens off an endpoint, whichever is first); null when switched off.
+    compactAt(window) {
+      const ratio = Number(genv("CLAUDE_COMPACT_AT", "0.8"));
+      if (!(ratio > 0) || !(window > 0)) return null;
+      const cap = endpoint ? 0 : compactWindow();
+      return Math.min(Math.floor(window * ratio), cap > 0 ? cap : Infinity);
+    },
     // The folder of this account's full Claude Code login (claude-resets.mjs); none for a setup-token or key.
     loginDir: () => (endpoint ? null : isLoginDirKey(apiKey) ? loginDirOf(apiKey) : apiKey === CLAUDE_CODE_LOGIN ? mainConfigDir() : null),
     async listModels({ waitMs = 6_000 } = {}) {
@@ -665,10 +674,10 @@ export function createClaudeProvider({ apiKey, defaultModel = "sonnet", queryImp
       }
     },
     create(options) {
-      return makeAgent(null, options, { apiKey, defaultModel, lastLimits, queryImpl, endpoint, egress });
+      return makeAgent(null, options, { apiKey, defaultModel, lastLimits, queryImpl, endpoint, egress, windowOf });
     },
     resume(sessionId, options) {
-      return makeAgent(sessionId, options, { apiKey, defaultModel, lastLimits, queryImpl, endpoint, egress });
+      return makeAgent(sessionId, options, { apiKey, defaultModel, lastLimits, queryImpl, endpoint, egress, windowOf });
     },
     // A copy of a conversation up to one entry (SDK forkSession), written next to the source in
     // Claude Code's projects folder, so the fork must run in the same folder. Returns the new id.
@@ -800,7 +809,7 @@ export function foreignSession(id, account) {
 export const FOREIGN_SESSION = "گفتگوی Claude این چت روی حساب دیگری باز شده بود؛ روی این حساب گفتگوی تازه با همان تاریخچه شروع می‌شود";
 // i18n-dynamic-end
 
-export function makeAgent(sessionId, options, { apiKey, defaultModel, lastLimits = {}, queryImpl = query, endpoint = null, egress = null, drv = null, account = drv ? null : sessionAccount({ apiKey, endpoint }) }) {
+export function makeAgent(sessionId, options, { apiKey, defaultModel, lastLimits = {}, queryImpl = query, endpoint = null, egress = null, drv = null, windowOf = null, account = drv ? null : sessionAccount({ apiKey, endpoint }) }) {
   // Stable id from the start so runner can persist agent_id before the first stream frame.
   let currentSessionId = sessionId || randomUUID();
   let started = Boolean(sessionId);
@@ -929,7 +938,7 @@ export function makeAgent(sessionId, options, { apiKey, defaultModel, lastLimits
     if (typeof backgroundListener !== "function") return null;
     let limit = null;
     let settled = false;
-    const route = { uuid: null, adopted: true, steered: [], sendOptions: p.lastSendOptions || {}, bridge: createClaudeEventBridge(), cancelled: false, started: true, pushed: true, getLimit: () => limit, setLimit: (value) => (limit = value) };
+    const route = { uuid: null, adopted: true, steered: [], sendOptions: p.lastSendOptions || {}, bridge: createClaudeEventBridge({ reportWindow: Boolean(drv) }), cancelled: false, started: true, pushed: true, getLimit: () => limit, setLimit: (value) => (limit = value) };
     let handlers = null;
     route.finish = (result) => {
       if (settled) return;
@@ -1361,7 +1370,7 @@ export function makeAgent(sessionId, options, { apiKey, defaultModel, lastLimits
         return (result?.status === "finished" && !result.error) || result?.error?.code === NO_ANSWER_CODE;
       };
       const window = endpoint ? 0 : drv?.compactWindow ?? compactWindow();
-      const reading = onModelWindow(lastContext, sendOptions.model?.id, (model) => (endpoint && endpointWindow(endpoint, model)) || modelContextWindow({ model }));
+      const reading = onModelWindow(lastContext, sendOptions.model?.id, (model) => modelContextWindow({ model, configWindow: windowOf?.(model) || (endpoint && endpointWindow(endpoint, model)) }));
       if (contextPressure(reading, ratio, window)) {
         const raw = Number(reading.rawMaxTokens || reading.maxTokens);
         const used = Math.round((Number(reading.totalTokens) / raw) * 100);
@@ -1402,7 +1411,7 @@ export function makeAgent(sessionId, options, { apiKey, defaultModel, lastLimits
       // closing its transport came up with «MCP: failed» (2026-10-08, verify correction 1s later).
       const mcp = buildMcpServer(options.customTools || {}, undefined, drv?.mcpSdk);
       const abort = new AbortController();
-      const bridge = createClaudeEventBridge();
+      const bridge = createClaudeEventBridge({ reportWindow: Boolean(drv) });
       let settle;
       const done = new Promise((resolve) => {
         settle = resolve;
@@ -1585,7 +1594,7 @@ export function makeAgent(sessionId, options, { apiKey, defaultModel, lastLimits
               ? { systemPrompt: { type: "preset", preset: drv?.preset || "claude_code", append: full ? `${options.rules}\n\n${fullModeNote({ ownerJob: options.ownerJob, host: Boolean(host), onHost: options.onHost })}${rtk && rtkEnabled() ? ` ${RTK_NOTE}` : ""}` : options.rules }, settingSources: full ? ["user", "project", "local"] : [] }
               : { settingSources: full ? ["user", "project", "local"] : ["project"] }),
             env: hardenedEnv(accountEgressEnv({
-              ...withRtkPath(withMcpSync((drv?.runEnv || runEnv)(host && hostLogin ? hostLogin.token : apiKey, endpoint, modelId), full && !host), rtk),
+              ...withRtkPath(withMcpSync((drv?.runEnv || runEnv)(host && hostLogin ? hostLogin.token : apiKey, endpoint, modelId, windowOf), full && !host), rtk),
               ...gitAuthorEnv(options.gitAuthor),
               CLAUDE_CODE_SILENT_TURN_REMINDER_TEXT: SILENT_TURN_REMINDER,
               // Claude Code stops suggesting by itself once the account is past its warning line

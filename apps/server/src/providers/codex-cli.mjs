@@ -550,6 +550,7 @@ export function createCodexCliProvider({ id, defaultModel = DEFAULT_CODEX_CLI_MO
             if (interrupted) return finish({ status: "cancelled" });
 
             let usage = null;
+            let ctxWindow = 0;
             let failure = null;
             const items = new Map();
             // Codex asks to confirm a Griffin tool → whether this turn runs it (see requestHandler).
@@ -591,13 +592,15 @@ export function createCodexCliProvider({ id, defaultModel = DEFAULT_CODEX_CLI_MO
                 }
                 case "thread/tokenUsage/updated":
                   usage = p.tokenUsage?.total || usage;
+                  // Codex's own window for the model (ThreadTokenUsage.modelContextWindow).
+                  ctxWindow = Number(p.tokenUsage?.modelContextWindow) > 0 ? Math.floor(Number(p.tokenUsage.modelContextWindow)) : ctxWindow;
                   break;
                 case "error":
                   if (!p.willRetry) failure = p.error;
                   break;
                 case "turn/completed": {
                   const turn = p.turn || {};
-                  if (usage) emit({ type: "turn-ended", usage: { input: usage.inputTokens - (usage.cachedInputTokens || 0), output: usage.outputTokens, cacheRead: usage.cachedInputTokens || 0, cacheWrite: usage.cacheWriteInputTokens || 0 } });
+                  if (usage) emit({ type: "turn-ended", usage: { input: usage.inputTokens - (usage.cachedInputTokens || 0), output: usage.outputTokens, cacheRead: usage.cachedInputTokens || 0, cacheWrite: usage.cacheWriteInputTokens || 0, ...(ctxWindow ? { contextWindow: ctxWindow } : {}) } });
                   if (turn.status === "completed") return finish({ status: "finished" });
                   if (turn.status === "interrupted" || interrupted) return finish({ status: "cancelled" });
                   const err = turn.error || failure || {};

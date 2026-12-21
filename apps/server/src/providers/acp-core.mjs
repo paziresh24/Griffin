@@ -849,6 +849,9 @@ export function createAcpProvider(flavor, { id, defaultModel = flavor.defaultMod
             // Silence watchdog state: when the agent last said anything, and the tools it started and has not finished.
             let lastSeenAt = Date.now();
             let streamUsage = null;
+            // The window the agent itself reports (ACP usage_update `size`): carried on the turn's usage, the
+            // runner remembers it for the gauge and the Engines page (model-window.mjs rememberWindow).
+            let reportedSize = 0;
             const openTools = new Set();
             const outcome = flavor.watchPromptOutcome ? await flavor.watchPromptOutcome({ sessionId, env: runEnv, id }) : null;
             off = c.onNotification((m) => {
@@ -859,6 +862,7 @@ export function createAcpProvider(flavor, { id, defaultModel = flavor.defaultMod
               if (u.sessionUpdate === "usage_update") {
                 const candidate = usageOf(u.usage || u);
                 if (candidate) streamUsage = candidate;
+                if (Number(u.size) > 0) reportedSize = Math.floor(Number(u.size));
               }
               switch (u.sessionUpdate) {
                 case "agent_message_chunk":
@@ -1013,7 +1017,7 @@ export function createAcpProvider(flavor, { id, defaultModel = flavor.defaultMod
               const failure = outcome ? await outcome(result) : undefined;
               if (failure) return finish({ status: "error", error: limitErrorWithReset(failure) });
               const usage = usageOf(result?.usage) || streamUsage;
-              if (usage) emit({ type: "turn-ended", usage });
+              if (usage) emit({ type: "turn-ended", usage: reportedSize && !usage.contextWindow ? { ...usage, contextWindow: reportedSize } : usage });
               return finish(cancelled ? { status: "cancelled" } : { status: "finished" });
             }
             const stopErr = takeReplyError(result);

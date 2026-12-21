@@ -46,7 +46,7 @@ export const DEFAULT_PROVIDER = PROVIDER_CURSOR;
 const FACTORY = {
   [PROVIDER_CURSOR]: (a, builtinTools) => createCursorProvider({ apiKey: a.apiKey, defaultModel: a.model || "auto", builtinTools }),
   // a.endpoint (claude-endpoint.mjs): Claude Code against another vendor's Anthropic-compatible endpoint.
-  [PROVIDER_CLAUDE]: (a) => createClaudeProvider({ apiKey: a.apiKey, defaultModel: a.model || (a.endpoint ? a.endpoint.defaultModel : "sonnet"), endpoint: a.endpoint || null, egress: a.egress || null, safety: a.safety || null }),
+  [PROVIDER_CLAUDE]: (a) => createClaudeProvider({ apiKey: a.apiKey, defaultModel: a.model || (a.endpoint ? a.endpoint.defaultModel : "sonnet"), endpoint: a.endpoint || null, egress: a.egress || null, safety: a.safety || null, windowOf: a.windowOf || null }),
   // a.plan (subscription-auth.mjs): a ChatGPT/Codex or Antigravity sign-in instead of a key.
   // a.transport "cli": the vendor's own binary does the sign-in and the calls — `codex app-server` (codex-cli.mjs), `agy acp` (agy-acp.mjs).
   [PROVIDER_OPENAI]: (a, _builtinTools, ctx) =>
@@ -83,7 +83,7 @@ const FACTORY = {
       freeOnlyModels: Boolean(a.freeOnlyModels),
       fallbackPool: a.fallbackPool,
       egress: a.egress || null,
-      contextWindows: a.contextWindows || null,
+      windowOf: a.windowOf || null,
       headers: a.headers,
       sessionHeader: a.sessionHeader,
     }),

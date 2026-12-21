@@ -34,7 +34,7 @@ describe("codex-cli provider", () => {
     const started = events.find((e) => e.type === "tool-call-started");
     assert.equal(started.toolCall.args.toolName, "echo");
     assert.equal(events.find((e) => e.type === "tool-call-completed").toolCall.result.status, "success");
-    assert.deepEqual(events.find((e) => e.type === "turn-ended").usage, { input: 40, output: 7, cacheRead: 60, cacheWrite: 0 });
+    assert.deepEqual(events.find((e) => e.type === "turn-ended").usage, { input: 40, output: 7, cacheRead: 60, cacheWrite: 0, contextWindow: 272000 }, "Codex's own window (modelContextWindow) rides on the usage");
     assert.equal(agent.agentId, "t1");
   });
 
