@@ -4024,3 +4024,31 @@ html[data-look] .g-repo-top:has([data-state="open"]) {
 /* Nova: a little air between a chat's tool rows. The row's own icon is hidden
    there (the timeline carries it), so only the vertical gap changes. */
 [data-look="nova"] .g-tool-row { margin-block: 6px; }
+
+/* Team admin (TeamAdmin.jsx, UsersSection.jsx, MemberSheet.jsx): a person's initials on a tint of
+   their own hue (--h from the name), the member sheet sliding in from the reading end (a bottom
+   sheet on a phone), and the invite dialog rising from the bottom on a phone. */
+.g-team-avatar { background: oklch(0.93 0.04 var(--h)); color: oklch(0.42 0.1 var(--h)); }
+.dark .g-team-avatar { background: oklch(0.33 0.06 var(--h)); color: oklch(0.9 0.07 var(--h)); }
+.g-team-sheet, .g-team-modal { animation: team-rise 320ms cubic-bezier(0.16, 1, 0.3, 1); }
+.g-team-sheet[data-state="closed"], .g-team-modal[data-state="closed"] { animation: team-fall 180ms cubic-bezier(0.4, 0, 1, 1) forwards; }
+@keyframes team-rise { from { transform: translateY(100%); } }
+@keyframes team-fall { to { transform: translateY(100%); } }
+@media (min-width: 640px) {
+  .g-team-sheet { --team-from: 100%; animation-name: team-slide; }
+  .g-team-sheet[dir="rtl"] { --team-from: -100%; }
+  .g-team-sheet[data-state="closed"] { animation-name: team-slide-out; }
+  .g-team-modal { animation: pop-in 260ms cubic-bezier(0.16, 1, 0.3, 1); }
+  .g-team-modal[data-state="closed"] { animation: fade-out 130ms ease-in forwards; }
+}
+@keyframes team-slide { from { transform: translateX(var(--team-from)); } }
+@keyframes team-slide-out { to { transform: translateX(var(--team-from)); } }
+@media (prefers-reduced-motion: reduce) {
+  .g-team-sheet, .g-team-modal, .g-team-sheet[data-state="closed"], .g-team-modal[data-state="closed"] { animation: none; }
+}
+/* A strip that scrolls sideways on a phone (team tabs, role chips) fades at its far end, so a cut
+   label reads as «more this way». */
+@media (max-width: 639px) {
+  .g-team-scroll { mask-image: linear-gradient(to right, #000 88%, transparent); }
+  .g-team-scroll:dir(rtl) { mask-image: linear-gradient(to left, #000 88%, transparent); }
+}

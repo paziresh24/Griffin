@@ -1,11 +1,30 @@
 import { useEffect, useState } from "react";
-import { ArrowLeftRight, Eye, GitFork, Loader2, Users, X } from "lucide-react";
+import { ArrowLeftRight, ChevronDown, Eye, GitFork, Loader2, Users, X } from "lucide-react";
 import { toast } from "sonner";
 import { api } from "../api.js";
 import { askConfirm } from "../dialog.jsx";
 import { t } from "../i18n.js";
 
 const ACCESS = { read: () => t("فقط خواندن"), continue: () => t("خواندن و ادامه در گفتگوی خودش") };
+
+// A person's initials on a tint of their own (the hue follows the name, styles.css .g-team-avatar).
+// Here, not in TeamAdmin.jsx, because a chat's share panel is on the first load and the team page is not.
+const hueOf = (name = "") => [...name].reduce((h, ch) => (h * 31 + ch.codePointAt(0)) % 360, 7);
+const initialsOf = (name = "") => {
+  const words = name.trim().split(/\s+/).filter(Boolean);
+  if (/[\u0600-\u06FF]/.test(words[0]?.[0] || "")) return words[0][0]; // Persian letters join: one reads cleaner
+  return ((words[0]?.[0] || "?") + (words.length > 1 ? words[words.length - 1][0] : "")).toUpperCase();
+};
+export function Avatar({ name, size = "size-10", text = "text-sm", dim = false, live = false }) {
+  return (
+    <span className={`relative inline-flex shrink-0 ${size}`}>
+      <span aria-hidden style={{ "--h": hueOf(name) }} className={`g-team-avatar flex size-full items-center justify-center rounded-full font-semibold ${text} ${dim ? "opacity-45 grayscale" : ""}`}>
+        {initialsOf(name)}
+      </span>
+      {live ? <span className="absolute -bottom-0.5 -end-0.5 size-3 rounded-full border-2 border-card bg-ok" title={t("در حال کار")} /> : null}
+    </span>
+  );
+}
 
 // Sharing one chat with people of this install (server team.mjs), and handing it over. Shown only on
 // a chat of one's own: the server answers 404 for anyone else's, and then nothing shows.
@@ -15,6 +34,7 @@ export function TeamSharePanel({ chatId }) {
   const [grantee, setGrantee] = useState("*");
   const [access, setAccess] = useState("read");
   const [to, setTo] = useState("");
+  const [moving, setMoving] = useState(false);
   const [busy, setBusy] = useState(false);
   useEffect(() => {
     let alive = true;
@@ -45,44 +65,57 @@ export function TeamSharePanel({ chatId }) {
     toast.success(t("گفتگو منتقل شد"));
     window.location.hash = "/";
   });
-  const select = "min-w-0 rounded-lg border bg-background px-2 py-1.5 text-xs";
+  const select = "h-9 min-w-0 rounded-lg border bg-background px-2 text-xs";
   return (
-    <div className="mb-4 space-y-2 border-b pb-4">
+    <div className="mb-4 space-y-3 border-b pb-4">
       <p className="flex items-center gap-1.5 font-medium"><Users className="size-4 text-muted-foreground" />{t("اشتراک با تیم")}</p>
       {shares.length ? (
-        <ul className="space-y-1">
+        <ul className="space-y-0.5">
           {shares.map((s) => (
-            <li key={s.grantee} className="flex items-center gap-2 rounded-lg bg-muted/50 px-2 py-1 text-xs">
-              <Eye className="size-3.5 text-muted-foreground" />
-              <span className="min-w-0 flex-1 truncate">{nameOf(s.grantee)} · {ACCESS[s.access]?.()}</span>
-              <button type="button" disabled={busy} onClick={() => unshare(s.grantee)} aria-label={t("برداشتن اشتراک")} className="press rounded p-0.5 text-muted-foreground hover:text-bad">
+            <li key={s.grantee} className="flex items-center gap-2.5 rounded-lg py-1 ps-0.5">
+              {s.grantee === "*" ? <span className="flex size-7 shrink-0 items-center justify-center rounded-full bg-muted text-muted-foreground"><Users className="size-3.5" /></span> : <Avatar name={nameOf(s.grantee)} size="size-7" text="text-[10px]" />}
+              <span className="min-w-0 flex-1">
+                <span className="block truncate text-xs font-medium"><bdi>{nameOf(s.grantee)}</bdi></span>
+                <span className="block truncate text-[11px] text-muted-foreground">{ACCESS[s.access]?.()}</span>
+              </span>
+              <button type="button" disabled={busy} onClick={() => unshare(s.grantee)} aria-label={t("برداشتن اشتراک")} title={t("برداشتن اشتراک")} className="press flex size-8 shrink-0 items-center justify-center rounded-full text-muted-foreground hover:bg-bad/10 hover:text-bad">
                 <X className="size-3.5" />
               </button>
             </li>
           ))}
         </ul>
       ) : null}
-      <div className="flex flex-wrap items-center gap-1.5">
-        <select value={grantee} onChange={(e) => setGrantee(e.target.value)} aria-label={t("با چه کسی")} className={select}>
+      <div className="space-y-1.5 rounded-xl bg-muted/40 p-2">
+        <select value={grantee} onChange={(e) => setGrantee(e.target.value)} aria-label={t("با چه کسی")} className={`${select} w-full`}>
           <option value="*">{t("همهٔ تیم")}</option>
           {others.map((p) => <option key={p.id} value={p.id}>{p.displayName}</option>)}
         </select>
-        <select value={access} onChange={(e) => setAccess(e.target.value)} aria-label={t("دسترسی")} className={select}>
-          <option value="read">{ACCESS.read()}</option>
-          <option value="continue">{ACCESS.continue()}</option>
-        </select>
-        <button type="button" disabled={busy} onClick={share} className="press rounded-lg bg-primary px-2.5 py-1.5 text-xs font-medium text-primary-foreground disabled:opacity-50">
-          {busy ? <Loader2 className="size-3.5 animate-spin" /> : t("اشتراک")}
-        </button>
+        <div className="flex items-center gap-1.5">
+          <select value={access} onChange={(e) => setAccess(e.target.value)} aria-label={t("دسترسی")} className={`${select} flex-1`}>
+            <option value="read">{ACCESS.read()}</option>
+            <option value="continue">{ACCESS.continue()}</option>
+          </select>
+          <button type="button" disabled={busy} onClick={share} className="press inline-flex h-9 shrink-0 items-center rounded-lg bg-primary px-3.5 text-xs font-medium text-primary-foreground disabled:opacity-50">
+            {busy ? <Loader2 className="size-3.5 animate-spin" /> : t("اشتراک", { ctx: "share" })}
+          </button>
+        </div>
       </div>
       <p className="text-[11px] leading-5 text-muted-foreground">{t("کسی که می‌بیند در این گفتگو پیامی نمی‌فرستد؛ «ادامه» یک گفتگوی تازهٔ خودش با همین متن می‌سازد و به پوشه و فایل‌های شما دست نمی‌زند.")}</p>
-      <div className="flex flex-wrap items-center gap-1.5 pt-1">
-        <ArrowLeftRight className="size-3.5 text-muted-foreground" />
-        <select value={to} onChange={(e) => setTo(e.target.value)} aria-label={t("انتقال به")} className={select}>
-          <option value="">{t("انتقال به…")}</option>
-          {people.filter((p) => p.role !== "viewer").map((p) => <option key={p.id} value={p.id}>{nameOf(p.id)}</option>)}
-        </select>
-        <button type="button" disabled={busy || !to} onClick={transfer} className="press rounded-lg border px-2.5 py-1.5 text-xs hover:bg-muted disabled:opacity-50">{t("انتقال")}</button>
+      <div>
+        <button type="button" onClick={() => setMoving(!moving)} aria-expanded={moving} className="press flex h-9 w-full items-center gap-1.5 rounded-lg text-xs text-muted-foreground hover:text-foreground">
+          <ArrowLeftRight className="size-3.5" />
+          <span className="flex-1 text-start">{t("انتقال به…")}</span>
+          <ChevronDown className={`size-3.5 transition-transform motion-reduce:transition-none ${moving ? "rotate-180" : ""}`} />
+        </button>
+        {moving ? (
+          <div className="flex items-center gap-1.5">
+            <select value={to} onChange={(e) => setTo(e.target.value)} aria-label={t("انتقال به")} className={`${select} flex-1`}>
+              <option value="">{t("انتقال به…")}</option>
+              {people.filter((p) => p.role !== "viewer").map((p) => <option key={p.id} value={p.id}>{nameOf(p.id)}</option>)}
+            </select>
+            <button type="button" disabled={busy || !to} onClick={transfer} className="press h-9 shrink-0 rounded-lg border px-3 text-xs hover:bg-muted disabled:opacity-50">{t("انتقال")}</button>
+          </div>
+        ) : null}
       </div>
     </div>
   );
@@ -103,11 +136,11 @@ export function SharedBanner({ chat, canRun = true }) {
     }
   };
   return (
-    <div className="mx-3 mt-2 flex items-center gap-2 rounded-xl border bg-muted/40 px-3 py-2 text-xs">
-      <Eye className="size-4 shrink-0 text-muted-foreground" />
-      <span className="min-w-0 flex-1">{t("این گفتگو با شما به اشتراک گذاشته شده؛ فقط می‌خوانید.")}</span>
+    <div className="g-banner-in mx-3 mt-2 flex items-center gap-2.5 rounded-xl border bg-card px-3 py-2 text-xs shadow-xs">
+      <span className="flex size-7 shrink-0 items-center justify-center rounded-full bg-muted text-muted-foreground"><Eye className="size-3.5" /></span>
+      <span className="min-w-0 flex-1 leading-5">{t("این گفتگو با شما به اشتراک گذاشته شده؛ فقط می‌خوانید.")}</span>
       {chat.shared?.access === "continue" && canRun ? (
-        <button type="button" disabled={busy} onClick={proceed} className="press inline-flex items-center gap-1 rounded-lg bg-primary px-2.5 py-1 font-medium text-primary-foreground disabled:opacity-50">
+        <button type="button" disabled={busy} onClick={proceed} className="press inline-flex h-9 shrink-0 items-center gap-1.5 rounded-lg bg-primary px-3 font-medium text-primary-foreground disabled:opacity-50">
           {busy ? <Loader2 className="size-3.5 animate-spin" /> : <GitFork className="size-3.5" />}
           {t("ادامه در گفتگوی خودم")}
         </button>

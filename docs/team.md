@@ -6,6 +6,26 @@ notes, jobs, assistant and messenger bots. Everyone runs on the engines the inst
 
 Everything here lives in **Settings → Account & security → Team** (`#/settings/users`).
 
+### The screens
+
+- **People** — everyone on the install in one list: initials, role, where they stand (last sign-in,
+  invite pending, disabled) and their 7-day tokens against their cap. Search by name or username and
+  filter by role, pending invites or disabled. **Invite** is the one primary action. The **⋯** on a
+  row holds the quick actions: new invite link, reset token, sign out everywhere, reset two-step
+  sign-in, disable or enable.
+- **Invite** — a dialog: name and role first; username, assistant name, repos and engines under
+  **More options**. Creating the person shows the single-use link to copy.
+- **A person's sheet** — tap a row. It opens from the side (a bottom sheet on a phone) with four tabs:
+  **Overview** (profile, role, sign-in, then the irreversible actions together at the end: sign out
+  everywhere, reset two-step sign-in, transfer chats, remove), **Usage & limits** (24-hour and 7-day
+  meters, subscription window shares, top models, lift limits for 24 hours, the caps),
+  **Access** (sections, tools, effort ceiling, engines, repos) and **Activity** (the change log for
+  that person only).
+- **Usage** — install totals for 24 hours, 7 days and 30 days, then each person's share of the week.
+- **Change log** — a timeline grouped by day; a change repeated back to back shows once with «×n».
+- **Defaults for new people** — the access and limits every new person starts with, and the install's
+  Telegram app.
+
 ## Roles
 
 | | Owner | Admin | Member | Viewer |
@@ -43,7 +63,7 @@ create, change or remove another admin, and cannot change their own role.
 
 ## Per-person access
 
-Turn these off for one person in their drawer (the sliders icon on their row):
+Turn these off for one person on the **Access** tab of their sheet:
 
 - **Sections:** jobs, «later» notes, their own messenger bots, their assistant's knowledge, sharing chats.
   Turning a section off closes its routes too, not just the menu.
@@ -78,7 +98,7 @@ Limits per person (empty = no limit):
 
 When a person is over a limit, sending a message answers `429` and
 `{ error, errorEn, cap: "daily" | "weekly" | "concurrent" | "viewer" | "disabled" }`. The page shows
-the message in the person's language. **Lift limits for 24 hours** in the drawer takes effect at once
+the message in the person's language. **Lift limits for 24 hours** on the sheet's **Usage & limits** tab takes effect at once
 (`policy.liftedUntil`).
 
 Limits are checked when a message is sent. One run that was already allowed may finish past a limit.
@@ -94,7 +114,7 @@ is used only when they press the button.
 
 Using the link gives them a fresh personal token, shown once, and signs them in. Any older token of
 theirs stops working. If their two-step sign-in is on, the link returns only the token, and they sign
-in with it and their code. **New invite link** on their row replaces an unused link.
+in with it and their code. **New invite link** (the row's **⋯**, or the sheet) replaces an unused link.
 
 The codes come from a generic module, `apps/server/src/one-time-codes.mjs`
 (`mintCode` / `consumeCode` / `revokeCodes`, by `purpose`). Only the SHA-256 of a code is stored. A
@@ -139,8 +159,8 @@ outside person through a code sent to their Telegram.
 - a note is added to the chat, both people get a notice on their next page load, and the change log
   records it.
 
-When you delete a person you can first move all their chats to someone else (the drawer's
-**Leaving the team**, or `DELETE /api/users/:id?transferTo=<id>|owner`). Without that, their chats
+When you delete a person you can first move all their chats to someone else (**Transfer chats** on the
+sheet's Overview, or `DELETE /api/users/:id?transferTo=<id>|owner`). Without that, their chats
 are kept but appear in nobody's list. `?deleteChats=1` deletes them.
 
 ## What an admin runs, and never sees

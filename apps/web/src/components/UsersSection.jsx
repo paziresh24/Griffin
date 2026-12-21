@@ -1,18 +1,52 @@
-import { useCallback, useEffect, useState } from "react";
-import { Switch as UiSwitch } from "./Switch.jsx";
-import { Bot, Check, Copy, Cpu, FolderGit2, KeyRound, Link2, Loader2, LogOut, Pencil, Plus, ShieldAlert, ShieldCheck, ShieldOff, SlidersHorizontal, UserRound, X } from "lucide-react";
-import { api } from "../api.js";
-import { exactTime } from "../elapsed.js";
-import { num, t } from "../i18n.js";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { Dialog, DropdownMenu } from "radix-ui";
+import { Ban, Check, ChevronDown, Copy, Cpu, FolderGit2, KeyRound, Link2, Loader2, LogOut, MoreHorizontal, Power, Search, ShieldAlert, ShieldCheck, ShieldOff, UserPlus, Users, X } from "lucide-react";
 import { toast } from "sonner";
+import { api } from "../api.js";
 import { askConfirm } from "../dialog.jsx";
 import { copyText } from "../copy.js";
-import { ROLE_LABEL, RoleChip, UsageBar, UserDrawer } from "./TeamAdmin.jsx";
+import { isRtl, num, t } from "../i18n.js";
+import { Ago, Avatar, Empty, ROLE_LABEL, ROLE_NOTE, RoleChip, RowsSkeleton, UsageBar, compact, fieldClass, shortWhen } from "./TeamAdmin.jsx";
+import { MemberSheet } from "./MemberSheet.jsx";
 
-function CopyTokenBanner({ entry, onClose }) {
+// «تیم → افراد»: everyone on this install as one list (search, filter by role), «دعوت» as the one
+// primary action, a row's quick actions behind «⋯», and the rest in the member's sheet (MemberSheet.jsx).
+
+/** A dialog that is a centred card on a computer and a bottom sheet on a phone. */
+export function Modal({ open, onClose, title, description, children, wide = false }) {
+  return (
+    <Dialog.Root open={open} onOpenChange={(o) => !o && onClose()}>
+      <Dialog.Portal>
+        <Dialog.Overlay className="overlay fixed inset-0 z-50 bg-black/45 backdrop-blur-[2px]" />
+        <Dialog.Content
+          dir={isRtl ? "rtl" : "ltr"}
+          {...(description ? {} : { "aria-describedby": undefined })}
+          onOpenAutoFocus={(e) => {
+            const first = e.currentTarget.querySelector("[data-autofocus]");
+            if (first) {
+              e.preventDefault();
+              first.focus();
+            }
+          }}
+          className={`g-team-modal fixed inset-x-0 bottom-0 z-50 flex max-h-[92dvh] flex-col rounded-t-3xl border bg-card shadow-2xl outline-none sm:inset-x-auto sm:bottom-auto sm:left-1/2 sm:top-1/2 sm:w-[calc(100%-2rem)] sm:-translate-x-1/2 sm:-translate-y-1/2 sm:rounded-2xl ${wide ? "sm:max-w-xl" : "sm:max-w-md"}`}
+        >
+          <header className="flex items-start gap-3 px-5 pb-2 pt-5">
+            <div className="min-w-0 flex-1">
+              <Dialog.Title className="text-base font-semibold">{title}</Dialog.Title>
+              {description ? <Dialog.Description className="mt-1 text-xs leading-5 text-muted-foreground">{description}</Dialog.Description> : null}
+            </div>
+            <Dialog.Close className="press -me-2 -mt-1 flex size-10 shrink-0 items-center justify-center rounded-full text-muted-foreground hover:bg-muted hover:text-foreground" aria-label={t("بستن")}><X className="size-4" /></Dialog.Close>
+          </header>
+          <div className="min-h-0 flex-1 overflow-y-auto px-5 pb-[max(env(safe-area-inset-bottom),1.25rem)] pt-2">{children}</div>
+        </Dialog.Content>
+      </Dialog.Portal>
+    </Dialog.Root>
+  );
+}
+
+/** A link or token to hand over once, with copy. */
+export function SecretBox({ text }) {
   const [copied, setCopied] = useState(false);
-  const text = entry?.url || entry?.token;
-  if (!text) return null;
   // Said only when it really copied (plain HTTP has no clipboard API: copyText falls back).
   const copy = async () => {
     if (!(await copyText(text))) return toast.error(t("کپی نشد؛ متن را دستی انتخاب کنید."));
@@ -20,43 +54,46 @@ function CopyTokenBanner({ entry, onClose }) {
     setTimeout(() => setCopied(false), 1800);
   };
   return (
-    <div className="rounded-2xl border border-primary/40 bg-primary/8 p-4 shadow-sm">
-      <div className="mb-2 flex items-start justify-between gap-2">
-        <div className="min-w-0">
-          <p className="text-sm font-medium">
-            {entry.url ? t("لینک دعوت برای {name}", { name: entry.displayName }) : t("توکن ورود برای {name}", { name: entry.displayName })}
-          </p>
-          <p className="mt-0.5 text-xs text-muted-foreground">
-            {entry.url ? t("این لینک را برای همکار بفرستید؛ یک بار کار می‌کند و تا {when} معتبر است. با آن وارد می‌شود و توکن شخصی‌اش را می‌گیرد.", { when: exactTime(entry.expiresAt) }) : t("این توکن فقط همین یک بار نشان داده می‌شود؛ آن را به همکار بدهید تا وارد شود.")}
-          </p>
-        </div>
-        <button type="button" onClick={onClose} aria-label={t("بستن")} className="press rounded-lg p-1 text-muted-foreground hover:bg-muted">
-          <X className="size-4" />
-        </button>
-      </div>
-      <div className="flex items-center gap-2 rounded-xl border bg-background px-3 py-2">
-        <code className="min-w-0 flex-1 select-all truncate font-mono text-xs" dir="ltr">{text}</code>
-        <button type="button" onClick={copy} className="press inline-flex shrink-0 items-center gap-1 rounded-lg bg-primary px-2.5 py-1 text-xs font-medium text-primary-foreground">
-          {copied ? <Check className="size-3.5" /> : <Copy className="size-3.5" />}
-          {copied ? t("کپی شد") : t("کپی")}
-        </button>
-      </div>
+    <div className="flex items-center gap-2 rounded-xl border bg-muted/40 p-1.5 ps-3">
+      <code className="min-w-0 flex-1 select-all truncate font-mono text-xs" dir="ltr">{text}</code>
+      <button type="button" onClick={copy} data-autofocus className="press inline-flex h-10 shrink-0 items-center gap-1.5 rounded-lg bg-primary px-3.5 text-sm font-medium text-primary-foreground">
+        {copied ? <Check className="size-4" /> : <Copy className="size-4" />}
+        {copied ? t("کپی شد") : t("کپی")}
+      </button>
     </div>
   );
 }
 
+/** After an invite or a token reset: what to send, once. */
+function LinkDialog({ entry, onClose, onAnother }) {
+  const text = entry?.url || entry?.token;
+  return (
+    <Modal
+      open={Boolean(text)}
+      onClose={onClose}
+      title={entry?.url ? t("لینک دعوت برای {name}", { name: entry?.displayName }) : t("توکن ورود برای {name}", { name: entry?.displayName })}
+      description={entry?.url ? t("این لینک را برای همکار بفرستید؛ یک بار کار می‌کند و تا {when} معتبر است. با آن وارد می‌شود و توکن شخصی‌اش را می‌گیرد.", { when: shortWhen(entry?.expiresAt) }) : t("این توکن فقط همین یک بار نشان داده می‌شود؛ آن را به همکار بدهید تا وارد شود.")}
+    >
+      {text ? <SecretBox text={text} /> : null}
+      <div className="mt-5 flex justify-end gap-2">
+        {onAnother && entry?.url ? <button type="button" onClick={onAnother} className="press h-10 rounded-xl px-3.5 text-sm text-muted-foreground hover:bg-muted hover:text-foreground">{t("دعوت نفر بعدی")}</button> : null}
+        <button type="button" onClick={onClose} className="press h-10 rounded-xl border px-4 text-sm font-medium hover:bg-muted">{t("انجام شد")}</button>
+      </div>
+    </Modal>
+  );
+}
+
 // The repos of this install a member may work in (centralized mode): one toggle chip per repo.
-function RepoSelect({ all, value, onChange }) {
-  if (!all) return <div className="h-8 animate-pulse rounded-xl bg-muted/60" />;
+export function RepoSelect({ all, value, onChange }) {
+  if (!all) return <div className="h-9 animate-pulse rounded-xl bg-muted/60" />;
   if (!all.length) return <p className="text-xs text-muted-foreground">{t("هنوز ریپویی روی این نصب نیست.")}</p>;
-  const toggle = (repo) => onChange(value.includes(repo) ? value.filter((r) => r !== repo) : [...value, repo]);
   return (
     <div className="flex flex-wrap gap-1.5">
       {all.map((repo) => {
         const on = value.includes(repo);
         return (
-          <button key={repo} type="button" onClick={() => toggle(repo)} aria-pressed={on} className={`press inline-flex items-center gap-1 rounded-full border px-2.5 py-1 font-mono text-[11px] ${on ? "border-primary bg-primary/10 text-primary" : "text-muted-foreground hover:bg-muted"}`} dir="ltr">
-            {on ? <Check className="size-3" /> : <FolderGit2 className="size-3" />}
+          <button key={repo} type="button" onClick={() => onChange(on ? value.filter((r) => r !== repo) : [...value, repo])} aria-pressed={on} className={`press inline-flex min-h-9 items-center gap-1.5 rounded-full border px-3 font-mono text-xs ${on ? "border-primary/50 bg-primary/10 text-foreground" : "text-muted-foreground hover:bg-muted"}`} dir="ltr">
+            {on ? <Check className="size-3.5 text-primary" /> : <FolderGit2 className="size-3.5" />}
             {repo}
           </button>
         );
@@ -66,453 +103,385 @@ function RepoSelect({ all, value, onChange }) {
 }
 
 // The engines a member may run on: one toggle chip per engine account; none chosen = every engine.
-function EngineSelect({ all, value, onChange }) {
-  if (!all) return <div className="h-8 animate-pulse rounded-xl bg-muted/60" />;
+export function EngineSelect({ all, value, onChange }) {
+  if (!all) return <div className="h-9 animate-pulse rounded-xl bg-muted/60" />;
   if (!all.length) return <p className="text-xs text-muted-foreground">{t("هنوز موتوری وصل نیست.")}</p>;
-  const toggle = (id) => onChange(value.includes(id) ? value.filter((e) => e !== id) : [...value, id]);
   return (
-    <div className="space-y-1">
+    <div className="space-y-1.5">
       <div className="flex flex-wrap gap-1.5">
         {all.map((engine) => {
           const on = value.includes(engine.id);
           return (
-            <button key={engine.id} type="button" onClick={() => toggle(engine.id)} aria-pressed={on} className={`press inline-flex items-center gap-1 rounded-full border px-2.5 py-1 text-[11px] ${on ? "border-primary bg-primary/10 text-primary" : "text-muted-foreground hover:bg-muted"}`}>
-              {on ? <Check className="size-3" /> : <Cpu className="size-3" />}
+            <button key={engine.id} type="button" onClick={() => onChange(on ? value.filter((e) => e !== engine.id) : [...value, engine.id])} aria-pressed={on} className={`press inline-flex min-h-9 items-center gap-1.5 rounded-full border px-3 text-xs ${on ? "border-primary/50 bg-primary/10 text-foreground" : "text-muted-foreground hover:bg-muted"}`}>
+              {on ? <Check className="size-3.5 text-primary" /> : <Cpu className="size-3.5" />}
               <span dir="auto">{engine.label || engine.id}</span>
             </button>
           );
         })}
       </div>
-      <p className="text-[11px] text-muted-foreground">{value.length ? t("فقط روی این موتورها کار می‌کند؛ جابه‌جایی خودکار هم از این فهرست بیرون نمی‌رود.") : t("هیچ‌کدام انتخاب نشده: همهٔ موتورهای نصب.")}</p>
+      <p className="text-[11px] leading-5 text-muted-foreground">{value.length ? t("فقط روی این موتورها کار می‌کند؛ جابه‌جایی خودکار هم از این فهرست بیرون نمی‌رود.") : t("هیچ‌کدام انتخاب نشده: همهٔ موتورهای نصب.")}</p>
     </div>
   );
 }
 
-const inputClass = "w-full rounded-xl border bg-background px-3 py-2 text-sm outline-none focus:border-primary";
+/** Role as three cards, each saying what it may do; `compact`: a segmented choice and the chosen one's note. */
+export function RolePicker({ value, onChange, canOwn, disabled = false, name = "role", compact = false }) {
+  const roles = ["member", "viewer", ...(canOwn ? ["admin"] : [])];
+  if (compact) {
+    return (
+      <div>
+        <div role="radiogroup" aria-label={t("نقش")} className="grid rounded-xl border bg-muted/40 p-1" style={{ gridTemplateColumns: `repeat(${roles.length}, minmax(0, 1fr))` }}>
+          {roles.map((r) => (
+            <button key={r} type="button" role="radio" aria-checked={value === r} disabled={disabled} onClick={() => onChange(r)} className={`press h-9 rounded-lg text-sm transition-colors disabled:opacity-60 ${value === r ? "bg-background font-medium text-foreground shadow-xs ring-1 ring-border" : "text-muted-foreground hover:text-foreground"}`}>
+              {ROLE_LABEL[r]()}
+            </button>
+          ))}
+        </div>
+        {ROLE_NOTE[value] ? <p className="mt-2 text-xs leading-5 text-muted-foreground">{ROLE_NOTE[value]()}</p> : null}
+      </div>
+    );
+  }
+  return (
+    <div role="radiogroup" aria-label={t("نقش")} className="grid gap-2">
+      {roles.map((r) => {
+        const on = value === r;
+        return (
+          <label key={r} className={`flex cursor-pointer items-start gap-3 rounded-xl border p-3 transition-colors ${on ? "border-primary/60 bg-primary/5" : "hover:bg-muted/50"} ${disabled ? "pointer-events-none opacity-60" : ""}`}>
+            <input type="radio" name={name} value={r} checked={on} onChange={() => onChange(r)} className="peer sr-only" />
+            <span aria-hidden className={`mt-0.5 flex size-4 shrink-0 items-center justify-center rounded-full border-2 transition-colors peer-focus-visible:ring-2 peer-focus-visible:ring-primary/40 ${on ? "border-primary" : "border-muted-foreground/40"}`}>{on ? <span className="size-2 rounded-full bg-primary" /> : null}</span>
+            <span className="min-w-0">
+              <span className="block text-sm font-medium">{ROLE_LABEL[r]()}</span>
+              <span className="block text-xs leading-5 text-muted-foreground">{ROLE_NOTE[r]()}</span>
+            </span>
+          </label>
+        );
+      })}
+    </div>
+  );
+}
+
+function InviteDialog({ open, onClose, canOwn, allRepos, allEngines, onCreated }) {
+  const blank = { displayName: "", username: "", role: "member", assistantName: "", assistantLatin: "", repos: [], engines: [] };
+  const [f, setF] = useState(blank);
+  const [more, setMore] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const set = (k) => (e) => setF({ ...f, [k]: e.target.value });
+  const submit = async (event) => {
+    event.preventDefault();
+    const name = f.displayName.trim();
+    if (!name || busy) return;
+    setBusy(true);
+    try {
+      const body = { displayName: name, repos: f.repos, allowedEngines: f.engines, role: f.role };
+      if (f.username.trim()) body.username = f.username.trim();
+      if (f.assistantName.trim()) body.assistantName = f.assistantName.trim();
+      if (f.assistantLatin.trim()) body.assistantLatin = f.assistantLatin.trim();
+      const res = await api("/api/users", { method: "POST", body });
+      onCreated(res.user, { displayName: res.user.displayName, ...res.invite });
+    } catch (e) {
+      toast.error(e.message);
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <Modal open={open} onClose={onClose} wide title={t("دعوت هم‌تیمی")} description={t("هر نفر دستیار، یادداشت‌ها، جاب‌ها و گفتگوهای خودش را دارد و از موتورهای مشترک استفاده می‌کند. بعد از ساخت، یک لینک دعوت یک‌بارمصرف می‌گیرید.")}>
+      <form onSubmit={submit} className="space-y-5">
+        <label className="block">
+          <span className="mb-1 block text-xs font-medium text-muted-foreground">{t("نام نمایشی")}</span>
+          <input value={f.displayName} onChange={set("displayName")} maxLength={60} dir="auto" data-autofocus placeholder={t("مثلاً علی رضایی")} className={fieldClass} />
+        </label>
+        <div>
+          <span className="mb-2 block text-xs font-medium text-muted-foreground">{t("نقش")}</span>
+          <RolePicker value={f.role} onChange={(role) => setF({ ...f, role })} canOwn={canOwn} name="invite-role" />
+        </div>
+        <div className="rounded-xl border">
+          <button type="button" onClick={() => setMore(!more)} aria-expanded={more} className="press flex min-h-11 w-full items-center gap-2 px-3 text-sm">
+            <span className="flex-1 text-start">{t("گزینه‌های بیشتر")}</span>
+            <span className="text-xs text-muted-foreground">{t("نام کاربری، دستیار، ریپو و موتور")}</span>
+            <ChevronDown className={`size-4 text-muted-foreground transition-transform motion-reduce:transition-none ${more ? "rotate-180" : ""}`} />
+          </button>
+          {more ? (
+            <div className="space-y-4 border-t p-3">
+              <label className="block">
+                <span className="mb-1 block text-xs text-muted-foreground">{t("نام کاربری (اختیاری)")}</span>
+                <input value={f.username} onChange={set("username")} maxLength={32} dir="ltr" placeholder="ali" className={`${fieldClass} font-mono`} />
+              </label>
+              <div className="grid gap-3 sm:grid-cols-2">
+                <label className="block">
+                  <span className="mb-1 block text-xs text-muted-foreground">{t("نام دستیارش (اختیاری)")}</span>
+                  <input value={f.assistantName} onChange={set("assistantName")} maxLength={32} dir="auto" placeholder={t("مثلاً نیلو")} className={fieldClass} />
+                </label>
+                <label className="block">
+                  <span className="mb-1 block text-xs text-muted-foreground">{t("نام لاتین دستیار (اختیاری)")}</span>
+                  <input value={f.assistantLatin} onChange={set("assistantLatin")} maxLength={40} dir="ltr" placeholder="Nilo" className={fieldClass} />
+                </label>
+              </div>
+              <div>
+                <span className="mb-1.5 block text-xs text-muted-foreground">{t("ریپوهایی که در آن‌ها کار می‌کند")}</span>
+                <RepoSelect all={allRepos} value={f.repos} onChange={(repos) => setF({ ...f, repos })} />
+              </div>
+              <div>
+                <span className="mb-1.5 block text-xs text-muted-foreground">{t("موتورهایی که می‌تواند استفاده کند")}</span>
+                <EngineSelect all={allEngines} value={f.engines} onChange={(engines) => setF({ ...f, engines })} />
+              </div>
+            </div>
+          ) : null}
+        </div>
+        <div className="flex justify-end gap-2">
+          <button type="button" onClick={onClose} className="press h-11 rounded-xl px-4 text-sm text-muted-foreground hover:bg-muted hover:text-foreground">{t("انصراف")}</button>
+          <button type="submit" disabled={!f.displayName.trim() || busy} className="press inline-flex h-11 items-center gap-1.5 rounded-xl bg-primary px-5 text-sm font-medium text-primary-foreground shadow-sm disabled:opacity-45">
+            {busy ? <Loader2 className="size-4 animate-spin" /> : <Link2 className="size-4" />}
+            {t("ساخت لینک دعوت")}
+          </button>
+        </div>
+      </form>
+    </Modal>
+  );
+}
+
+const itemClass = "flex min-h-10 w-full cursor-pointer select-none items-center gap-2.5 rounded-lg px-2.5 text-start text-sm outline-none data-[highlighted]:bg-muted data-[disabled]:opacity-50";
+/** «⋯» on a row: the quick actions; the sheet has them all. */
+function RowMenu({ user, actions }) {
+  const twoStep = user.security?.twoStep || user.security?.passkeys;
+  return (
+    <DropdownMenu.Root dir={isRtl ? "rtl" : "ltr"}>
+      <DropdownMenu.Trigger asChild>
+        <button type="button" onClick={(e) => e.stopPropagation()} aria-label={t("کارهای {name}", { name: user.displayName })} className="press flex size-10 shrink-0 items-center justify-center rounded-full text-muted-foreground hover:bg-muted hover:text-foreground data-[state=open]:bg-muted data-[state=open]:text-foreground">
+          <MoreHorizontal className="size-4" />
+        </button>
+      </DropdownMenu.Trigger>
+      <DropdownMenu.Portal>
+        <DropdownMenu.Content align="end" sideOffset={4} collisionPadding={10} onClick={(e) => e.stopPropagation()} className="g-menu pop z-50 w-60 overflow-hidden rounded-xl border bg-popover p-1.5 text-popover-foreground shadow-xl">
+          <DropdownMenu.Item onSelect={() => actions.reinvite(user)} className={itemClass}><Link2 className="size-4 text-muted-foreground" />{t("لینک دعوت تازه")}</DropdownMenu.Item>
+          <DropdownMenu.Item onSelect={() => actions.resetToken(user)} className={itemClass}><KeyRound className="size-4 text-muted-foreground" />{t("ریست توکن")}</DropdownMenu.Item>
+          <DropdownMenu.Item onSelect={() => actions.signOut(user)} className={itemClass}><LogOut className="size-4 text-muted-foreground" />{t("خروج از همهٔ دستگاه‌ها")}</DropdownMenu.Item>
+          {twoStep ? <DropdownMenu.Item onSelect={() => actions.resetTwoStep(user)} className={itemClass}><ShieldOff className="size-4 text-muted-foreground" />{t("ریست ورود دومرحله‌ای (گوشی گم‌شده)")}</DropdownMenu.Item> : null}
+          <DropdownMenu.Separator className="my-1 h-px bg-border" />
+          <DropdownMenu.Item onSelect={() => actions.setEnabled(user, !user.enabled)} className={`${itemClass} ${user.enabled ? "text-bad" : ""}`}>
+            {user.enabled ? <Ban className="size-4" /> : <Power className="size-4 text-muted-foreground" />}
+            {user.enabled ? t("غیرفعال کردن", { ctx: "action" }) : t("فعال کردن", { ctx: "action" })}
+          </DropdownMenu.Item>
+        </DropdownMenu.Content>
+      </DropdownMenu.Portal>
+    </DropdownMenu.Root>
+  );
+}
+
+/** The second line of a row: who, and where they stand. */
+function StatusLine({ user }) {
+  if (!user.enabled) return <span className="inline-flex items-center gap-1 text-muted-foreground"><Ban className="size-3" />{t("غیرفعال")}</span>;
+  if (user.invitePending) return <span className="inline-flex items-center gap-1 text-warn"><span className="size-1.5 rounded-full bg-warn" />{t("دعوت هنوز پذیرفته نشده")}</span>;
+  if (!user.lastLoginAt) return <span className="text-muted-foreground">{t("هنوز وارد نشده")}</span>;
+  return <span className="text-muted-foreground">{t("آخرین ورود")} <Ago at={user.lastLoginAt} /></span>;
+}
+
+function MemberRow({ user, usage, manageable, onOpen, actions }) {
+  const secure = user.security?.twoStep || user.security?.passkeys;
+  const Row = manageable ? "button" : "div";
+  return (
+    <li className="group relative flex items-center gap-1 pe-2 transition-colors hover:bg-muted/40">
+      <Row {...(manageable ? { type: "button", onClick: onOpen } : { title: t("فقط مالک نصب مدیرها را تغییر می‌دهد") })} className="flex min-h-16 min-w-0 flex-1 items-center gap-3 py-3 ps-4 text-start outline-none focus-visible:bg-muted/60 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary/50">
+        <Avatar name={user.displayName} dim={!user.enabled} live={usage?.active > 0} />
+        <span className="min-w-0 flex-1">
+          <span className="flex min-w-0 items-center gap-1.5">
+            <span className="truncate text-sm font-medium" dir="auto">{user.displayName}</span>
+            <RoleChip role={user.role} />
+            {secure ? <ShieldCheck className="size-3.5 shrink-0 text-ok" aria-label={t("دومرحله‌ای")} /> : user.security?.setupRequired ? <ShieldAlert className="size-3.5 shrink-0 text-warn" aria-label={t("باید دومرحله‌ای را راه بیندازد")} /> : null}
+          </span>
+          <span className="mt-0.5 flex min-w-0 items-center gap-1.5 truncate text-xs">
+            <bdi dir="ltr" className="text-muted-foreground">@{user.username}</bdi>
+            <span className="text-muted-foreground/50">·</span>
+            <StatusLine user={user} />
+          </span>
+        </span>
+        <span className="hidden w-36 shrink-0 sm:block">
+          {usage ? <UsageBar used={usage.week.tokens} cap={user.policy?.weeklyTokens} label={t("۷ روز")} /> : null}
+        </span>
+      </Row>
+      {manageable ? <RowMenu user={user} actions={actions} /> : <span className="size-10 shrink-0" />}
+    </li>
+  );
+}
+
+const FILTERS = [
+  { id: "all", label: () => t("همه"), test: () => true },
+  { id: "admin", label: () => t("مدیرها"), test: (u) => u.role === "admin" },
+  { id: "member", label: () => t("عضوها"), test: (u) => u.role === "member" },
+  { id: "viewer", label: () => t("بیننده‌ها"), test: (u) => u.role === "viewer" },
+  { id: "pending", label: () => t("دعوت باز"), test: (u) => u.enabled && Boolean(u.invitePending) },
+  { id: "disabled", label: () => t("غیرفعال"), test: (u) => !u.enabled },
+];
+const fold = (s) => String(s || "").toLowerCase();
 
 export function UsersSection() {
   const [users, setUsers] = useState(null);
-  const [displayName, setDisplayName] = useState("");
-  const [username, setUsername] = useState("");
-  const [creating, setCreating] = useState(false);
-  const [freshToken, setFreshToken] = useState(null);
-  const [editingId, setEditingId] = useState(null);
-  const [editName, setEditName] = useState("");
-  const [editAssistant, setEditAssistant] = useState("");
-  const [editLatin, setEditLatin] = useState("");
-  const [editRepos, setEditRepos] = useState([]);
-  const [assistantName, setAssistantName] = useState("");
-  const [assistantLatin, setAssistantLatin] = useState("");
-  const [repos, setRepos] = useState([]);
-  const [allRepos, setAllRepos] = useState(null);
-  const [allEngines, setAllEngines] = useState(null);
-  const [engines, setEngines] = useState([]);
-  const [editEngines, setEditEngines] = useState([]);
-  const [busyId, setBusyId] = useState(null);
-  const [role, setRole] = useState("member");
   const [you, setYou] = useState(null); // "owner" or "admin": an admin manages members and viewers only
   const [usage, setUsage] = useState({});
+  const [owner, setOwner] = useState(null);
   const [people, setPeople] = useState([]);
+  const [allRepos, setAllRepos] = useState(null);
+  const [allEngines, setAllEngines] = useState(null);
   const [openId, setOpenId] = useState(null);
+  const [inviting, setInviting] = useState(false);
+  const [link, setLink] = useState(null);
+  const [query, setQuery] = useState("");
+  const [filter, setFilter] = useState("all");
 
   const load = useCallback(() => {
-    api("/api/team/usage").then((d) => setUsage(Object.fromEntries((d.people || []).filter((p) => p.id).map((p) => [p.id, p]))), () => {});
+    api("/api/team/usage").then((d) => {
+      setUsage(Object.fromEntries((d.people || []).filter((p) => p.id).map((p) => [p.id, p])));
+      setOwner((d.people || []).find((p) => !p.id) || null);
+    }, () => {});
     api("/api/team/people").then((d) => setPeople(d.people || []), () => {});
-    api("/api/users")
-      .then((d) => {
-        setUsers(d.users || []);
-        setYou(d.you || "owner");
-      })
-      .catch((e) => {
-        toast.error(e.message);
-        setUsers([]);
-      });
+    api("/api/users").then((d) => {
+      setUsers(d.users || []);
+      setYou(d.you || "owner");
+    }, (e) => {
+      toast.error(e.message);
+      setUsers([]);
+    });
   }, []);
-
   useEffect(() => {
     load();
     api("/api/providers").then((d) => setAllEngines((d.providers || []).map((p) => ({ id: p.id, label: p.label }))), () => setAllEngines([]));
     api("/api/repos").then((d) => setAllRepos((d.repos || []).map((r) => (typeof r === "string" ? r : r?.name)).filter(Boolean)), () => setAllRepos([]));
   }, [load]);
 
-  const create = async (event) => {
-    event.preventDefault();
-    const name = displayName.trim();
-    if (!name || creating) return;
-    setCreating(true);
+  const replace = (next) => setUsers((prev) => (prev || []).map((u) => (u.id === next.id ? next : u)));
+  // Every action asks first where it cannot be undone, then says what happened.
+  const run = async (fn) => {
     try {
-      const body = { displayName: name, repos, allowedEngines: engines, role };
-      if (username.trim()) body.username = username.trim();
-      if (assistantName.trim()) body.assistantName = assistantName.trim();
-      if (assistantLatin.trim()) body.assistantLatin = assistantLatin.trim();
-      const res = await api("/api/users", { method: "POST", body });
-      setUsers((prev) => [...(prev || []), res.user]);
-      setDisplayName("");
-      setUsername("");
-      setAssistantName("");
-      setAssistantLatin("");
-      setRepos([]);
-      setEngines([]);
-      setRole("member");
-      setFreshToken({ displayName: res.user.displayName, ...res.invite });
-      toast.success(t("کاربر ساخته شد"));
+      await fn();
     } catch (e) {
       toast.error(e.message);
-    } finally {
-      setCreating(false);
     }
   };
-
-  const toggleEnabled = async (user, enabled) => {
-    setBusyId(user.id);
-    try {
-      const res = await api(`/api/users/${user.id}`, { method: "PATCH", body: { enabled } });
-      setUsers((prev) => (prev || []).map((u) => (u.id === user.id ? res.user : u)));
-    } catch (e) {
-      toast.error(e.message);
-    } finally {
-      setBusyId(null);
-    }
-  };
-
-  const startEdit = (user) => {
-    setEditingId(user.id);
-    setEditName(user.displayName);
-    setEditAssistant(user.assistant?.custom ? user.assistant.name : "");
-    setEditLatin(user.assistant?.custom ? user.assistant.latin : "");
-    setEditRepos(user.repos || []);
-    setEditEngines(user.allowedEngines || []);
-  };
-
-  const saveName = async (user) => {
-    const next = editName.trim();
-    if (!next) return;
-    setBusyId(user.id);
-    try {
-      const body = { displayName: next, assistantName: editAssistant.trim(), assistantLatin: editLatin.trim(), repos: editRepos, allowedEngines: editEngines };
-      const res = await api(`/api/users/${user.id}`, { method: "PATCH", body });
-      setUsers((prev) => (prev || []).map((u) => (u.id === user.id ? res.user : u)));
-      setEditingId(null);
-      toast.success(t("ذخیره شد"));
-    } catch (e) {
-      toast.error(e.message);
-    } finally {
-      setBusyId(null);
-    }
-  };
-
-  const resetToken = async (user) => {
-    if (!(await askConfirm(t("برای «{name}» توکن تازه ساخته شود؟ توکن قبلی و نشست‌هایش از کار می‌افتند.", { name: user.displayName })))) return;
-    setBusyId(user.id);
-    try {
+  const actions = {
+    reinvite: (user) => run(async () => {
+      const res = await api(`/api/users/${user.id}/invite`, { method: "POST" });
+      setLink({ displayName: user.displayName, ...res.invite });
+      load();
+    }),
+    resetToken: (user) => run(async () => {
+      if (!(await askConfirm(t("برای «{name}» توکن تازه ساخته شود؟ توکن قبلی و نشست‌هایش از کار می‌افتند.", { name: user.displayName })))) return;
       const res = await api(`/api/users/${user.id}/reset-token`, { method: "POST" });
-      setFreshToken({ displayName: user.displayName, token: res.token });
+      setLink({ displayName: user.displayName, token: res.token });
       toast.success(t("توکن تازه ساخته شد"));
-    } catch (e) {
-      toast.error(e.message);
-    } finally {
-      setBusyId(null);
-    }
-  };
-
-  // Every device of this member signed out (their sessions only).
-  const signOut = async (user) => {
-    if (!(await askConfirm(t("«{name}» از همهٔ دستگاه‌هایش خارج شود؟", { name: user.displayName })))) return;
-    setBusyId(user.id);
-    try {
+    }),
+    signOut: (user) => run(async () => {
+      if (!(await askConfirm(t("«{name}» از همهٔ دستگاه‌هایش خارج شود؟", { name: user.displayName })))) return;
       await api(`/api/users/${user.id}/sign-out`, { method: "POST" });
       toast.success(t("از همهٔ دستگاه‌ها خارج شد"));
-    } catch (e) {
-      toast.error(e.message);
-    } finally {
-      setBusyId(null);
-    }
-  };
-
-  // A lost phone: their code, recovery codes and passkeys go; the next sign-in sets it up again.
-  const resetTwoStep = async (user) => {
-    if (!(await askConfirm(t("ورود دومرحله‌ای و پس‌کی‌های «{name}» پاک شود؟ از همهٔ دستگاه‌ها خارج می‌شود و بار بعد دوباره راه‌اندازی می‌کند.", { name: user.displayName }), { danger: true, yes: t("ریست") }))) return;
-    setBusyId(user.id);
-    try {
+    }),
+    // A lost phone: their code, recovery codes and passkeys go; the next sign-in sets it up again.
+    resetTwoStep: (user) => run(async () => {
+      if (!(await askConfirm(t("ورود دومرحله‌ای و پس‌کی‌های «{name}» پاک شود؟ از همهٔ دستگاه‌ها خارج می‌شود و بار بعد دوباره راه‌اندازی می‌کند.", { name: user.displayName }), { danger: true, yes: t("ریست") }))) return;
       await api(`/api/users/${user.id}/2fa/reset`, { method: "POST" });
       load();
       toast.success(t("ورود دومرحله‌ای ریست شد"));
-    } catch (e) {
-      toast.error(e.message);
-    } finally {
-      setBusyId(null);
-    }
+    }),
+    setEnabled: (user, enabled) => run(async () => {
+      if (!enabled && !(await askConfirm(t("«{name}» غیرفعال شود؟ تا وقتی دوباره فعالش کنید نمی‌تواند وارد شود.", { name: user.displayName }), { danger: true, yes: t("غیرفعال کردن", { ctx: "action" }) }))) return;
+      replace((await api(`/api/users/${user.id}`, { method: "PATCH", body: { enabled } })).user);
+    }),
   };
 
-  // A fresh single-use invite link (the older one stops working).
-  const reinvite = async (user) => {
-    setBusyId(user.id);
-    try {
-      const res = await api(`/api/users/${user.id}/invite`, { method: "POST" });
-      setFreshToken({ displayName: user.displayName, ...res.invite });
-    } catch (e) {
-      toast.error(e.message);
-    } finally {
-      setBusyId(null);
-    }
-  };
-  const owner = you === "owner";
-  const manageable = (u) => owner || u.role !== "admin";
+  const isOwner = you === "owner";
+  const manageable = (u) => isOwner || u.role !== "admin";
+  const counts = useMemo(() => Object.fromEntries(FILTERS.map((f) => [f.id, (users || []).filter(f.test).length])), [users]);
+  const shown = useMemo(() => {
+    const q = fold(query.trim());
+    const test = FILTERS.find((f) => f.id === filter)?.test || (() => true);
+    return (users || []).filter((u) => test(u) && (!q || fold(u.displayName).includes(q) || fold(u.username).includes(q)));
+  }, [users, query, filter]);
   const open = (users || []).find((u) => u.id === openId) || null;
+  const inviteButton = (
+    <button type="button" onClick={() => setInviting(true)} className="press inline-flex h-11 shrink-0 items-center gap-1.5 rounded-xl bg-primary px-4 text-sm font-medium text-primary-foreground shadow-sm">
+      <UserPlus className="size-4" />
+      {t("دعوت")}
+    </button>
+  );
 
   return (
-    <div className="space-y-6">
-      <CopyTokenBanner entry={freshToken} onClose={() => setFreshToken(null)} />
+    <div className="space-y-4">
+      <div className="flex items-center gap-2">
+        <label className="relative min-w-0 flex-1">
+          <Search className="pointer-events-none absolute start-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
+          <input type="search" value={query} onChange={(e) => setQuery(e.target.value)} placeholder={t("جستجوی نام یا نام کاربری")} aria-label={t("جستجوی نام یا نام کاربری")} className={`${fieldClass} ps-9`} />
+        </label>
+        {inviteButton}
+      </div>
+      {users?.length ? (
+        <div role="radiogroup" aria-label={t("فیلتر نقش")} className="g-team-scroll scrollbar-none -mx-1 flex gap-1.5 overflow-x-auto px-1">
+          {FILTERS.filter((f) => f.id === "all" || counts[f.id] > 0).map((f) => (
+            <button key={f.id} type="button" role="radio" aria-checked={filter === f.id} onClick={() => setFilter(f.id)} className={`press inline-flex h-9 shrink-0 items-center gap-1.5 rounded-full border px-3 text-xs transition-colors ${filter === f.id ? "border-primary/50 bg-primary/10 font-medium text-foreground" : "text-muted-foreground hover:bg-muted hover:text-foreground"}`}>
+              {f.label()}
+              <span className="tabular-nums text-muted-foreground">{num(counts[f.id] + (f.id === "all" && owner ? 1 : 0))}</span>
+            </button>
+          ))}
+        </div>
+      ) : null}
+
+      <section className="g-group overflow-hidden rounded-2xl border bg-card">
+        {!users ? (
+          <RowsSkeleton rows={5} />
+        ) : !users.length ? (
+          <Empty icon={Users} title={t("هنوز کسی را دعوت نکرده‌اید")} text={t("هم‌تیمی‌ها با یک لینک یک‌بارمصرف وارد می‌شوند و هر کدام دستیار و گفتگوهای خودشان را دارند.")} action={inviteButton} />
+        ) : (
+          <ul className="divide-y">
+            {owner && filter === "all" && !query.trim() ? (
+              <li className="flex items-center gap-1 pe-2">
+                <div className="flex min-h-16 min-w-0 flex-1 items-center gap-3 py-3 ps-4">
+                  <Avatar name={t("مالک نصب")} live={owner.active > 0} />
+                  <span className="min-w-0 flex-1">
+                    <span className="flex items-center gap-1.5"><span className="truncate text-sm font-medium">{t("مالک نصب")}</span><RoleChip role="owner" /></span>
+                    <span className="mt-0.5 block truncate text-xs text-muted-foreground">{t("همه‌چیز این نصب، از جمله سکرت‌ها")}</span>
+                  </span>
+                  <span className="hidden w-36 shrink-0 sm:block"><UsageBar used={owner.week.tokens} label={t("۷ روز")} /></span>
+                </div>
+                <span className="size-10 shrink-0" />
+              </li>
+            ) : null}
+            {shown.map((u) => <MemberRow key={u.id} user={u} usage={usage[u.id]} manageable={manageable(u)} onOpen={() => setOpenId(u.id)} actions={actions} />)}
+            {!shown.length ? <li><Empty icon={Search} title={t("کسی با این مشخصات پیدا نشد")} action={<button type="button" onClick={() => { setQuery(""); setFilter("all"); }} className="press h-10 rounded-xl border px-4 text-sm hover:bg-muted">{t("پاک کردن فیلترها")}</button>} /></li> : null}
+          </ul>
+        )}
+      </section>
+      {users?.length ? <p className="px-1 text-xs text-muted-foreground">{t("{count} نفر · {tokens} توکن در ۷ روز", { count: num(users.length + (owner ? 1 : 0)), tokens: compact(Object.values(usage).reduce((s, p) => s + p.week.tokens, 0) + (owner?.week.tokens || 0)) })}</p> : null}
+
+      {inviting ? <InviteDialog
+        open
+        onClose={() => setInviting(false)}
+        canOwn={isOwner}
+        allRepos={allRepos}
+        allEngines={allEngines}
+        onCreated={(user, entry) => {
+          setUsers((prev) => [...(prev || []), user]);
+          setInviting(false);
+          setLink(entry);
+          toast.success(t("کاربر ساخته شد"));
+          load();
+        }}
+      /> : null}
+      <LinkDialog entry={link} onClose={() => setLink(null)} onAnother={() => { setLink(null); setInviting(true); }} />
       {open ? (
-        <UserDrawer
+        <MemberSheet
           user={open}
           usage={usage[open.id]}
           people={people}
-          canOwn={owner}
+          canOwn={isOwner}
+          allRepos={allRepos}
+          allEngines={allEngines}
+          actions={actions}
           onClose={() => setOpenId(null)}
-          onChanged={(next) => setUsers((prev) => (prev || []).map((x) => (x.id === next.id ? next : x)))}
+          onChanged={replace}
           onRemoved={(id) => {
             setOpenId(null);
             setUsers((prev) => (prev || []).filter((x) => x.id !== id));
           }}
         />
       ) : null}
-
-      <section>
-        <h3 className="mb-2 px-1 text-xs font-medium text-muted-foreground">{t("افزودن کاربر")}</h3>
-        <form onSubmit={create} className="space-y-3 rounded-2xl border bg-card p-4 shadow-sm">
-          <div className="grid gap-3 sm:grid-cols-2">
-            <div>
-              <label className="mb-1 block text-xs text-muted-foreground">{t("نام نمایشی")}</label>
-              <input
-                value={displayName}
-                onChange={(e) => setDisplayName(e.target.value)}
-                maxLength={60}
-                dir="auto"
-                placeholder={t("مثلاً علی رضایی")}
-                className="w-full rounded-xl border bg-background px-3 py-2 text-sm outline-none focus:border-primary"
-              />
-            </div>
-            <div>
-              <label className="mb-1 block text-xs text-muted-foreground">{t("نام کاربری (اختیاری)")}</label>
-              <input
-                value={username}
-                onChange={(e) => setUsername(e.target.value)}
-                maxLength={32}
-                dir="ltr"
-                placeholder="ali"
-                className="w-full rounded-xl border bg-background px-3 py-2 font-mono text-sm outline-none focus:border-primary"
-              />
-            </div>
-          </div>
-          <div className="grid gap-3 sm:grid-cols-2">
-            <div>
-              <label className="mb-1 block text-xs text-muted-foreground">{t("نام دستیارش (اختیاری)")}</label>
-              <input value={assistantName} onChange={(e) => setAssistantName(e.target.value)} maxLength={32} dir="auto" placeholder={t("مثلاً نیلو")} className={inputClass} />
-            </div>
-            <div>
-              <label className="mb-1 block text-xs text-muted-foreground">{t("نام لاتین دستیار (اختیاری)")}</label>
-              <input value={assistantLatin} onChange={(e) => setAssistantLatin(e.target.value)} maxLength={40} dir="ltr" placeholder="Nilo" className={`${inputClass} font-mono`} />
-            </div>
-          </div>
-          <div>
-            <label className="mb-1 block text-xs text-muted-foreground" htmlFor="new-user-role">{t("نقش")}</label>
-            <select id="new-user-role" value={role} onChange={(e) => setRole(e.target.value)} className={inputClass}>
-              {["member", "viewer", ...(owner ? ["admin"] : [])].map((r) => <option key={r} value={r}>{ROLE_LABEL[r]()}</option>)}
-            </select>
-          </div>
-          <div>
-            <label className="mb-1.5 block text-xs text-muted-foreground">{t("ریپوهایی که در آن‌ها کار می‌کند")}</label>
-            <RepoSelect all={allRepos} value={repos} onChange={setRepos} />
-          </div>
-          <div>
-            <label className="mb-1.5 block text-xs text-muted-foreground">{t("موتورهایی که می‌تواند استفاده کند")}</label>
-            <EngineSelect all={allEngines} value={engines} onChange={setEngines} />
-          </div>
-          <div className="flex items-center justify-between gap-3">
-            <p className="text-xs text-muted-foreground">
-              {t("هر کاربر دستیار، یادداشت‌ها، جاب‌ها و گفتگوهای خودش را دارد، فقط در ریپوهای انتخاب‌شده کار می‌کند و از موتورهای مشترک استفاده می‌کند. بعد از ساخت، یک لینک دعوت یک‌بارمصرف می‌گیرید که برایش بفرستید.")}
-            </p>
-            <button
-              type="submit"
-              disabled={!displayName.trim() || creating}
-              className="press inline-flex shrink-0 items-center gap-1.5 rounded-full bg-primary px-4 py-2 text-sm font-medium text-primary-foreground shadow-sm disabled:opacity-50"
-            >
-              {creating ? <Loader2 className="size-4 animate-spin" /> : <Plus className="size-4" />}
-              {t("ساخت کاربر")}
-            </button>
-          </div>
-        </form>
-      </section>
-
-      <section>
-        <div className="mb-2 flex items-center justify-between px-1">
-          <h3 className="text-xs font-medium text-muted-foreground">{t("فهرست کاربران")}</h3>
-          {users ? <span className="text-xs tabular-nums text-muted-foreground">{num(users.length)}</span> : null}
-        </div>
-        {!users ? (
-          <div className="space-y-2 rounded-2xl border bg-card p-4 shadow-sm">
-            <div className="h-12 animate-pulse rounded-xl bg-muted/60" />
-            <div className="h-12 animate-pulse rounded-xl bg-muted/60" />
-          </div>
-        ) : !users.length ? (
-          <div className="rounded-2xl border bg-card p-6 text-center text-sm text-muted-foreground shadow-sm">
-            {t("هنوز کاربری اضافه نشده است.")}
-          </div>
-        ) : (
-          <div className="divide-y overflow-hidden rounded-2xl border bg-card shadow-sm">
-            {users.map((u) => {
-              const busy = busyId === u.id;
-              const editing = editingId === u.id;
-              return (
-                <div key={u.id} className="flex flex-wrap items-center justify-between gap-3 px-4 py-3">
-                  <div className="flex min-w-0 flex-1 items-center gap-3">
-                    <span className={`flex size-9 shrink-0 items-center justify-center overflow-hidden rounded-xl ${u.enabled ? "bg-primary/12 text-primary" : "bg-muted text-muted-foreground"}`}>
-                      {u.assistant?.logo ? <img src={u.assistant.logo} alt="" className="size-full object-cover" /> : <UserRound className="size-4" />}
-                    </span>
-                    <div className="min-w-0 flex-1">
-                      {editing ? (
-                        <form
-                          onSubmit={(e) => {
-                            e.preventDefault();
-                            saveName(u);
-                          }}
-                          className="space-y-2"
-                        >
-                          <input value={editName} onChange={(e) => setEditName(e.target.value)} maxLength={60} dir="auto" autoFocus aria-label={t("نام نمایشی")} className={inputClass} />
-                          <div className="grid gap-2 sm:grid-cols-2">
-                            <input value={editAssistant} onChange={(e) => setEditAssistant(e.target.value)} maxLength={32} dir="auto" placeholder={u.assistant?.custom ? t("نام دستیارش") : u.assistant?.name} aria-label={t("نام دستیارش")} className={inputClass} />
-                            <input value={editLatin} onChange={(e) => setEditLatin(e.target.value)} maxLength={40} dir="ltr" placeholder="Latin" aria-label={t("نام لاتین دستیار")} className={`${inputClass} font-mono`} />
-                          </div>
-                          <RepoSelect all={allRepos} value={editRepos} onChange={setEditRepos} />
-                          <EngineSelect all={allEngines} value={editEngines} onChange={setEditEngines} />
-                          <div className="flex gap-1.5">
-                            <button type="submit" disabled={busy || !editName.trim()} className="press rounded-lg bg-primary px-2.5 py-1 text-xs text-primary-foreground">
-                              {t("ذخیره")}
-                            </button>
-                            <button type="button" onClick={() => setEditingId(null)} className="press rounded-lg px-2 py-1 text-xs text-muted-foreground hover:bg-muted">
-                              {t("انصراف")}
-                            </button>
-                          </div>
-                        </form>
-                      ) : (
-                        <div className="flex flex-wrap items-center gap-2">
-                          <span className="truncate text-sm font-medium">{u.displayName}</span>
-                          <code className="rounded bg-muted px-1.5 py-0.5 font-mono text-[11px] text-muted-foreground" dir="ltr">@{u.username}</code>
-                          <RoleChip role={u.role} />
-                          {u.invitePending ? <span className="rounded-full bg-warn/12 px-2 py-0.5 text-[11px] text-warn">{t("دعوت هنوز پذیرفته نشده")}</span> : null}
-                          {!u.enabled ? (
-                            <span className="rounded-full bg-bad/12 px-2 py-0.5 text-[11px] text-bad">{t("غیرفعال")}</span>
-                          ) : null}
-                          {u.security ? (
-                            u.security.twoStep || u.security.passkeys ? (
-                              <span className="inline-flex items-center gap-1 rounded-full bg-ok/12 px-2 py-0.5 text-[11px] text-ok"><ShieldCheck className="size-3" />{u.security.twoStep ? t("دومرحله‌ای") : t("پس‌کی")}</span>
-                            ) : u.security.setupRequired ? (
-                              <span className="inline-flex items-center gap-1 rounded-full bg-warn/12 px-2 py-0.5 text-[11px] text-warn"><ShieldAlert className="size-3" />{t("باید دومرحله‌ای را راه بیندازد")}</span>
-                            ) : null
-                          ) : null}
-                        </div>
-                      )}
-                      {!editing && u.assistant?.name ? (
-                        <p className="mt-0.5 flex flex-wrap items-center gap-1 text-xs text-muted-foreground">
-                          <Bot className="size-3.5" /> <span dir="auto">{u.assistant.name}</span>
-                          {" · "}
-                          {(u.repos || []).length ? t("{count} ریپو", { count: num(u.repos.length) }) : t("بدون ریپو")}
-                          {" · "}
-                          {(u.allowedEngines || []).length ? t("{count} موتور", { count: num(u.allowedEngines.length) }) : t("همهٔ موتورها")}
-                        </p>
-                      ) : null}
-                      <p className="mt-0.5 text-xs text-muted-foreground">
-                        {t("{count} گفتگو", { count: num(u.chatCount || 0) })}
-                        {" · "}
-                        {u.lastLoginAt ? t("آخرین ورود: {when}", { when: exactTime(u.lastLoginAt) }) : t("هنوز وارد نشده")}
-                        {usage[u.id]?.lastRunAt ? ` · ${t("آخرین کار: {when}", { when: exactTime(usage[u.id].lastRunAt) })}` : ""}
-                      </p>
-                      {!editing && usage[u.id] ? (
-                        <div className="mt-1.5 grid max-w-sm grid-cols-2 gap-3">
-                          <UsageBar used={usage[u.id].day.tokens} cap={u.policy?.dailyTokens} label={t("۲۴ ساعت")} />
-                          <UsageBar used={usage[u.id].week.tokens} cap={u.policy?.weeklyTokens} label={t("۷ روز")} />
-                        </div>
-                      ) : null}
-                    </div>
-                  </div>
-                  {manageable(u) ? <div className="flex shrink-0 items-center gap-1.5">
-                    <UiSwitch
-                      checked={Boolean(u.enabled)}
-                      disabled={busy}
-                      onCheckedChange={(v) => toggleEnabled(u, v)}
-                      label={t("فعال‌بودن کاربر")}
-                      size="md"
-                    />
-                    <button
-                      type="button"
-                      disabled={busy}
-                      onClick={() => startEdit(u)}
-                      title={t("ویرایش کاربر و دستیارش")}
-                      aria-label={t("ویرایش کاربر و دستیارش")}
-                      className="press rounded-lg p-1.5 text-muted-foreground hover:bg-muted hover:text-foreground disabled:opacity-50"
-                    >
-                      <Pencil className="size-4" />
-                    </button>
-                    <button
-                      type="button"
-                      disabled={busy}
-                      onClick={() => resetToken(u)}
-                      title={t("ریست توکن")}
-                      aria-label={t("ریست توکن")}
-                      className="press rounded-lg p-1.5 text-muted-foreground hover:bg-muted hover:text-foreground disabled:opacity-50"
-                    >
-                      <KeyRound className="size-4" />
-                    </button>
-                    <button
-                      type="button"
-                      disabled={busy}
-                      onClick={() => reinvite(u)}
-                      title={t("لینک دعوت تازه")}
-                      aria-label={t("لینک دعوت تازه")}
-                      className="press rounded-lg p-1.5 text-muted-foreground hover:bg-muted hover:text-foreground disabled:opacity-50"
-                    >
-                      <Link2 className="size-4" />
-                    </button>
-                    {manageable(u) ? <button
-                      type="button"
-                      disabled={busy}
-                      onClick={() => signOut(u)}
-                      title={t("خروج از همهٔ دستگاه‌ها")}
-                      aria-label={t("خروج از همهٔ دستگاه‌ها")}
-                      className="press rounded-lg p-1.5 text-muted-foreground hover:bg-muted hover:text-foreground disabled:opacity-50"
-                    >
-                      <LogOut className="size-4" />
-                    </button> : null}
-                    {manageable(u) && (u.security?.twoStep || u.security?.passkeys) ? (
-                      <button
-                        type="button"
-                        disabled={busy}
-                        onClick={() => resetTwoStep(u)}
-                        title={t("ریست ورود دومرحله‌ای (گوشی گم‌شده)")}
-                        aria-label={t("ریست ورود دومرحله‌ای (گوشی گم‌شده)")}
-                        className="press rounded-lg p-1.5 text-muted-foreground hover:bg-muted hover:text-foreground disabled:opacity-50"
-                      >
-                        <ShieldOff className="size-4" />
-                      </button>
-                    ) : null}
-                    <button
-                      type="button"
-                      disabled={busy}
-                      onClick={() => setOpenId(u.id)}
-                      title={t("دسترسی، سقف‌ها و حذف")}
-                      aria-label={t("دسترسی، سقف‌ها و حذف")}
-                      className="press rounded-lg p-1.5 text-muted-foreground hover:bg-muted hover:text-foreground disabled:opacity-50"
-                    >
-                      <SlidersHorizontal className="size-4" />
-                    </button>
-                  </div> : null}
-                </div>
-              );
-            })}
-          </div>
-        )}
-      </section>
     </div>
   );
 }
