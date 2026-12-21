@@ -95,7 +95,7 @@ function setup({ pendingWork, sendFiles, modelChoices, watched, ownerAskWaitMs }
     store.close();
     fs.rmSync(dir, { recursive: true, force: true });
   };
-  return { store, bot, integrations, runner, asks, cleanup };
+  return { store, bot, integrations, runner, asks, cleanup, holder: integrationsHolder };
 }
 
 const msg = (chatId, text, extra = {}) => ({ message: { message_id: 1, chat: { id: chatId, first_name: "سارا" }, text, ...extra } });
@@ -904,5 +904,70 @@ test("bot: /chats is refused in a group", async () => {
     await until(() => bot.sent().some((c) => /فقط در گفتگوی خصوصی/.test(c.body.text || "")));
   } finally {
     await cleanup();
+  }
+});
+
+// 2026-12-21 «چرا نمی‌گه گرفتم چرا کار شروع کرده؟»: the bot kept which card belonged to which ask in
+// memory only. The owner replied to a card sent before a restart (the agent had asked again since):
+// his answer became a new request in his bot chat and no «گرفتم» came.
+test("bot: a reply to a card from before a restart reaches its chat's question asked again; with nothing open it is never a new request", async () => {
+  const first = setup();
+  const { store, bot, asks, runner } = first;
+  let second = null;
+  try {
+    const added = await first.integrations.addBot({ kind: "telegram_bot", token: "444:ABCDEFGHIJKLMNOPQRSTUVWXYZ" });
+    store.updateIntegration(added.id, { settings: { pairedChats: ["777"], pairedNames: { 777: "Owner" }, username: "owner_test_bot" } });
+    const chat = store.createChat({ title: "یزد و تهران", mode: "agent", caller: "owner", agent: "griffin" });
+    const ask = (question) => asks.tool(chat.id).execute({ question, options: [{ label: "بله" }, { label: "نه" }] });
+    const cardOf = (re) => bot.calls.findLastIndex((c) => c.method === "sendMessage" && c.body.reply_markup && re.test(c.body.text || "")) + 1;
+    ask("نسخهٔ یزد خاموش شود؟");
+    await until(() => cardOf(/نسخهٔ یزد خاموش شود/) > 0);
+    const oldCard = cardOf(/نسخهٔ یزد خاموش شود/);
+
+    // The restart: the run (and its question) ends, a new process starts with empty memory.
+    asks.cancel(chat.id);
+    first.integrations.stopAll();
+    second = createIntegrations({ store, runner, asks, fetchImpl: bot.fetchImpl, log: {} });
+    first.holder.current = second;
+    second.startAll();
+    await second.sweepStaleAsks();
+    const chats = () => store.listChats({ archived: false }).length;
+    const before = chats();
+    const sends = () => bot.sent().filter((c) => c.method === "sendMessage").length;
+
+    // Nothing open behind the card yet: «no longer open», and not a new request.
+    let n = sends();
+    bot.push(msg(777, "خاموش نکن", { from: { id: 777 }, reply_to_message: { message_id: oldCard } }));
+    await until(() => sends() > n);
+    assert.match(bot.sent().at(-1).body.text, /دیگر باز نیست/);
+    assert.equal(chats(), before, "a reply to a closed card starts nothing");
+
+    // The agent asks again (new id, new card); the owner replies to the OLD card.
+    const answered = ask("نسخهٔ یزد خاموش شود؟");
+    await until(() => cardOf(/نسخهٔ یزد خاموش شود/) > oldCard);
+    const newCard = cardOf(/نسخهٔ یزد خاموش شود/);
+    n = sends();
+    bot.push(msg(777, "فقط اگر تهران در دسترس نبود", { from: { id: 777 }, reply_to_message: { message_id: oldCard } }));
+    const result = JSON.parse((await answered).content[0].text);
+    assert.equal(result.answer, "فقط اگر تهران در دسترس نبود");
+    await until(() => sends() > n);
+    assert.match(bot.sent().at(-1).body.text, /گرفتم — به «یزد و تهران» رسید/);
+    assert.equal(chats(), before, "the answer is not a new request");
+    // Both cards show the answer, without buttons.
+    for (const id of [oldCard, newCard]) {
+      await until(() => bot.calls.some((c) => c.method === "editMessageText" && c.body.message_id === id && /پاسخ: فقط اگر تهران/.test(c.body.text || "")));
+      const edit = bot.calls.findLast((c) => c.method === "editMessageText" && c.body.message_id === id);
+      assert.deepEqual(edit.body.reply_markup.inline_keyboard, []);
+      assert.match(edit.body.text, /نسخهٔ یزد خاموش شود/, "the question stays readable above the answer");
+    }
+
+    // A number in reply to a card picks that card's option.
+    const third = ask("پشتیبان بگیرم؟");
+    await until(() => cardOf(/پشتیبان بگیرم/) > 0);
+    bot.push(msg(777, "2", { from: { id: 777 }, reply_to_message: { message_id: cardOf(/پشتیبان بگیرم/) } }));
+    assert.equal(JSON.parse((await third).content[0].text).answer, "نه");
+  } finally {
+    second?.stopAll();
+    await first.cleanup();
   }
 });

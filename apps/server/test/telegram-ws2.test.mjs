@@ -29,7 +29,8 @@ function bot(bridgeExtra = {}) {
 // 2026-12 audit (bots.mjs `!choice`): «2» sent as a reply to one question, with two open, was refused
 // as ambiguous («چند سؤال باز است») instead of answering the question it replied to.
 test("a number in reply to a question answers that question's option, even with several open", async () => {
-  const { channel, sent, calls } = bot();
+  // The card → ask lookup is the manager's (askForCard, kept in the database).
+  const { channel, sent, calls } = bot({ askForCard: (id, chat, messageId) => (messageId === 500 ? { askId: "ask-7", text: "کدام؟", options: ["الف", "ب"], title: "" } : null) });
   const q = await channel.deliver("100", { question: { question: "کدام؟", askId: "ask-7", options: [{ label: "الف" }, { label: "ب" }] } });
   await channel.handleUpdate({ message: { chat: { id: 100, type: "private" }, from: { id: 100 }, text: "2", reply_to_message: { message_id: q.message_id } } });
   const answered = calls.find((c) => c[0] === "answerOwnerAsk");

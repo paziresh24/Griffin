@@ -773,8 +773,11 @@ export function createAccountChannel({ integration, bridge, proxy, transcribe = 
               if (res.ok && res.text) savedText = rawText ? `${rawText}\n${res.text}` : res.text;
             }
             const choice = savedText.match(/^([1-6])$/);
-            // A reply to a question message here, in his own words.
-            const repliedAsk = askByMessage.get(Number(message.replyTo?.replyToMsgId));
+            // A reply to a question message here, in his own words. The card is looked up in the
+            // database first (manager.mjs askForCard: survives a restart, follows a re-ask); a card
+            // with nothing open behind it answers «no longer open», never a new message.
+            const card = message.replyTo?.replyToMsgId != null ? bridge.askForCard?.(integration.id, "me", Number(message.replyTo.replyToMsgId)) : null;
+            const repliedAsk = card ? card.askId || "closed" : askByMessage.get(Number(message.replyTo?.replyToMsgId));
             if (repliedAsk && savedText && !choice) {
               const done = (await bridge.answerOwnerAsk(integration.id, null, repliedAsk, { senderId: meId, text: savedText })) || (await bridge.answer(integration.id, "me", null, repliedAsk, { text: savedText }));
               await client.sendMessage("me", { message: `${MARK}${done ? tr("✅ گرفتم.") : tr("این سؤال دیگر باز نیست.")}`, linkPreview: false }).then((s) => sentByUs.add(s)).catch(() => {});

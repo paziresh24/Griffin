@@ -114,9 +114,20 @@ export function createIntegrations({ store, runner, timelines = null, asks, netw
   };
   const saveOpenAsks = (rows) => store.setKv?.(OPEN_ASKS_KEY, rows.slice(-MAX_OPEN_ASKS));
 
+  // Every question card sent, kept after it closes and across restarts: a reply to one is looked up
+  // here (askForCard). In the bot's memory alone a reply to a card sent before a restart was an
+  // ordinary message (2026-12-21: the owner's answer started a new run in his bot chat, no «گرفتم»).
+  const CARDS_KEY = "ask:cards";
+  const MAX_CARDS = 300;
+  const askCards = () => {
+    const rows = store.getKv?.(CARDS_KEY);
+    return Array.isArray(rows) ? rows : [];
+  };
+
   // `question` is the tagged question this delivery carried: its own text and id, not whatever the
   // chat asked last — two sends in flight at once used to save the second's text on the first row.
-  function recordAskDelivery(chatId, integrationId, externalChat, sent, question) {
+  // `source`: the chat the question came from (its title goes in the «گرفتم» of a reply).
+  function recordAskDelivery(chatId, integrationId, externalChat, sent, question, source = chatId) {
     const messageId = sent?.message_id ?? sent?.id ?? null;
     if (messageId == null) {
       // Kept apart from the rows: a stale entry here once made a later close of this chat delete
@@ -129,6 +140,11 @@ export function createIntegrations({ store, runner, timelines = null, asks, netw
     // The question text is kept so closing the message can leave it readable (with the answer
     // under it) instead of replacing it with a bare "answered".
     const text = String(question?.question || "").slice(0, 3000);
+    const options = (question?.options || []).map((o) => String(o?.label || ""));
+    store.setKv?.(CARDS_KEY, [
+      ...askCards(),
+      { integrationId, externalChat: String(externalChat), messageId: Number(messageId), askId: question?.askId ?? null, chatId, source, owner: Boolean(pendingAsks.get(String(question?.askId))?.owner), text, options, at: Date.now() },
+    ].slice(-MAX_CARDS));
     saveOpenAsks([
       ...openAsks().filter((row) => row.messageId !== messageId || row.externalChat !== String(externalChat)),
       { chatId, integrationId, externalChat: String(externalChat), messageId, askId: question?.askId ?? null, text, at: Date.now() },
@@ -899,6 +915,20 @@ export function createIntegrations({ store, runner, timelines = null, asks, netw
       return answerChat(open[0][1].chatId, index, { askId: open[0][0] });
     },
 
+    // The question behind a card someone replied to: its own ask while open, else the newest open
+    // question of the same chat (after a restart the agent asks again under a new id, and the owner
+    // replies to whichever card is in front of him). null: not a question card; { closed }: the card's
+    // chat has nothing open any more.
+    askForCard(id, externalChat, messageId) {
+      const card = askCards().find((c) => c.integrationId === id && c.externalChat === String(externalChat) && c.messageId === Number(messageId));
+      if (!card) return null;
+      const title = String(store.getChat(card.source)?.title || store.getChat(card.chatId)?.title || "").trim().slice(0, 80);
+      const base = { title, text: card.text, options: card.options || [] };
+      if (card.askId && pendingAsks.has(String(card.askId))) return { ...base, askId: String(card.askId) };
+      const next = [...pendingAsks.entries()].filter(([, p]) => p.chatId === card.chatId && p.owner === card.owner).sort((a, b) => b[1].at - a[1].at)[0];
+      return next ? { ...base, askId: next[0], successor: true } : { ...base, closed: true };
+    },
+
     // How many open owner questions this sender could answer here (0 for anyone but the owner).
     ownerAskCountFor(id, senderId) {
       return ownerAsksFor(id, senderId).length;
@@ -1089,13 +1119,13 @@ export function createIntegrations({ store, runner, timelines = null, asks, netw
         markOwnerTarget(tagged.askId, bot.id, ownerId);
         bot.channel
           .deliver(ownerId, { question: tagged })
-          .then((sent) => recordAskDelivery(chatId, bot.id, ownerId, sent, tagged))
+          .then((sent) => recordAskDelivery(chatId, bot.id, ownerId, sent, tagged, sourceChatId))
           .catch(fail("bot"));
       } else if (account) {
         markOwnerTarget(tagged.askId, account[0], "me");
         account[1]
           .deliver("me", { question: tagged })
-          .then((sent) => recordAskDelivery(chatId, account[0], "me", sent, tagged))
+          .then((sent) => recordAskDelivery(chatId, account[0], "me", sent, tagged, sourceChatId))
           .catch(fail("account"));
       } else {
         log.error?.("[integrations] owner-ask: no telegram channel to reach Owner");

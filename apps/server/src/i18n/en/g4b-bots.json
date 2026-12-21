@@ -90,6 +90,7 @@
   "✅ این گفتگو به {name} وصل شد. هر چه بنویسی به ایجنت می‌رسد.\n/new گفتگوی تازه · /chats گفتگوهای قبلی · /model انتخاب مدل · /stop توقف کار فعلی": "✅ This chat is connected to {latin}. Everything you write here reaches the agent.\n/new new chat · /chats earlier chats · /model choose the model · /stop stop the current work",
   "این ربات خصوصی است. کد اتصال را از تنظیمات بگیر و بفرست: /start CODE": "This bot is private. Get the pairing code from the settings and send: /start CODE",
   "✅ گرفتم.": "✅ Got it.",
+  "✅ گرفتم — به «{title}» رسید.": "✅ Got it — passed to “{title}”.",
   "چند سؤال باز است؛ دکمهٔ همان پیام را بزن تا به چت درست برود.": "Several questions are open; tap the button on the one you mean so the answer reaches the right chat.",
   "مدلی برای انتخاب نیست.": "No models to choose from.",
   "🆕 گفتگوی تازه شروع شد. سؤالت را بفرست.": "🆕 New chat started. Send your question.",
