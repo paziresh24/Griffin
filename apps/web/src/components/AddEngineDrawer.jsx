@@ -4,9 +4,9 @@ import {
   ArrowRight,
   Boxes,
   Check,
+  ChevronDown,
+  ChevronRight,
   ExternalLink,
-  Globe,
-  KeyRound,
   Loader2,
   Package,
   Plus,
@@ -14,7 +14,6 @@ import {
   Search,
   Shield,
   ShieldAlert,
-  Sparkles,
   Terminal,
   X,
 } from "lucide-react";
@@ -25,13 +24,6 @@ import { Dialog } from "radix-ui";
 import { ACP_LOGO, EngineLogo } from "./EngineLogo.jsx";
 import { ProbeResult } from "./Setup.jsx";
 import { ClaudeSignin, OAuthMintSignin, PlanSignin } from "./Providers.jsx";
-
-const TABS = [
-  { id: "oauth", label: t("ورود با اکانت (OAuth)"), icon: KeyRound },
-  { id: "apikey", label: t("کلید API و سرویس‌ها"), icon: Globe },
-  { id: "acp", label: t("رجیستری رسمی ACP"), icon: Boxes },
-  { id: "free", label: t("رایگان و محلی"), icon: Sparkles },
-];
 
 const OAUTH_SAFE_ITEMS = [
   {
@@ -650,6 +642,83 @@ const FREE_ITEMS = [
   },
 ];
 
+// The list (owner 2026-12-21: «هر موتور خیلی توضیح داره»): one short row per engine — a name, a line
+// of at most eight words and a tag. The long subtitle and any risk note show on the engine's own next step.
+const TAGS = {
+  sub: { label: t("اشتراک"), cls: "bg-primary/10 text-primary" },
+  key: { label: t("کلید API"), cls: "bg-muted text-muted-foreground" },
+  free: { label: t("رایگان"), cls: "bg-ok/12 text-ok" },
+  local: { label: t("محلی"), cls: "border text-muted-foreground" },
+};
+const ROWS = {
+  "oauth-claude": ["Claude", t("اشتراک Pro یا Max، ورود با حساب"), "sub"],
+  "oauth-codex-cli": ["ChatGPT Codex", t("اشتراک ChatGPT با برنامهٔ رسمی Codex"), "sub"],
+  "oauth-zcode-zai": ["Z.ai GLM", t("ورود با حساب Z.ai؛ کلید خودکار ساخته می‌شود"), "sub"],
+  "free-aistudio": ["Google AI Studio", t("کلید رایگان Gemini از گوگل"), "free"],
+  "oauth-antigravity-agy": ["Google Antigravity", t("اشتراک Google AI Pro یا Ultra"), "sub"],
+  "oauth-google-ultra": ["Google AI Ultra", t("Gemini 4 از سهمیهٔ پلن Ultra"), "sub"],
+  "oauth-zcode-bigmodel": ["BigModel CN (GLM)", t("حساب BigModel چین؛ کلید خودکار"), "sub"],
+  "oauth-stepcode-oversea": ["StepCode Global", t("اشتراک جهانی StepFun، ورود با حساب"), "sub"],
+  "oauth-stepcode-cn": ["StepCode CN", t("اشتراک StepFun چین، ورود با حساب"), "sub"],
+  "oauth-qoder": ["Qoder", t("ورود با حساب Qoder در مرورگر"), "sub"],
+  "oauth-openrouter": ["OpenRouter", t("ورود به OpenRouter؛ کلید خودکار ساخته می‌شود"), "key"],
+  "key-claude": ["Anthropic API", t("کلید رسمی Claude، پرداخت به‌ازای مصرف"), "key"],
+  "key-openai": ["OpenAI API", t("کلید رسمی GPT، پرداخت به‌ازای مصرف"), "key"],
+  "key-zai-claude": [t("Z.ai GLM با کلید"), t("کلید Coding Plan روی Claude Code"), "key"],
+  "key-zai-openai": [t("Z.ai GLM (سازگار با OpenAI)"), t("کلید Coding Plan، اتصال سبک"), "key"],
+  "key-bigmodel-claude": [t("BigModel CN با کلید"), t("کلید GLM چین روی Claude Code"), "key"],
+  "key-stepcode-claude": [t("StepCode با کلید"), t("کلید StepFun، جهانی یا چین"), "key"],
+  "key-openrouter": [t("OpenRouter با کلید"), t("صدها مدل با یک کلید"), "key"],
+  "key-synthetic": ["Synthetic.new", t("مدل‌های باز روی Claude Code"), "key"],
+  "key-opencode-go": ["OpenCode Go", t("اشتراک مدل‌های باز کدنویسی"), "key"],
+  "key-qoder-pat": [t("Qoder با توکن"), t("توکن دسترسی شخصی Qoder"), "key"],
+  "key-cursor": ["Cursor", t("کلید حساب Cursor"), "key"],
+  "free-ollama": ["Ollama", t("مدل‌های محلی روی همین سرور"), "local"],
+  "free-opencode-cli": ["OpenCode CLI", t("بدون کلید و ثبت‌نام"), "free"],
+  "free-kilo": ["Kilo Gateway", t("درگاه رایگان بدون کلید"), "free"],
+  "free-groq": ["Groq", t("مدل‌های باز سریع، کلید رایگان"), "free"],
+  "free-nvidia": ["NVIDIA NIM", t("مدل‌های NVIDIA، کلید رایگان"), "free"],
+  "free-openrouter": ["OpenRouter Free", t("فقط مدل‌های رایگان OpenRouter"), "free"],
+  "free-mistral": ["Mistral Free", t("Codestral و Devstral، کلید رایگان"), "free"],
+  "free-github-models": ["GitHub Models", t("رایگان با توکن گیت‌هاب"), "free"],
+  "oauth-copilot": ["GitHub Copilot", t("اشتراک Copilot، ورود غیررسمی"), "sub"],
+  "oauth-kimi": ["Kimi Coding", t("اشتراک Kimi، ورود با کد دستگاه"), "sub"],
+  "oauth-kimi-ai": ["Kimi Coding Global", t("نسخهٔ جهانی Kimi"), "sub"],
+  "oauth-codex-direct": [t("ChatGPT Codex (مستقیم)"), t("بدون برنامهٔ رسمی Codex"), "sub"],
+  "oauth-antigravity-direct": [t("Antigravity (مستقیم)"), t("بدون برنامهٔ agy؛ ریسک بالا"), "sub"],
+  "oauth-gemini-cli": [t("Gemini CLI (مستقیم)"), t("سهمیهٔ Gemini CLI، بدون برنامهٔ رسمی"), "sub"],
+  "oauth-xai": ["xAI Grok", t("اشتراک Grok، ورود با کد دستگاه"), "sub"],
+  "oauth-meta": ["Meta Muse", t("مدل‌های Muse و Llama"), "sub"],
+  "oauth-trae": ["Trae", t("اشتراک IDE Trae، نسخهٔ جهانی"), "sub"],
+  "oauth-trae-cn": ["Trae CN", t("اشتراک IDE Trae، نسخهٔ چین"), "sub"],
+  "oauth-doubaowork": ["Doubao Work", t("ورود با اسکن کد QR"), "sub"],
+  "oauth-workbuddy": ["Tencent WorkBuddy", t("اشتراک Tencent Copilot چین"), "sub"],
+  "oauth-workbuddy-ai": ["CodeBuddy Global", t("نسخهٔ جهانی CodeBuddy"), "sub"],
+  "oauth-mimo": ["Xiaomi MiMo", t("حساب شیائومی، اجرای ایزوله"), "sub"],
+  "key-custom-claude": [t("آدرس دلخواه سازگار با Anthropic"), t("Claude Code روی سرویس خودت"), "key"],
+  "key-custom-openai": [t("آدرس دلخواه سازگار با OpenAI"), t("vLLM، LiteLLM یا گیت‌وی خودت"), "key"],
+  "key-codex-custom": [t("Codex CLI با آدرس دلخواه"), t("برنامهٔ Codex روی سرویس خودت"), "key"],
+  "free-gemini-web": [t("Gemini Web (کوکی)"), t("کوکی مرورگر؛ آزمایشی"), "free"],
+  "free-gemini-web2api": ["Gemini Web 2", t("بدون کوکی؛ آزمایشی"), "free"],
+  "free-gemini-web3": ["Gemini Web 3", t("Chromium روی سرور؛ آزمایشی"), "free"],
+};
+const ALL_ITEMS = [...OAUTH_SAFE_ITEMS, ...OAUTH_DIRECT_ITEMS, ...API_KEY_ITEMS, ...FREE_ITEMS].map((it) => {
+  const [name, line, tag] = ROWS[it.id] || [it.title, it.subtitle, "key"];
+  return { ...it, name, line, tag };
+});
+const itemsOf = (ids) => ids.map((id) => ALL_ITEMS.find((it) => it.id === id)).filter(Boolean);
+const GROUPS = [
+  { id: "recommended", label: t("پیشنهادی"), items: itemsOf(["oauth-claude", "oauth-codex-cli", "oauth-zcode-zai", "free-aistudio"]) },
+  { id: "subscriptions", label: t("اشتراک‌ها"), items: itemsOf(["oauth-antigravity-agy", "oauth-google-ultra", "oauth-zcode-bigmodel", "oauth-stepcode-oversea", "oauth-stepcode-cn", "oauth-qoder"]) },
+  { id: "keys", label: t("کلیدهای API"), items: itemsOf(["key-claude", "key-openai", "key-zai-claude", "key-zai-openai", "key-bigmodel-claude", "key-stepcode-claude", "oauth-openrouter", "key-openrouter", "key-synthetic", "key-opencode-go", "key-qoder-pat", "key-cursor"]) },
+  { id: "free", label: t("رایگان و محلی"), items: itemsOf(["free-ollama", "free-opencode-cli", "free-kilo", "free-groq", "free-nvidia", "free-openrouter", "free-mistral", "free-github-models"]) },
+];
+// Advanced, folded by default: unofficial sign-ins, your own endpoint, the Gemini Web experiments, the ACP
+// registry — and any catalog item a group above forgot, so nothing silently drops out of the drawer.
+const listed = new Set(GROUPS.flatMap((g) => g.items.map((it) => it.id)));
+const ADVANCED_FIRST = ["key-custom-claude", "key-custom-openai", "key-codex-custom", "free-gemini-web", "free-gemini-web2api", "free-gemini-web3"];
+GROUPS.push({ id: "advanced", label: t("پیشرفته"), items: [...itemsOf(ADVANCED_FIRST), ...ALL_ITEMS.filter((it) => !listed.has(it.id) && !ADVANCED_FIRST.includes(it.id))] });
+
 const ACP_COMMON_ENV_KEYS = [
   "ANTHROPIC_API_KEY",
   "OPENAI_API_KEY",
@@ -659,7 +728,8 @@ const ACP_COMMON_ENV_KEYS = [
 ];
 
 export function AddEngineDrawer({ open, onClose, data, onAdded }) {
-  const [tab, setTab] = useState("oauth");
+  const [browseAcp, setBrowseAcp] = useState(false); // the ACP registry list, opened from «پیشرفته»
+  const [showAdvanced, setShowAdvanced] = useState(false);
   const [search, setSearch] = useState("");
   const [selected, setSelected] = useState(null); // catalog item or { flowType: "acp", acp: agent }
 
@@ -708,6 +778,7 @@ export function AddEngineDrawer({ open, onClose, data, onAdded }) {
   }, [open, loadAcp]);
 
   const selectItem = (item) => {
+    if (item?.flowType === "browse-acp") return setBrowseAcp(true);
     setSelected(item);
     setLabel("");
     setProxyUrl("");
@@ -732,6 +803,7 @@ export function AddEngineDrawer({ open, onClose, data, onAdded }) {
     if (saving) return;
     setSelected(null);
     setSearch("");
+    setBrowseAcp(false);
     onClose?.();
   };
 
@@ -910,7 +982,7 @@ export function AddEngineDrawer({ open, onClose, data, onAdded }) {
   const query = search.trim().toLowerCase();
   const matchItem = (it) =>
     !query ||
-    [it.title, it.subtitle, it.badge, it.plan, it.preset, it.endpoint, it.mintMethod, it.id]
+    [it.name, it.line, it.title, it.subtitle, it.badge, it.plan, it.preset, it.endpoint, it.mintMethod, it.id]
       .filter(Boolean)
       .some((s) => String(s).toLowerCase().includes(query));
 
@@ -926,36 +998,49 @@ export function AddEngineDrawer({ open, onClose, data, onAdded }) {
   const field = "w-full rounded-xl border bg-background px-3 py-2 text-sm";
   const labelCls = "mb-1 block text-xs font-medium text-muted-foreground";
 
-  const renderCatalogCard = (item) => (
-    <button
-      key={item.id}
-      type="button"
-      onClick={() => selectItem(item)}
-      className="press group flex w-full items-start gap-3 rounded-2xl border bg-card p-3.5 text-right transition-colors hover:border-primary/40 hover:bg-muted/30"
-    >
-      <div className="mt-0.5 flex size-10 shrink-0 items-center justify-center rounded-xl border bg-muted/40">
-        <EngineLogo id={item.logo} className="size-5" bare />
+  // One row: logo, name, a short line, a tag. Unofficial sign-ins carry a small warning mark; what
+  // the warning says is on the next step.
+  const renderCatalogRow = (item) => {
+    const tag = TAGS[item.tag];
+    return (
+      <button
+        key={item.id}
+        type="button"
+        onClick={() => selectItem(item)}
+        className="press group flex min-h-14 w-full items-center gap-3 px-3.5 py-2.5 text-start transition-colors hover:bg-muted/40 focus-visible:bg-muted/40 focus-visible:outline-none"
+      >
+        <span className="flex size-8 shrink-0 items-center justify-center rounded-lg border bg-muted/40">
+          {item.flowType === "browse-acp" ? <Boxes className="size-4 text-muted-foreground" /> : <EngineLogo id={item.logo} className="size-4" bare />}
+        </span>
+        <span className="min-w-0 flex-1">
+          <span className="block truncate text-sm font-medium text-foreground group-hover:text-primary">{item.name}</span>
+          <span className="block truncate text-xs text-muted-foreground">{item.line}</span>
+        </span>
+        {item.riskNote || item.group === "direct" ? (
+          <span role="img" title={t("نیازمند احتیاط")} aria-label={t("نیازمند احتیاط")} className="shrink-0 text-warn">
+            <ShieldAlert className="size-3.5" />
+          </span>
+        ) : null}
+        {tag ? <span className={`shrink-0 rounded-full px-2 py-0.5 text-[10px] font-medium ${tag.cls}`}>{tag.label}</span> : null}
+        <ChevronRight className="size-4 shrink-0 text-muted-foreground/60 rtl:rotate-180" aria-hidden="true" />
+      </button>
+    );
+  };
+  const renderGroup = (label, rows, extra = null) => (
+    <section key={label} className="space-y-1.5">
+      <h3 className="px-1 text-[11px] font-semibold text-muted-foreground">{label}</h3>
+      <div className="divide-y divide-border/60 overflow-hidden rounded-2xl border bg-card">
+        {rows.map(renderCatalogRow)}
+        {extra}
       </div>
-      <div className="min-w-0 flex-1">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <span className="text-sm font-semibold text-foreground group-hover:text-primary">{item.title}</span>
-          <div className="flex items-center gap-1.5">
-            {item.riskNote ? (
-              <span className="inline-flex items-center gap-1 rounded-full bg-warn/12 px-2 py-0.5 text-[10px] font-medium text-warn">
-                <ShieldAlert className="size-3" /> {t("نیازمند احتیاط")}
-              </span>
-            ) : null}
-            {item.badge ? (
-              <span className="rounded-full bg-muted px-2 py-0.5 text-[10px] font-medium text-muted-foreground">
-                {item.badge}
-              </span>
-            ) : null}
-          </div>
-        </div>
-        <p className="mt-1 text-xs leading-5 text-muted-foreground">{item.subtitle}</p>
-      </div>
-    </button>
+    </section>
   );
+  const acpRow = {
+    id: "acp-registry",
+    flowType: "browse-acp",
+    name: t("رجیستری ACP"),
+    line: acpList.length ? t("{n} ایجنت آماده، نصب خودکار", { n: acpList.length.toLocaleString(locale) }) : t("ایجنت‌های رجیستری رسمی ACP"),
+  };
 
   const renderAcpCard = (agent) => (
     <div
@@ -1057,24 +1142,26 @@ export function AddEngineDrawer({ open, onClose, data, onAdded }) {
             {/* Sticky Header */}
             <div className="flex items-center justify-between gap-3 border-b bg-card/80 px-5 py-4 backdrop-blur-md">
               <div className="flex min-w-0 items-center gap-2.5">
-                {selected ? (
+                {selected || browseAcp ? (
                   <button
                     type="button"
-                    onClick={() => setSelected(null)}
+                    onClick={() => (selected ? setSelected(null) : setBrowseAcp(false))}
                     disabled={saving}
                     className="press inline-flex items-center gap-1 rounded-xl border bg-background px-2.5 py-1.5 text-xs font-medium hover:bg-muted"
                   >
-                    <ArrowRight className="size-3.5" /> {t("بازگشت")}
+                    <ArrowRight className="size-3.5 ltr:rotate-180" /> {t("بازگشت")}
                   </button>
                 ) : null}
                 <div className="min-w-0">
                   <Dialog.Title className="truncate text-base font-semibold">
-                    {selected ? selected.title : t("افزودن موتور یا پروایدر جدید")}
+                    {selected ? selected.title : browseAcp ? t("رجیستری ACP") : t("افزودن موتور")}
                   </Dialog.Title>
                   <p className="truncate text-xs text-muted-foreground">
                     {selected
                       ? t("پیکربندی خروجی شبکه، امنیت و اتصال حساب")
-                      : t("ورود مستقیم با اکانت (OAuth)، کلید API، رجیستری رسمی ACP یا موتورهای رایگان")}
+                      : browseAcp
+                        ? t("ایجنت‌های رجیستری رسمی ACP")
+                        : t("یکی را انتخاب کن؛ جزئیات در قدم بعد می‌آید.")}
                   </p>
                 </div>
               </div>
@@ -1090,14 +1177,14 @@ export function AddEngineDrawer({ open, onClose, data, onAdded }) {
 
             {!selected ? (
               <>
-                {/* Search & Category Tabs */}
-                <div className="space-y-3 border-b bg-card/40 px-5 py-3">
+                {/* Search */}
+                <div className="border-b bg-card/40 px-5 py-3">
                   <div className="relative">
                     <Search className="pointer-events-none absolute start-3 top-2.5 size-4 text-muted-foreground" />
                     <input
                       value={search}
                       onChange={(e) => setSearch(e.target.value)}
-                      placeholder={t("جستجوی موتور، سرویس یا ایجنت ACP (مثلاً Claude، Copilot، Kimi، Trae، StepCode، Goose)…")}
+                      placeholder={t("جستجوی موتور یا سرویس…")}
                       className="w-full rounded-xl border bg-background py-2 ps-9 pe-8 text-xs focus:border-primary focus:outline-none"
                     />
                     {search ? (
@@ -1110,83 +1197,24 @@ export function AddEngineDrawer({ open, onClose, data, onAdded }) {
                       </button>
                     ) : null}
                   </div>
-
-                  {!query ? (
-                    <div className="flex flex-wrap gap-1.5">
-                      {TABS.map((tb) => {
-                        const Icon = tb.icon;
-                        const active = tab === tb.id;
-                        return (
-                          <button
-                            key={tb.id}
-                            type="button"
-                            onClick={() => setTab(tb.id)}
-                            className={`press inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-medium transition-colors ${
-                              active ? "bg-primary text-primary-foreground shadow-xs" : "border bg-background text-muted-foreground hover:bg-muted hover:text-foreground"
-                            }`}
-                          >
-                            <Icon className="size-3.5" />
-                            <span>{t(tb.label)}</span>
-                            {tb.id === "acp" && acpList.length ? (
-                              <span className={`rounded-full px-1.5 py-0.2 text-[10px] tabular-nums ${active ? "bg-primary-foreground/20 text-primary-foreground" : "bg-muted text-muted-foreground"}`}>
-                                {acpList.length.toLocaleString(locale)}
-                              </span>
-                            ) : null}
-                          </button>
-                        );
-                      })}
-                    </div>
-                  ) : null}
                 </div>
 
-                {/* Catalog Body */}
-                <div className="flex-1 space-y-5 overflow-y-auto p-5">
+                {/* Catalog: short rows in groups; «پیشرفته» folds; the ACP registry is its own list (its own scroll) */}
+                <div key={browseAcp ? "acp" : "list"} className="flex-1 space-y-5 overflow-y-auto p-5">
                   {query ? (
                     <div className="space-y-4">
-                      {[...OAUTH_SAFE_ITEMS, ...OAUTH_DIRECT_ITEMS, ...API_KEY_ITEMS, ...FREE_ITEMS].filter(matchItem).length > 0 ? (
-                        <div className="space-y-2.5">
-                          <h3 className="text-xs font-semibold text-muted-foreground">{t("پروایدرها و سرویس‌ها")}</h3>
-                          {[...OAUTH_SAFE_ITEMS, ...OAUTH_DIRECT_ITEMS, ...API_KEY_ITEMS, ...FREE_ITEMS].filter(matchItem).map(renderCatalogCard)}
-                        </div>
-                      ) : null}
+                      {ALL_ITEMS.some(matchItem) ? renderGroup(t("پروایدرها و سرویس‌ها"), ALL_ITEMS.filter(matchItem)) : null}
                       {filteredAcp.length > 0 ? (
                         <div className="space-y-2.5">
-                          <h3 className="text-xs font-semibold text-muted-foreground">{t("ایجنت‌های رجیستری رسمی ACP")}</h3>
+                          <h3 className="px-1 text-[11px] font-semibold text-muted-foreground">{t("ایجنت‌های رجیستری رسمی ACP")}</h3>
                           <div className="grid gap-2.5 sm:grid-cols-2">{filteredAcp.map(renderAcpCard)}</div>
                         </div>
                       ) : null}
-                      {[...OAUTH_SAFE_ITEMS, ...OAUTH_DIRECT_ITEMS, ...API_KEY_ITEMS, ...FREE_ITEMS].filter(matchItem).length === 0 && filteredAcp.length === 0 ? (
+                      {!ALL_ITEMS.some(matchItem) && filteredAcp.length === 0 ? (
                         <p className="py-12 text-center text-xs text-muted-foreground">{t("موتوری با این عبارت پیدا نشد.")}</p>
                       ) : null}
                     </div>
-                  ) : tab === "oauth" ? (
-                    <>
-                      <div className="space-y-2.5">
-                        <div className="flex items-center justify-between">
-                          <h3 className="text-xs font-semibold text-foreground">{t("رسمی و صدور کلید (پیشنهادی و کم‌ریسک)")}</h3>
-                          <span className="text-[11px] text-muted-foreground">{t("کلاینت رسمی یا کلید API استاندارد")}</span>
-                        </div>
-                        <div className="space-y-2">{OAUTH_SAFE_ITEMS.map(renderCatalogCard)}</div>
-                      </div>
-
-                      <div className="space-y-2.5 pt-2">
-                        <div className="rounded-2xl border border-warn/30 bg-warn/8 p-3 text-xs leading-6 text-warn">
-                          <div className="flex items-center gap-1.5 font-semibold">
-                            <ShieldAlert className="size-4 shrink-0" />
-                            <span>{t("ورود مستقیم اشتراک (آزادی انتخاب با آگاهی از ریسک مسدودی)")}</span>
-                          </div>
-                          <p className="mt-1 text-[11px] text-foreground/85">
-                            {t("روش‌های زیر پروتکل داخلی CLI یا IDE سرویس‌دهنده را مستقیماً اجرا می‌کنند (مشابه CLIProxyAPI و oh-my-cpa). برخی فروشندگان استفادهٔ خودکار یا اتصال از آی‌پی دیتاسنتر را خلاف شرایط استفاده می‌دانند؛ پیش از ورود حتماً در مرحلهٔ بعد «پروکسی اختصاصی ثابت» تنظیم کنید.")}
-                          </p>
-                        </div>
-                        <div className="space-y-2">{OAUTH_DIRECT_ITEMS.map(renderCatalogCard)}</div>
-                      </div>
-                    </>
-                  ) : tab === "apikey" ? (
-                    <div className="space-y-2">{API_KEY_ITEMS.map(renderCatalogCard)}</div>
-                  ) : tab === "free" ? (
-                    <div className="space-y-2">{FREE_ITEMS.map(renderCatalogCard)}</div>
-                  ) : (
+                  ) : browseAcp ? (
                     <div className="space-y-3">
                       <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border bg-card p-3 text-xs">
                         <div className="space-y-0.5">
@@ -1221,6 +1249,27 @@ export function AddEngineDrawer({ open, onClose, data, onAdded }) {
                         <div className="grid gap-2.5 sm:grid-cols-2">{filteredAcp.map(renderAcpCard)}</div>
                       )}
                     </div>
+                  ) : (
+                    <>
+                      {GROUPS.filter((g) => g.id !== "advanced").map((g) => renderGroup(g.label, g.items))}
+                      <section className="space-y-1.5">
+                        <button
+                          type="button"
+                          onClick={() => setShowAdvanced((v) => !v)}
+                          aria-expanded={showAdvanced}
+                          className="press inline-flex items-center gap-1.5 px-1 text-[11px] font-semibold text-muted-foreground hover:text-foreground"
+                        >
+                          <ChevronDown className={`size-3.5 transition-transform ${showAdvanced ? "" : "-rotate-90 rtl:rotate-90"}`} />
+                          {t("پیشرفته ({n})", { n: (GROUPS.at(-1).items.length + 1).toLocaleString(locale) })}
+                        </button>
+                        {showAdvanced ? (
+                          <div className="divide-y divide-border/60 overflow-hidden rounded-2xl border bg-card">
+                            {GROUPS.at(-1).items.map(renderCatalogRow)}
+                            {renderCatalogRow(acpRow)}
+                          </div>
+                        ) : null}
+                      </section>
+                    </>
                   )}
                 </div>
               </>
@@ -1251,6 +1300,11 @@ export function AddEngineDrawer({ open, onClose, data, onAdded }) {
                       <span>{t("هشدار ریسک حساب کاربری")}</span>
                     </div>
                     <p className="mt-1 text-foreground/90">{selected.riskNote}</p>
+                    {selected.group === "direct" ? (
+                      <p className="mt-1 text-foreground/75">
+                        {t("این روش پروتکل داخلی سرویس را مستقیم اجرا می‌کند و برخی فروشندگان آن را خلاف شرایط استفاده می‌دانند؛ پیش از ورود یک «پروکسی اختصاصی ثابت» تنظیم کن.")}
+                      </p>
+                    ) : null}
                   </div>
                 ) : null}
 

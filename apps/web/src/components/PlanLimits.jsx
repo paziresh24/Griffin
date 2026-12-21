@@ -1,39 +1,16 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Loader2, LogIn, LogOut, RotateCcw, Server } from "lucide-react";
+import { Gauge, Loader2, LogIn, LogOut, RefreshCw, RotateCcw } from "lucide-react";
 import { toast } from "sonner";
 import { api } from "../api.js";
 import { locale, num, t } from "../i18n.js";
-import { useFlag } from "../ui-prefs.js";
-import { formatReset, formatTokens } from "../tokens-format.js";
+import { formatTokens } from "../tokens-format.js";
 
 // Account and plan pieces: exact Claude plan limits (GET /api/usage/limits), the Z.ai coding-plan
-// quota with its reset cards and the one-time "sign in with Z.ai" (GET /api/usage/zai, /api/auth/zai), a custom
-// Anthropic-compatible endpoint. No value of a key ever comes back. (Speech to text: SttSection.jsx.)
+// quota with its reset cards and the one-time "sign in with Z.ai" (GET /api/usage/zai, /api/auth/zai).
+// No value of a key ever comes back. (Speech to text: SttSection.jsx. A custom Anthropic-compatible
+// endpoint is added from «افزودن موتور» → پیشرفته and edited in its own engine card.)
 
-const field = "w-full rounded-lg border bg-background px-3 py-2 text-sm";
 const button = "press inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs hover:bg-muted disabled:opacity-50";
-
-function Bar({ percent, warnAt }) {
-  const p = Math.max(0, Math.min(100, Number(percent) || 0));
-  return (
-    <div className="g-usage-bar mt-1 h-1.5 overflow-hidden rounded-full bg-muted">
-      <div className={`h-full ${p >= 90 ? "bg-bad" : p >= warnAt ? "bg-warn" : "bg-ok"}`} style={{ width: `${p}%` }} />
-    </div>
-  );
-}
-
-function Row({ label, value, percent, resetsAt, warnAt }) {
-  return (
-    <div className="mb-2">
-      <div className="flex justify-between gap-2">
-        <span>{label}</span>
-        <span className="ltr">{value}</span>
-      </div>
-      <Bar percent={percent} warnAt={warnAt} />
-      {resetsAt ? <div className="mt-0.5 text-muted-foreground">{formatReset(resetsAt)}</div> : null}
-    </div>
-  );
-}
 
 const CLAUDE_RESET_ERRORS = {
   not_limited: t("این ریست فقط وقتی به سقف رسیده‌ای کار می‌کند؛ چیزی خرج نشد."),
@@ -103,15 +80,16 @@ export function LimitResetButton({ chat }) {
   );
 }
 
-const ZAI_LABELS = { five_hour: () => t("پنجرهٔ ۵ ساعته"), weekly: () => t("سقف هفتگی") };
 const RESET_ERRORS = { not_connected: () => t("برای ریست اول «ورود با Z.ai» را بزن."), no_reset_available: () => t("فرصت ریستی برای این پنجره نداری.") };
 
-/** Z.ai coding-plan credit, its reset cards and the account sign-in. */
-export function ZaiQuota({ title = null, hideWhenUnused = false } = {}) {
+/**
+ * Z.ai coding-plan credit, its reset cards and the account sign-in, inside the Z.ai engine's card.
+ * `UsageRow` is the Claude card's own bar (Providers.jsx), so both engines read the same way.
+ */
+export function ZaiQuota({ UsageRow }) {
   const [zai, setZai] = useState(null);
   const [busy, setBusy] = useState(null); // "FIVE_HOUR" | "WEEK" | "signin" | null
   const poll = useRef(null);
-  const warnAt = 70;
   const load = useCallback(() => api("/api/usage/zai").then(setZai, () => setZai({ available: false, resets: { connected: false } })), []);
   const stop = useCallback(() => {
     clearInterval(poll.current);
@@ -161,22 +139,46 @@ export function ZaiQuota({ title = null, hideWhenUnused = false } = {}) {
     setBusy(null);
   };
 
-  if (!zai) return hideWhenUnused ? null : <div className="text-muted-foreground">{t("در حال خواندن…")}</div>;
-  const resets = zai.resets || { connected: false };
-  // An install with no Z.ai key and no Z.ai sign-in has nothing to show here.
-  if (hideWhenUnused && !zai.available && !resets.connected && busy !== "signin") return null;
+  const refresh = async () => {
+    setBusy("refresh");
+    await load();
+    setBusy(null);
+  };
+
+  const resets = zai?.resets || { connected: false };
   return (
-    <div>
-      {title}
-      {zai.available ? (
-        zai.rows.map((row) => {
-          const pct = row.total > 0 ? (row.used / row.total) * 100 : 0;
-          return <Row key={row.id} label={ZAI_LABELS[row.id]?.() || row.id} value={`${formatTokens(row.used)} / ${formatTokens(row.total)} (${Math.round(pct)}%)`} percent={pct} resetsAt={row.resetsAt} warnAt={warnAt} />;
-        })
+    <div className="space-y-2 text-xs">
+      <div className="flex items-center justify-between gap-2">
+        <span className="inline-flex items-center gap-1.5 text-[11px] font-medium text-muted-foreground">
+          <Gauge className="size-3.5" />
+          {t("مصرف سهمیهٔ اشتراک")}
+          {zai?.level ? <span className="rounded-md bg-primary/10 px-1.5 py-0.5 text-[10px] font-medium capitalize text-primary" dir="ltr">{zai.level}</span> : null}
+        </span>
+        <button
+          type="button"
+          onClick={refresh}
+          disabled={!zai || busy === "refresh"}
+          title={t("به‌روزرسانی سهمیه")}
+          aria-label={t("به‌روزرسانی سهمیه")}
+          className="press inline-flex size-7 items-center justify-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground disabled:opacity-50"
+        >
+          <RefreshCw className={`size-3.5 ${!zai || busy === "refresh" ? "animate-spin" : ""}`} />
+        </button>
+      </div>
+      {!zai ? null : zai.available ? (
+        <div className="grid gap-2.5 sm:grid-cols-2">
+          {zai.rows.map((row) => (
+            <div key={row.id} title={`${formatTokens(row.used)} / ${formatTokens(row.total)}`}>
+              <UsageRow row={row} />
+            </div>
+          ))}
+        </div>
       ) : (
-        <div className="mb-2 text-muted-foreground">{t("سهمیهٔ Z.ai خوانده نشد؛ کلید Z.ai را در «موتورها» بگذار.")}</div>
+        <div className="text-muted-foreground">
+          {t("سهمیه از Z.ai خوانده نشد.")} {zai.reason ? <bdi dir="ltr">({zai.reason})</bdi> : null}
+        </div>
       )}
-      <div className="mt-2 flex flex-wrap items-center gap-2">
+      <div className="flex flex-wrap items-center gap-2 border-t border-border/50 pt-2.5">
         {resets.connected ? (
           <>
             <ResetButton label={t("ریست ۵ ساعته")} count={resets.fiveHour ?? 0} resetType="FIVE_HOUR" onFire={fire} busy={busy === "FIVE_HOUR"} />
@@ -197,51 +199,5 @@ export function ZaiQuota({ title = null, hideWhenUnused = false } = {}) {
       </div>
       {resets.connected && resets.error ? <div className="mt-1 text-muted-foreground">{t("شمارش فرصت‌ها خوانده نشد ({error})؛ کمی بعد دوباره باز کن.", { error: resets.error })}</div> : null}
     </div>
-  );
-}
-
-/** Settings → Engines: a custom Anthropic-compatible endpoint (Claude Code runs on it). */
-export function CustomEndpointCard({ current, onSaved }) {
-  const [open, setOpen] = useState(false);
-  const [form, setForm] = useState({ baseUrl: current?.baseUrl || "", model: current?.defaultModel || "", smallModel: "", key: "" });
-  const [saving, setSaving] = useState(false);
-  const set = (k) => (e) => setForm({ ...form, [k]: e.target.value });
-  const save = async () => {
-    setSaving(true);
-    try {
-      await api("/api/providers/custom/config", { method: "PUT", body: { baseUrl: form.baseUrl, model: form.model, smallModel: form.smallModel } });
-      if (form.key.trim()) await api("/api/providers/custom/key", { method: "PUT", body: { key: form.key.trim() } });
-      toast.success(t("اندپوینت ذخیره شد"));
-      setOpen(false);
-      onSaved?.();
-    } catch (e) {
-      toast.error(e.message);
-    }
-    setSaving(false);
-  };
-  return (
-    <section className="rounded-2xl border bg-card p-4 text-sm">
-      <div className="flex items-center gap-3">
-        <Server className="size-4 text-muted-foreground" />
-        <p className="min-w-0 flex-1 text-xs leading-6 text-muted-foreground">
-          {t("سرویس سازگار با Anthropic (مثل یک پراکسی یا سرور خودت): Claude Code با همهٔ ابزارهایش روی آن کار می‌کند.")}
-          {current ? <span className="ltr ms-1 font-mono text-foreground">{current.baseUrl || "—"}</span> : null}
-        </p>
-        <button type="button" className={button} onClick={() => setOpen(!open)} aria-expanded={open}>{current ? t("تنظیم") : t("افزودن")}</button>
-      </div>
-      {open ? (
-        <div className="mt-3 grid gap-3 sm:grid-cols-2">
-          <input className={field} dir="ltr" value={form.baseUrl} onChange={set("baseUrl")} placeholder="https://api.example.com/anthropic" />
-          <input className={field} dir="ltr" value={form.model} onChange={set("model")} placeholder="model id" />
-          <input className={field} dir="ltr" value={form.smallModel} onChange={set("smallModel")} placeholder="small model id (optional)" />
-          <input className={field} dir="ltr" type="password" value={form.key} onChange={set("key")} placeholder={current?.hasKey ? t("خالی بگذار تا همان کلید بماند") : t("کلید API")} autoComplete="off" />
-          <div className="sm:col-span-2">
-            <button type="button" onClick={save} disabled={saving || !form.baseUrl.trim()} className="press inline-flex items-center gap-1.5 rounded-lg bg-primary px-3 py-2 text-sm font-medium text-primary-foreground disabled:opacity-60">
-              {saving ? <Loader2 className="size-4 animate-spin" /> : null} {t("ذخیره")}
-            </button>
-          </div>
-        </div>
-      ) : null}
-    </section>
   );
 }

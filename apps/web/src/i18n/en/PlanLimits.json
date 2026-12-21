@@ -54,5 +54,6 @@
   "ریست انجام نشد ({reason})؛ کمی بعد دوباره امتحان کن.": "The reset didn't go through ({reason}); try again in a moment.",
   "تا {date}": "until {date}",
   "{name} تا وقتی سقف هفتگی پر است کار نمی‌کند.": "{name} can't be used while the weekly limit is full.",
-  "ادامه با ریست": "Continue with reset"
+  "ادامه با ریست": "Continue with reset",
+  "سهمیه از Z.ai خوانده نشد.": "Z.ai's quota could not be read."
 }
