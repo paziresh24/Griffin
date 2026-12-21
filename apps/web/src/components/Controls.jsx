@@ -12,7 +12,7 @@ import { api, peekPolled, refreshPolled, usePolling } from "../api.js";
 import { useFlag, useLook } from "../ui-prefs.js";
 import { NovaSheet, useIsMobile } from "./NovaSheet.jsx";
 import { agentMeta, PROVIDER_META } from "../brand.js";
-import { DEFAULT_EFFORT, isHeavyModel, modelHeld } from "../model-policy.js";
+import { DEFAULT_EFFORT, clampEffort, isHeavyModel, modelHeld } from "../model-policy.js";
 import { isMember } from "../auth-me.js";
 import { askConfirm } from "../dialog.jsx";
 import { locale, t, isRtl } from "../i18n.js";
@@ -440,7 +440,9 @@ function untilText(ms) {
 }
 function FamilyMark({ logo, account, label }) {
   const initial = <span aria-hidden className="flex size-5 shrink-0 items-center justify-center rounded-md bg-foreground/10 text-[11px] font-semibold text-foreground">{String(label || "?").slice(0, 1).toUpperCase()}</span>;
-  return <EngineLogo id={logo} iconSrc={engineIconSrc(account)} fallback={initial} className="size-5" bare />;
+  // The mark in the 16px of a 20px box, like the lucide glyphs beside it («خودکار», «همه»), so every rail
+  // entry has the same visual size and the same gap to its label.
+  return <EngineLogo id={logo} iconSrc={engineIconSrc(account)} fallback={initial} className="size-5 p-0.5" bare />;
 }
 
 // Claude's own words under the box in English; the Persian UI says them in Persian.
@@ -798,7 +800,7 @@ export function ModelPicker({ model, onChange, agent = "griffin", compact = fals
   const rowStyle = "g-menu-row flex min-h-11 w-full items-center gap-2 rounded-lg px-2.5 py-2 text-start text-sm hover:bg-muted focus-visible:bg-muted focus-visible:outline-none aria-disabled:cursor-default aria-disabled:hover:bg-transparent sm:min-h-9";
   const muted = "text-xs text-muted-foreground";
   const tag = "shrink-0 rounded-md bg-muted px-1.5 py-0.5 text-[10px] text-muted-foreground";
-  const railItem = "relative flex shrink-0 items-center gap-2 rounded-lg px-2.5 py-1.5 text-xs transition-colors hover:bg-muted focus-visible:bg-muted focus-visible:outline-none sm:w-full sm:flex-col sm:gap-0.5 sm:px-0.5 sm:py-1.5";
+  const railItem = "relative flex shrink-0 items-center gap-2 rounded-lg px-2.5 py-1.5 text-xs transition-colors hover:bg-muted focus-visible:bg-muted focus-visible:outline-none sm:w-full sm:flex-col sm:gap-1 sm:px-0.5 sm:py-1.5";
   const railText = "whitespace-nowrap sm:w-full sm:whitespace-normal sm:break-words sm:text-center sm:text-[10px] sm:leading-tight";
   const searchGroups = needle ? shown.map((f) => ({ f, own: entriesOf(f).filter(matches) })).filter((g) => g.own.length) : [];
   const typedId = filter.trim();
@@ -1166,14 +1168,17 @@ export function EffortPicker({ effort = "", model = "", agent = "griffin", onCha
   const pinnedId = String(model || "").includes(":") ? model.split(/:(.*)/s)[1] : "";
   const modelId = pinnedId || (runs.provider === account ? runs.model : "") || accounts.find((a) => a.id === account)?.defaultModel || "";
   const row = models.find((m) => m.provider === account && m.id === modelId);
-  // A model that names its own levels (Antigravity's families: Gemini 4 Neon low … xhigh) offers those.
-  const levels = row?.efforts?.length ? row.efforts : kind === "claude" ? ["low", "medium", "high", "xhigh", "max"] : ["low", "medium", "high"];
+  // A model that names its own levels offers exactly those (Antigravity: Neon low … xhigh, Carbon up to high,
+  // an orchestrator none — then there is no effort control); else what the engine kind can send.
+  const levels = Array.isArray(row?.efforts) ? row.efforts : kind === "claude" ? ["low", "medium", "high", "xhigh", "max"] : ["low", "medium", "high"];
+  if (!levels.length) return null;
   const modelDefault = row?.defaultEffort;
   const recommended = levels.includes(modelDefault) ? modelDefault : kind === "claude" ? "high" : "medium";
   // What runs with no choice here: a plain Claude login is held to the default (model-policy.mjs).
   const plainClaude = kind === "claude" && !accounts.find((a) => a.id === account)?.endpoint;
   const applied = plainClaude && modelHeld() ? DEFAULT_EFFORT : levels.includes(profile?.effort) ? profile.effort : recommended;
-  const current = levels.includes(effort) ? effort : applied;
+  // A chat's effort from another model (max, then moved to Neon) shows as the level it runs at here.
+  const current = clampEffort(levels, effort) || applied;
   // Inline mode: renders EffortPanel directly inside mobile bottom sheets (no nested popover)
   if (inline) {
     return levels.length ? (
@@ -1183,7 +1188,7 @@ export function EffortPicker({ effort = "", model = "", agent = "griffin", onCha
     ) : null;
   }
   // The simple list: a plain list of levels.
-  if (simple) return levels.length ? <SimpleEffort levels={levels} effort={levels.includes(effort) ? effort : ""} onChange={onChange} /> : null;
+  if (simple) return levels.length ? <SimpleEffort levels={levels} effort={clampEffort(levels, effort) || ""} onChange={onChange} /> : null;
   return (
     <Popover.Root>
       <Popover.Trigger asChild>

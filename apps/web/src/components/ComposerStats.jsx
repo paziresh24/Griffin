@@ -179,7 +179,7 @@ const worstWindow = (windows) => windows.reduce((worst, w) => (w.pct != null && 
 
 // The ring: how full this chat's context window is, with its number beside it; the popover adds the
 // plan's windows, by engine.
-export function UsageRing({ chatId, running, provider = null }) {
+export function UsageRing({ chatId, running, provider = null, model = "" }) {
   const [open, setOpen] = useState(false);
   const [context, setContext] = useState(null);
   const { data: usage, loading: planLoading, error: planError, at: planAt } = usePlanState();
@@ -192,6 +192,12 @@ export function UsageRing({ chatId, running, provider = null }) {
     setContext(null);
     loadContext();
   }, [loadContext]);
+  // A model switch changes the window (DeepSeek's 128k → Neon's 1M) before any turn runs on it.
+  const firstModel = useRef(true);
+  useEffect(() => {
+    if (firstModel.current) firstModel.current = false;
+    else loadContext();
+  }, [model, loadContext]);
   // After each turn the window has grown and the plan has been used: read both again.
   useEffect(() => {
     if (running) sawRun.current = true;

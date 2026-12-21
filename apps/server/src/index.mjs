@@ -1089,6 +1089,13 @@ const modelSwitchedOff = (id, model) => modelOff(id, model, [{ id, off: offModel
 // contextWindows): { "subq-savant-1.4": 4000000 }. Feeds the context gauge and the compaction threshold.
 const contextWindowsOf = (id) => parseContextWindows(providerConfig(id).contextWindows);
 const contextWindowOf = (id, model) => configuredWindow(contextWindowsOf(id), model);
+// Else what the engine's own model list says (Claude-endpoint presets, Trae, Doubao: contextWindow / context).
+const listedWindowOf = (id, model) => {
+  const row = (modelCache.byProvider[id] || []).find((m) => m?.id === model);
+  const size = Number(row?.contextWindow || row?.context);
+  return size > 0 ? Math.floor(size) : null;
+};
+const windowOf = (id, model) => contextWindowOf(id, model) || listedWindowOf(id, model);
 
 // Engine accounts (kv "engines"): the three base accounts plus any the owner adds (a second Claude
 // account, an OpenRouter one …). Each can be switched off; a switched-off account is never routed to.
@@ -2416,7 +2423,7 @@ async function buildProvidersPayload({ includeModels = true } = {}) {
         // compaction threshold use before the model family's default.
         contextWindows: contextWindowsOf(id),
         // What each model's window really is right now: the owner's number, else the family's default.
-        contextWindowsEffective: Object.fromEntries(modelList.map((m) => [m.id, modelContextWindow({ model: m.id, configWindow: contextWindowOf(id, m.id), envWindow: process.env.GRIFFIN_CONTEXT_WINDOW })])),
+        contextWindowsEffective: Object.fromEntries(modelList.map((m) => [m.id, modelContextWindow({ model: m.id, configWindow: windowOf(id, m.id), envWindow: process.env.GRIFFIN_CONTEXT_WINDOW })])),
         // The agents whose next chat would run here now (no agent has an engine of its own).
         agents: profiles
           .filter((a) => routeModel({ agent: a.id, caller: "owner" }).provider === id)
@@ -5009,8 +5016,9 @@ const app = createApp({
   repoDirOf: chatDir,
   // The same chats modelCandidates clamps: what the picker shows is what runs (model-policy.mjs).
   heldToDefaults: (chat, provider) => modelHold() && plainClaude(provider) && !consultOf(store, chat.id),
-  // The context gauge's window: the owner's number for that model on that engine, else the family's.
-  contextWindowOf,
+  // The context gauge's window: the owner's number for that model on that engine, else the engine's model
+  // list, else the family's.
+  contextWindowOf: windowOf,
   previews,
   uploadsDir: path.join(DATA, "uploads"),
   updates,

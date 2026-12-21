@@ -216,9 +216,9 @@ test("models, plan windows and health of an endpoint account come from Z.ai with
   // The model's own effort levels ride along for the effort panel (low/high/max); Z.ai recommends
   // max for coding, so 5.4 and 5.3 carry it as their default, flash stays high.
   assert.deepEqual(await provider.listModels(), [
-    { id: "glm-5.4[1m]", name: "GLM-5.4", provider: "claude", defaultEffort: "max", efforts: ["low", "high", "max"] },
-    { id: "glm-5.3[1m]", name: "GLM-5.3", provider: "claude", defaultEffort: "max", efforts: ["low", "high", "max"] },
-    { id: "glm-5.3-flash[1m]", name: "GLM-5.3-Flash", provider: "claude", defaultEffort: "high", efforts: ["low", "high", "max"] },
+    { id: "glm-5.4[1m]", name: "GLM-5.4", provider: "claude", defaultEffort: "max", efforts: ["low", "high", "max"], contextWindow: 1_000_000 },
+    { id: "glm-5.3[1m]", name: "GLM-5.3", provider: "claude", defaultEffort: "max", efforts: ["low", "high", "max"], contextWindow: 1_000_000 },
+    { id: "glm-5.3-flash[1m]", name: "GLM-5.3-Flash", provider: "claude", defaultEffort: "high", efforts: ["low", "high", "max"], contextWindow: 1_000_000 },
   ]);
   assert.equal(provider.defaultModel, "glm-5.4[1m]");
   const usage = await provider.usage();

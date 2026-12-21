@@ -27,7 +27,8 @@ import { agentSlug } from "../persona.mjs";
 // The in-process MCP server carries the assistant's own name, so the model sees mcp__<name>__kube_get,
 // never mcp__griffin__… (each install's agent goes by its own name).
 const mcpName = () => agentSlug();
-import { endpointEnv, endpointModel, isEndpointPlanLimit, syntheticQuota, zaiError, zaiQuota } from "./claude-endpoint.mjs";
+import { endpointEnv, endpointModel, isEndpointPlanLimit, syntheticQuota, windowOf as endpointWindow, zaiError, zaiQuota } from "./claude-endpoint.mjs";
+import { modelContextWindow } from "../model-window.mjs";
 import { resetFromText } from "../plan-fallback.mjs";
 import { fromRunWindows } from "../plan-usage.mjs";
 import { execFile } from "node:child_process";
@@ -375,6 +376,15 @@ export function contextPressure(usage, ratio, window = 0) {
   if (!(ratio > 0 && total > 0 && raw > 0)) return false;
   return total / raw >= ratio || (window > 0 && total >= window);
 }
+// The last reading measured against the model this turn runs on: a chat moved to a smaller window
+// (Opus 1M → Haiku 200k, GLM 1M → DeepSeek 128k) compacts before the turn instead of overflowing it.
+export function onModelWindow(usage, model, windowOfModel) {
+  const raw = Number(usage?.rawMaxTokens || usage?.maxTokens);
+  const bare = String(model || "").toLowerCase().replace(/\[1m\]$/, "");
+  if (!usage?.model || !bare || bare === "auto" || String(usage.model).toLowerCase().includes(bare)) return usage;
+  const next = Number(windowOfModel(model));
+  return next > 0 && next < raw ? { ...usage, rawMaxTokens: next, maxTokens: next } : usage;
+}
 // Updates that are bookkeeping, never something the turn showed the owner.
 // A compaction starting (summary-started) or a thinking block closing is no answer either: a turn
 // with only those and zero output tokens is the empty answer it is (audit 2026-12).
@@ -491,7 +501,7 @@ export function createClaudeProvider({ apiKey, defaultModel = "sonnet", queryImp
     // The folder of this account's full Claude Code login (claude-resets.mjs); none for a setup-token or key.
     loginDir: () => (endpoint ? null : isLoginDirKey(apiKey) ? loginDirOf(apiKey) : apiKey === CLAUDE_CODE_LOGIN ? mainConfigDir() : null),
     async listModels({ waitMs = 6_000 } = {}) {
-      if (endpoint) return endpoint.models.map(({ id, name, defaultEffort, efforts }) => ({ id, name, provider: PROVIDER_CLAUDE, ...(efforts?.length ? { efforts } : {}), ...(defaultEffort ? { defaultEffort } : {}) }));
+      if (endpoint) return endpoint.models.map(({ id, name, defaultEffort, efforts, contextWindow }) => ({ id, name, provider: PROVIDER_CLAUDE, ...(efforts?.length ? { efforts } : {}), ...(defaultEffort ? { defaultEffort } : {}), ...(contextWindow ? { contextWindow } : {}) }));
       const base = claudeModelList();
       const withProvider = (list) => list.map((m) => ({ ...m, provider: PROVIDER_CLAUDE }));
       // A subscription login's menu depends on its plan; an API key keeps the built-in aliases.
@@ -1351,9 +1361,10 @@ export function makeAgent(sessionId, options, { apiKey, defaultModel, lastLimits
         return (result?.status === "finished" && !result.error) || result?.error?.code === NO_ANSWER_CODE;
       };
       const window = endpoint ? 0 : drv?.compactWindow ?? compactWindow();
-      if (contextPressure(lastContext, ratio, window)) {
-        const raw = Number(lastContext.rawMaxTokens || lastContext.maxTokens);
-        const used = Math.round((Number(lastContext.totalTokens) / raw) * 100);
+      const reading = onModelWindow(lastContext, sendOptions.model?.id, (model) => (endpoint && endpointWindow(endpoint, model)) || modelContextWindow({ model }));
+      if (contextPressure(reading, ratio, window)) {
+        const raw = Number(reading.rawMaxTokens || reading.maxTokens);
+        const used = Math.round((Number(reading.totalTokens) / raw) * 100);
         await compact(`context at ${used}% of the window`);
       }
       const run = await agent.sendTurn(message, sendOptions);
