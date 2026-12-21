@@ -736,7 +736,11 @@ export function createAcpProvider(flavor, { id, defaultModel = flavor.defaultMod
           let sawThought = false;
           let pendingReply = "";
           let replyFlushed = typeof flavor.replyError !== "function";
+          // A vendor banner (flavor.bannerStart, agy's «⚠ …») held after the reply had begun streaming: judged on its own,
+          // as if it were the whole reply, when the turn ends; any thought, tool or longer text after it lets it through.
+          let bannerHeld = false;
           const flushPendingReply = () => {
+            bannerHeld = false;
             if (replyFlushed) return;
             replyFlushed = true;
             if (pendingReply) {
@@ -746,7 +750,7 @@ export function createAcpProvider(flavor, { id, defaultModel = flavor.defaultMod
           };
           const takeReplyError = (result = null) => {
             if (replyFlushed || !pendingReply) return null;
-            const err = flavor.replyError(pendingReply, { sawThought, toolCalls: calls.size, result });
+            const err = bannerHeld ? flavor.replyError(pendingReply, { sawThought: false, toolCalls: 0, result, banner: true }) : flavor.replyError(pendingReply, { sawThought, toolCalls: calls.size, result });
             if (!err) return null;
             pendingReply = "";
             replyFlushed = true;
@@ -839,10 +843,16 @@ export function createAcpProvider(flavor, { id, defaultModel = flavor.defaultMod
                 case "agent_message_chunk":
                   if (u.content?.type === "text") {
                     const chunk = String(u.content.text || "");
-                    if (replyFlushed) emit({ type: "text-delta", text: chunk });
+                    const at = replyFlushed && flavor.bannerStart ? chunk.search(flavor.bannerStart) : -1;
+                    if (at >= 0) {
+                      if (at > 0) emit({ type: "text-delta", text: chunk.slice(0, at) });
+                      replyFlushed = false;
+                      bannerHeld = true;
+                      pendingReply = chunk.slice(at);
+                    } else if (replyFlushed) emit({ type: "text-delta", text: chunk });
                     else {
                       pendingReply += chunk;
-                      if (sawThought || calls.size > 0 || pendingReply.length > 500) flushPendingReply();
+                      if ((!bannerHeld && (sawThought || calls.size > 0)) || pendingReply.length > 500) flushPendingReply();
                     }
                   }
                   break;

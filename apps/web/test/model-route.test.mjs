@@ -38,7 +38,7 @@ test("the menu groups accounts by service behind one account button, lists every
   assert.match(controls, /export function familyOf\(info, id\)/, "one rail entry per service");
   assert.match(picker, /const shown = families\.filter\(\(f\) => f\.ids\.some\(ready\) \|\| \(Boolean\(model\) && f\.ids\.includes\(current\)\)\);/, "a service with no account on is not offered, except this chat's");
   assert.match(picker, /if \(m\.off && !pinnedHere\) continue;/, "off models are hidden, except this chat's pin");
-  assert.match(picker, /const target = e\.has\.includes\(sel\) && usable\(sel\) \? sel : e\.has\.find\(usable\) \|\| null;/, "a model the chosen account lacks goes to one that has it and can run now");
+  assert.match(picker, /const target = e\.has\.includes\(sel\) && usable\(sel, e\.m\) \? sel : e\.has\.find\(\(id\) => usable\(id, e\.m\)\) \|\| null;/, "a model the chosen account lacks goes to one that has it and can run now");
   assert.match(picker, /onClick=\{\(\) => \{ if \(!off\) pick\(`\$\{e\.target\}:\$\{e\.id\}`\); \}\}/, "a model no account can run now is shown but not picked");
   assert.match(picker, /aria-expanded=\{acctOpen\}/, "accounts sit behind one button, not a row of chips");
   assert.match(picker, /return f\.ids\.find\(usable\) \|\| f\.ids\.find\(ready\) \|\| f\.ids\[0\];/, "the account shown is one that can run now");
@@ -94,7 +94,7 @@ test("every new Persian string has an English translation", () => {
 test("blocked, license-refused, auth-expired and credit-empty accounts show red in the model picker instead of green", () => {
   assert.match(controls, /\["bad_key", "blocked", "license"\]\.includes\(e\.cause\)/);
   assert.match(controls, /const brokenInfo = \(info\) => Boolean\(info\?\.blocked \|\| info\?\.licenseRequired \|\| info\?\.state === "auth" \|\| info\?\.state === "credit"\)/);
-  assert.match(controls, /const usable = \(id\) => ready\(id\) && !isBroken\(id\) && !limitedNow\(infoOf\(id\)\)/);
+  assert.match(controls, /const usable = \(id, m = null\) => ready\(id\) && !isBroken\(id\) && !limitedNow\(infoOf\(id\), m\)/);
   assert.match(controls, /const dot = \(id\) => \(isBroken\(id\) \? "bg-red-500"/);
   assert.match(controls, /accountIssueTag\(info\)/);
 });

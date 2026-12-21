@@ -1,6 +1,6 @@
 import { genv } from "../env.mjs";
 import { AGY_ACCESS_BLOCKED, AGY_LICENSE_TEXT, AGY_VERIFY_TEXT } from "../engine-state.mjs";
-import { agyUsageError, agyUsageSeenAt, agyUsageWindows, readAgyUsage } from "../agy-quota.mjs";
+import { agyUsageError, agyUsageRows, agyUsageSeenAt, agyUsageWindows, forgetAgyUsage, readAgyUsage } from "../agy-quota.mjs";
 import { execFileSync } from "node:child_process";
 import fsSync from "node:fs";
 import fs from "node:fs/promises";
@@ -42,7 +42,10 @@ const AGY_AUTH = new RegExp(`authentication required|not signed in|unauthenticat
 
 /** agy 1.5 emits account blocks (#3501, ToS disabled) as a normal agent_message_chunk and ends with end_turn. */
 const ONLY_TOS_BANNER = /^⚠?\s*This service has been disabled in this account for violation of Terms of Service\.\s*Please submit an appeal to continue using this product\.?$/i;
-export function agyReplyError(text, { sawThought = false, toolCalls = 0 } = {}) {
+// A ⚠ line held after the answer began (acp-core bannerStart) is a quota error only in agy's own words, never a
+// model's «⚠ mind the rate limit» note.
+const AGY_BANNER_LIMIT = /quota reached|RESOURCE_EXHAUSTED|exhausted your|\bresets? (?:in|at|after) \d/i;
+export function agyReplyError(text, { sawThought = false, toolCalls = 0, banner = false } = {}) {
   const trimmed = String(text || "").trim();
   // The vendor sends this exact sentence with an end_turn; a thought before it does not make it an answer
   // (42 ops alarms ended «finished» on it). Longer text quoting it stays a legitimate explanation.
@@ -55,9 +58,12 @@ export function agyReplyError(text, { sawThought = false, toolCalls = 0 } = {}) 
     const url = trimmed.match(/https?:\/\/\S+/)?.[0]?.replace(/[)\].,]+$/, "") || null;
     return { message: url && !trimmed.includes(url) ? `${trimmed}\n${url}` : trimmed, code: "auth", verifyUrl: url };
   }
-  if (AGY_LIMIT_TEXT.test(trimmed) && (trimmed.startsWith("⚠") || trimmed.length < 300)) return { message: trimmed, code: "plan_limit" };
+  if (AGY_LIMIT_TEXT.test(trimmed) && (!banner || AGY_BANNER_LIMIT.test(trimmed)) && (trimmed.startsWith("⚠") || trimmed.length < 300)) return { message: trimmed, code: "plan_limit", ...(agyPoolOfBanner(trimmed) ? { pool: agyPoolOfBanner(trimmed) } : {}) };
   return null;
 }
+// The pool a quota banner names (recorded 2026-12-20/21): «⚠ Third-party quota reached. Please switch to Gemini models …»
+// is the Claude and GPT pool, «⚠ Individual quota reached. …» the account's own (Gemini) one.
+export const agyPoolOfBanner = (text) => (/third-party quota|switch to gemini/i.test(text) ? "claude" : /individual quota|switch to (?:claude|third-party)/i.test(text) ? "gemini" : null);
 
 const AGY_TOKEN_REL = [".gemini", "antigravity-cli", "antigravity-oauth-token"];
 
@@ -157,6 +163,10 @@ export const AGY_FLAVOR = {
   authText: AGY_AUTH,
   licenseText: AGY_LICENSE_TEXT,
   replyError: agyReplyError,
+  // agy prints a quota or account banner as the turn's LAST message chunk, also after thoughts and tools
+  // («…answer.\n\n⚠ Third-party quota reached … Resets in 142h6m47s.», owner 2026-12-21): from a line that opens
+  // with ⚠ the core holds the text and asks replyError at the turn's end, so it becomes the error card.
+  bannerStart: /(?:^|\n)[ \t]*⚠/,
   readIdentity: readAgyIdentity,
   clearLogin: clearAgyLogin,
   defaultModel: DEFAULT_AGY_MODEL,
@@ -191,7 +201,7 @@ export function createAgyAcpProvider(opts) {
       const models = await provider.listModels();
       return models.map((m) => /^gemini-[0-3](?:\.|-|$)/i.test(m.id) ? { ...m, more: true } : m);
     },
-    async usage({ fresh = false } = {}) {
+    async usage({ fresh = false, peek = false } = {}) {
       // ACP token counts describe a turn or its context; the pools (Gemini / Claude and GPT, five-hour and weekly)
       // come from `agy -p "/usage"`, which answers without calling a model (agy-quota.mjs).
       const { id, dataDir, egress, binary, env = process.env, runUsage } = opts;
@@ -202,10 +212,19 @@ export function createAgyAcpProvider(opts) {
       } catch {
         return { quotaUnavailable: true, windows: [] };
       }
-      const key = `${dataDir || ""}:${id}`;
-      const parsed = await readAgyUsage({ bin, env: agyEnv(id, egress, runEnv), cwd: os.tmpdir(), key, ...(fresh ? { cacheMs: 0 } : {}), ...(runUsage ? { run: runUsage } : {}) });
+      // Keyed by the account AND the Google login it holds now: a card signed out, signed in as someone else, or
+      // removed and made again under the same id never shows the reading of a login no longer there.
+      const email = readAgyIdentity(id, runEnv)?.email;
+      if (!email) return { quotaUnavailable: true, windows: [] };
+      const key = `${dataDir || ""}:${id}:${email}`;
+      const parsed = await readAgyUsage({ bin, env: agyEnv(id, egress, runEnv), cwd: os.tmpdir(), key, peek, ...(fresh ? { cacheMs: 0 } : {}), ...(runUsage ? { run: runUsage } : {}) });
       if (!parsed) return { quotaUnavailable: true, windows: [], error: agyUsageError(key) };
-      return { windows: agyUsageWindows(parsed), pools: parsed, seenAt: new Date(agyUsageSeenAt(key) || Date.now()).toISOString() };
+      const seenAt = new Date(agyUsageSeenAt(key) || Date.now()).toISOString();
+      // `rows`/`updatedAt` are the Claude card's shape (Providers.jsx), `windows` the usage ring's.
+      return { windows: agyUsageWindows(parsed), rows: agyUsageRows(parsed), pools: parsed, seenAt, updatedAt: seenAt };
+    },
+    forgetUsage() {
+      forgetAgyUsage(`${opts.dataDir || ""}:${opts.id}`);
     },
     async probe({ timeoutMs = 30_000 } = {}) {
       const { id, dataDir, egress, binary, spawnImpl, env = process.env } = opts;

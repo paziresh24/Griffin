@@ -184,7 +184,7 @@ import { createClaudeSignin } from "./claude-signin.mjs";
 import { cleanEnv as cleanAcpEnv, createAcpRegistryAuth } from "./providers/acp-agents.mjs";
 import { loadRegistry as loadAcpRegistry, pickDistribution as pickAcpDistribution } from "./providers/acp-registry.mjs";
 import { AGY_ACCESS_BLOCKED, createAgyAuth } from "./providers/agy-acp.mjs";
-import { agyExhausted, agyFamilyName, agyFamilyOf } from "./agy-quota.mjs";
+import { AGY_FAMILIES, agyExhausted, agyFamilyName, agyFamilyOf } from "./agy-quota.mjs";
 import { createCodexCliAuth, stopAllAppServers } from "./providers/codex-cli.mjs";
 import { stopAllAcpConnections } from "./providers/acp-core.mjs";
 import { accountLoginDir, isLoginDirKey, linkSharedEntries, loginDirKey, loginDirOf, mainConfigDir, removeLoginDir } from "./claude-account-dir.mjs";
@@ -698,9 +698,10 @@ function markHelperFailure(id, error) {
   const message = String(error?.message || error);
   if (["auth_failed", "auth", "license_required"].includes(error?.code)) return markAuthRefused(id, message);
   if (isCreditError(message)) return store.setKv(`credit:${id}`, String(Date.now()));
-  if (isEndpointPlanLimit(message) || isClaudePlanLimit(message)) {
-    const until = resetFromText(message) || Date.now() + 60 * 60_000;
-    store.setKv(`limited:${id}`, until);
+  if (isEndpointPlanLimit(message) || isClaudePlanLimit(message) || (planAccount(id)?.id === "antigravity" && error?.code === "plan_limit")) {
+    const until = Number(error?.resetsAt) || resetFromText(message) || Date.now() + 60 * 60_000;
+    // An Antigravity banner names its pool: only that pool closes.
+    store.setKv(planAccount(id)?.id === "antigravity" && AGY_FAMILIES.includes(error?.pool) ? poolLimitKey(id, error.pool) : `limited:${id}`, until);
     store.setKv(`limitseen:${id}`, { at: Date.now(), until });
   }
 }
@@ -1249,6 +1250,9 @@ const agyCli = createAgyAuth({
   egressOf: (id) => ({ proxyUrl: providerConfig(id).proxyUrl || "", timezone: providerConfig(id).timezone || "" }),
   onConnected: (id) => {
     store.deleteKv(`agy-verified:${id}`);
+    // Possibly another Google login: the old one's reading and last limit are not this one's.
+    store.deleteKv(`limitseen:${id}`);
+    providers?.[id]?.forgetUsage?.();
     if (accounts().some((a) => a.id === id && !a.enabled)) saveAccounts(accounts().map((a) => (a.id === id ? { ...a, enabled: true } : a)));
     syncConnectedLabel(id);
     clearEngineMarks(id);
@@ -1524,13 +1528,16 @@ const agyPoolOf = (id, model) => (model == null || planAccount(id)?.id !== "anti
 const poolLimitKey = (id, family) => `limited:${id}:${family}`;
 const poolLimitedUntil = (id, model) => {
   const family = agyPoolOf(id, model);
-  return family ? Number(store.getKv(poolLimitKey(id, family))) || 0 : 0;
+  if (family) return Number(store.getKv(poolLimitKey(id, family))) || 0;
+  // Asked about the account as a whole: it is out only when every pool is (until the first opens again).
+  const pools = model == null ? limitedPoolsOf(id) : null;
+  return pools && AGY_FAMILIES.every((f) => pools[f]) ? Math.min(...AGY_FAMILIES.map((f) => pools[f])) : 0;
 };
 // The Antigravity pools still closed: { gemini: <ms>, claude: <ms> } or null.
 function limitedPoolsOf(id) {
   if (planAccount(id)?.id !== "antigravity") return null;
   const out = {};
-  for (const family of ["gemini", "claude"]) {
+  for (const family of AGY_FAMILIES) {
     const until = Number(store.getKv(poolLimitKey(id, family))) || 0;
     if (until > Date.now()) out[family] = until;
   }
@@ -1579,7 +1586,7 @@ const clearAuthMarks = (id) => {
 const clearEngineMarks = (id, { keepLock = false } = {}) => {
   clearAuthMarks(id);
   store.deleteKv(`limited:${id}`);
-  for (const family of ["gemini", "claude"]) store.deleteKv(poolLimitKey(id, family));
+  for (const family of AGY_FAMILIES) store.deleteKv(poolLimitKey(id, family));
   if (!keepLock) store.deleteKv(`synlock:${id}`);
 };
 // Candidates in order; the first USABLE one runs (enabled, has a key, not at its plan limit):
@@ -2325,7 +2332,12 @@ async function buildProvidersPayload({ includeModels = true } = {}) {
       } catch {
         limit = null;
       }
-      const usage = plainClaude(id) ? accountLoads.usageOf(id) : null;
+      // Antigravity: the last `agy -p "/usage"` reading (15-minute poll, «تازه‌سازی»), never a fresh call from here.
+      const usage = plainClaude(id)
+        ? accountLoads.usageOf(id)
+        : planAccount(id)?.id === "antigravity" && account.enabled && p?.usage
+          ? await p.usage({ peek: true }).then((u) => (u?.rows?.length ? u : null), () => null)
+          : null;
       return {
         id,
         kind,
@@ -2697,7 +2709,11 @@ function removeEngineAccount(id) {
   }
   if (planAccount(id)?.id === "antigravity") {
     store.deleteKv(`agy-verified:${id}`);
-    clearAuthMarks(id);
+    // Its limits, last limit and usage reading go with it: a card made again under this id starts clean
+    // (owner 2026-12-21: the usage of an account no longer in Griffin was still shown).
+    clearEngineMarks(id);
+    store.deleteKv(`limitseen:${id}`);
+    providers[id]?.forgetUsage?.();
     agyCli.remove(id);
   }
   // A Google AI Ultra card's opencode home holds its Google grant: a new card with the same id must start signed out.
@@ -2920,7 +2936,8 @@ const runner = createRunner({
     }
     const until = error.resetsAt && error.resetsAt > Date.now() ? error.resetsAt : Date.now() + 60 * 60_000;
     // Antigravity: the pool of the model that ran is spent, not the account; the other pool keeps serving.
-    const pool = agyPoolOf(limited, ranModel);
+    // The banner names its pool («Third-party quota» = Claude and GPT) even when the model that ran is not known.
+    const pool = planAccount(limited)?.id === "antigravity" && AGY_FAMILIES.includes(error?.pool) ? error.pool : agyPoolOf(limited, ranModel);
     if (pool) {
       store.setKv(poolLimitKey(limited, pool), until);
       store.setKv(`limitseen:${limited}`, { at: Date.now(), until, pool });
@@ -4192,6 +4209,8 @@ function modelsOf(id) {
     ...m,
     provider: id,
     accountName: engineLabel(id),
+    // Antigravity: the quota pool this model draws from (agy-quota.mjs), so the picker reads that pool's limit.
+    ...(planAccount(id)?.id === "antigravity" ? { pool: agyFamilyOf(m.id) } : {}),
     ...(modelSwitchedOff(id, m.id) ? { off: true } : {}),
     ...(!m.more && /(?:^|\/)glm-.*(?:flash|air|lite)/i.test(m.id) ? { more: true } : {}),
   });

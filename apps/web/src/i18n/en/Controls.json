@@ -140,5 +140,7 @@
   "ثابت": "Fixed",
   "فعلاً با": "Running on",
   "هم‌رده": "Same tier",
-  "مدل دیگر": "Different model"
+  "مدل دیگر": "Different model",
+  "سقف {pool} پر تا {time}": "{pool} quota full until {time}",
+  "Claude و GPT": "Claude and GPT"
 }

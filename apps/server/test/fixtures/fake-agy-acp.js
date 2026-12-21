@@ -88,6 +88,28 @@ let sessions = 0;
           return ok({ stopReason: "end_turn" });
         }
         if (text === "QUOTA") return no("RESOURCE_EXHAUSTED: quota exceeded");
+        // Recorded 2026-12-21 (owner's chat): agy ends a long turn with its quota banner as one more message chunk.
+        if (text === "BANNER_AFTER_TOOLS") {
+          upd(sid, { sessionUpdate: "agent_thought_chunk", content: { type: "text", text: "checking" } });
+          upd(sid, { sessionUpdate: "tool_call", toolCallId: "b1", title: "griffin echo", kind: "other", status: "in_progress", rawInput: {} });
+          upd(sid, { sessionUpdate: "tool_call_update", toolCallId: "b1", status: "completed", content: [] });
+          upd(sid, { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "The build is still running." } });
+          upd(sid, { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "\n⚠ Third-party quota reached. Please switch to Gemini models or upgrade your subscription to increase your limits. Resets in 142h6m47s.\n" } });
+          return ok({ stopReason: "end_turn" });
+        }
+        if (text === "BANNER_INLINE") {
+          upd(sid, { sessionUpdate: "agent_thought_chunk", content: { type: "text", text: "hmm" } });
+          upd(sid, { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "Half an answer.\n\n⚠ Individual quota reached. Please upgrade your subscription to increase your limits. Resets in 3h7m1s." } });
+          return ok({ stopReason: "end_turn" });
+        }
+        if (text === "WARN_IN_ANSWER") {
+          upd(sid, { sessionUpdate: "agent_thought_chunk", content: { type: "text", text: "hmm" } });
+          upd(sid, { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "Steps:\n⚠ back up first" } });
+          upd(sid, { sessionUpdate: "tool_call", toolCallId: "w1", title: "griffin echo", kind: "other", status: "completed", rawInput: {} });
+          upd(sid, { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "\n⚠ The rate limit of your API is 10 req/s; stay under it." } });
+          upd(sid, { sessionUpdate: "agent_message_chunk", content: { type: "text", text: " Then deploy." } });
+          return ok({ stopReason: "end_turn" });
+        }
         if (text === "LATE") {
           // agy settles session/prompt early: the reply and a running tool finish afterwards.
           upd(sid, { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "start " } });
