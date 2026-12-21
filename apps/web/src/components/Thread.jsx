@@ -1,33 +1,26 @@
 import { fallbackLabel } from "../fallback.js";
 import { DotsSpinner } from "./Spinner.jsx";
 import { createContext, memo, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
-import {
-  ActionBarPrimitive, AttachmentPrimitive, ComposerPrimitive, MessagePrimitive, ThreadPrimitive, unstable_useComposerInput, useAui, useAuiEvent, useAuiState,
-} from "@assistant-ui/react";
+import { ActionBarPrimitive, AttachmentPrimitive, ComposerPrimitive, MessagePrimitive, ThreadPrimitive, unstable_useComposerInput, useAui, useAuiEvent, useAuiState } from "@assistant-ui/react";
 import { motion } from "motion/react";
 import { Collapse } from "./MotionPrimitives.jsx";
 import { humanModelName } from "../model-names.js";
 import { useApiBase } from "../base.js";
 import { Dialog, Popover } from "radix-ui";
-import {
-  AlertCircle, Archive, ArrowDown, ArrowUp, Brain, Check, ChevronDown, Clock, Copy, FileText, ImagePlus, Info, ListTodo, Loader2, Mic, MicOff, Network, Pencil, Plus, Quote, RotateCcw, SlidersHorizontal, Square, StickyNote, Wrench, X, Zap,
-} from "lucide-react";
+import { AlertCircle, Archive, ArrowDown, ArrowUp, Brain, Check, ChevronDown, Clock, Copy, FileText, ImagePlus, Info, ListTodo, Loader2, Mic, MicOff, Network, Pencil, Plus, Quote, RotateCcw, SlidersHorizontal, Square, StickyNote, Wrench, X, Zap } from "lucide-react";
 import { ToolCard } from "./Tool.jsx";
 import { ChatFind } from "./ChatFind.jsx";
 import { formatAnsweredAt, formatDuration, splitRun, toolProps, WorkLog } from "./Work.jsx";
 import { cleanMarkdownText, textDir } from "../dir.js";
 import { Markdown } from "./Markdown.jsx";
 import { filesLine, rewindChoices, textBackToBox } from "../rewind.js";
-import { AgentGlyph, EffortPicker, ModeToggle, ModelPicker, loadDoctor, useRunAccount } from "./Controls.jsx";
-import { agentMeta } from "../brand.js";
-import { pickSuggestions } from "../suggestions.js";
+import { EffortPicker, ModeToggle, ModelPicker, useRunAccount } from "./Controls.jsx";
 import { toast } from "sonner";
 import { countProblem, dragHasFiles, formatBytes, isImageAttachment, overLimit } from "../attachments.js";
-import { api, navigate, readSetup, reloadTimeline, usePolling } from "../api.js";
+import { api, navigate, reloadTimeline, usePolling } from "../api.js";
 import { RESTORE_EVENT, editSend, retrySend, returnToBox, useRuntimeChat } from "../runtime.jsx";
 import { FAILED_LABEL, SENDING_LABEL } from "../outbox.js";
 import { parseQuoted, quoteStore } from "../quotes.js";
-import { readProfileCache } from "../profile.js";
 import { NovaMascot } from "./NovaMascot.jsx";
 import { NovaSheet } from "./NovaSheet.jsx";
 import { openImageLightbox } from "./ImageLightbox.jsx";
@@ -46,7 +39,8 @@ import { MAX_RECORD_MS, joinDictation, pickAudioMime, recordClock, toWav } from 
 import { holdReload } from "../new-version.js";
 import { askConfirm } from "../dialog.jsx";
 import { isHeavyModel } from "../model-policy.js";
-import { HomeNotes, ScheduledPeek, SendLater } from "./Notes.jsx";
+import { ScheduledPeek, SendLater } from "./Notes.jsx";
+import { Home } from "./Home.jsx";
 import { QueuePeek } from "./QueuePeek.jsx";
 import { TasksPeek } from "./TasksPeek.jsx";
 import { inPeek, queueDropped, queueLabel, queueRemoved } from "../queue-peek.js";
@@ -242,7 +236,7 @@ export function Thread({
   composerTop = null,
   compact = false,
   placeholder = "",
-  board = null,
+  chats = [], // the sidebar's list, for the home page's «ادامه بدهید»
   loading = false, // the chat's events have not arrived yet (App: useTimeline connection "loading")
   earlier = 0, // messages before the first one held (a long chat opens with its last page only)
   onLoadEarlier = null,
@@ -262,6 +256,7 @@ export function Thread({
         agent={agent}
         fresh={fresh}
         recentTitles={recentTitles}
+        chats={chats}
         onSuggestion={onSuggestion}
         mode={mode}
         model={model}
@@ -272,7 +267,6 @@ export function Thread({
         composerTop={composerTop}
         compact={compact}
         placeholder={placeholder}
-        board={board}
         loading={loading}
         earlier={earlier}
         onLoadEarlier={onLoadEarlier}
@@ -342,18 +336,12 @@ function LoadEarlier({ earlier, onLoad }) {
   );
 }
 
-function ThreadBody({ runInfo, readOnly, agentLabel, agent, fresh, recentTitles, onSuggestion, mode, model, onModeChange, onModelChange, effort, onEffortChange, composerTop, compact, placeholder, board, loading = false, earlier = 0, onLoadEarlier = null }) {
-  // New chat page (owner, 2026-10-13): the box is docked at the bottom like in a chat; the owner's
-  // board — or, with nothing on it, the welcome and suggestions — fills the page above it. The
-  // side chat (compact) keeps its composer in the middle.
-  // The first message on its way replaces the page with its bubble.
+function ThreadBody({ runInfo, readOnly, agentLabel, agent, fresh, recentTitles, chats, onSuggestion, mode, model, onModeChange, onModelChange, effort, onEffortChange, composerTop, compact, placeholder, loading = false, earlier = 0, onLoadEarlier = null }) {
+  // New chat page (Home.jsx, owner 2026-12-21): the greeting and the box first, then what is worth
+  // doing now; the box sits in the page, not in the footer. The first message on its way replaces the
+  // page with its bubble.
   const sending = useAuiState((s) => s.thread.messages.length > 0);
   const showHero = fresh && !readOnly && !sending;
-  // «کارهای منتظر شما و در جریان» off (ui-prefs.js): a centred home page — the blurb, the
-  // setup card and the composer in the middle, no board.
-  const nova = useLook() === "nova";
-  const homeBoard = useFlag("homeBoard") && !nova;
-  const docked = showHero && !compact && homeBoard;
   const composerProps = { agentLabel, mode, model, agent, onModeChange, onModelChange, effort, onEffortChange, top: composerTop, compact, placeholder };
   const { settled } = useContext(ChatContext);
   const viewport = useRef(null);
@@ -366,18 +354,11 @@ function ThreadBody({ runInfo, readOnly, agentLabel, agent, fresh, recentTitles,
   useGlide(viewport, content, settled, !showHero);
 
   return (
-    // The hero has no messages to follow; a tall home-page board would be pulled to its bottom.
+    // The home page has no messages to follow; a tall one would be pulled to its bottom.
     <ThreadPrimitive.Viewport ref={viewport} data-griffin-thread="" autoScroll={!showHero} className="scrollbar-thin relative flex min-h-0 flex-1 flex-col overflow-y-auto">
-      <div ref={content} className={`g-thread-col mx-auto flex w-full max-w-5xl flex-1 flex-col px-3 pt-4 sm:px-6 ${showHero && (!homeBoard || !board) ? "justify-center" : ""}`}>
+      <div ref={content} className="g-thread-col mx-auto flex w-full max-w-5xl flex-1 flex-col px-3 pt-4 sm:px-6">
         {showHero ? (
-          <WelcomeHero
-            agent={agent}
-            recentTitles={recentTitles}
-            onSuggestion={onSuggestion}
-            board={board}
-            docked={docked}
-            {...composerProps}
-          />
+          <Home agent={agent} chats={chats} recentTitles={recentTitles} onSuggestion={onSuggestion} compact={compact} composer={<Composer {...composerProps} variant="hero" />} />
         ) : (
           <>
             {/* The first message of a new chat is already there: no placeholders around its bubble. */}
@@ -390,19 +371,14 @@ function ThreadBody({ runInfo, readOnly, agentLabel, agent, fresh, recentTitles,
           </>
         )}
       </div>
-      {readOnly || (showHero && !docked) ? null : (
+      {readOnly || showHero ? null : (
         <ThreadPrimitive.ViewportFooter className={`g-thread-footer sticky bottom-0 mx-auto w-full max-w-5xl bg-gradient-to-t from-background via-background to-transparent px-3 pb-[max(env(safe-area-inset-bottom),0.75rem)] pt-2 sm:px-6`}>
-          {showHero ? null : (
-            <>
-              <ThreadPrimitive.ScrollToBottom aria-label={t("رفتن به آخر گفتگو")} title={t("رفتن به آخر گفتگو")} className="g-scroll-bottom absolute -top-10 left-1/2 flex size-8 -translate-x-1/2 items-center justify-center rounded-full border bg-card shadow disabled:invisible">
-                <ArrowDown className="size-4" />
-              </ThreadPrimitive.ScrollToBottom>
-              <ThreadTools />
-              {runInfo}
-            </>
-          )}
-          {/* The new chat page keeps its own composer (mode names, effort under the box), docked. */}
-          <Composer {...composerProps} variant={showHero ? "hero" : "dock"} />
+          <ThreadPrimitive.ScrollToBottom aria-label={t("رفتن به آخر گفتگو")} title={t("رفتن به آخر گفتگو")} className="g-scroll-bottom absolute -top-10 left-1/2 flex size-8 -translate-x-1/2 items-center justify-center rounded-full border bg-card shadow disabled:invisible">
+            <ArrowDown className="size-4" />
+          </ThreadPrimitive.ScrollToBottom>
+          <ThreadTools />
+          {runInfo}
+          <Composer {...composerProps} variant="dock" />
         </ThreadPrimitive.ViewportFooter>
       )}
     </ThreadPrimitive.Viewport>
@@ -428,271 +404,6 @@ function NovaDoneBuddy({ title }) {
     <div key={cheer} className="g-nova-done-buddy pointer-events-none absolute -top-[18px] end-7 z-10">
       <NovaMascot size={38} mood="peek" celebrate />
     </div>
-  );
-}
-
-// docked: the composer is in the page's footer (ThreadBody), so the hero leaves its slot empty.
-function WelcomeHero({ agent, agentLabel, recentTitles, onSuggestion, mode, model, onModeChange, onModelChange, effort, onEffortChange, top, compact, board, docked = false }) {
-  const meta = agentMeta(agent);
-  const nova = useLook() === "nova";
-  const homeBoard = useFlag("homeBoard");
-  const suggestions = useMemo(
-    () => pickSuggestions(agent, { count: 4, recentTitles, salt: String(recentTitles[0] || "") }),
-    [agent, recentTitles],
-  );
-  const composer = docked ? null : (
-    <Composer
-      agentLabel={agentLabel}
-      variant="hero"
-      mode={mode}
-      model={model}
-      agent={agent}
-      onModeChange={onModeChange}
-      onModelChange={onModelChange}
-      effort={effort}
-      onEffortChange={onEffortChange}
-      top={top}
-      compact={compact}
-    />
-  );
-
-  // The board takes the blurb's place: «منتظر شما», then the task lists (above the docked box).
-  const bottom = board && !compact ? board.bottom : null;
-
-  // «نوا»: Claude desktop's centered new-chat hero — agent logo + varied time-of-day greeting
-  // (never repeating the composer placeholder), spacious 2-row composer right underneath.
-  const [heroSeed] = useState(() => Math.floor(Math.random() * 1000));
-  if (nova) {
-    const profileName = (readProfileCache()?.name || "").trim();
-    const first = profileName && profileName.toLowerCase() !== "owner" ? profileName.split(/\s+/)[0] : "";
-    const hr = new Date().getHours();
-    const pool =
-      hr < 5 || hr >= 23
-        ? first
-          ? [t("سلام شب‌زنده‌دار، {first}", { first }), t("هنوز بیداری، {first}؟", { first }), t("شب بخیر، {first}", { first })]
-          : [t("سلام، شب‌زنده‌دار"), t("وقتِ کارهای بی‌سروصداست"), t("شبِ آرام، از کجا شروع کنیم؟")]
-        : hr < 12
-          ? first
-            ? [t("صبح بخیر، {first}", { first }), t("روزت بخیر، {first}", { first }), t("خوش اومدی، {first}", { first })]
-            : [t("صبح بخیر"), t("روزت بخیر، آمادهٔ شروعیم"), t("بگو از کجا شروع کنیم")]
-          : hr < 17
-            ? first
-              ? [t("ظهر بخیر، {first}", { first }), t("خوش برگشتی، {first}", { first }), t("سلام، {first}", { first })]
-              : [t("ظهر بخیر"), t("بگو از کجا شروع کنیم"), t("آماده‌ام، چی تو ذهنته؟")]
-            : first
-              ? [t("عصر بخیر، {first}", { first }), t("شب بخیر، {first}", { first }), t("خوش اومدی، {first}", { first })]
-              : [t("عصر بخیر"), t("سلام، شب‌زنده‌دار"), t("آماده‌ام، از کجا شروع کنیم؟")];
-    const greeting = pool[heroSeed % pool.length];
-    return (
-      <div className="g-nova-hero mx-auto flex min-h-full w-full max-w-[58rem] flex-col items-center justify-between px-3 pb-[max(env(safe-area-inset-bottom),12px)] pt-4 sm:justify-center sm:py-8">
-        <div className="g-nova-hero-top order-1 flex w-full flex-1 flex-col items-center justify-center sm:order-1 sm:flex-none">
-          <div className="g-nova-greeting mb-5 flex flex-col items-center justify-center gap-3 text-center sm:mb-7 sm:flex-row">
-            <AgentGlyph id={agent} className="g-nova-agent-hero size-12 shrink-0 sm:size-10" />
-            <h2 className="g-nova-greeting-text" dir={isRtl ? "rtl" : "ltr"}>{greeting}</h2>
-          </div>
-          {compact ? null : <div className="mt-1 w-full empty:hidden sm:hidden"><SetupCard /></div>}
-          {board?.top ? <div className="mb-4 mt-3 w-full empty:hidden sm:mb-7">{board.top}</div> : null}
-          {bottom ? <div className="mt-3 w-full empty:hidden sm:hidden">{bottom}</div> : null}
-          {compact ? null : <div className="mt-3 w-full empty:hidden sm:hidden"><HomeNotes /></div>}
-        </div>
-        <div className="g-nova-hero-dock order-2 flex w-full shrink-0 flex-col sm:contents">
-          {!board && suggestions.length > 0 ? (
-            <div className="g-nova-suggestions order-1 mb-2.5 flex w-full flex-nowrap items-center justify-start gap-2 overflow-x-auto pb-0.5 sm:order-3 sm:mb-0 sm:mt-3.5 sm:flex-wrap sm:justify-center sm:overflow-visible">
-              {suggestions.map((item) => (
-                <button
-                  key={item.title}
-                  type="button"
-                  onClick={() => onSuggestion?.(item.prompt)}
-                  className="g-nova-pill shrink-0 whitespace-nowrap"
-                >
-                  {item.title}
-                </button>
-              ))}
-            </div>
-          ) : null}
-          {composer ? (
-            <div className="relative order-2 w-full sm:order-2">
-              <div className="g-nova-composer-buddy pointer-events-none absolute -top-[18px] end-7 z-10 hidden sm:block">
-                <NovaMascot size={38} mood="peek" />
-              </div>
-              {composer}
-            </div>
-          ) : null}
-        </div>
-        {compact ? null : <div className="order-4 mt-5 hidden w-full empty:hidden sm:block"><SetupCard /></div>}
-        {bottom ? <div className="order-5 mt-2 hidden w-full empty:hidden sm:block">{bottom}</div> : null}
-        {compact ? null : <div className="order-6 mt-4 hidden w-full empty:hidden sm:block"><HomeNotes /></div>}
-      </div>
-    );
-  }
-
-  // Board off: one quiet line, what is not connected yet, the composer. No glyph, no pills, no motion.
-  if (!homeBoard) {
-    return (
-      <div className="mx-auto flex w-full max-w-2xl flex-col gap-4 py-6">
-        <h2 className="text-center text-lg font-medium text-foreground/90" dir={isRtl ? "rtl" : "ltr"}>{meta.blurb || meta.label}</h2>
-        {compact ? null : <SetupCard />}
-        {composer}
-        {compact ? null : <HomeNotes />}
-      </div>
-    );
-  }
-
-  // One tree whether or not the board shows: the glyph, the blurb, the board's parts and the pills
-  // are fixed slots, so the composer never moves and is never remounted (a dictation in progress
-  // would be thrown away, and focus would jump) when the first item arrives.
-  return (
-    <motion.div
-      className={`mx-auto flex w-full ${board && docked ? "max-w-3xl" : "max-w-xl"} flex-col items-center gap-5 py-6`}
-      initial="hidden"
-      animate="show"
-      variants={{
-        hidden: {},
-        show: { transition: { staggerChildren: 0.08, delayChildren: 0.05 } },
-      }}
-    >
-      {board ? null : (
-        <motion.div variants={fadeUp} className="welcome-glow">
-          <AgentGlyph id={agent} className="size-14" />
-        </motion.div>
-      )}
-      {board ? null : (
-        <motion.div variants={fadeUp} className="text-center">
-          <h2 className="text-xl font-semibold" dir={isRtl ? "rtl" : "ltr"}>{meta.label}</h2>
-          <p className="mt-1 text-sm text-muted-foreground" dir={isRtl ? "rtl" : "ltr"}>{meta.blurb}</p>
-        </motion.div>
-      )}
-      <motion.div variants={fadeUp} className="w-full">
-        <SetupCard />
-      </motion.div>
-      {/* empty:hidden — a part with nothing to show (NeedsYou/TaskLists render null) leaves no gap. */}
-      {board ? <motion.div variants={fadeUp} className="w-full empty:hidden">{board.top}</motion.div> : null}
-      {board && docked ? <motion.div variants={fadeUp} className="w-full empty:hidden">{bottom}</motion.div> : null}
-      {composer ? (
-        <motion.div variants={fadeUp} className="w-full">
-          {composer}
-        </motion.div>
-      ) : null}
-      {board && !docked ? <motion.div variants={fadeUp} className="w-full empty:hidden">{bottom}</motion.div> : null}
-      {board ? null : (
-        <motion.div variants={fadeUp} className="flex w-full flex-wrap justify-center gap-2">
-          {suggestions.map((item, i) => (
-            <motion.button
-              key={item.title}
-              type="button"
-              custom={i}
-              initial={{ opacity: 0, y: 10 }}
-              animate={{ opacity: 1, y: 0 }}
-              transition={{ delay: 0.28 + i * 0.05, type: "spring", stiffness: 380, damping: 28 }}
-              onClick={() => onSuggestion?.(item.prompt)}
-              className="press rounded-full border bg-card px-3.5 py-2 text-sm text-foreground/90 transition-all hover:-translate-y-0.5 hover:border-primary/50 hover:shadow-sm"
-              dir={isRtl ? "rtl" : "ltr"}
-            >
-              {item.title}
-            </motion.button>
-          ))}
-        </motion.div>
-      )}
-      {/* «یادآورها»: last on the home page, folded (owner 10-24: not in the sidebar). */}
-      {compact ? null : (
-        <motion.div variants={fadeUp} className="w-full empty:hidden">
-          <HomeNotes />
-        </motion.div>
-      )}
-    </motion.div>
-  );
-}
-
-const fadeUp = {
-  hidden: { opacity: 0, y: 14 },
-  show: { opacity: 1, y: 0, transition: { type: "spring", stiffness: 380, damping: 28 } },
-};
-
-// «هنوز وصل نیستند» on a new chat: an engine with no working key, a messenger that
-// is down — each with its wizard and a «بعداً» that hides that one item on this browser.
-const SETUP_LATER = "griffin.setup-later";
-const readLater = () => {
-  try {
-    return new Set(JSON.parse(localStorage.getItem(SETUP_LATER) || "[]"));
-  } catch {
-    return new Set();
-  }
-};
-
-export function setupItems(setup, report) {
-  const items = [];
-  const engines = (report?.checks || []).filter((c) => c.level !== "ok" && (c.id === "engines" || c.id.startsWith("engine:")));
-  if (engines.length) for (const c of engines) items.push({ id: c.id, text: fill(c.title, c.vars), flow: "engine" });
-  else if (setup?.needsEngine) items.push({ id: "engines", text: t("هیچ موتور هوش مصنوعی وصل نیست"), flow: "engine" });
-  for (const c of report?.checks || []) {
-    if (c.level !== "ok" && c.id.startsWith("integration:")) items.push({ id: c.id, text: fill(c.title, c.vars), flow: "telegram" });
-  }
-  return items;
-}
-
-function SetupCard() {
-  const nova = useLook() === "nova";
-  const [setup, setSetup] = useState(null);
-  const [report, setReport] = useState(null);
-  const [later, setLater] = useState(readLater);
-  useEffect(() => {
-    let alive = true;
-    let idleId = null;
-    let timerId = null;
-    readSetup().then((r) => {
-      if (!alive) return;
-      setSetup(r);
-      // Avoid a 5.7 s 21-engine probe right on home-page open when setup is already done:
-      // run immediately only when an engine is missing, otherwise wait for idle time.
-      const ask = () => loadDoctor().then((rep) => alive && setReport(rep));
-      if (r?.needsEngine) ask();
-      else if (typeof window !== "undefined" && window.requestIdleCallback) idleId = window.requestIdleCallback(ask, { timeout: 10_000 });
-      else timerId = setTimeout(ask, 8_000);
-    }, () => {});
-    return () => {
-      alive = false;
-      if (idleId != null && window.cancelIdleCallback) window.cancelIdleCallback(idleId);
-      if (timerId != null) clearTimeout(timerId);
-    };
-  }, []);
-  const items = setupItems(setup, report).filter((item) => !later.has(item.id));
-  if (!items.length) return null;
-  const putOff = (id) => {
-    const next = new Set(later).add(id);
-    setLater(next);
-    try {
-      localStorage.setItem(SETUP_LATER, JSON.stringify([...next]));
-    } catch {
-      // storage unavailable: hidden for this page only
-    }
-  };
-  if (nova) {
-    const first = items[0];
-    return (
-      <div className="g-nova-setup-pill mx-auto flex w-fit items-center gap-2 rounded-xl border py-1.5 pe-1.5 ps-3 text-xs text-muted-foreground" dir={isRtl ? "rtl" : "ltr"}>
-        <span>{first.text}</span>
-        <a href={`#/setup/${first.flow}`} className="g-nova-notice-cta inline-flex items-center rounded-lg px-2.5 py-1 text-xs font-medium no-underline">
-          {t("وصل کن")}
-        </a>
-        <button type="button" onClick={() => putOff(first.id)} className="g-nova-notice-x inline-flex size-6 items-center justify-center rounded-lg text-muted-foreground hover:text-foreground" title={t("بعداً")} aria-label={t("بعداً")}>
-          <X className="size-3.5" />
-        </button>
-      </div>
-    );
-  }
-  return (
-    <section className="g-box rounded-2xl border border-warn/40 bg-warn/5 p-4 text-start" aria-label={t("هنوز وصل نیستند")} dir={isRtl ? "rtl" : "ltr"}>
-      <p className="mb-2 text-sm font-medium">{t("این‌ها هنوز وصل نیستند:")}</p>
-      <ul className="divide-y">
-        {items.map((item) => (
-          <li key={item.id} className="flex flex-wrap items-center gap-2 py-2 text-sm">
-            <span className="min-w-0 flex-1" dir="auto">{item.text}</span>
-            <a href={`#/setup/${item.flow}`} className="g-btn inline-flex min-h-9 items-center rounded-lg border px-3 text-xs hover:bg-muted">{t("وصل کن")}</a>
-            <button type="button" onClick={() => putOff(item.id)} className="g-hit relative inline-flex min-h-9 items-center px-2 text-xs text-muted-foreground hover:text-foreground">{t("بعداً")}</button>
-          </li>
-        ))}
-      </ul>
-    </section>
   );
 }
 

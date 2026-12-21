@@ -53,7 +53,7 @@ test("the done sound is one short, quiet, filtered note — not a loud bell", as
 });
 
 test("nova: the mascot above the box never swallows clicks (feedback 1796721599120)", () => {
-  const thread = fs.readFileSync(new URL("../src/components/Thread.jsx", import.meta.url), "utf8");
+  const thread = ["Thread.jsx", "Home.jsx"].map((f) => fs.readFileSync(new URL(`../src/components/${f}`, import.meta.url), "utf8")).join("\n");
   for (const cls of ["g-nova-done-buddy", "g-nova-composer-buddy"]) {
     const line = thread.split("\n").find((l) => l.includes(`className="${cls} `));
     assert.ok(line, cls);

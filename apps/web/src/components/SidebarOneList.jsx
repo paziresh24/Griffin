@@ -3,12 +3,8 @@ import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useGradual } from "../gradual.js";
 import { readProfileCache, writeProfileCache } from "../profile.js";
 import { DropdownMenu, Popover } from "radix-ui";
-import {
-  AlarmClock, Archive, BellRing, ArchiveRestore, ArrowDownAZ, ArrowUpDown, Bot, Check, ChevronDown, ChevronUp,
-  ChevronRight, ExternalLink, Filter, FolderInput, FolderPlus, FolderTree, Inbox, LogOut, Mail, MailOpen, MoreHorizontal, Pencil, Pin, PinOff, Search,
-  CircleHelp, Hourglass, PanelRightClose, Plus, Settings2, Trash2, Users, X, Zap,
-} from "lucide-react";
-import { api, navigate, readSetup, usePolling } from "../api.js";
+import { AlarmClock, Archive, BellRing, ArchiveRestore, ArrowDownAZ, ArrowUpDown, Bot, Check, ChevronDown, ChevronUp, ChevronRight, ExternalLink, Filter, FolderInput, FolderPlus, FolderTree, Inbox, LogOut, Mail, MailOpen, MoreHorizontal, Pencil, Pin, PinOff, Search, CircleHelp, Hourglass, PanelRightClose, Plus, Settings2, Trash2, Users, X, Zap } from "lucide-react";
+import { api, navigate, usePolling } from "../api.js";
 import { FeedbackBarButton, PROFILE_ITEMS, profileAction } from "./Feedback.jsx";
 import { peoplePath } from "../inbox-people.js";
 import { isUnreadChat, markSeen, markUnread, seenOf, useSeenOf, useSeenVersion } from "../seen.js";
@@ -25,7 +21,6 @@ import { DescribeButton, SearchOffer, useChatSearch } from "./ChatSearch.jsx";
 import { focusText } from "../focus.js";
 import { useFlag } from "../ui-prefs.js";
 import { useListChoice, useSectionOrder } from "../list-prefs.js";
-import { useUpdateDot } from "./UpdateNotice.jsx";
 import { PaletteKey, SectionMenuFoot, SectionMenuItems } from "./SectionNav.jsx";
 import { groupOrder, sectionDrag } from "../drag.js";
 import { chatDragProps, groupDragProps, useSectionDrop } from "./SidebarDrag.jsx";
@@ -52,21 +47,6 @@ function inboxRow(status) {
 function withoutInboxChat(chats, status) {
   const row = inboxRow(status);
   return row ? (chats || []).filter((chat) => chat.id !== row.chatId) : chats || [];
-}
-
-// Whether setup is pending, as far as /api/setup tells: an engine still needs a key.
-function useSetupMissing() {
-  const member = isMember();
-  const [missing, setMissing] = useState(false);
-  useEffect(() => {
-    if (member) return undefined;
-    let live = true;
-    readSetup().then((r) => live && setMissing(Boolean(r?.needsEngine)), () => {});
-    return () => {
-      live = false;
-    };
-  }, []);
-  return missing;
 }
 
 // Job chats joined the list on 2026-10-07, long after the read baseline was taken: without a
@@ -371,10 +351,6 @@ function MenuPick({ icon: Icon, label, selected, onClick }) {
 export function UserMenu({ onNavigate }) {
   const member = isMember();
   const [open, setOpen] = useState(false);
-  // Something to connect (Claude signed out, Telegram not connected): marked here, so it is seen
-  // without opening Settings.
-  const setupMissing = useSetupMissing();
-  const updateDot = useUpdateDot(); // «آپدیت فقط در تنظیمات»: a new release waits there
   // The owner's name and photo, replaced at once when Settings saves a typed name.
   const [profile, setProfile] = useState(readProfileCache); // the last visit's name and photo, at once
   const [photoFailed, setPhotoFailed] = useState(false);
@@ -437,7 +413,6 @@ export function UserMenu({ onNavigate }) {
               onError={owner.isPhoto ? onPhotoError : undefined}
             />
             <span className="min-w-0 flex-1 truncate text-sm" dir="auto">{profile ? owner.name : <span className="inline-block h-3 w-20 animate-pulse rounded bg-muted align-middle" aria-hidden />}</span>
-            {setupMissing ? <span className="size-2 shrink-0 rounded-full bg-warn" role="img" aria-label={t("اتصالی ناقص است")} title={t("اتصالی ناقص است")} /> : updateDot ? <span className="size-2 shrink-0 rounded-full bg-primary" role="img" aria-label={t("نسخهٔ تازه آماده است")} title={t("نسخهٔ تازه آماده است")} /> : null}
             <ChevronUp className={`size-3.5 shrink-0 text-muted-foreground transition-transform ${open ? "" : "opacity-70"}`} />
           </button>
         </Popover.Trigger>
@@ -458,7 +433,7 @@ export function UserMenu({ onNavigate }) {
             {member ? null : <MenuRow icon={Bot} label={t("ایجنت‌ها")} onClick={() => go("/agents")} />}
             {/* Griffin keeps token usage in Settings: «مصرف توکن» opens that section. */}
             {member ? null : <MenuRow icon={Zap} label={t("مصرف توکن")} onClick={() => go("/settings", "tokens")} />}
-            <MenuRow icon={Settings2} label={updateDot ? t("تنظیمات · نسخهٔ تازه") : t("تنظیمات")} onClick={() => go("/settings", updateDot ? "status" : null)} warn={setupMissing || updateDot} />
+            <MenuRow icon={Settings2} label={t("تنظیمات")} onClick={() => go("/settings")} />
             <SectionMenuFoot />
             <div className="my-1 border-t" />
             <MenuRow icon={LogOut} label={t("خروج")} onClick={() => { setOpen(false); profileAction("logout", {}); }} />

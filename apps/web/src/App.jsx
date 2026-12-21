@@ -26,6 +26,7 @@ import { useAction } from "./action.js";
 import { PageStage } from "./components/MotionPrimitives.jsx";
 import { Sidebar } from "./components/Sidebar.jsx";
 import { ServerDown } from "./components/ServerDown.jsx";
+import { useNotices } from "./components/Notices.jsx";
 import { PageSkeleton } from "./components/Skeleton.jsx";
 import { AgentGlyph, ThemeToggle, familyOf } from "./components/Controls.jsx";
 import { modelRunnable } from "./model-runnable.js";
@@ -57,14 +58,7 @@ import { useTouchPrimary } from "./touch.js";
 import { startClicks } from "./clicks.js";
 import { resumePhone } from "./phone.js";
 import { useInbox } from "./inbox.js";
-import { hasBoard } from "./board.js";
-import { NeedsYou, TaskLists } from "./components/Board.jsx";
 import { UpdateNotice } from "./components/UpdateNotice.jsx";
-import { HostNotice } from "./components/HostNotice.jsx";
-import { PushNudge } from "./components/PushNudge.jsx";
-import { TwoStepNotice } from "./components/TwoStepNotice.jsx";
-import { SettingsNudge } from "./components/SettingsSuggest.jsx";
-import { AnnouncementBar } from "./components/AnnouncementBar.jsx";
 import { NavRail, SectionsPalette } from "./components/SectionNav.jsx";
 import { NovaNewIcon, NovaSidebarIcon } from "./components/NovaIcons.jsx";
 import { NovaArchiveIcon, NovaChevronDown, NovaListChecksIcon, NovaPencilIcon, NovaPinIcon, NovaPinOffIcon, NovaShareIcon, NovaTrashIcon } from "./components/NovaIcons.jsx";
@@ -384,7 +378,7 @@ export default function App() {
     return () => document.removeEventListener("visibilitychange", see);
   }, [chatId, seenTarget]);
   // The look (appearance only): the header's icon buttons and the drawer.
-  const nova = useLook() === "nova"; // «نوا»: notices sit as Claude's banners on top of the page, not under the sidebar
+  const nova = useLook() === "nova";
   const SidebarView = MemoSidebar;
   // The owner's look and flags from the server; the first load after the update saves this browser's.
   useEffect(() => {
@@ -397,16 +391,12 @@ export default function App() {
     return () => window.removeEventListener("griffin:settings-changed", onSettingsChanged);
   }, []);
   const openSuggestionCount = useSuggestions().open.length;
-  // «کارهای دستیار»: what waits for the owner and what runs, on the home page (Board.jsx).
+  // What waits for the owner (Board.jsx on the home page): counted on the phone's menu button.
   const inbox = useInbox();
-  const onePlace = useFlag("onePlace");
   const telegramView = useFlag("telegramChat"); // «تلگرام مثل خود تلگرام»: #/telegram/<person> is the conversation
-  const menuBadge = openSuggestionCount + inbox.count;
-  const board = useMemo(
-    // «هر چیز فقط یک جا» (flag onePlace): only what waits for him makes a board; runs and suggestions stay in the sidebar.
-    () => (!member && !chatId && (onePlace ? inbox.count > 0 : hasBoard(inbox, chats, openSuggestionCount)) ? { top: <NeedsYou inbox={inbox} />, bottom: <TaskLists chats={chats} inbox={inbox} />, count: inbox.count + (onePlace ? 0 : openSuggestionCount) } : null),
-    [member, chatId, inbox, chats, openSuggestionCount, onePlace],
-  );
+  // The phone's menu button: what waits for the owner and the bell's notices, the same numbers the drawer shows.
+  const menuBadge = openSuggestionCount + inbox.count + useNotices().list.length;
+
 
   // A sub-agent's chat is not in the sidebar (its parent shows it above the composer): the parent's
   // row stands for it there.
@@ -788,7 +778,6 @@ export default function App() {
 
   return (
     <div className="flex h-dvh flex-col overflow-hidden">
-      <AnnouncementBar />
       <div className="flex min-h-0 flex-1 overflow-hidden">
       {browserRoute ? (
         <BrowserPanel key={browserRoute} chatId={browserRoute} exists standalone onClose={() => navigate(browserRoute)} />
@@ -982,11 +971,8 @@ export default function App() {
                   </header>
                   {chat?.shared ? <SharedBanner chat={chat} canRun={!viewer} /> : null}
                   {nova ? (
-                    <div className="g-nova-notice-dock" role="region" aria-label={t("اعلان‌ها")}>
+                    <div className="g-nova-notice-dock" role="region" aria-label={t("وضعیت گفتگو")}>
                       <div className="g-nova-banners">
-                        <HostNotice />
-                        <SettingsNudge />
-                        <UpdateNotice />
                         {headerCounts && chat?.limitResumeAt ? <LimitResumeChip chat={chat} className="sm:hidden" /> : null}
                         <AnimatePresence initial={false}>
                           {headerCounts && chatId && notice?.action ? (
@@ -1020,8 +1006,8 @@ export default function App() {
                 loading={Boolean(chatId) && connection === "loading"}
                 earlier={earlier}
                 onLoadEarlier={loadOlder}
-                board={board}
                 recentTitles={recentTitles}
+                chats={chats}
                 placeholder={
                   // A phone's box is a few words wide: the short form there (the panel says the rest).
                   chat?.mother

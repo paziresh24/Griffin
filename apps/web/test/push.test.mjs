@@ -47,17 +47,6 @@ test("pushSupportIssue names the missing piece instead of a generic failure", ()
   );
 });
 
-test("showPushNudge: only where push can work, not subscribed, not refused, not snoozed", async () => {
-  const { showPushNudge, PUSH_NUDGE_LATER_MS } = await import("../src/push.js");
-  const base = { issue: null, permission: "default", subscribed: false, laterAt: "", now: 1_000_000_000_000 };
-  assert.equal(showPushNudge(base), true);
-  assert.equal(showPushNudge({ ...base, issue: "no https" }), false);
-  assert.equal(showPushNudge({ ...base, subscribed: true }), false);
-  assert.equal(showPushNudge({ ...base, permission: "denied" }), false);
-  assert.equal(showPushNudge({ ...base, laterAt: String(base.now - 1000) }), false);
-  assert.equal(showPushNudge({ ...base, laterAt: String(base.now - PUSH_NUDGE_LATER_MS - 1) }), true);
-});
-
 test("enablePush subscribes and posts, or stops when permission is refused", async () => {
   const { enablePush } = await import("../src/push.js");
   const calls = [];

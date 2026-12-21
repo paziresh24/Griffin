@@ -174,7 +174,7 @@ export function AppearanceSection({ onSection, theme, onTheme, focus }) {
               id="updateTopButton"
               title={t("خبر نسخهٔ تازه کجا بیاید")}
               help={<Help title={t("خبر نسخهٔ تازه کجا بیاید")}><p>{t("پایین فهرست: یک ردیف باریک. بالای صفحه: آیکونی کنار عنوان گفتگو که با آمدن نسخه روشن می‌شود و زدنش ری‌استارت و اعمال را ثبت می‌کند. فقط در تنظیمات: یک نقطه روی تنظیمات و خود آپدیت در صفحهٔ وضعیت.")}</p></Help>}
-              under={<Choice label={t("خبر نسخهٔ تازه کجا بیاید")} value={updateChoice(flags)} onChange={(id) => set(updateFlags(id))} options={[{ id: "list", label: t("پایین فهرست") }, { id: "top", label: t("بالای صفحه") }, { id: "settings", label: t("فقط در تنظیمات") }]} />}
+              under={<Choice label={t("خبر نسخهٔ تازه کجا بیاید")} value={updateChoice(flags)} onChange={(id) => set(updateFlags(id))} options={[{ id: "list", label: t("در اعلان‌ها") }, { id: "top", label: t("بالای صفحه") }, { id: "settings", label: t("فقط در تنظیمات") }]} />}
             />
           </Group>
         ) : null}

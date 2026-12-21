@@ -117,7 +117,7 @@ function isViewerAllowedRoute(method, path) {
     /^\/api\/agents\/[^/]+$/.test(path) ||
     /^\/api\/(media|charts)\/[^/]+$/.test(path)
   )) return true;
-  if (["/api/profile", "/api/ui-prefs", "/api/list-prefs", "/api/seen"].includes(path) && ["GET", "PUT"].includes(method)) return true;
+  if (["/api/profile", "/api/ui-prefs", "/api/list-prefs", "/api/seen", "/api/notices"].includes(path) && ["GET", "PUT"].includes(method)) return true;
   if (path === "/api/ui-prefs" && method === "DELETE") return true;
   if ((path === "/api/client-error" || path === "/api/clicks") && method === "POST") return true;
   return false;
@@ -169,6 +169,7 @@ function isMemberAllowedRoute(method, path) {
   if (path === "/api/ui-prefs" && (method === "GET" || method === "PUT" || method === "DELETE")) return true;
   if (path === "/api/list-prefs" && (method === "GET" || method === "PUT")) return true;
   if (path === "/api/seen" && (method === "GET" || method === "PUT")) return true;
+  if (path === "/api/notices" && (method === "GET" || method === "PUT")) return true;
   if (path === "/api/uploads" && method === "POST") return true;
   if (/^\/api\/uploads\/[^/]+$/.test(path) && (method === "PUT" || method === "DELETE")) return true;
   if (/^\/api\/(media|charts)\/[^/]+$/.test(path) && method === "GET") return true;
