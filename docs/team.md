@@ -4,7 +4,9 @@ One Griffin install can serve a small team. The **owner** (whoever holds the ins
 adds people. Each person signs in with their own personal token and gets their own chats, folders,
 notes, jobs, assistant and messenger bots. Everyone runs on the engines the install has connected.
 
-Everything here lives in **Settings → Account & security → Team** (`#/settings/users`).
+Everything here lives in **Settings → Team** (owner and admins only), one tab each for People
+(`#/settings/users`), Usage (`#/settings/team-usage`), Change log (`#/settings/team-log`) and
+Defaults (`#/settings/team-defaults`). Older links (`#/settings/team`, `#/settings/users`) still land on People.
 
 ### The screens
 
@@ -23,7 +25,7 @@ Everything here lives in **Settings → Account & security → Team** (`#/settin
   that person only).
 - **Usage** — install totals for 24 hours, 7 days and 30 days, then each person's share of the week.
 - **Change log** — a timeline grouped by day; a change repeated back to back shows once with «×n».
-- **Defaults for new people** — the access and limits every new person starts with, and the install's
+- **Defaults** — the access and limits every new person starts with, and the install's
   Telegram app.
 
 ## Roles
@@ -103,7 +105,7 @@ the message in the person's language. **Lift limits for 24 hours** on the sheet'
 
 Limits are checked when a message is sent. One run that was already allowed may finish past a limit.
 
-**Defaults for new people** (Team → Defaults) sets the access and limits every new person starts with.
+**Defaults** (Team → Defaults) sets the access and limits every new person starts with.
 It does not change existing people.
 
 ## Inviting people

@@ -7,6 +7,7 @@ import { t } from "./i18n.js";
 
 export const SETTINGS_GROUPS = [
   { id: "personal", label: t("شخصی") },
+  { id: "team", label: t("مدیریت تیم") },
   { id: "ai", label: t("هوش مصنوعی") },
   { id: "integrations", label: t("اتصال‌ها و افزونه‌ها") },
   { id: "system", label: t("سیستم و گزارش‌ها") },
@@ -33,8 +34,22 @@ export const SETTINGS_PAGES = [
     blurb: t("نام، زبان، ورود دومرحله‌ای، نشست‌ها و سکرت‌ها"),
     sections: [
       { id: "account", label: t("حساب و نشست‌ها"), description: t("نام شما در منو، زبان رابط، ورود دومرحله‌ای و نشست‌های فعال.") },
-      { id: "users", ownerOnly: true, label: t("تیم"), description: t("افراد این نصب و نقش‌هایشان، لینک دعوت، دسترسی و سقف مصرف هر نفر، مصرف همه و گزارش تغییرات. گفتگوهای هر نفر جداست و موتورها مشترک‌اند.") },
       { id: "secrets", ownerOnly: true, label: t("سکرت‌ها"), description: t("کلیدهای موتورها و ابزارها، رمزنگاری‌شده روی همین سرور.") },
+    ],
+  },
+  // The owner's and admins' own page: people, usage, change log and defaults as its tabs (2026-12-21:
+  // it was a tab of «حساب و امنیت» with its own tabs inside, two rows of tabs before the list).
+  {
+    id: "team",
+    group: "team",
+    label: t("تیم"),
+    icon: "users",
+    blurb: t("افراد، نقش‌ها، دعوت، مصرف و گزارش تغییرات"),
+    sections: [
+      { id: "users", ownerOnly: true, label: t("افراد"), description: t("افراد این نصب، نقش‌ها و لینک‌های دعوت. گفتگوهای هر نفر جداست و موتورها مشترک‌اند.") },
+      { id: "team-usage", ownerOnly: true, label: t("مصرف"), description: t("توکن‌های هر نفر و سهمش از کل نصب.") },
+      { id: "team-log", ownerOnly: true, label: t("گزارش تغییرات"), description: t("چه کسی، چه چیزی را، کی تغییر داد.") },
+      { id: "team-defaults", ownerOnly: true, label: t("پیش‌فرض‌ها"), description: t("دسترسی و سقف هر کسی که از این به بعد اضافه شود.") },
     ],
   },
   {
@@ -132,6 +147,9 @@ const ALIASES = {
   extend: "market",
   reports: "feedback",
   team: "users",
+  people: "users",
+  audit: "team-log",
+  defaults: "team-defaults",
 };
 
 export const FIRST_SECTION = "health";
@@ -139,7 +157,7 @@ export const DEFAULT_SECTION = "providers";
 
 const MEMBER_SECTIONS = new Set(["appearance", "account"]);
 // admin: a team admin (server users.mjs) also has «تیم» and runs the install: engines, usage, configuration.
-const ADMIN_SECTIONS = new Set(["users", "providers", "tokens", "config", "features"]);
+const ADMIN_SECTIONS = new Set(["users", "team-usage", "team-log", "team-defaults", "providers", "tokens", "config", "features"]);
 export const pagesFor = (hub = false, member = false, admin = false) =>
   SETTINGS_PAGES.map((page) => ({
     ...page,

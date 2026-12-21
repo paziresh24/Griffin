@@ -122,5 +122,12 @@
   "تنظیمات سیستمی، نام‌ها، مدل‌ها، بکاپ و آدرس‌ها.": "System settings, names, models, backups and URLs.",
   "گزارش‌ها و بازخورد": "Reports & feedback",
   "بازخورد همکاران و نقشهٔ کلیک‌ها": "Colleague feedback and click heatmap",
-  "کجای صفحه بیشتر کلیک می‌شود، کدام کلیک‌ها بی‌اثرند و کدام بخش‌ها زده نمی‌شوند؛ ۱۴ روز اخیر.": "Where people click most, dead clicks and unused sections over the last 14 days."
+  "کجای صفحه بیشتر کلیک می‌شود، کدام کلیک‌ها بی‌اثرند و کدام بخش‌ها زده نمی‌شوند؛ ۱۴ روز اخیر.": "Where people click most, dead clicks and unused sections over the last 14 days.",
+  "مدیریت تیم": "Team admin",
+  "افراد، نقش‌ها، دعوت، مصرف و گزارش تغییرات": "People, roles, invites, usage and change log",
+  "افراد این نصب، نقش‌ها و لینک‌های دعوت. گفتگوهای هر نفر جداست و موتورها مشترک‌اند.": "The people of this install, their roles and invite links. Each person's chats are separate; engines are shared.",
+  "پیش‌فرض‌ها": "Defaults",
+  "توکن‌های هر نفر و سهمش از کل نصب.": "Each person's tokens and their share of the install.",
+  "چه کسی، چه چیزی را، کی تغییر داد.": "Who changed what, and when.",
+  "دسترسی و سقف هر کسی که از این به بعد اضافه شود.": "Access and limits for everyone added from now on."
 }

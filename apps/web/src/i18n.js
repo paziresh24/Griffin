@@ -61,6 +61,14 @@ export function tWindow(label) {
   return m[2] === "ساعته" ? `${n}-hour` : m[2] === "هفته" ? `${n}-week` : `${n}-day`; // i18n-ignore (the server's window names)
 }
 
+/** What was typed into a number field, in either digit set («۱۵۰۰۰۰۰», «١٥٠», «1,500»), as Latin digits only. */
+export function latinDigits(text) {
+  return String(text ?? "")
+    .replace(/[۰-۹]/g, (d) => "۰۱۲۳۴۵۶۷۸۹".indexOf(d)) // i18n-ignore (Persian digits)
+    .replace(/[٠-٩]/g, (d) => "٠١٢٣٤٥٦٧٨٩".indexOf(d)) // i18n-ignore (Arabic-Indic digits)
+    .replace(/\D/g, "");
+}
+
 /** A number in the UI language's digits. */
 export function num(value, options) {
   return Number(value).toLocaleString(locale, options);

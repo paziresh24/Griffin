@@ -106,9 +106,14 @@ export function RepoSelect({ all, value, onChange }) {
 export function EngineSelect({ all, value, onChange }) {
   if (!all) return <div className="h-9 animate-pulse rounded-xl bg-muted/60" />;
   if (!all.length) return <p className="text-xs text-muted-foreground">{t("هنوز موتوری وصل نیست.")}</p>;
+  const every = !value.length; // nothing picked = every engine of the install, so none looks switched off
   return (
     <div className="space-y-1.5">
       <div className="flex flex-wrap gap-1.5">
+        <button type="button" onClick={() => onChange([])} aria-pressed={every} className={`press inline-flex min-h-9 items-center gap-1.5 rounded-full border px-3 text-xs ${every ? "border-primary/50 bg-primary/10 font-medium text-foreground" : "text-muted-foreground hover:bg-muted"}`}>
+          {every ? <Check className="size-3.5 text-primary" /> : null}
+          {t("همهٔ موتورها")}
+        </button>
         {all.map((engine) => {
           const on = value.includes(engine.id);
           return (
@@ -404,7 +409,7 @@ export function UsersSection() {
   );
 
   return (
-    <div className="space-y-4">
+    <div className="space-y-3 sm:space-y-4">
       <div className="flex items-center gap-2">
         <label className="relative min-w-0 flex-1">
           <Search className="pointer-events-none absolute start-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
@@ -415,7 +420,7 @@ export function UsersSection() {
       {users?.length ? (
         <div role="radiogroup" aria-label={t("فیلتر نقش")} className="g-team-scroll scrollbar-none -mx-1 flex gap-1.5 overflow-x-auto px-1">
           {FILTERS.filter((f) => f.id === "all" || counts[f.id] > 0).map((f) => (
-            <button key={f.id} type="button" role="radio" aria-checked={filter === f.id} onClick={() => setFilter(f.id)} className={`press inline-flex h-9 shrink-0 items-center gap-1.5 rounded-full border px-3 text-xs transition-colors ${filter === f.id ? "border-primary/50 bg-primary/10 font-medium text-foreground" : "text-muted-foreground hover:bg-muted hover:text-foreground"}`}>
+            <button key={f.id} type="button" role="radio" aria-checked={filter === f.id} onClick={() => setFilter(f.id)} className={`press inline-flex h-8 sm:h-9 shrink-0 items-center gap-1.5 rounded-full border px-3 text-xs transition-colors ${filter === f.id ? "border-primary/50 bg-primary/10 font-medium text-foreground" : "text-muted-foreground hover:bg-muted hover:text-foreground"}`}>
               {f.label()}
               <span className="tabular-nums text-muted-foreground">{num(counts[f.id] + (f.id === "all" && owner ? 1 : 0))}</span>
             </button>

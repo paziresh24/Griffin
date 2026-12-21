@@ -1,12 +1,11 @@
 import { useEffect, useMemo, useState } from "react";
-import { Activity, Ban, Gauge, History, KeyRound, Loader2, LogOut, Power, Send, Settings2, Share2, ShieldCheck, SlidersHorizontal, Trash2, UserPlus, Users } from "lucide-react";
+import { Ban, Gauge, History, KeyRound, Loader2, LogOut, Power, Send, Settings2, Share2, ShieldCheck, Trash2, UserPlus } from "lucide-react";
 import { toast } from "sonner";
 import { api } from "../api.js";
 import { exactTime, parseStamp } from "../elapsed.js";
 import { agoPhrase } from "../shell-parts.js";
-import { isRtl, locale, num, t, tWindow } from "../i18n.js";
+import { isRtl, latinDigits, locale, num, t, tWindow } from "../i18n.js";
 import { Switch } from "./Switch.jsx";
-import { UsersSection } from "./UsersSection.jsx";
 
 // Team management (server team.mjs): people, everyone's usage, the audit log and the defaults for new
 // people. The owner and admins see it; an admin manages members and viewers, the owner everyone.
@@ -134,23 +133,9 @@ export function LineTabs({ label, tabs, value, onChange, className = "" }) {
   );
 }
 
-const TABS = [
-  { id: "people", icon: Users, label: () => t("افراد") },
-  { id: "usage", icon: Activity, label: () => t("مصرف") },
-  { id: "audit", icon: History, label: () => t("گزارش تغییرات") },
-  { id: "defaults", icon: SlidersHorizontal, label: () => t("پیش‌فرض افراد تازه") },
-];
-
-export function TeamSection() {
-  const [tab, setTab] = useState("people");
-  return (
-    <div className="space-y-5">
-      <LineTabs label={t("تیم")} tabs={TABS} value={tab} onChange={setTab} />
-      <div key={tab} className="g-page-in">
-        {tab === "people" ? <UsersSection /> : tab === "usage" ? <UsageDashboard /> : tab === "audit" ? <AuditLog /> : <div className="space-y-5"><DefaultsEditor /><TelegramAppCard /></div>}
-      </div>
-    </div>
-  );
+/** «تیم → پیش‌فرض‌ها»: the access and limits new people start with, and the install's Telegram app. */
+export function TeamDefaults() {
+  return <div className="space-y-5"><DefaultsEditor /><TelegramAppCard /></div>;
 }
 
 function Stat({ label, value, sub }) {
@@ -350,7 +335,8 @@ export function EffortChoice({ value, onChange }) {
   );
 }
 
-const numberOrNull = (v) => (v === "" || v == null ? null : Math.max(0, Math.floor(Number(v))));
+// Typed in either digit set, shown in the UI's own (Persian digits in Persian).
+const numberOrNull = (v) => (latinDigits(v) === "" ? null : Number(latinDigits(v)));
 export const fieldClass = "h-11 w-full rounded-xl border bg-background px-3 text-sm outline-none transition-colors focus:border-primary focus-visible:ring-2 focus-visible:ring-primary/20";
 export function CapFields({ value, onChange }) {
   const caps = [["dailyTokens", t("سقف توکن ۲۴ ساعت")], ["weeklyTokens", t("سقف توکن ۷ روز")], ["maxConcurrent", t("حداکثر کار هم‌زمان")]];
@@ -359,7 +345,7 @@ export function CapFields({ value, onChange }) {
       {caps.map(([key, label]) => (
         <label key={key} className="block min-w-0">
           <span className="mb-1 block truncate text-xs text-muted-foreground">{label}</span>
-          <input type="number" min={0} inputMode="numeric" dir="ltr" value={value[key] ?? ""} placeholder={t("بی‌سقف")} onChange={(e) => onChange({ ...value, [key]: numberOrNull(e.target.value) })} className={`${fieldClass} tabular-nums`} />
+          <input type="text" inputMode="numeric" autoComplete="off" dir="ltr" value={value[key] == null ? "" : num(value[key])} placeholder={t("بی‌سقف")} onChange={(e) => onChange({ ...value, [key]: numberOrNull(e.target.value) })} className={`${fieldClass} tabular-nums`} />
           <span className="mt-1 block h-4 text-[11px] text-muted-foreground">{value[key] && key !== "maxConcurrent" ? compact(value[key]) : ""}</span>
         </label>
       ))}
