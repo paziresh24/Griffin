@@ -208,3 +208,51 @@ test("upgrade: a board of 300 rows collapses to a few decisions, once", () => {
     done();
   }
 });
+
+// The upgrade on a colleague's install: everything but the board's own two kv rows is left as it was, rows the
+// runner would not continue (archived chat, AUTO_CONTINUE off) stay on the board, other kinds are untouched.
+test("upgrade: the clean-up touches only answered drafts and limit failures it can retry", () => {
+  const snapshot = (store) => {
+    const tables = store.db.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'").all().map((r) => r.name);
+    const counts = Object.fromEntries(tables.map((t) => [t, store.db.prepare(`SELECT count(*) AS n FROM "${t}"`).get().n]));
+    const kv = store.db.prepare("SELECT key, value FROM kv WHERE key NOT IN ('tgwaiting', 'limit-resume') AND key NOT LIKE 'inbox-migrated:%' ORDER BY key").all();
+    return { counts: { ...counts, kv: undefined }, kv };
+  };
+  for (const resume of [true, false]) {
+    const { store, done } = setup();
+    try {
+      const now = Date.now();
+      const at = (min) => new Date(now - min * 60_000).toISOString();
+      const limit = "خطا: You've hit your weekly limit · resets Dec 22, 9am (Europe/Dublin)";
+      const live = store.createChat({ title: "👤 بیگی", caller: "team" });
+      const shut = store.createChat({ title: "👤 صدر", caller: "team" });
+      store.updateChat(shut.id, { archived: true });
+      store.appendEvent(live.id, null, "user", { text: "«بیگی» (#7): پایپ‌لاین فیله" });
+      const job = store.createJob({ name: "دیده‌بان دیسک", prompt: "x", triggerType: "cron" });
+      store.createNote({ text: "بعداً", chatId: live.id });
+      store.setKv(`kept:${live.id}`, [{ id: "k", message: { text: "سلام", from: { kind: "colleague" } }, fails: 0 }]);
+      store.setKv("tg:global", job.id);
+      const waiting = [
+        { id: "d1", kind: "draft", reason: "owner_replied", chatId: live.id, text: "جوابش را خودم دادم", at: at(5) },
+        { id: "d2", kind: "draft", op: "edit", reason: "owner_replied", chatId: live.id, text: "ویرایش", at: at(5) },
+        { id: "d3", kind: "draft", reason: "paused", chatId: live.id, text: "نگه‌داشته", at: at(5) },
+        { id: "f1", kind: "failed", chatId: live.id, text: limit, at: at(10) },
+        { id: "f2", kind: "failed", chatId: shut.id, text: limit, at: at(10) },
+        { id: "f3", kind: "failed", chatId: live.id, text: "خطا: ECONNRESET", at: at(10) },
+        { id: "f4", kind: "failed", chatId: live.id, text: limit, at: at(60 * 24 * 30) },
+        { id: "b1", kind: "brake", chatId: live.id, text: "ترمز", at: at(1) },
+      ];
+      store.setKv("tgwaiting", waiting);
+      const before = snapshot(store);
+      const result = migrateInbox(store, now, { retry: resume });
+      assert.deepEqual(snapshot(store), before, "no other row of the database changed");
+      const left = store.getKv("tgwaiting").map((w) => w.id);
+      assert.deepEqual(left, resume ? ["d3", "f2", "f3", "f4", "b1"] : ["d3", "f1", "f2", "f3", "f4", "b1"]);
+      assert.deepEqual(result, { dropped: 2, queued: resume ? 1 : 0 });
+      assert.deepEqual(Object.keys(store.getKv("limit-resume") || {}), resume ? [live.id] : []);
+      assert.equal(migrateInbox(store, now, { retry: resume }), null, "only once");
+    } finally {
+      done();
+    }
+  }
+});

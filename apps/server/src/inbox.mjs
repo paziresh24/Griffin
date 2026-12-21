@@ -251,7 +251,7 @@ export function buildInbox({ store, asks, isActive = () => false, nameOf = (id) 
  * spread out so they do not all go at once. Older rows are left alone and show under «older». Runs once.
  */
 export const INBOX_MIGRATION_KEY = "inbox-migrated:2026-12-21";
-export function migrateInbox(store, now = Date.now()) {
+export function migrateInbox(store, now = Date.now(), { retry = true } = {}) {
   if (store.getKv(INBOX_MIGRATION_KEY)) return null;
   const waiting = store.getKv("tgwaiting") || [];
   const resume = { ...(store.getKv(LIMIT_RESUME_KEY) || {}) };
@@ -259,7 +259,8 @@ export function migrateInbox(store, now = Date.now()) {
   let queued = 0;
   const left = waiting.filter((w) => {
     if (w.kind === "draft" && w.reason === "owner_replied") return (dropped += 1), false;
-    if (w.kind !== "failed" || !isLimitError(w.text) || now - time(w.at) > INBOX_MAX_AGE_MS || !store.getChat(w.chatId)) return true;
+    // AUTO_CONTINUE off, or a chat the runner would not continue (archived): the row stays, nothing is lost.
+    if (!retry || w.kind !== "failed" || !isLimitError(w.text) || now - time(w.at) > INBOX_MAX_AGE_MS || !store.getChat(w.chatId) || store.getChat(w.chatId).archived) return true;
     if (!(w.chatId in resume)) {
       const reset = resetFromText(w.text, now);
       resume[w.chatId] = { at: Math.max(reset || now, now) + 60_000 + queued * 30_000, tries: 0 };
