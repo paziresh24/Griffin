@@ -5,6 +5,7 @@ import { OWNER } from "./persona.mjs";
 // quota, in agent_profiles.meta.callers["peer:<user>"], so every setting is per agent × colleague.
 import { kindOf, splitModel } from "./providers/ids.mjs";
 import { ownerTimeZone } from "./token-usage.mjs";
+import { currentLang, tr } from "./i18n.mjs";
 
 export const HOUR_MS = 60 * 60_000;
 export const DAY_MS = 24 * HOUR_MS;
@@ -29,14 +30,23 @@ export const PEER_DEFAULT_LIMITS = {
   messages: {},
 };
 
-export const DEFAULT_PEER_MESSAGES = {
+// i18n-dynamic-start
+const DEFAULT_TEXTS = {
   overBudget:
-    `سقف مصرف شما پر شده است ({window}: {used} از {limit} توکن). درخواست اجرا نشد. بعد از {retryAt} دوباره بفرستید، یا از ${OWNER.nameFa} بخواهید سقف را بالا ببرد.`,
+    "سقف مصرف شما پر شده است ({window}: {used} از {limit} توکن). درخواست اجرا نشد. بعد از {retryAt} دوباره بفرستید، یا از {owner} بخواهید سقف را بالا ببرد.",
   unavailable:
-    `الان به سرویس هوش مصنوعی دسترسی نیست و درخواست پردازش نشد. چند دقیقهٔ دیگر دوباره بفرستید؛ اگر ادامه داشت به ${OWNER.nameFa} خبر بدهید.`,
+    "الان به سرویس هوش مصنوعی دسترسی نیست و درخواست پردازش نشد. چند دقیقهٔ دیگر دوباره بفرستید؛ اگر ادامه داشت به {owner} خبر بدهید.",
 };
 
 const WINDOW_LABEL = { hourly: "سقف یک ساعت", daily: "سقف ۲۴ ساعت" };
+// i18n-dynamic-end
+
+/** The default texts in the current language ({window}, {used}, {limit}, {retryAt} left for fillMessage). */
+export function defaultPeerMessages() {
+  const owner = currentLang() === "en" ? OWNER.name : OWNER.nameFa;
+  return Object.fromEntries(Object.entries(DEFAULT_TEXTS).map(([key, text]) => [key, tr(text, { owner })]));
+}
+export const DEFAULT_PEER_MESSAGES = defaultPeerMessages();
 
 const cap = (v) => (Number.isFinite(v) && v > 0 ? Math.floor(v) : null);
 
@@ -49,13 +59,14 @@ export function peerSettings(profile, caller) {
   const listed = Array.isArray(entry.models) ? entry.models.filter((m) => typeof m === "string" && m) : [];
   const budget = "budget" in entry ? entry.budget || {} : PEER_DEFAULT_LIMITS.budget;
   const messages = entry.messages || {};
+  const defaults = defaultPeerMessages();
   return {
     model,
     models: listed.length ? listed : model ? [model] : [],
     budget: { hourly: cap(budget.hourly), daily: cap(budget.daily) },
     messages: {
-      overBudget: String(messages.overBudget || "").trim() || DEFAULT_PEER_MESSAGES.overBudget,
-      unavailable: String(messages.unavailable || "").trim() || DEFAULT_PEER_MESSAGES.unavailable,
+      overBudget: String(messages.overBudget || "").trim() || defaults.overBudget,
+      unavailable: String(messages.unavailable || "").trim() || defaults.unavailable,
     },
   };
 }
@@ -106,9 +117,9 @@ export function overBudget(store, settings, { caller, agent, now = Date.now() })
 }
 
 export function overBudgetText(settings, over) {
-  const retry = new Date(over.retryAt).toLocaleString("fa-IR", { timeZone: ownerTimeZone(), dateStyle: "short", timeStyle: "short" });
+  const retry = new Date(over.retryAt).toLocaleString(currentLang() === "fa" ? "fa-IR" : "en-US", { timeZone: ownerTimeZone(), dateStyle: "short", timeStyle: "short" });
   return fillMessage(settings.messages.overBudget, {
-    window: WINDOW_LABEL[over.window] || over.window,
+    window: WINDOW_LABEL[over.window] ? tr(WINDOW_LABEL[over.window]) : over.window,
     used: over.used.toLocaleString("en-US"),
     limit: over.limit.toLocaleString("en-US"),
     retryAt: retry,

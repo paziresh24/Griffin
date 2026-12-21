@@ -7,10 +7,13 @@
 // limit is remembered per pool («family»), not per account.
 
 import { execFile } from "node:child_process";
+import { tr } from "./i18n.mjs";
 
 export const AGY_FAMILIES = ["gemini", "claude"];
+// i18n-dynamic-start
 const FAMILY_NAME = { gemini: "Gemini", claude: "Claude و GPT" };
-export const agyFamilyName = (family) => FAMILY_NAME[family] || family;
+// i18n-dynamic-end
+export const agyFamilyName = (family) => (FAMILY_NAME[family] ? tr(FAMILY_NAME[family]) : family);
 
 /** Which pool a model id draws from: Claude and GPT models share one, everything else (Gemini, Orchestrator) the other. */
 export function agyFamilyOf(model) {
@@ -43,7 +46,7 @@ export function parseAgyUsage(text) {
 export function agyUsageWindows(parsed) {
   const rows = [];
   for (const family of AGY_FAMILIES) {
-    for (const [key, label] of [["fiveHour", "۵ ساعته"], ["weekly", "هفتگی"]]) {
+    for (const [key, label] of [["fiveHour", tr("۵ ساعته")], ["weekly", tr("هفتگی")]]) {
       const w = parsed?.[family]?.[key];
       if (!w) continue;
       const used = Math.round((100 - w.remaining) * 10) / 10;

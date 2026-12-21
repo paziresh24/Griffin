@@ -31,6 +31,7 @@ const ADD_ONLY = /^apps\/server\/src\/agents\/registry\.mjs$/;
 const ADDED_NAME_LINE = /^\+\s*("[a-z][a-z0-9_]{0,63}",\s*)+$/;
 const NEVER_ADDED = /"(debug_exec|ssh_exec|kube_(exec|secret|copy_secret|create|delete)|infisical_[a-z_]+|pg_query|git_push|gitlab_(propose|mr|pipeline|project_member)|mikrotik_[a-z_]+|mcp_server_[a-z_]+|engine_manage|connection_manage|app_settings_set|telegram_[a-z_]+|agent_[a-z_]+|self_fix|jobs_[a-z_]+|chrome_[a-z_]+|arvan_[a-z_]+|nsin_[a-z_]+|vcenter_[a-z_]+|cnpg_[a-z_]+|incident_source_set)"/;
 
+// i18n-ignore-start: reasons go into a model tool result
 /** Why a diff (gitlab_mr_changes files) may not be merged by an agent, or null. */
 export function protectedTouch(files = []) {
   const hit = files.filter((f) => [f.path, f.oldPath].some((p) => p && PROTECTED.some((re) => re.test(p))));
@@ -47,3 +48,4 @@ export function protectedTouch(files = []) {
   }
   return null;
 }
+// i18n-ignore-end

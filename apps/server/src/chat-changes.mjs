@@ -1,6 +1,7 @@
 // «تغییرات» and «ترمینال» beside a chat: what the chat's own worktree changed against the branch it
 // came from (committed or not), and one command at a time run in that folder.
 
+import { tr } from "./i18n.mjs";
 import { execFile } from "node:child_process";
 import path from "node:path";
 
@@ -64,5 +65,5 @@ export async function chatTerminalRun(dir, { command, cwd }) {
   const inside = cwd && (path.resolve(cwd) === dir || path.resolve(cwd).startsWith(`${dir}${path.sep}`));
   const env = { PATH: process.env.PATH, HOME: process.env.HOME, LANG: process.env.LANG || "C.UTF-8", TERM: "dumb" };
   const result = await run("bash", ["-c", command], { cwd: inside ? path.resolve(cwd) : dir, env, timeout: TERMINAL_TIMEOUT_MS, maxBuffer: MAX_OUTPUT });
-  return { stdout: result.stdout, stderr: result.timedOut ? `${result.stderr}\n[متوقف شد: بیشتر از ${TERMINAL_TIMEOUT_MS / 1000} ثانیه طول کشید]` : result.stderr, code: result.code };
+  return { stdout: result.stdout, stderr: result.timedOut ? `${result.stderr}\n${tr("[متوقف شد: بیشتر از {seconds} ثانیه طول کشید]", { seconds: TERMINAL_TIMEOUT_MS / 1000 })}` : result.stderr, code: result.code };
 }

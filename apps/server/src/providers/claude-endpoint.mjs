@@ -288,7 +288,7 @@ export async function syntheticQuota(key, { fetchImpl = fetch, now = Date.now() 
     status: 200,
     windows: [
       {
-        label: "هفتگی",
+        label: "هفتگی", // i18n-ignore: window label matched by accounting.mjs
         used: row.used,
         limit: row.total,
         remaining: row.remaining,
@@ -311,7 +311,7 @@ export async function zaiQuota(baseUrl, key, fetchImpl = fetch) {
   if (!response.ok) return { ok: false, status: response.status, windows: [] };
   const limits = (await response.json())?.data?.limits || [];
   // Observed (pro plan): unit 3 + number 5 = the 5-hour window, unit 6 + number 1 = weekly.
-  const label = (l) => (l.unit === 3 ? `${l.number} ساعته` : l.unit === 6 ? (l.number === 1 ? "هفتگی" : `${l.number} هفته`) : l.unit === 5 ? "روزانه" : `${l.number}×${l.unit}`);
+  const label = (l) => (l.unit === 3 ? `${l.number} ساعته` : l.unit === 6 ? (l.number === 1 ? "هفتگی" : `${l.number} هفته`) : l.unit === 5 ? "روزانه" : `${l.number}×${l.unit}`); // i18n-ignore: window labels matched by accounting.mjs (web translates)
   return {
     ok: true,
     status: response.status,

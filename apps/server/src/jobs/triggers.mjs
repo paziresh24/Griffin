@@ -1,4 +1,5 @@
 import { randomBytes } from "node:crypto";
+import { tr } from "../i18n.mjs";
 import { DEFAULT_TZ, formatDuration, nextCron, nextInterval, parseCron, parseDuration } from "./cron.mjs";
 
 // What can start a job. Today: a schedule, or the owner pressing "run now". A new kind only has to
@@ -9,6 +10,7 @@ import { DEFAULT_TZ, formatDuration, nextCron, nextInterval, parseCron, parseDur
 
 export class TriggerError extends Error {}
 
+// i18n-dynamic-start: trigger labels, tr() in triggerKinds
 export const TRIGGERS = {
   schedule: {
     label: "زمان‌بندی",
@@ -17,7 +19,7 @@ export const TRIGGERS = {
       try {
         new Intl.DateTimeFormat("en-US", { timeZone: tz });
       } catch {
-        throw new TriggerError(`منطقهٔ زمانی «${tz}» معتبر نیست`);
+        throw new TriggerError(tr("منطقهٔ زمانی «{tz}» معتبر نیست", { tz }));
       }
       if (config.cron) {
         try {
@@ -36,7 +38,7 @@ export const TRIGGERS = {
     },
     describe(config) {
       if (config.cron) return `cron ${config.cron}`;
-      return `هر ${formatDuration(parseDuration(config.every))}`;
+      return tr("هر {duration}", { duration: formatDuration(parseDuration(config.every)) });
     },
     nextAt(config, from) {
       return config.cron ? nextCron(config.cron, from, config.tz) : nextInterval(parseDuration(config.every), from, config.tz);
@@ -46,10 +48,11 @@ export const TRIGGERS = {
   manual: {
     label: "فقط دستی",
     validate: () => ({}),
-    describe: () => "فقط وقتی خودت اجرا کنی",
+    describe: () => tr("فقط وقتی خودت اجرا کنی"),
     nextAt: () => null,
   },
 };
+// i18n-dynamic-end
 
 // An event from outside (a support system saying «a user wrote»). The URL token is the credential
 // (like an incident webhook source). Only the listed `fields` of the body ever reach the agent — as
@@ -63,7 +66,9 @@ export const TRIGGERS = {
 //   maxConcurrent  runs of this job at once (1..10)
 const PATH = /^[A-Za-z0-9_]+(\.[A-Za-z0-9_]+){0,4}$/;
 TRIGGERS.webhook = {
+  // i18n-dynamic-start: label, tr() in triggerKinds
   label: "رویداد (وبهوک)",
+  // i18n-dynamic-end
   validate(config = {}) {
     const token = typeof config.token === "string" && /^[A-Za-z0-9_-]{24,64}$/.test(config.token) ? config.token : randomBytes(24).toString("base64url");
     const fields = (Array.isArray(config.fields) ? config.fields : []).map(String).filter((f) => PATH.test(f)).slice(0, 8);
@@ -76,13 +81,14 @@ TRIGGERS.webhook = {
     const n = Math.round(Number(config.maxConcurrent));
     return { token, fields, keyField, actions, match, maxConcurrent: Number.isFinite(n) ? Math.min(10, Math.max(1, n)) : 3 };
   },
-  describe: (config) => `با هر رویداد وبهوک${config?.actions?.length ? ` (${config.actions.join("، ")})` : ""}`,
+  describe: (config) =>
+    config?.actions?.length ? tr("با هر رویداد وبهوک ({actions})", { actions: config.actions.join(tr("، ")) }) : tr("با هر رویداد وبهوک"),
   nextAt: () => null,
 };
 
 export function validateTrigger(type, config) {
   const trigger = TRIGGERS[type];
-  if (!trigger) throw new TriggerError(`تریگر «${type}» را نمی‌شناسم`);
+  if (!trigger) throw new TriggerError(tr("تریگر «{type}» را نمی‌شناسم", { type }));
   return trigger.validate(config || {});
 }
 
@@ -105,5 +111,5 @@ export function nextTriggerAt(type, config, from = new Date()) {
 }
 
 export function triggerKinds() {
-  return Object.entries(TRIGGERS).map(([type, t]) => ({ type, label: t.label }));
+  return Object.entries(TRIGGERS).map(([type, t]) => ({ type, label: tr(t.label) }));
 }

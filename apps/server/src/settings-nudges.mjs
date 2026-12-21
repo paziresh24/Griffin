@@ -11,6 +11,7 @@
 // page's blank space and selected text, not a setting anyone could turn.
 //
 // At most one card a week; one the owner put off («بعداً») or applied does not come back for 60 days.
+import { tr } from "./i18n.mjs";
 import { describePick } from "./settings-suggest.mjs";
 
 export const NUDGES_CONFIG = "SETTINGS_NUDGES";
@@ -22,9 +23,9 @@ const DAY = 86_400_000;
 const DOUBLE_GAP_MS = 20_000;
 
 export const RULES = [
-  { id: "limit", entry: "set:AUTO_CONTINUE", value: "on", min: 3, why: (n) => `این هفته ${n} بار گفتگو به سقف خورد و منتظر ماند تا دوباره بنویسید؛ با این کلید بعد از باز شدن سقف خودش ادامه می‌دهد.` },
-  { id: "double", entry: "set:ENTER_KEY", value: "shiftEnter", min: 5, why: (n) => `این هفته ${n} بار پیامی را چند ثانیه بعد از پیام قبلی فرستادید؛ اگر اینتر پیام را زود می‌فرستد، با این گزینه اینتر فقط خط بعد می‌رود.` },
-  { id: "queued", entry: "set:CLAUDE_STEER", value: "on", min: 5, why: (n) => `این هفته ${n} پیام شما تا تمام شدن کار در صف ماند؛ با این کلید پیام وسط کار همان لحظه به ایجنت می‌رسد.` },
+  { id: "limit", entry: "set:AUTO_CONTINUE", value: "on", min: 3, why: (n) => tr("این هفته {n} بار گفتگو به سقف خورد و منتظر ماند تا دوباره بنویسید؛ با این کلید بعد از باز شدن سقف خودش ادامه می‌دهد.", { n }) },
+  { id: "double", entry: "set:ENTER_KEY", value: "shiftEnter", min: 5, why: (n) => tr("این هفته {n} بار پیامی را چند ثانیه بعد از پیام قبلی فرستادید؛ اگر اینتر پیام را زود می‌فرستد، با این گزینه اینتر فقط خط بعد می‌رود.", { n }) },
+  { id: "queued", entry: "set:CLAUDE_STEER", value: "on", min: 5, why: (n) => tr("این هفته {n} پیام شما تا تمام شدن کار در صف ماند؛ با این کلید پیام وسط کار همان لحظه به ایجنت می‌رسد.", { n }) },
 ];
 
 // The first event of the window: ids grow with time, so a binary search on the primary key, not a scan.

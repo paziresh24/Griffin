@@ -2,6 +2,7 @@
 // transfer and sharing between the people of this install, and the audit log of who changed what.
 // The owner is not a row: the install's owner token / login cookie. Every app user (app_users) has a
 // role — admin, member or viewer — and a policy (sections and tool classes turned off, caps).
+import { tr } from "./i18n.mjs";
 import { BROWSER_TOOL_NAMES } from "./browser-names.mjs";
 import { TEAM_TOOL_NAMES } from "./agents/profiles.mjs";
 import { EFFORTS } from "./providers/ids.mjs";
@@ -211,16 +212,16 @@ function createTeam(store) {
     /** The caps of one person, before any chat exists (a new chat): throws CapError, else returns their policy. */
     admitUser(userId, { chatId = null, isActive = () => false, now = Date.now() } = {}) {
       const row = store.getAppUser(userId);
-      if (!row || !row.enabled) throw new CapError("disabled", "این حساب غیرفعال است.", "This account is disabled.");
-      if (row.role === "viewer") throw new CapError("viewer", "نقش «بیننده» فقط می‌خواند و کار تازه شروع نمی‌کند.", "Viewers can read but not start runs.");
+      if (!row || !row.enabled) throw new CapError("disabled", tr("این حساب غیرفعال است."), "This account is disabled.");
+      if (row.role === "viewer") throw new CapError("viewer", tr("نقش «بیننده» فقط می‌خواند و کار تازه شروع نمی‌کند."), "Viewers can read but not start runs.");
       const policy = policyOf(row);
       if (policy.liftedUntil && Date.parse(policy.liftedUntil) > now) return policy;
       const over = (cap, ms) => cap != null && team.tokensSince(userId, ms, now) >= cap;
-      if (over(policy.dailyTokens, DAY)) throw new CapError("daily", "سقف مصرف ۲۴ ساعت گذشتهٔ شما پر شده است. مدیر تیم می‌تواند همین حالا سقف را بردارد یا بالا ببرد.", "You reached your token limit for the last 24 hours. A team admin can lift or raise it right away.");
-      if (over(policy.weeklyTokens, 7 * DAY)) throw new CapError("weekly", "سقف مصرف هفتهٔ گذشتهٔ شما پر شده است. مدیر تیم می‌تواند همین حالا سقف را بردارد یا بالا ببرد.", "You reached your token limit for the last 7 days. A team admin can lift or raise it right away.");
+      if (over(policy.dailyTokens, DAY)) throw new CapError("daily", tr("سقف مصرف ۲۴ ساعت گذشتهٔ شما پر شده است. مدیر تیم می‌تواند همین حالا سقف را بردارد یا بالا ببرد."), "You reached your token limit for the last 24 hours. A team admin can lift or raise it right away.");
+      if (over(policy.weeklyTokens, 7 * DAY)) throw new CapError("weekly", tr("سقف مصرف هفتهٔ گذشتهٔ شما پر شده است. مدیر تیم می‌تواند همین حالا سقف را بردارد یا بالا ببرد."), "You reached your token limit for the last 7 days. A team admin can lift or raise it right away.");
       if (policy.maxConcurrent != null && !(chatId && isActive(chatId))) {
         const running = team.rootChatsOf(userId).filter((id) => isActive(id)).length;
-        if (running >= policy.maxConcurrent) throw new CapError("concurrent", `حداکثر ${policy.maxConcurrent} کار هم‌زمان برای شما باز است؛ صبر کنید یکی تمام شود.`, `You can run at most ${policy.maxConcurrent} chats at once; wait for one to finish.`);
+        if (running >= policy.maxConcurrent) throw new CapError("concurrent", tr("حداکثر {max} کار هم‌زمان برای شما باز است؛ صبر کنید یکی تمام شود.", { max: policy.maxConcurrent }), `You can run at most ${policy.maxConcurrent} chats at once; wait for one to finish.`);
       }
       return policy;
     },
@@ -276,7 +277,7 @@ function createTeam(store) {
      * touched, and nothing the recipient runs reads the sharer's files.
      */
     continueShared(parent, userId) {
-      const chat = store.createChat({ title: `ادامهٔ «${String(parent.title || "").slice(0, 100)}»`, model: parent.model || null, mode: parent.mode === "plan" ? "plan" : "auto", agent: parent.agent, provider: parent.provider, caller: `user:${userId}`, userId });
+      const chat = store.createChat({ title: tr("ادامهٔ «{title}»", { title: String(parent.title || "").slice(0, 100) }), model: parent.model || null, mode: parent.mode === "plan" ? "plan" : "auto", agent: parent.agent, provider: parent.provider, caller: `user:${userId}`, userId });
       for (const turn of store.priorTurns(parent.id, { withData: true })) {
         if (turn.role === "user") store.appendEvent(chat.id, null, "user", { text: turn.content, images: 0 });
         else addTurn(store, chat.id, null, turn.content);
@@ -355,13 +356,13 @@ export function registerTeamRoutes(app, { store, readJson, isActive = () => fals
     return c.json({ notices: list });
   });
   // Names to share with or transfer to: everyone enabled on this install, the owner first.
-  app.get("/api/team/people", (c) => c.json({ people: [{ id: "owner", displayName: "مالک نصب", role: "owner", enabled: true }, ...store.listAppUsers().filter((r) => r.enabled).map(person)] }));
+  app.get("/api/team/people", (c) => c.json({ people: [{ id: "owner", displayName: tr("مالک نصب"), role: "owner", enabled: true }, ...store.listAppUsers().filter((r) => r.enabled).map(person)] }));
 
   app.get("/api/team/usage", async (c) => {
     if (!manager(c)) return c.json({ error: "owner or admin access required" }, 403);
     const known = await plans();
     const people = [
-      { id: null, displayName: "مالک نصب", role: "owner", enabled: true, ...team.summary(null), windows: team.windowShares(null, known), active: null, policy: null },
+      { id: null, displayName: tr("مالک نصب"), role: "owner", enabled: true, ...team.summary(null), windows: team.windowShares(null, known), active: null, policy: null },
       ...store.listAppUsers().map((row) => ({ ...person(row), lastLoginAt: row.last_login_at || null, policy: policyOf(row), ...team.summary(row.id), windows: team.windowShares(row.id, known), active: activeOf(row.id) })),
     ];
     return c.json({ people, install: { day: team.installTokens(DAY), week: team.installTokens(7 * DAY), month: team.installTokens(30 * DAY) } });
@@ -394,7 +395,7 @@ export function registerTeamRoutes(app, { store, readJson, isActive = () => fals
     if (grantee !== "*" && (!target || target.id === chat.user_id)) return c.json({ error: "unknown person" }, 400);
     team.share(chat.id, grantee, access, actorOf(c)?.id || "owner");
     team.audit(actorOf(c), "chat.share", grantee === "*" ? "*" : target.id, { chatId: chat.id, access });
-    if (target) notify(store, target.id, `گفتگوی «${chat.title}» با شما به اشتراک گذاشته شد.`, chat.id);
+    if (target) notify(store, target.id, tr("گفتگوی «{title}» با شما به اشتراک گذاشته شد.", { title: chat.title }), chat.id);
     return c.json({ shares: team.sharesOf(chat.id) }, 201);
   });
   app.delete("/api/team/chats/:id/shares/:grantee", (c) => {
@@ -416,26 +417,26 @@ export function registerTeamRoutes(app, { store, readJson, isActive = () => fals
     const fromRow = fromId ? store.getAppUser(fromId) : null;
     const allowed = role === "owner" || (actor && fromId === actor.id && role !== "viewer") || (role === "admin" && fromRow && fromRow.role !== "admin");
     if (!allowed) return c.json({ error: "chat not found" }, 404);
-    if (isActive(chat.id)) return c.json({ error: "این گفتگو در حال کار است؛ بعد از تمام شدن منتقل کنید." }, 409);
+    if (isActive(chat.id)) return c.json({ error: tr("این گفتگو در حال کار است؛ بعد از تمام شدن منتقل کنید.") }, 409);
     const body = await readJson(c);
     const to = String(body?.to || "");
     let toId = null;
     if (to === "owner") {
-      if (role !== "owner") return c.json({ error: "فقط مالک نصب گفتگو را به خودش منتقل می‌کند." }, 403);
+      if (role !== "owner") return c.json({ error: tr("فقط مالک نصب گفتگو را به خودش منتقل می‌کند.") }, 403);
     } else {
       const dest = store.getAppUser(to);
       if (!dest || !dest.enabled) return c.json({ error: "unknown person" }, 400);
-      if (dest.role === "viewer") return c.json({ error: "گفتگو را نمی‌شود به «بیننده» داد؛ او کار شروع نمی‌کند." }, 400);
+      if (dest.role === "viewer") return c.json({ error: tr("گفتگو را نمی‌شود به «بیننده» داد؛ او کار شروع نمی‌کند.") }, 400);
       toId = dest.id;
     }
     if (toId === fromId) return c.json({ error: "already theirs" }, 400);
     team.transfer(chat.id, toId);
-    const fromName = fromRow?.display_name || "مالک نصب";
-    const toName = toId ? store.getAppUser(toId).display_name : "مالک نصب";
-    store.appendEvent(chat.id, null, "note", { text: `این گفتگو از ${fromName} به ${toName} منتقل شد.` });
+    const fromName = fromRow?.display_name || tr("مالک نصب");
+    const toName = toId ? store.getAppUser(toId).display_name : tr("مالک نصب");
+    store.appendEvent(chat.id, null, "note", { text: tr("این گفتگو از {from} به {to} منتقل شد.", { from: fromName, to: toName }) });
     team.audit(actor, "chat.transfer", toId || "owner", { chatId: chat.id, from: fromId || "owner", title: String(chat.title || "").slice(0, 80) });
-    notify(store, toId, `گفتگوی «${chat.title}» به شما منتقل شد.`, chat.id);
-    notify(store, fromId, `گفتگوی «${chat.title}» به ${toName} منتقل شد.`);
+    notify(store, toId, tr("گفتگوی «{title}» به شما منتقل شد.", { title: chat.title }), chat.id);
+    notify(store, fromId, tr("گفتگوی «{title}» به {to} منتقل شد.", { title: chat.title, to: toName }));
     return c.json({ chat: publicChat(store, store.getChat(chat.id)) });
   });
 

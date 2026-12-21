@@ -17,6 +17,8 @@
 // column named in `compare` is appended to the summary. created_at is read with timezoneOffset
 // because a wall-clock timestamp with no zone is otherwise read as UTC.
 
+import { tr } from "../i18n.mjs";
+
 const COLUMN = /^[A-Za-z_][A-Za-z0-9_]{0,62}$/;
 
 export function visitSql({ table, compare = [] }) {
@@ -48,7 +50,7 @@ export function businessAlerts(row, { now = new Date(), staleMinutes = 40, timez
     });
   } else if (truthy(row.alerted)) {
     const reason = String(row.alert_reason || "").trim();
-    const numbers = compare.filter((c) => row[c] !== undefined).map((c) => `${c} ${row[c]}`).join("، ");
+    const numbers = compare.filter((c) => row[c] !== undefined).map((c) => `${c} ${row[c]}`).join(tr("، "));
     alerts.push({
       ...base,
       alertname: "BusinessSignalDrop",

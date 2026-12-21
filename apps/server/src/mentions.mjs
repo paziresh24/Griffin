@@ -3,6 +3,7 @@
 // chats written as @«title» (chat_read / chat_send). Never the chat's own agent, the mother agent or the
 // chat itself; a chat that is not one of the owner's own is never named.
 import { chatHandleTitle, chatMentionTitles, findMentions, mentionNote } from "@griffin/timeline";
+import { tr } from "./i18n.mjs";
 import { DEFAULT_AGENT } from "./agents/registry.mjs";
 import { isOwnerChat } from "./owner-chat-tools.mjs";
 
@@ -13,7 +14,7 @@ export function createMentionNote({ store, network = { list: () => [] } }) {
     const self = chat?.agent || DEFAULT_AGENT;
     const own = (store.listAgentProfiles?.() || [])
       .filter((p) => p.id !== DEFAULT_AGENT && p.id !== self)
-      .map((p) => ({ kind: "agent", id: p.id, name: p.label || p.id, domain: p.domain || "" }));
+      .map((p) => ({ kind: "agent", id: p.id, name: p.label || p.id, domain: tr(p.domain || "") }));
     const agents = [...own, ...network.list().filter((a) => a.connected)];
     const titles = chatMentionTitles(t);
     // A title two chats share means the newest of them (the list he picked from is newest first).

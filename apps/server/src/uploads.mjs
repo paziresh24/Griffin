@@ -2,6 +2,7 @@
 // each piece is answered once it is on disk, so the bar on the file shows what really reached the
 // server (a browser's own upload progress only counts bytes handed to the network). The message then
 // names them by id. A resend of the message needs them again, so they stay until they expire.
+import { tr } from "./i18n.mjs";
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
@@ -32,7 +33,7 @@ export function createUploads(dir) {
   const uploads = {
     start({ name, mimeType, size }) {
       if (!Number.isSafeInteger(size) || size <= 0) return { error: "invalid size", status: 400 };
-      if (size > MAX_KEPT_FILE_BYTES) return { error: "هر فایل حداکثر ۵۰ مگابایت می‌تواند باشد", status: 413 };
+      if (size > MAX_KEPT_FILE_BYTES) return { error: tr("هر فایل حداکثر ۵۰ مگابایت می‌تواند باشد"), status: 413 };
       fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
       sweep();
       const id = crypto.randomUUID();
@@ -67,7 +68,7 @@ export function createUploads(dir) {
       const fill = (list) => list.map((entry) => (entry?.uploadId ? uploads.read(entry.uploadId) : entry));
       const images = Array.isArray(body.images) ? fill(body.images) : body.images;
       const files = Array.isArray(body.files) ? fill(body.files) : body.files;
-      if ([...(Array.isArray(images) ? images : []), ...(Array.isArray(files) ? files : [])].includes(null)) return { error: "فایل پیوست پیدا نشد؛ دوباره پیوستش کنید" };
+      if ([...(Array.isArray(images) ? images : []), ...(Array.isArray(files) ? files : [])].includes(null)) return { error: tr("فایل پیوست پیدا نشد؛ دوباره پیوستش کنید") };
       return { ...body, images, files };
     },
   };

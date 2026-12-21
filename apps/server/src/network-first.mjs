@@ -8,7 +8,7 @@
 // agent is updating or offline — and only when the network has no path at all may Telegram be used,
 // with a stated reason.
 
-const STOP = new Set(["ربات", "بات", "ایجنت", "دستیار", "هوشمند", "خودکار", "آقای", "خانم", "دکتر", "مهندس", "استاد", "bot", "agent", "assistant", "ai", "the"]);
+const STOP = new Set(["ربات", "بات", "ایجنت", "دستیار", "هوشمند", "خودکار", "آقای", "خانم", "دکتر", "مهندس", "استاد", "bot", "agent", "assistant", "ai", "the"]); // i18n-ignore: words that parse names
 
 /** Persian/Latin name -> comparable lowercase tokens (ي/ك unified, ZWNJ and diacritics gone). */
 export function nameTokens(text) {

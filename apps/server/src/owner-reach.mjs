@@ -1,3 +1,4 @@
+// i18n-ignore-file: parses the owner's name in Persian; the rest is engine text for the model
 // «به سارا سپردم» with nothing sent to him (owner 2026-10-27: «خیلی زیاد پیام میده به بچه ها که به
 // سارا سپردم ولی نه پیام میده نه هیچی … چند تاشم گفته تصمیم با سارا است ولی چیزی نپرسیده»). A week of
 // colleague conversations had a dozen such lines to people and twenty «تصمیمش با سارا است» answers to

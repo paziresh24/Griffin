@@ -21,6 +21,6 @@ export function peerBridgeRefusal(toolName, own) {
   return (
     `Refused: «${m[1]}» is a hand-made bridge to another install's agent. When that agent needs longer than the call (it is still working, or waits for its own owner's approval), nothing brings its answer back to this chat — it is lost. ` +
     `Use ${tool} {agent, request} instead (${m[2] === "reply" ? `and ${reply} {agent, taskId, answer} to answer its question` : "find the agent id with network_agents"}): ` +
-    "its answer comes back to THIS chat by itself as «[گزارش خودکار زیرکارها — شبکهٔ ایجنت‌ها …]», so tell the asker it is in progress and end your turn. Do not retry through the bridge, Bash or curl."
+    "its answer comes back to THIS chat by itself as «[گزارش خودکار زیرکارها — شبکهٔ ایجنت‌ها …]», so tell the asker it is in progress and end your turn. Do not retry through the bridge, Bash or curl." // i18n-ignore: refusal for the model
   );
 }

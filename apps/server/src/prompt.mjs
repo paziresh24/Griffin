@@ -1,3 +1,4 @@
+// i18n-ignore-file: system prompt for the model
 import { capabilityMap } from "./capability-map.mjs";
 
 import fs from "node:fs";

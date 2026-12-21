@@ -2,6 +2,7 @@ import { OWNER_NAME } from "../owner.mjs";
 import { OWNER } from "../persona.mjs";
 import { incidentView } from "./index.mjs";
 import { DEFAULT_TZ } from "../jobs/cron.mjs";
+import { tr } from "../i18n.mjs";
 
 // Griffin's ops room: one long-lived chat per day (local time) where incident state changes arrive as
 // batched digests. Griffin is the manager here — it triages and delegates (ask_agent), it does not
@@ -19,6 +20,7 @@ const tehranDay = (d) => new Intl.DateTimeFormat("en-CA", { timeZone: DEFAULT_TZ
 const tehranTime = (iso) =>
   iso ? new Intl.DateTimeFormat("fa-IR", { timeZone: DEFAULT_TZ, hour: "2-digit", minute: "2-digit", month: "short", day: "numeric" }).format(new Date(iso)) : "—";
 
+// i18n-ignore-start: prompts and digests for the model
 export const OPS_CHARTER = `[اتاق عملیات — حالت سایه]
 این چت را لایهٔ حادثه خودکار می‌سازد، نه ${OWNER_NAME}. کسی پشت چت نیست.
 نقش تو: مدیر. آلارم‌ها را لایهٔ بدون‌LLM به «حادثه» تجمیع کرده؛ فقط تغییر وضعیت‌ها به تو می‌رسد.
@@ -74,14 +76,17 @@ export function digestMessage(allChanges, { openCount, bootstrap }) {
   lines.push(`حادثه‌های باز الان: ${openCount}.`);
   return lines.join("\n");
 }
+// i18n-ignore-end
 
 // "critical" mode reaches the owner, but only for what he would want to hear (the away watcher's bar).
 // Too many alerts for the owner to check: tell_owner is a heads-up without a question; ask_owner stays for a decision.
+// i18n-ignore-start: prompt for the model
 export const CRITICAL_RULE = `[حالت critical] حادثه‌های تازه/بدترشده (critical و warning) به تو می‌رسند. ${OWNER_NAME} آلارم‌ها را نمی‌خواند؛ تو صافی او هستی. بیشتر warningها نویز یا بی‌اقدام‌اند: فقط ثبت کن، مگر همان معیار پایین را داشته باشند.
 - مستقل راستی‌آزمایی کن (عدد واقعی، روند، اثر روی کاربر)؛ آلارم تکراریِ از قبل معلوم را فقط ثبت کن.
 - ${OWNER_NAME} باید بداند (tell_owner) وقتی: کاربر واقعاً اثر می‌بیند؛ خطر از دست رفتن داده یا بکاپ هست (بکاپ/آرشیو WAL دیتابیس حساس، S3 اصلی نزدیک پر شدن)؛ مسیر آلارم خودش کور شده؛ یا همکاری به‌زودی دربارهٔ همین به او پیام می‌دهد. یک پیام برای چند حادثهٔ هم‌ریشه، ۲–۴ خط فارسی ساده: چه شده، اثرش، عدد، و کاری که پیشنهاد می‌کنی یا در جریان است. اسم آلارم/پاد/ابزار نه.
 - اگر تصمیمی با ${OWNER_NAME} است (تغییر، هزینه، دست زدن به سیستم کسی): به‌جای tell_owner یک ask_owner کوتاه با عدد و پیشنهاد (گزینه‌ها: «انجام بده» / «فعلاً نه»).
 - نویز، آزمایشگاه خود ${OWNER_NAME}، چیز عمدی/ack‌شده، mirror بی‌اثر، و حادثه‌ای که قبلاً گفته‌ای و بدتر نشده: هیچ پیامی؛ فقط incident_update.`;
+// i18n-ignore-end
 
 // Worth a Griffin run: something new, worse, or back without a diagnosis. A flap of an incident
 // Griffin already diagnosed only rides along with the next digest (counted as flaps).
@@ -113,7 +118,7 @@ export function createOpsRoom({
     const current = store.getKv("ops_room");
     if (current?.day === day && store.getChat(current.chatId)) return store.getChat(current.chatId);
     if (current?.chatId && store.getChat(current.chatId)) store.updateChat(current.chatId, { pinned: false });
-    const chat = store.createChat({ title: `اتاق عملیات — ${day}`, agent: "griffin", caller: OPS_CALLER });
+    const chat = store.createChat({ title: tr("اتاق عملیات — {day}", { day }), agent: "griffin", caller: OPS_CALLER });
     store.updateChat(chat.id, { pinned: true });
     store.setKv("ops_room", { chatId: chat.id, day, fresh: true });
     return store.getChat(chat.id);

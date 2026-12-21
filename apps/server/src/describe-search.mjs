@@ -4,6 +4,7 @@
 // end of its latest answer (db.mjs chatDigests, one query for the list) — never whole conversations,
 // and the whole list stays under DIGEST_BUDGET characters, so a search costs a few thousand tokens on
 // the lightest model (helper-engine.mjs «title»).
+import { tr } from "./i18n.mjs";
 
 export const DIGEST_CHATS = 180; // newest chats offered to the model
 export const DIGEST_LINE = 110; // characters of a chat's first message
@@ -98,5 +99,5 @@ export function wordFallback(description, chats) {
   return scored
     .sort((a, b) => b.score - a.score || a.i - b.i)
     .slice(0, MAX_PICKS)
-    .map((r) => ({ id: r.id, reason: `کلمه‌های مشترک: ${r.hit.slice(0, 4).join("، ")}` }));
+    .map((r) => ({ id: r.id, reason: tr("کلمه‌های مشترک: {words}", { words: r.hit.slice(0, 4).join(tr("، ")) }) }));
 }

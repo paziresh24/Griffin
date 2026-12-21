@@ -2,13 +2,16 @@ import crypto from "node:crypto";
 import { markdownToPlain, markdownToTelegramHtml, splitMarkdown, withAgentFooter } from "./format.mjs";
 import { MAX_AUDIO_BYTES } from "../stt.mjs";
 import { PERSONA } from "../persona.mjs";
+import { tr, withLang } from "../i18n.mjs";
 import { withoutInertMarks, withoutInertMarksIn } from "../redact.mjs";
 
 // Telegram and Bale speak the same Bot API; only the base URL and formatting differ.
+// i18n-dynamic-start: labels, translated where shown (manager.mjs)
 export const BOT_KINDS = {
   telegram_bot: { label: "ربات تلگرام", base: "https://api.telegram.org", html: true, fileBase: "https://api.telegram.org/file" },
   bale_bot: { label: "ربات بله", base: "https://tapi.bale.ai", html: false, fileBase: "https://tapi.bale.ai/file" },
 };
+// i18n-dynamic-end
 
 export class BotApiError extends Error {
   constructor(message, { conflict = false } = {}) {
@@ -108,15 +111,26 @@ export function parseChatCallback(data) {
 export function chatMenuKeyboard(menu) {
   const rows = (menu.buttons || []).map((b) => [{ text: String(b.text).slice(0, 60), callback_data: `c:${menu.pickId}:${b.index}` }]);
   const turn = [];
-  if (menu.back) turn.push({ text: "→ قبلی", callback_data: `c:${menu.pickId}:p` });
-  if (menu.more) turn.push({ text: "بعدی ←", callback_data: `c:${menu.pickId}:n` });
+  if (menu.back) turn.push({ text: tr("→ قبلی"), callback_data: `c:${menu.pickId}:p` });
+  if (menu.more) turn.push({ text: tr("بعدی ←"), callback_data: `c:${menu.pickId}:n` });
   if (turn.length) rows.push(turn);
   return { inline_keyboard: rows };
 }
 
+/** «fa»/«en» from the sender's Telegram language_code, or undefined (install default) for the owner or none. */
+export function updateLang(update, isOwner = () => false) {
+  const from = update?.message?.from || update?.edited_message?.from || update?.callback_query?.from;
+  const chat = update?.message?.chat || update?.edited_message?.chat || update?.callback_query?.message?.chat;
+  const code = String(from?.language_code || "");
+  if (!code || isOwner(String(chat?.id ?? from?.id), from?.id ?? null)) return undefined;
+  return code.startsWith("fa") ? "fa" : code.startsWith("en") ? "en" : undefined;
+}
+
 // One running bot: receives via webhook (preferred) or getUpdates long-poll; only talks to paired chats.
 // What the writer of a voice message hears when it could not be read (bots.mjs, never the cause).
+// i18n-dynamic-start: sent as tr(VOICE_FAILED_TEXT)
 export const VOICE_FAILED_TEXT = "این پیام صوتی خوانده نشد؛ لطفاً متنش را بنویسید.";
+// i18n-dynamic-end
 
 // voiceSettings(): the owner's STT settings from Settings (stt.mjs config: telegramBotVoice "on"|"off"), read per message.
 export function createBotChannel({ integration, api, bridge, transcribe = null, voiceSettings = () => ({}), log = console, webhookUrl = null, webhookSecret = null }) {
@@ -185,7 +199,7 @@ export function createBotChannel({ integration, api, bridge, transcribe = null, 
   const askByMessage = new Map(); // question messageId -> askId: a reply to it answers that ask in words
 
   async function setStatus(chatId, line) {
-    const body = `⏳ ${withoutInertMarks(line || "در حال کار…").slice(0, 180)}`;
+    const body = `⏳ ${withoutInertMarks(line || tr("در حال کار…")).slice(0, 180)}`;
     const prev = statusByChat.get(String(chatId));
     if (prev?.messageId && prev.text === body) return;
     if (prev?.messageId) {
@@ -238,8 +252,8 @@ export function createBotChannel({ integration, api, bridge, transcribe = null, 
           ? `\n\n${options.map((o, i) => `${i + 1}. ${o.label}${o.description ? ` — ${o.description}` : ""}`).join("\n")}`
           : "";
         const hint = askId
-          ? `${spelled}\n\n${options.length ? "دکمه را بزن، عدد گزینه را بفرست، یا" : ""} روی همین پیام ریپلای کن و جواب خودت را بنویس.`.replace("\n\n ", "\n\n")
-          : options.length ? `${spelled}\n\nدکمه را بزن یا عدد گزینه را بفرست.` : "";
+          ? `${spelled}\n\n${options.length ? tr("دکمه را بزن، عدد گزینه را بفرست، یا روی همین پیام ریپلای کن و جواب خودت را بنویس.") : tr("روی همین پیام ریپلای کن و جواب خودت را بنویس.")}`
+          : options.length ? `${spelled}\n\n${tr("دکمه را بزن یا عدد گزینه را بفرست.")}` : "";
         const sent = await sendText(externalChat, `❓ ${message.question.question}${hint}`, options.length
           ? {
             reply_markup: {
@@ -269,7 +283,7 @@ export function createBotChannel({ integration, api, bridge, transcribe = null, 
           await api.call("editMessageText", {
             chat_id: externalChat,
             message_id: messageId,
-            text: String(note || "این سؤال دیگر باز نیست.").slice(0, 3500),
+            text: String(note || tr("این سؤال دیگر باز نیست.")).slice(0, 3500),
             reply_markup: { inline_keyboard: [] },
           });
         } catch {
@@ -298,11 +312,16 @@ export function createBotChannel({ integration, api, bridge, transcribe = null, 
         // threadId: a forum topic of a group (the hourly company report), every part of the text lands in it.
         await sendText(externalChat, message.text, {}, message.threadId ? { message_thread_id: Number(message.threadId) } : {});
       }
-      for (const file of message.files || []) await sendFile(externalChat, file).catch((error) => sendText(externalChat, `(ارسال فایل ${file.name} نشد: ${error.message})`));
+      for (const file of message.files || []) await sendFile(externalChat, file).catch((error) => sendText(externalChat, tr("(ارسال فایل {name} نشد: {error})", { name: file.name, error: error.message })));
       return null;
     },
 
-    async handleUpdate(update) {
+    // Fixed replies follow the sender's Telegram language; the owner's stay in the install default.
+    handleUpdate(update) {
+      return withLang(updateLang(update, (chat, sender) => bridge.ownerSender?.(id, chat, sender)), () => channel.handleOneUpdate(update));
+    },
+
+    async handleOneUpdate(update) {
       // The model menu's own buttons (parseModelCallback), before the question buttons below, which
       // ack and drop every callback they do not parse (or model taps would do nothing). The owner picks a model for
       // THIS conversation; the run in flight keeps its model, the next turn runs on the new one.
@@ -319,7 +338,7 @@ export function createBotChannel({ integration, api, bridge, transcribe = null, 
         if (chatTap.step) {
           const menu = bridge.chatMenuPage?.(id, from, chatTap.pickId, chatTap.step);
           if (!menu?.buttons) {
-            await ack("این فهرست دیگر باز نیست؛ /chats را دوباره بفرستید.");
+            await ack(tr("این فهرست دیگر باز نیست؛ /chats را دوباره بفرستید."));
             return;
           }
           await ack();
@@ -328,16 +347,16 @@ export function createBotChannel({ integration, api, bridge, transcribe = null, 
         }
         const picked = await bridge.pickChat?.(id, from, chatTap.pickId, chatTap.index);
         if (!picked) {
-          await ack("این فهرست دیگر باز نیست؛ /chats را دوباره بفرستید.");
+          await ack(tr("این فهرست دیگر باز نیست؛ /chats را دوباره بفرستید."));
           return;
         }
-        await ack("✅ وصل شد");
+        await ack(tr("✅ وصل شد"));
         if (messageId != null) {
-          await api.call("editMessageText", { chat_id: from, message_id: messageId, text: `✅ گفتگوی فعلی: ${picked.title}`, reply_markup: { inline_keyboard: [] } }).catch(() => {});
+          await api.call("editMessageText", { chat_id: from, message_id: messageId, text: tr("✅ گفتگوی فعلی: {title}", { title: picked.title }), reply_markup: { inline_keyboard: [] } }).catch(() => {});
         }
-        const state = picked.waiting ? "❓ منتظر جواب شماست." : picked.running ? "⏳ الان در حال کار است؛ جوابش همین‌جا می‌آید." : "";
-        const tail = "از این به بعد هر چه بنویسید به همین گفتگو می‌رود. /chats برای عوض کردن، /new برای گفتگوی تازه.";
-        await sendText(from, [`💬 ${picked.title}`, picked.last ? `آخرین جواب:\n${picked.last}` : "هنوز جوابی در این گفتگو نیست.", state, tail].filter(Boolean).join("\n\n")).catch(() => {});
+        const state = picked.waiting ? tr("❓ منتظر جواب شماست.") : picked.running ? tr("⏳ الان در حال کار است؛ جوابش همین‌جا می‌آید.") : "";
+        const tail = tr("از این به بعد هر چه بنویسید به همین گفتگو می‌رود. /chats برای عوض کردن، /new برای گفتگوی تازه.");
+        await sendText(from, [`💬 ${picked.title}`, picked.last ? tr("آخرین جواب:\n{last}", { last: picked.last }) : tr("هنوز جوابی در این گفتگو نیست."), state, tail].filter(Boolean).join("\n\n")).catch(() => {});
         return;
       }
 
@@ -353,16 +372,16 @@ export function createBotChannel({ integration, api, bridge, transcribe = null, 
         }
         const saved = modelMenuByChat.get(String(from));
         if (!saved || saved.pickId !== modelTap.pickId) {
-          await ack("این منو دیگر باز نیست؛ /model را دوباره بفرست.");
+          await ack(tr("این منو دیگر باز نیست؛ /model را دوباره بفرست."));
           return;
         }
         const picked = await bridge.pickModel?.(id, from, modelTap.index, { senderId });
         if (!picked) {
-          await ack("این سؤال دیگر باز نیست");
+          await ack(tr("این سؤال دیگر باز نیست"));
           return;
         }
         if (picked.busy) {
-          await ack("یک کار در جریان است؛ وقتی تمام شد دوباره بزن.");
+          await ack(tr("یک کار در جریان است؛ وقتی تمام شد دوباره بزن."));
           return;
         }
         modelMenuByChat.delete(String(from));
@@ -370,13 +389,13 @@ export function createBotChannel({ integration, api, bridge, transcribe = null, 
           await api.call("editMessageText", {
             chat_id: from,
             message_id: saved.messageId,
-            text: `✅ مدل این گفتگو: ${picked.label}`,
+            text: tr("✅ مدل این گفتگو: {model}", { model: picked.label }),
             reply_markup: { inline_keyboard: [] },
           });
         } catch {
           /* too old to edit — the ack already said it */
         }
-        await ack("✅ ثبت شد");
+        await ack(tr("✅ ثبت شد"));
         return;
       }
 
@@ -395,24 +414,24 @@ export function createBotChannel({ integration, api, bridge, transcribe = null, 
           (await bridge.answerOwnerAsk?.(id, parsed.index, parsed.askId, { senderId: query.from?.id ?? null })) ||
           (paired().has(from) ? await bridge.answer(id, from, parsed.index, parsed.askId, { senderId: query.from?.id ?? null }) : false);
         if (delivered) {
-          await ack("✅ ثبت شد");
+          await ack(tr("✅ ثبت شد"));
           return;
         }
         // A member's tap in a group: only the owner answers there. The question stays open, so its
         // buttons stay for him.
         if (paired().has(from) && bridge.mayAnswerIn && !bridge.mayAnswerIn(id, from, query.from?.id ?? null)) {
-          await ack("فقط صاحبِ ربات می‌تواند به این سؤال جواب بدهد");
+          await ack(tr("فقط صاحبِ ربات می‌تواند به این سؤال جواب بدهد"));
           return;
         }
         // A tap on a question whose run is long gone (most often: the server restarted after it
         // was sent). Say so and take the buttons away instead of silently doing nothing.
-        await ack("این سؤال دیگر باز نیست");
+        await ack(tr("این سؤال دیگر باز نیست"));
         const messageId = query.message?.message_id;
         if (messageId != null) {
           await api.call("editMessageText", {
             chat_id: from,
             message_id: messageId,
-            text: `${String(query.message.text || "").slice(0, 3000)}\n\n⏹ این سؤال دیگر باز نیست.`,
+            text: `${String(query.message.text || "").slice(0, 3000)}\n\n${tr("⏹ این سؤال دیگر باز نیست.")}`,
             reply_markup: { inline_keyboard: [] },
           }).catch(() => {});
         }
@@ -422,17 +441,15 @@ export function createBotChannel({ integration, api, bridge, transcribe = null, 
       if (!message) return;
       const from = String(message.chat.id);
       const text = String(message.text || message.caption || "").trim();
-      // The bot answers in the sender's Telegram language: Persian for fa, English otherwise.
-      const say = (fa, en) => (String(message.from?.language_code || "").startsWith("fa") ? fa : en);
 
       const start = text.match(/^\/start(?:@\w+)?\s*(\S+)?$/);
       if (start) {
         const code = bridge.integration(id)?.settings.pairingCode;
         if (code && start[1] && start[1].toUpperCase() === code) {
           bridge.pair(id, from, message.chat);
-          await sendText(from, say(`✅ این گفتگو به ${PERSONA.name} وصل شد. هر چه بنویسی به ایجنت می‌رسد.\n/new گفتگوی تازه · /chats گفتگوهای قبلی · /model انتخاب مدل · /stop توقف کار فعلی`, `✅ This chat is connected to ${PERSONA.latin}. Everything you write here reaches the agent.\n/new new chat · /model choose the model · /stop stop the current work`));
+          await sendText(from, tr("✅ این گفتگو به {name} وصل شد. هر چه بنویسی به ایجنت می‌رسد.\n/new گفتگوی تازه · /chats گفتگوهای قبلی · /model انتخاب مدل · /stop توقف کار فعلی", { name: PERSONA.name, latin: PERSONA.latin }));
         } else if (!paired().has(from)) {
-          await sendText(from, say("این ربات خصوصی است. کد اتصال را از تنظیمات بگیر و بفرست: /start CODE", "This bot is private. Get the pairing code from the settings and send: /start CODE"));
+          await sendText(from, tr("این ربات خصوصی است. کد اتصال را از تنظیمات بگیر و بفرست: /start CODE"));
         }
         return;
       }
@@ -447,7 +464,7 @@ export function createBotChannel({ integration, api, bridge, transcribe = null, 
         const done =
           (await bridge.answerOwnerAsk?.(id, null, repliedAsk, { senderId, text })) ||
           (paired().has(from) ? await bridge.answer(id, from, null, repliedAsk, { senderId, text }) : false);
-        await sendText(from, done ? say("✅ گرفتم.", "✅ Got it.") : say("این سؤال دیگر باز نیست.", "This question is no longer open.")).catch(() => {});
+        await sendText(from, done ? tr("✅ گرفتم.") : tr("این سؤال دیگر باز نیست.")).catch(() => {});
         return;
       }
       // A number in reply to one question picks that question's option, however many are open.
@@ -456,16 +473,16 @@ export function createBotChannel({ integration, api, bridge, transcribe = null, 
         const done =
           (await bridge.answerOwnerAsk?.(id, index, repliedAsk, { senderId })) ||
           (paired().has(from) ? await bridge.answer(id, from, index, repliedAsk, { senderId }) : false);
-        await sendText(from, done ? "✅ گرفتم." : "این سؤال دیگر باز نیست.").catch(() => {});
+        await sendText(from, done ? tr("✅ گرفتم.") : tr("این سؤال دیگر باز نیست.")).catch(() => {});
         return;
       }
       if (choice && (bridge.ownerAskCountFor?.(id, senderId) || 0) > 0) {
         if (await bridge.answerOwnerAsk?.(id, Number(choice[1]) - 1, null, { senderId })) {
-          await sendText(from, say("✅ گرفتم.", "✅ Got it.")).catch(() => {});
+          await sendText(from, tr("✅ گرفتم.")).catch(() => {});
           return;
         }
         if (bridge.ownerAskCountFor(id, senderId) > 1) {
-          await sendText(from, say("چند سؤال باز است؛ دکمهٔ همان پیام را بزن تا به چت درست برود.", "Several questions are open; tap the button on the one you mean so the answer reaches the right chat.")).catch(() => {});
+          await sendText(from, tr("چند سؤال باز است؛ دکمهٔ همان پیام را بزن تا به چت درست برود.")).catch(() => {});
           return;
         }
       }
@@ -479,7 +496,7 @@ export function createBotChannel({ integration, api, bridge, transcribe = null, 
         const menu = await bridge.modelMenu?.(id, from, {});
         if (!menu) return;
         if (!menu.buttons?.length) {
-          await sendText(from, menu.text || "مدلی برای انتخاب نیست.");
+          await sendText(from, menu.text || tr("مدلی برای انتخاب نیست."));
           return;
         }
         const prev = modelMenuByChat.get(String(from));
@@ -510,12 +527,12 @@ export function createBotChannel({ integration, api, bridge, transcribe = null, 
       }
       if (/^\/new(?:@\w+)?$/.test(text)) {
         bridge.newChat(id, from);
-        await sendText(from, say("🆕 گفتگوی تازه شروع شد. سؤالت را بفرست.", "🆕 New chat started. Send your question."));
+        await sendText(from, tr("🆕 گفتگوی تازه شروع شد. سؤالت را بفرست."));
         return;
       }
       if (/^\/stop(?:@\w+)?$/.test(text)) {
         const outcome = await bridge.stop(id, from);
-        await sendText(from, outcome ? say("⏹ متوقف شد.", "⏹ Stopped.") : say("کاری در جریان نیست.", "Nothing is running."));
+        await sendText(from, outcome ? tr("⏹ متوقف شد.") : tr("کاری در جریان نیست."));
         return;
       }
 
@@ -532,11 +549,11 @@ export function createBotChannel({ integration, api, bridge, transcribe = null, 
       const botVoiceEnabled = String(voiceSettings()?.telegramBotVoice || "on").trim().toLowerCase() !== "off";
       if (audio && botVoiceEnabled) {
         if (Number(audio.file_size || 0) > MAX_AUDIO_BYTES) {
-          await sendText(from, "این پیام صوتی بزرگ‌تر از ۱۵ مگابایت است؛ کوتاه‌تر بفرستید.").catch(() => {});
+          await sendText(from, tr("این پیام صوتی بزرگ‌تر از ۱۵ مگابایت است؛ کوتاه‌تر بفرستید.")).catch(() => {});
           if (!text && !images.length) return;
         } else if (typeof transcribe !== "function") {
           if (!text && !images.length) {
-            await sendText(from, "تبدیل پیام صوتی به متن روی این ربات فعال نیست.").catch(() => {});
+            await sendText(from, tr("تبدیل پیام صوتی به متن روی این ربات فعال نیست.")).catch(() => {});
             return;
           }
         } else {
@@ -550,7 +567,7 @@ export function createBotChannel({ integration, api, bridge, transcribe = null, 
             // to whoever wrote to the bot. Caption/images still go on.
             log.warn?.(`[bots] ${id}: voice not transcribed: ${error?.message || error}`);
             if (!text && !images.length) {
-              await sendText(from, VOICE_FAILED_TEXT).catch(() => {});
+              await sendText(from, tr(VOICE_FAILED_TEXT)).catch(() => {});
               return;
             }
           }
@@ -558,20 +575,20 @@ export function createBotChannel({ integration, api, bridge, transcribe = null, 
             const done =
               (await bridge.answerOwnerAsk?.(id, null, repliedAsk, { senderId, text: transcript })) ||
               (await bridge.answer(id, from, null, repliedAsk, { senderId, text: transcript }));
-            await sendText(from, done ? "✅ گرفتم." : "این سؤال دیگر باز نیست.").catch(() => {});
+            await sendText(from, done ? tr("✅ گرفتم.") : tr("این سؤال دیگر باز نیست.")).catch(() => {});
             return;
           }
           if (!transcript && !text && !images.length) {
-            await sendText(from, "چیزی در پیام صوتی شنیده نشد.").catch(() => {});
+            await sendText(from, tr("چیزی در پیام صوتی شنیده نشد.")).catch(() => {});
             return;
           }
         }
       }
-      const combinedText = [transcript ? `[پیام صوتی]: ${transcript}` : "", text].filter(Boolean).join("\n");
+      const combinedText = [transcript ? `[پیام صوتی]: ${transcript}` : "" /* i18n-ignore: text for the model */, text].filter(Boolean).join("\n");
       if (!combinedText && !images.length) return;
       await api.call("sendChatAction", { chat_id: from, action: "typing" }).catch(() => {});
       await bridge.receive(id, from, {
-        text: combinedText || "این تصویر را ببین.", images, title: message.chat.title || message.chat.first_name,
+        text: combinedText || "این تصویر را ببین.", /* i18n-ignore: text for the model */ images, title: message.chat.title || message.chat.first_name,
         // Who wrote it, and whether it is someone else's message passed on (manager.mjs ownerWroteIt).
         senderId: message.from?.id ?? null,
         // An inline bot's result (via_bot) was written by that bot, not by the sender.
@@ -592,11 +609,11 @@ export function createBotChannel({ integration, api, bridge, transcribe = null, 
         try {
           await api.call("setMyCommands", {
             commands: [
-              { command: "new", description: "گفتگوی تازه" },
-              { command: "chats", description: "گفتگوهای من (رفتن به یکی و جواب دادن)" },
-              { command: "model", description: "مدل این گفتگو (انتخاب با دکمه)" },
-              { command: "models", description: "مدل‌های قابل انتخاب" },
-              { command: "stop", description: "توقف کار فعلی" },
+              { command: "new", description: tr("گفتگوی تازه") },
+              { command: "chats", description: tr("گفتگوهای من (رفتن به یکی و جواب دادن)") },
+              { command: "model", description: tr("مدل این گفتگو (انتخاب با دکمه)") },
+              { command: "models", description: tr("مدل‌های قابل انتخاب") },
+              { command: "stop", description: tr("توقف کار فعلی") },
             ],
           });
         } catch (error) {
@@ -654,8 +671,8 @@ export function createBotChannel({ integration, api, bridge, transcribe = null, 
           if (error?.conflict || /terminated by other getUpdates|Conflict:.*getUpdates/i.test(String(error?.message || ""))) {
             status.state = "unavailable";
             status.lastError = error.message;
-            status.userMessage =
-              "دریافت پیام این ربات موقتاً در دسترس نیست: توکن هم‌زمان جای دیگری getUpdates می‌شود. ارسال از سوکان‌بان ممکن است هنوز کار کند؛ برای دریافت، long-poll موازی را قطع کن یا ربات جدا بگذار.";
+            status.userMessage = tr(
+              "دریافت پیام این ربات موقتاً در دسترس نیست: توکن هم‌زمان جای دیگری getUpdates می‌شود. ارسال از سوکان‌بان ممکن است هنوز کار کند؛ برای دریافت، long-poll موازی را قطع کن یا ربات جدا بگذار.");
             log.error?.(`[${integration.kind}] getUpdates conflict — inbound unavailable`);
             for (let i = 0; i < 60 && !stopped; i += 1) {
               await new Promise((resolve) => setTimeout(resolve, 1000));

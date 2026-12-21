@@ -22,6 +22,7 @@ import {
   mimoCookieHeader,
 } from "../subscription-auth.mjs";
 import { traeCnTransport, traeTransport } from "./trae-transport.mjs";
+import { tr } from "../i18n.mjs";
 import { doubaoTransport } from "./doubao-transport.mjs";
 
 // The wire of the subscription engines (subscription-auth.mjs). openai.mjs keeps its session in
@@ -216,6 +217,7 @@ export const codexTransport = {
   },
 };
 
+// i18n-ignore-start: plan window labels, matched by accounting.mjs (web translates)
 const windowName = (seconds) => {
   const h = Math.round(Number(seconds) / 3600);
   if (!h) return "";
@@ -227,6 +229,7 @@ export function codexWindows(body) {
     .filter((w) => w && w.used_percent != null)
     .map((w) => ({
       label: windowName(w.limit_window_seconds) || "سهمیه",
+      // i18n-ignore-end
       percentage: Math.round(Number(w.used_percent)),
       resetAt: w.reset_at ? new Date(Number(w.reset_at) * 1000).toISOString() : w.reset_after_seconds != null ? new Date(Date.now() + Number(w.reset_after_seconds) * 1000).toISOString() : null,
     }));
@@ -407,7 +410,7 @@ export const antigravityTransport = {
     const suffix = String(model).match(/-(low|medium|high|xhigh)$/)?.[1];
     const family = catalog.families.get(model) || (suffix ? catalog.families.get(String(model).slice(0, -suffix.length - 1)) : null);
     if (family) return `${family.id}-${pickLevel(family.levels, effort || suffix)}`;
-    throw Object.assign(new Error(`مدل ${model} روی این حساب آنتی‌گرویتی نیست. مدل‌های این حساب: ${catalog.models.map((m) => m.id).join("، ")}`), { status: 404, code: "model" });
+    throw Object.assign(new Error(tr("مدل {model} روی این حساب آنتی‌گرویتی نیست. مدل‌های این حساب: {models}", { model, models: catalog.models.map((m) => m.id).join(tr("، ")) })), { status: 404, code: "model" });
   },
 };
 
@@ -490,7 +493,7 @@ export function antigravityCatalog(body) {
     pools.get(key).names.push(row.name);
   }
   const windows = [...pools.values()].map(({ names, frac, resetAt }) => ({
-    label: names.length > 2 ? `${names[0]} و ${names.length - 1} مدل دیگر` : names.join(" و "),
+    label: names.length > 2 ? tr("{first} و {count} مدل دیگر", { first: names[0], count: names.length - 1 }) : names.join(tr(" و ")),
     percentage: Math.max(0, Math.min(100, Math.round((1 - frac) * 100))),
     resetAt,
   }));
@@ -523,6 +526,7 @@ async function fetchAntigravityQuotaSummary(grant, { baseUrl, fetchImpl = fetch 
   return antigravityQuotaSummary(await res.json());
 }
 
+// i18n-ignore-start: plan window labels, matched by accounting.mjs (web translates)
 function summaryWindowKind(bucket, resetAt, now) {
   const hint = [bucket?.window, bucket?.windowType, bucket?.window_type, bucket?.displayName, bucket?.display_name, bucket?.bucketId, bucket?.bucket_id].filter(Boolean).join(" ");
   if (/5[-_\s]?h|five[-_\s]?hour/i.test(hint)) return { kind: "5h", text: "۵ ساعته", order: 1 };
@@ -537,6 +541,7 @@ function summaryWindowKind(bucket, resetAt, now) {
   const fallback = String(bucket?.displayName || bucket?.display_name || bucket?.window || "").trim();
   return { kind: fallback.toLowerCase() || "other", text: fallback || "سهمیه", order: 4 };
 }
+// i18n-ignore-end
 
 export function antigravityQuotaSummary(body, now = Date.now()) {
   const container = body?.quotaSummary || body?.quota_summary || body;
@@ -629,7 +634,7 @@ export const mimoTransport = {
     const body = await res.json().catch(() => ({}));
     const d = body?.data || {};
     if (typeof d.percent === "number" && typeof d.resetDate === "string") {
-      return [{ label: "هفتگی", percentage: Math.max(0, Math.min(100, Math.round(100 - d.percent))), resetAt: d.resetDate }];
+      return [{ label: "هفتگی", percentage: Math.max(0, Math.min(100, Math.round(100 - d.percent))), resetAt: d.resetDate }]; // i18n-ignore: window label matched by accounting.mjs
     }
     return [];
   },

@@ -3,6 +3,7 @@
 // OpenAI-engine session); a Claude run's session is forked too (SDK forkSession) so Claude keeps its
 // full context. Used by POST /api/chats/:id/fork and by a colleague's chat_send into a chat the owner
 // is working in (related.mjs).
+import { tr } from "./i18n.mjs";
 import { DEFAULT_AGENT } from "./agents/registry.mjs";
 import { pdfKey } from "./attachments.mjs";
 import { isOwnersMessage } from "./owner-chat-tools.mjs";
@@ -38,7 +39,7 @@ export async function forkChat({ store, runner, parent, runId = null, title = nu
     if (!finished) return { error: "busy", status: 409 };
   }
   const chat = store.createChat({
-    title: (title || `انشعاب: ${parent.title || ""}`).slice(0, 120),
+    title: (title || tr("انشعاب: {title}", { title: parent.title || "" })).slice(0, 120),
     model: parent.model || null,
     mode: parent.mode || "auto",
     agent: parent.agent || DEFAULT_AGENT,

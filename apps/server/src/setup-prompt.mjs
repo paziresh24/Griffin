@@ -1,3 +1,4 @@
+// i18n-ignore-file: prompt for the model
 // The prompt the first-run wizard hands to the agent the owner already uses (Claude Code, Cursor, …).
 // The owner first answers a few questions on the page (name, engine, proxy, secrets, what to bring
 // over); the prompt then holds only the steps those answers need, so the agent does the work and asks

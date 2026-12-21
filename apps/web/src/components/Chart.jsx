@@ -7,7 +7,7 @@ import { holdLayout } from "../layout-hold.js";
 import { useApiBase } from "../base.js";
 import { isRtlText, textDir } from "../dir.js";
 import { SourceBadge } from "./Tool.jsx";
-import { locale, num, t } from "../i18n.js";
+import { lang, locale, num, t } from "../i18n.js";
 
 // Categorical slots from the dataviz reference palette, validated against this app's card
 // surfaces (#ffffff light, #12161c dark): fixed order, never cycled.
@@ -183,7 +183,7 @@ function VegaView({ spec, height, maximized = false, onView, sizeKey = null }) {
       try {
         const { default: embed } = await import("vega-embed");
         if (cancelled || !ref.current) return;
-        const options = { actions: false, renderer: "svg", config: vegaConfig() };
+        const options = { actions: false, renderer: "svg", config: vegaConfig(), ...(lang === "fa" ? FA_LOCALE : {}) };
         const result = await embed(ref.current, prepare(spec, { height, maximized }), options);
         view = result.view;
         // vega-embed 7 does not inject the spec's top-level `datasets` into the view (older
@@ -292,6 +292,21 @@ async function downloadPng(view, title) {
 }
 
 // Card for the agent's visualize tool: the chart inline, with a full-screen canvas and a table.
+// Axes and labels in the UI's language: Persian digits and Persian month and day names in the Persian UI
+// (d3 locales; vega's own default is English). Dates stay on the Gregorian calendar d3 knows.
+// i18n-ignore-start: locale data
+const FA_LOCALE = {
+  formatLocale: { decimal: "٫", thousands: "٬", grouping: [3], currency: ["", ""], numerals: ["۰", "۱", "۲", "۳", "۴", "۵", "۶", "۷", "۸", "۹"], percent: "٪", minus: "−" },
+  timeFormatLocale: {
+    dateTime: "%A، %e %B %Y، %X", date: "%Y/%m/%d", time: "%H:%M:%S", periods: ["ق.ظ.", "ب.ظ."],
+    days: ["یکشنبه", "دوشنبه", "سه‌شنبه", "چهارشنبه", "پنجشنبه", "جمعه", "شنبه"],
+    shortDays: ["یکشنبه", "دوشنبه", "سه‌شنبه", "چهارشنبه", "پنجشنبه", "جمعه", "شنبه"],
+    months: ["ژانویه", "فوریه", "مارس", "آوریل", "مه", "ژوئن", "ژوئیه", "اوت", "سپتامبر", "اکتبر", "نوامبر", "دسامبر"],
+    shortMonths: ["ژانویه", "فوریه", "مارس", "آوریل", "مه", "ژوئن", "ژوئیه", "اوت", "سپتامبر", "اکتبر", "نوامبر", "دسامبر"],
+  },
+};
+// i18n-ignore-end
+
 export function ChartCard({ args = {}, result, isError, status }) {
   const base = useApiBase();
   const running = status?.type === "running" || result === undefined;

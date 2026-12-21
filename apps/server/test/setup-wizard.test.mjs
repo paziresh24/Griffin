@@ -6,7 +6,7 @@ import os from "node:os";
 import path from "node:path";
 import { Hono } from "hono";
 import { classifyProbe, probeEgress } from "../src/egress-probe.mjs";
-import { NAMES, nameFreshInstall, randomName } from "../src/first-name.mjs";
+import { EN_NAMES, NAMES, nameFreshInstall, randomName } from "../src/first-name.mjs";
 import { historyImportRoutes, resolveSource } from "../src/history-import.mjs";
 import { openStore } from "../src/db.mjs";
 
@@ -62,8 +62,12 @@ test("random name: picked once on a fresh install, never over an env name, a sav
   const env = (data, more = {}) => ({ GRIFFIN_DATA: data, ...more });
   // fresh: written to persona.json, stable on the next start
   const fresh = tmp("fresh");
-  const picked = nameFreshInstall({ env: env(fresh), random: () => 0.5 });
+  const picked = nameFreshInstall({ env: env(fresh, { TZ: "Asia/Tehran" }), random: () => 0.5 });
   assert.ok(NAMES.some(([n, l]) => n === picked.name && l === picked.latin));
+  // a server outside Tehran time names it in English; the shuffle follows the page's language
+  const abroad = nameFreshInstall({ env: env(tmp("abroad"), { TZ: "Europe/Berlin" }), random: () => 0.5 });
+  assert.ok(EN_NAMES.includes(abroad.name) && abroad.latin === abroad.name);
+  assert.ok(EN_NAMES.includes(randomName(Math.random, "", "en").name));
   assert.equal(JSON.parse(fs.readFileSync(path.join(fresh, "persona.json"), "utf8")).name, picked.name);
   assert.equal(nameFreshInstall({ env: env(fresh), random: () => 0 }), null);
   // env wins (an install named by ASSISTANT_NAME)
@@ -83,7 +87,7 @@ test("random name: picked once on a fresh install, never over an env name, a sav
 
 test("random name: persona.mjs reads it as the assistant's name", () => {
   const data = tmp("persona");
-  const picked = nameFreshInstall({ env: { GRIFFIN_DATA: data }, random: () => 0.1 });
+  const picked = nameFreshInstall({ env: { GRIFFIN_DATA: data, TZ: "Asia/Tehran" }, random: () => 0.1 });
   const clean = Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith("GRIFFIN_")));
   const out = execFileSync(process.execPath, ["--input-type=module", "-e", `const { PERSONA } = await import(${JSON.stringify(path.join(import.meta.dirname, "../src/persona.mjs"))}); process.stdout.write(PERSONA.name + "|" + PERSONA.latin);`], { env: { ...clean, GRIFFIN_DATA: data }, encoding: "utf8" });
   assert.equal(out, `${picked.name}|${picked.latin}`);

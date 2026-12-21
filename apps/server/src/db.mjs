@@ -9,6 +9,7 @@ import { normalizeProvider } from "./providers/ids.mjs";
 import { nameOf } from "./profile.mjs";
 import { healRepeatedStream } from "@griffin/timeline";
 
+// i18n-ignore-start: Persian in SQL comments
 const SCHEMA = `
 CREATE TABLE IF NOT EXISTS chats (
   id TEXT PRIMARY KEY,
@@ -271,6 +272,7 @@ CREATE TABLE IF NOT EXISTS blobs (
   created_at TEXT NOT NULL
 );
 `;
+// i18n-ignore-end
 
 const now = () => new Date().toISOString();
 // The Persian name (persons.fa_name) wins wherever a person's name is read; Telegram's own stays as tg_name.
@@ -381,8 +383,8 @@ export const foldSearch = (text) =>
 // («میشود») or with a space as often. Each word of a query becomes its forms with and without the
 // break at the usual half-space places (the prefixes «می»/«نمی», the suffixes «ها»/«های»/«هایی»/«ترین»),
 // all ORed, so either spelling finds the other — the index is not rebuilt for it.
-const ZW_PREFIXES = ["نمی", "می"];
-const ZW_SUFFIXES = ["هایی", "های", "ها", "ترین"];
+const ZW_PREFIXES = ["نمی", "می"]; // i18n-ignore: half-space search forms
+const ZW_SUFFIXES = ["هایی", "های", "ها", "ترین"]; // i18n-ignore: half-space search forms
 const letters = (w) => [...w].length;
 export function searchUnits(term) {
   const words = String(term ?? "").split(/[^\p{L}\p{N}]+/u).filter(Boolean);
@@ -986,6 +988,7 @@ export function openStore(file, { seedProvider, coalesceMs = Number(process.env.
       WHERE c.user_id = @userId AND c.archived = @archived AND c.parent_chat_id IS NULL AND c.side_of IS NULL AND c.sim = 0
       ORDER BY c.pinned DESC, c.updated_at DESC
       LIMIT ${OWNER_LIST_CAP}`),
+    // i18n-ignore-start: Persian in SQL comments
     listChatsBySource: db.prepare(`
       SELECT c.*, r.status AS run_status, r.started_at AS run_started_at,
         CASE
@@ -1025,6 +1028,7 @@ export function openStore(file, { seedProvider, coalesceMs = Number(process.env.
           FROM chats WHERE archived = @archived AND user_id IS NULL AND side_of IS NULL AND sim = 0)
           WHERE rn <= CASE WHEN COALESCE(caller, 'owner') = 'owner' THEN ${OWNER_LIST_CAP} ELSE ${OTHER_LIST_CAP} END)
       ORDER BY c.pinned DESC, c.updated_at DESC`),
+    // i18n-ignore-end
     listChildChats: db.prepare("SELECT id FROM chats WHERE parent_chat_id = ?"),
     // Peer-call child chats (ask_agent/delegate) with their latest run status, for the sidebar nest.
     childChatsWithStatus: db.prepare(`

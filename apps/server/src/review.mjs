@@ -1,6 +1,7 @@
 import { classify, controlPlaneWrite, gitWrite, routerReadOnly, routerApiReadOnly, confirmWithOwner, consentOf } from "./guard.mjs";
 import { redactArgs, maskText } from "./redact.mjs";
 import { OWNER } from "./persona.mjs";
+import { tr } from "./i18n.mjs";
 
 const OWNER_LABEL = `The owner (${OWNER.name})`;
 
@@ -27,18 +28,19 @@ function shellChange(command, host) {
   const git = gitWrite(cmd);
   if (git) return git;
   const cp = controlPlaneWrite(cmd);
-  if (cp) return `تغییر مستقیم API ${cp.host}: ${cp.method} ${cp.path}`;
-  if (KUBE_WRITE.test(cmd)) return "تغییر در کلاستر با kubectl";
-  if (HELM_WRITE.test(cmd)) return "نصب/ارتقا/حذف با helm";
-  if (SERVICE_WRITE.test(cmd)) return "روشن/خاموش/ری‌استارت سرویس";
-  if (DOCKER_WRITE.test(cmd)) return "تغییر کانتینر/ایمیج";
-  if (HTTP_WRITE.test(cmd)) return "درخواست نوشتنی HTTP (PUT/PATCH/DELETE)";
-  if (/\b(psql|mysql|sqlcmd|mongo(sh)?)\b/i.test(cmd) && SQL_WRITE.test(cmd)) return "نوشتن در دیتابیس";
+  if (cp) return tr("تغییر مستقیم API {host}: {method} {path}", { host: cp.host, method: cp.method, path: cp.path });
+  if (KUBE_WRITE.test(cmd)) return tr("تغییر در کلاستر با kubectl");
+  if (HELM_WRITE.test(cmd)) return tr("نصب/ارتقا/حذف با helm");
+  if (SERVICE_WRITE.test(cmd)) return tr("روشن/خاموش/ری‌استارت سرویس");
+  if (DOCKER_WRITE.test(cmd)) return tr("تغییر کانتینر/ایمیج");
+  if (HTTP_WRITE.test(cmd)) return tr("درخواست نوشتنی HTTP (PUT/PATCH/DELETE)");
+  if (/\b(psql|mysql|sqlcmd|mongo(sh)?)\b/i.test(cmd) && SQL_WRITE.test(cmd)) return tr("نوشتن در دیتابیس");
   // The sandbox is scratch space: deleting its own temp files is not a change.
-  if (host && host !== "sandbox" && FS_WRITE.test(cmd)) return "تغییر فایل/شبکه روی سرور";
+  if (host && host !== "sandbox" && FS_WRITE.test(cmd)) return tr("تغییر فایل/شبکه روی سرور");
   return null;
 }
 
+// i18n-dynamic-start
 const ALWAYS = new Map([
   ["gitlab_propose", "ساخت شاخه و MR در گیت‌لب"],
   ["git_push", "push شاخه به گیت‌لب"],
@@ -48,6 +50,7 @@ const ALWAYS = new Map([
   ["nsin_cache_purge_path", "پاک کردن کش انسین"],
   ["infisical_create_project", "ساخت پروژهٔ Infisical"],
 ]);
+// i18n-dynamic-end
 
 // Only the catastrophic categories still go through the two-reviewer gate (owner 2026-10-12: GLM
 // was the weak link; on Claude the gate only guards the disasters, not every mutation). Everything
@@ -79,11 +82,11 @@ export function changeOf(name, args = {}) {
   if (name === "ssh_exec") return shellChange(a.command, a.host || "?");
   if (name === "kube_exec") return shellChange(a.command, "pod");
   if (name === "Bash") return shellChange(a.command, "sandbox");
-  if (name === "mikrotik_exec") return routerReadOnly(a.command) ? null : `دستور روی روتر ${a.router || ""}`.trim();
-  if (name === "mikrotik_api") return routerApiReadOnly(a.command, a.args) ? null : `دستور API روی روتر ${a.router || ""}`.trim();
-  if (name === "gitlab_mr") return a.action === "merge" ? "merge کردن MR" : null;
-  if (name === "gitlab_pipeline") return a.retryFailed || a.playJob ? "اجرای job پایپ‌لاین" : null;
-  if (ALWAYS.has(name)) return ALWAYS.get(name);
+  if (name === "mikrotik_exec") return routerReadOnly(a.command) ? null : tr("دستور روی روتر {router}", { router: a.router || "" }).trim();
+  if (name === "mikrotik_api") return routerApiReadOnly(a.command, a.args) ? null : tr("دستور API روی روتر {router}", { router: a.router || "" }).trim();
+  if (name === "gitlab_mr") return a.action === "merge" ? tr("merge کردن MR") : null;
+  if (name === "gitlab_pipeline") return a.retryFailed || a.playJob ? tr("اجرای job پایپ‌لاین") : null;
+  if (ALWAYS.has(name)) return tr(ALWAYS.get(name));
   return classify(name, a)?.approve || null;
 }
 
@@ -171,7 +174,7 @@ export function parseVerdict(text) {
   if (approve) return { verdict: "approve", reason: String(approve.reason || "").slice(0, 300) };
   if (words.includes("approve")) return { verdict: "approve", reason: "" };
   const sample = maskText(raw.replace(/\s+/g, " ").trim()).slice(0, 80);
-  return { verdict: "none", reason: `جواب بازبین قابل خواندن نبود${sample ? `: ${sample}` : ""}` };
+  return { verdict: "none", reason: sample ? tr("جواب بازبین قابل خواندن نبود: {sample}", { sample }) : tr("جواب بازبین قابل خواندن نبود") };
 }
 
 // One ask -> { verdict: "approve"|"reject"|"none" }. "none" = the reviewer could not answer
@@ -192,7 +195,7 @@ async function askOnce(r, prompt, timeoutMs, signal) {
     ]);
     return parseVerdict(text);
   } catch (error) {
-    return { verdict: "none", reason: `بازبینی انجام نشد (${String(error.message).slice(0, 80)})` };
+    return { verdict: "none", reason: tr("بازبینی انجام نشد ({error})", { error: String(error.message).slice(0, 80) }) };
   } finally {
     clearTimeout(timer);
     if (onAbort) signal?.removeEventListener?.("abort", onAbort);
@@ -209,7 +212,7 @@ async function verdictOf(r, prompt, { deadline, signal }) {
     note = { label: who.label, ...(await askOnce(who, prompt, left, signal)) };
     if (note.verdict !== "none") return note;
   }
-  return { ...(note || { verdict: "none", reason: "بازبینی انجام نشد (زمان تمام شد)" }), label: r.label };
+  return { ...(note || { verdict: "none", reason: tr("بازبینی انجام نشد (زمان تمام شد)") }), label: r.label };
 }
 
 const clipLine = (value, max) => String(value ?? "").replace(/\s+/g, " ").trim().slice(0, max);
@@ -366,19 +369,19 @@ export function reviewChanges(tools, { chatId, store, asks = null, reviewers = [
         // Advisory in his own chat: nobody answered in time, or the reviewers disagree — it runs, noted.
         if (ownerHere && (!result.answered || (result.rejected && !result.allRejected))) {
           record(result.answered ? "review-split" : "review-unanswered-ran");
-          const note = result.answered ? `[بازبینی: نظر بازبین‌ها یکی نبود؛ تغییر اجرا شد]\n${summary}` : `[بازبینی: بازبین‌ها در ${Math.round(timeoutMs / 1000)} ثانیه جواب ندادند؛ تغییر بدون بازبینی اجرا شد]`;
+          const note = result.answered ? `[بازبینی: نظر بازبین‌ها یکی نبود؛ تغییر اجرا شد]\n${summary}` : `[بازبینی: بازبین‌ها در ${Math.round(timeoutMs / 1000)} ثانیه جواب ندادند؛ تغییر بدون بازبینی اجرا شد]`; // i18n-ignore: note for the model
           return withNote(await inner(rawArgs, ...rest), note);
         }
         record(result.rejected ? "review-rejected" : "review-unanswered");
         // In the owner's own chat the owner can still say yes; anywhere else a rejection stands.
         if (ownerHere && asks) {
-          const conf = await confirmWithOwner(store, asks, chatId, `بازبین‌ها با این تغییر موافق نیستند:\n${change}\n\n${summary}\n\nباز هم انجام بدهم؟`);
+          const conf = await confirmWithOwner(store, asks, chatId, tr("بازبین‌ها با این تغییر موافق نیستند:\n{change}\n\n{summary}\n\nباز هم انجام بدهم؟", { change, summary }));
           store?.recordApproval?.({ chatId, caller: "review", tool: name, args: redactArgs(name, args), decision: consentOf(conf) ? "review-overridden" : "review-upheld", approver: "owner", detail: conf });
           if (consentOf(conf)) return inner(rawArgs, ...rest);
         }
         const error = result.rejected
-          ? "بازبین‌ها این تغییر را رد کردند؛ همین کار یا نسخهٔ دورزدهٔ آن را دوباره نزن. دلیل‌ها را به درخواست‌کننده بگو."
-          : "بازبین‌ها جواب ندادند (timeout/خطا) — تغییر رد نشده؛ چند دقیقه بعد همین فراخوانی را دوباره بزن.";
+          ? "بازبین‌ها این تغییر را رد کردند؛ همین کار یا نسخهٔ دورزدهٔ آن را دوباره نزن. دلیل‌ها را به درخواست‌کننده بگو." // i18n-ignore: tool result for the model
+          : "بازبین‌ها جواب ندادند (timeout/خطا) — تغییر رد نشده؛ چند دقیقه بعد همین فراخوانی را دوباره بزن."; // i18n-ignore: tool result for the model
         return { isError: true, content: [{ type: "text", text: JSON.stringify({ error, reviews: result.notes }) }] };
       },
     };

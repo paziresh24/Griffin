@@ -7,6 +7,7 @@
 // owner's click and the agent's update never overwrite each other.
 
 import { maskText } from "./redact.mjs";
+import { tr } from "./i18n.mjs";
 
 export const PLAN_TOOL = "chat_plan";
 const STATUSES = new Set(["pending", "in_progress", "done"]);
@@ -163,7 +164,7 @@ export function chatPlanTool({ store, chatId }) {
         if (current?.state === "active" && !planDone(current)) return reply("a plan is already approved and running: follow it, and use action suggest for anything new", true);
         const plan = buildPlan(args?.tasks, "proposed");
         if (!plan) return reply("tasks is empty", true);
-        return reply({ placed: "پلن به Owner نشان داده شد. تا تأیید نکند کاری از آن را شروع نکن و نوبتت را تمام کن.", plan: savePlan(store, chatId, plan) });
+        return reply({ placed: "پلن به Owner نشان داده شد. تا تأیید نکند کاری از آن را شروع نکن و نوبتت را تمام کن.", plan: savePlan(store, chatId, plan) }); // i18n-ignore: tool result for the model
       }
       if (action === "update") {
         const updates = Array.isArray(args?.updates) ? args.updates : [];
@@ -179,7 +180,7 @@ export function chatPlanTool({ store, chatId }) {
       if (action === "suggest") {
         const result = editPlan(store, chatId, { op: "suggest", taskId: args?.task_id, title: args?.title });
         if (result.error) return reply(result.error, true);
-        return reply({ placed: "پیشنهاد به Owner نشان داده شد. تا تأیید نکند جزو پلن نیست؛ بقیهٔ کار را ادامه بده.", plan: result.plan });
+        return reply({ placed: "پیشنهاد به Owner نشان داده شد. تا تأیید نکند جزو پلن نیست؛ بقیهٔ کار را ادامه بده.", plan: result.plan }); // i18n-ignore: tool result for the model
       }
       return reply("action must be propose, update or suggest", true);
     },
@@ -187,6 +188,7 @@ export function chatPlanTool({ store, chatId }) {
 }
 
 /** The line a turn of this conversation reads while it has a plan. */
+// i18n-ignore-start: context line for the model
 export function planLine(store, chatId) {
   const plan = getPlan(store, chatId);
   if (!plan) return null;
@@ -196,6 +198,7 @@ export function planLine(store, chatId) {
   const lines = plan.tasks.map((t) => `${t.id} ${t.title}\n${t.subs.map((s) => `  [${mark[s.status]}] ${s.id} ${s.title}`).join("\n")}`).join("\n");
   return `[پلن تأییدشدهٔ این گفتگو. طبق همین پیش برو و وضعیت هر زیرتسک را با chat_plan {action: "update"} ثبت کن؛ چیز تازه با {action: "suggest"}:\n${lines}]`;
 }
+// i18n-ignore-end
 
 export function chatPlanRoutes(api, { store, send }) {
   const chatOf = (c) => store.getChat(c.req.param("id"));
@@ -213,7 +216,7 @@ export function chatPlanRoutes(api, { store, send }) {
     const plan = getPlan(store, chatId);
     if (plan?.state !== "proposed") return c.json({ error: "no plan is waiting for approval" }, 409);
     const next = savePlan(store, chatId, { ...plan, state: "active" });
-    await send(chatId, "پلن را تأیید کردم. طبق آن شروع کن.");
+    await send(chatId, tr("پلن را تأیید کردم. طبق آن شروع کن."));
     return c.json({ plan: next });
   });
   api.post("/api/chats/:id/plan/reject", async (c) => {
@@ -221,7 +224,7 @@ export function chatPlanRoutes(api, { store, send }) {
     const chatId = c.req.param("id");
     if (getPlan(store, chatId)?.state !== "proposed") return c.json({ error: "no plan is waiting for approval" }, 409);
     dropPlan(store, chatId);
-    await send(chatId, "پلن را رد کردم. چیزی از آن را شروع نکن و بپرس به‌جایش چه کار کنی.");
+    await send(chatId, tr("پلن را رد کردم. چیزی از آن را شروع نکن و بپرس به‌جایش چه کار کنی."));
     return c.json({ plan: null });
   });
 }

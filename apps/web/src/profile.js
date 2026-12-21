@@ -2,12 +2,13 @@
 // connected Telegram account's, or a name typed in Settings; with neither, the app icon and «Owner».
 // The owner, not the assistant (BRAND.name is the assistant's name).
 import { iconUrl } from "./brand.js";
+import { t } from "./i18n.js";
 
 export const PROFILE_EVENT = "griffin:profile";
 
 export function ownerView(profile) {
   const photo = profile?.photo || null;
-  return { name: profile?.name || "Owner", photo: photo || iconUrl(), isPhoto: Boolean(photo) };
+  return { name: profile?.name || t("مالک"), photo: photo || iconUrl(), isPhoto: Boolean(photo) };
 }
 
 // The last answer, for the first paint of the next visit (the footer's name otherwise pops in).

@@ -20,10 +20,12 @@ const MAX_OPEN = 5;
 
 // The fences live in protected-paths.mjs (CI's auto-merge reads them too).
 import { PROTECTED, protectedTouch } from "./protected-paths.mjs";
+import { tr } from "./i18n.mjs";
 export { PROTECTED, protectedTouch };
 
 export const isGriffinRepoProject = (project) => (String(process.env.GRIFFIN_SELF_REPO || "").split(",").map((p) => p.trim().toLowerCase()).filter(Boolean)).includes(String(project || "").trim().toLowerCase());
 
+// i18n-ignore-start: prompt for the model
 export function buildCharter({ title, need, spec, from }) {
   return `[ساخت ابزار — درخواست از گفتگوی «${from}»؛ صاحب‌کار ساختنش را تأیید کرد]
 
@@ -49,6 +51,7 @@ How to build it (this chat is yours to finish; the requesting chat gets your fin
   then merge. Merging to main deploys every install within minutes.
 - Final answer: the MR link, what the tool does, the test result, and whether it was merged.`;
 }
+// i18n-ignore-end
 
 // hasTool(name) -> true once that tool is in this install's catalog (a merge reaches it with the next
 // update): the chat that asked is woken again then, to finish the work it was waiting on.
@@ -64,7 +67,7 @@ export function createToolBuilder({ store, runner, confirm, isYes, createBuildCh
     const root = store.rootChatId?.(fromId) ?? fromId;
     if (root === fromId || !store.getChat(root)) return wake(fromId, text);
     const thread = store.getChat(fromId);
-    return wake(root, `${text}\n\nرشتهٔ «${thread?.title || fromId}» (id ${fromId}) این ابزار را خواسته بود: با subtasks steer همان را ادامه بده تا نتیجه به تو برگردد.`);
+    return wake(root, `${text}\n\nرشتهٔ «${thread?.title || fromId}» (id ${fromId}) این ابزار را خواسته بود: با subtasks steer همان را ادامه بده تا نتیجه به تو برگردد.`); // i18n-ignore: message for the model
   }
 
   // Only a run that really ended reports: one cut by a restart continues by itself after the boot
@@ -75,13 +78,13 @@ export function createToolBuilder({ store, runner, confirm, isYes, createBuildCh
     const onEvent = (event) => {
       if (event.type !== "run.finished") return;
       const status = event.data?.status || "error";
-      const cut = status === "cancelled" && /ری‌استارت/.test(String(event.data?.error || ""));
+      const cut = status === "cancelled" && /ری‌استارت|restart/i.test(String(event.data?.error || "")); // the runner's restart note, Persian or English
       if (cut) return;
       if (status !== "finished") {
         const current = list().find((r) => r.chat === row.chat);
         if (current?.errorSaid) return;
         update(row.chat, { errorSaid: true });
-        if (store.getChat(row.from)) store.appendEvent(row.from, null, "note", { text: `🛠 ساخت ابزار «${row.title}» ${status === "cancelled" ? "متوقف شد" : "با خطا قطع شد"}؛ اگر دوباره راه بیفتد و تمام شود، گزارشش همین‌جا می‌آید.` });
+        if (store.getChat(row.from)) store.appendEvent(row.from, null, "note", { text: status === "cancelled" ? tr("🛠 ساخت ابزار «{title}» متوقف شد؛ اگر دوباره راه بیفتد و تمام شود، گزارشش همین‌جا می‌آید.", { title: row.title }) : tr("🛠 ساخت ابزار «{title}» با خطا قطع شد؛ اگر دوباره راه بیفتد و تمام شود، گزارشش همین‌جا می‌آید.", { title: row.title }) });
         return;
       }
       store.bus.off(`chat:${row.chat}`, onEvent);
@@ -96,10 +99,12 @@ export function createToolBuilder({ store, runner, confirm, isYes, createBuildCh
     update(row.chat, { state: "reported", status, waitTool: true, reportedAt: new Date().toISOString() });
     if (!store.getChat(row.from)) return;
     const env = buildEnvelope(store, row.chat, { status });
+    // i18n-ignore-start: report for the model
     const text =
       `[گزارش خودکار ساخت ابزار «${row.title}» — این پیام را سیستم فرستاده، نه Owner]\n\n` +
       `${(env.summary || env.brief || "(بدون متن)").slice(-3_000)}\n\n` +
       `گفتگوی ساخت: ${row.chat}. اگر ادغام شد، وقتی ابزار روی همین نصب فعال شد دوباره خودکار خبرت می‌کنم تا کار اصلی را با آن تمام کنی؛ تا آن موقع به درخواست‌کننده بگو منتظر چه هستی. اگر ادغام نشد، همان را به درخواست‌کننده بگو.`;
+    // i18n-ignore-end
     await wakeAsker(row.from, text);
     checkLive().catch(() => {});
   }
@@ -117,7 +122,7 @@ export function createToolBuilder({ store, runner, confirm, isYes, createBuildCh
       if (!store.getChat(row.from)) continue;
       await wakeAsker(
         row.from,
-        `[ابزار «${row.title}» حالا روی همین نصب فعال است — این پیام را سیستم فرستاده، نه Owner]\n\nکاری که منتظر این ابزار بود را همین حالا با آن تمام کن و نتیجه را به درخواست‌کننده بده. اگر هنوز چیزی کم است، دقیق بگو چه.`,
+        `[ابزار «${row.title}» حالا روی همین نصب فعال است — این پیام را سیستم فرستاده، نه Owner]\n\nکاری که منتظر این ابزار بود را همین حالا با آن تمام کن و نتیجه را به درخواست‌کننده بده. اگر هنوز چیزی کم است، دقیق بگو چه.`, // i18n-ignore: message for the model
       ).catch((error) => log.error?.(`[tool-builder] wake ${row.from}: ${error?.message || error}`));
     }
   }
@@ -151,14 +156,14 @@ export function createToolBuilder({ store, runner, confirm, isYes, createBuildCh
         const same = rows.find((r) => r.state === "building" && r.title.toLowerCase() === title.toLowerCase());
         if (same) return ok({ chatId: same.chat, already: true, note: "this tool is already being built; its report comes back to the chat that asked first" });
         if (rows.filter((r) => r.state === "building").length >= MAX_OPEN) return fail(`${MAX_OPEN} tools are already being built; wait for them`);
-        const question = `${requester} کاری خواسته که ابزارش را نداریم: ${need}\nمی‌خواهم ابزار «${title}» را به گریفین اضافه کنم (فقط خواندنی؛ با تست و MR، ادغامش را جدا از شما می‌پرسم). اوکیه؟`;
+        const question = tr("{requester} کاری خواسته که ابزارش را نداریم: {need}\nمی‌خواهم ابزار «{title}» را به گریفین اضافه کنم (فقط خواندنی؛ با تست و MR، ادغامش را جدا از شما می‌پرسم). اوکیه؟", { requester, need, title });
         const conf = await confirm(chat.id, question);
         if (!isYes(conf)) return fail(`the owner did not approve building ${title}${conf?.answer ? ` (answer: ${conf.answer})` : ""}; say what is missing instead`);
         const built = await createBuildChat({ title, text: buildCharter({ title, need, spec, from: chat.title || chat.id }) });
         const row = { chat: built.id, from: chat.id, title, state: "building", at: new Date().toISOString() };
         save([...list(), row]);
         watch(row);
-        store.appendEvent(chat.id, null, "note", { text: `🛠 ساخت ابزار «${title}» شروع شد (گفتگوی ${built.id}).` });
+        store.appendEvent(chat.id, null, "note", { text: tr("🛠 ساخت ابزار «{title}» شروع شد (گفتگوی {chat}).", { title, chat: built.id }) });
         return ok({ chatId: built.id, started: true, note: "end your turn now; the build report arrives here automatically" });
       },
     };
@@ -186,7 +191,7 @@ export function guardGriffinMerge(tools, { chatId, buildChat, callBroker, confir
         const why = protectedTouch(files);
         if (why) return fail(`merge refused: this MR ${why}. Only the owner merges that by hand — report it.`);
         if (buildChat) {
-          const conf = await confirm(chatId, `ابزار تازهٔ گریفین آماده است (MR !${args.iid}، ${files.length} فایل). ادغامش کنم؟ بعد از ادغام همهٔ نصب‌ها خودکار به‌روز می‌شوند.`);
+          const conf = await confirm(chatId, tr("ابزار تازهٔ گریفین آماده است (MR !{iid}، {files} فایل). ادغامش کنم؟ بعد از ادغام همهٔ نصب‌ها خودکار به‌روز می‌شوند.", { iid: args.iid, files: files.length }));
           if (!isYes(conf)) return fail("the owner did not approve the merge; leave the MR open and report");
         }
         return mr.execute(args, ...rest);

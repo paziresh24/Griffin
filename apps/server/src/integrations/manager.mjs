@@ -17,6 +17,7 @@ import { openWorkFor } from "../related.mjs";
 import { markMessengerOrigin } from "../chat-origin.mjs";
 import { ownMessengerChat } from "../db.mjs";
 import { PERSONA } from "../persona.mjs";
+import { num, tr } from "../i18n.mjs";
 import { ensureGlobal, ensureMother, isGlobalChat, joinThread, motherChatId, migrateTelegramV2, migrateWatchEnables, motherInfo, syncMotherNames, watching } from "./mother.mjs";
 import { createDesk } from "./desk.mjs";
 import { isWatched } from "../viewers.mjs";
@@ -149,10 +150,10 @@ export function createIntegrations({ store, runner, timelines = null, asks, netw
   // delete the Telegram message so only genuinely open questions stay visible there.
   function clearQuestion(chatId, { answer = null, cancelled = false, askId = null } = {}) {
     const note = answer
-      ? `✅ پاسخ: ${String(answer).slice(0, 200)}`
+      ? tr("✅ پاسخ: {answer}", { answer: String(answer).slice(0, 200) })
       : cancelled
-        ? "⏹ کار متوقف شد؛ این سؤال دیگر باز نیست."
-        : "✅ پاسخ ثبت شد.";
+        ? tr("⏹ کار متوقف شد؛ این سؤال دیگر باز نیست.")
+        : tr("✅ پاسخ ثبت شد.");
     // One question of the chain closed (asks says which): only its row goes, the others stay tappable.
     if (askId) pendingAsks.delete(String(askId));
     else clearAsksForChat(chatId);
@@ -179,7 +180,7 @@ export function createIntegrations({ store, runner, timelines = null, asks, netw
     if (!rows.length) return 0;
     saveOpenAsks([]);
     for (const row of rows) {
-      await closeDelivered(row, "⏹ این سؤال دیگر باز نیست (سرور از آن زمان ری‌استارت شده). اگر هنوز لازم است، در خود برنامه دوباره بپرس.");
+      await closeDelivered(row, tr("⏹ این سؤال دیگر باز نیست (سرور از آن زمان ری‌استارت شده). اگر هنوز لازم است، در خود برنامه دوباره بپرس."));
     }
     log.log?.(`[integrations] closed ${rows.length} stale question(s) left in Telegram`);
     return rows.length;
@@ -287,10 +288,10 @@ export function createIntegrations({ store, runner, timelines = null, asks, netw
     if (String(chat.caller).startsWith("peer:")) {
       const userId = String(chat.caller).slice("peer:".length);
       const label = ownerLabel(store, userId);
-      return `🔐 درخواست «${label}»:`;
+      return tr("🔐 درخواست «{label}»:", { label });
     }
-    if (chat.job_id) return `🔐 از جاب «${store.getJob?.(chat.job_id)?.name || chat.job_id}» — تأیید با توست:`;
-    return `🔐 از مسیر «${chat.caller}» — تأیید با توست:`;
+    if (chat.job_id) return tr("🔐 از جاب «{job}» — تأیید با توست:", { job: store.getJob?.(chat.job_id)?.name || chat.job_id });
+    return tr("🔐 از مسیر «{caller}» — تأیید با توست:", { caller: chat.caller });
   }
 
   // The owner's own Telegram user id, as his connected account reports it (settings.me) — the
@@ -418,7 +419,7 @@ export function createIntegrations({ store, runner, timelines = null, asks, netw
     clearAsksForChat(chatId);
     if (runner.isActive(chatId)) await asks?.waitForQuestion?.(chatId, { stillActive: () => runner.isActive(chatId) });
     if (asks?.answer(chatId, { answer: label, selected: text != null ? [] : [label], by: answeredBy })) return true;
-    await runner.send(chatId, { text: `پاسخ به سؤالت «${question?.question || ""}»: ${label}`, images: [], intent: runner.isActive(chatId) ? "queue" : "send" });
+    await runner.send(chatId, { text: `پاسخ به سؤالت «${question?.question || ""}»: ${label}`, images: [], intent: runner.isActive(chatId) ? "queue" : "send" }); // i18n-ignore: message for the model
     return true;
   }
 
@@ -454,11 +455,11 @@ export function createIntegrations({ store, runner, timelines = null, asks, netw
       markMessengerOrigin(store, chatId, id, externalChat, { forwarded, senderId });
     }
     const own = !forwarded && senderId != null && String(senderId) === String(externalChat);
-    const from = own ? null : { kind: "telegram", name: forwarded ? "پیام بازارسال‌شده" : title || "تلگرام" };
+    const from = own ? null : { kind: "telegram", name: forwarded ? tr("پیام بازارسال‌شده") : title || tr("تلگرام") };
     try {
       return await runner.send(chatId, { text, images, intent: runner.isActive(chatId) ? "queue" : "send", ownerText: false, ...(from ? { from } : {}) });
     } catch (error) {
-      await channels.get(id)?.deliver(externalChat, { text: `خطا: ${error.message}` });
+      await channels.get(id)?.deliver(externalChat, { text: tr("خطا: {error}", { error: error.message }) });
       return null;
     }
   }
@@ -472,12 +473,14 @@ export function createIntegrations({ store, runner, timelines = null, asks, netw
     partsHeld.delete(key);
     const arrived = held.parts.filter((p) => p != null).length;
     log.info?.(`[integrations] peer-agent ${held.args.userId}: ${arrived} of ${held.total} parts arrived; answering them`);
-    const text = Array.from({ length: held.total }, (_, i) => held.parts[i] ?? `[بخش ${i + 1} از ${held.total} نرسید]`).join("\n\n");
+    const text = Array.from({ length: held.total }, (_, i) => held.parts[i] ?? `[بخش ${i + 1} از ${held.total} نرسید]` /* i18n-ignore: text for the model */).join("\n\n");
     bridge.receivePeerAgent(held.id, held.externalChat, { ...held.args, text, joinedParts: arrived }).catch((error) => log.error?.(`[integrations] peer-agent parts: ${error.message}`));
   }
 
   const bridge = {
     integration: (id) => store.getIntegration(id),
+    // The owner himself wrote this bot update (bots.mjs updateLang: his replies stay in the install's language).
+    ownerSender: (id, externalChat, senderId) => ownerWroteIt(store.getIntegration(id), externalChat, senderId),
     // Private-share invites and codes sent to this person (share-sends.mjs): never the owner's line.
     shareSendIds: (peerId) => shareSendIds(store, peerId),
     // Telegram inbox (telegram-inbox.mjs; config TELEGRAM_DM_MODE). True when inbox mode took the
@@ -492,8 +495,8 @@ export function createIntegrations({ store, runner, timelines = null, asks, netw
       const took = inbox.onIncoming({ peerId: String(key), name, isUser: true, isBot: !entityKnown, isSelf: false, unrouted }, message);
       if (took) {
         const mother = motherChatId(store, integrationId, key);
-        const editTag = message?.edited ? `ویرایش پیام${message?.id != null ? ` #${message.id}` : ""}، ` : "";
-        if (mother) store.appendEvent(mother, null, "note", { text: `📥 ${String(name).slice(0, 60)} (صندوق تلگرام، ${editTag}بدون پاسخ ${PERSONA.name}): ${String(text).slice(0, 1500)}` });
+        const editTag = message?.edited ? tr("ویرایش پیام{id}، ", { id: message?.id != null ? ` #${message.id}` : "" }) : "";
+        if (mother) store.appendEvent(mother, null, "note", { text: tr("📥 {name} (صندوق تلگرام، {edit}بدون پاسخ {assistant}): {text}", { name: String(name).slice(0, 60), edit: editTag, assistant: PERSONA.name, text: String(text).slice(0, 1500) }) });
       }
       return took;
     },
@@ -537,15 +540,15 @@ export function createIntegrations({ store, runner, timelines = null, asks, netw
     // چتامون رو ببینیم و پاسخ بدیم»). Only in his proven own chat (db.mjs ownMessengerChat): a group
     // or a Bale bot could hand his chats to someone else's typing.
     chatMenu(id, externalChat, { page = 0, query = "" } = {}) {
-      if (!ownBotChat(id, externalChat)) return { text: "فهرست گفتگوها فقط در گفتگوی خصوصی خودتان با ربات باز می‌شود." };
+      if (!ownBotChat(id, externalChat)) return { text: tr("فهرست گفتگوها فقط در گفتگوی خصوصی خودتان با ربات باز می‌شود.") };
       const q = String(query || "").trim().toLowerCase();
       const member = memberOf(store.getIntegration(id));
-      if (member?.gone) return { text: "این ربات دیگر به حسابی وصل نیست." };
+      if (member?.gone) return { text: tr("این ربات دیگر به حسابی وصل نیست.") };
       const whose = member ? userCaller(member.id) : "owner";
       const all = store.listChatsBySource({ archived: false, userId: member?.id || null })
         .filter((c) => c.source === "manual" && (c.caller || "owner") === whose && !isGlobalChat(store, c.id))
         .filter((c) => !q || String(c.title || "").toLowerCase().includes(q));
-      if (!all.length) return { text: q ? `گفتگویی با «${query}» پیدا نشد.` : "گفتگویی نیست؛ همین‌جا بنویسید تا یکی شروع شود." };
+      if (!all.length) return { text: q ? tr("گفتگویی با «{query}» پیدا نشد.", { query }) : tr("گفتگویی نیست؛ همین‌جا بنویسید تا یکی شروع شود.") };
       const size = CHAT_MENU_SIZE;
       const pages = Math.ceil(all.length / size);
       const at = Math.min(Math.max(0, Number(page) || 0), pages - 1);
@@ -555,11 +558,11 @@ export function createIntegrations({ store, runner, timelines = null, asks, netw
       chatMenus.set(pickId, { id, externalChat: String(externalChat), ids: rows.map((c) => c.id), page: at, query: q, at: Date.now() });
       if (chatMenus.size > 50) chatMenus.delete(chatMenus.keys().next().value);
       const mark = (c) => (c.id === current ? "✔︎ " : asks?.isWaiting?.(c.id) ? "❓ " : runner.isActive(c.id) ? "⏳ " : "");
-      const buttons = rows.map((c, index) => ({ index, text: `${mark(c)}${String(c.title || "بی‌نام").replace(/\s+/g, " ").trim()}` }));
-      const head = q ? `گفتگوهای «${query}»` : "گفتگوهای اخیر";
+      const buttons = rows.map((c, index) => ({ index, text: `${mark(c)}${String(c.title || tr("بی‌نام")).replace(/\s+/g, " ").trim()}` }));
+      const head = q ? tr("گفتگوهای «{query}»", { query }) : tr("گفتگوهای اخیر");
       return {
         pickId,
-        text: `${head}${pages > 1 ? ` (صفحهٔ ${(at + 1).toLocaleString("fa-IR")} از ${pages.toLocaleString("fa-IR")})` : ""}\nیکی را بزنید؛ پیام‌های بعدی‌تان به همان گفتگو می‌رود و جوابش همین‌جا می‌آید. ⏳ در حال کار · ❓ منتظر جواب شما · /new گفتگوی تازه`,
+        text: `${head}${pages > 1 ? ` (${tr("صفحهٔ {page} از {pages}", { page: num(at + 1), pages: num(pages) })})` : ""}\n${tr("یکی را بزنید؛ پیام‌های بعدی‌تان به همان گفتگو می‌رود و جوابش همین‌جا می‌آید. ⏳ در حال کار · ❓ منتظر جواب شما · /new گفتگوی تازه")}`,
         buttons,
         more: at + 1 < pages,
         back: at > 0,
@@ -587,7 +590,7 @@ export function createIntegrations({ store, runner, timelines = null, asks, netw
         log.error?.(`[integrations] pickChat ${chat.id}: ${error.message}`);
       }
       return {
-        title: chat.title || "بی‌نام",
+        title: chat.title || tr("بی‌نام"),
         last: last.length > CHAT_LAST_MAX ? `…${last.slice(-CHAT_LAST_MAX)}` : last,
         running: runner.isActive(chat.id),
         waiting: Boolean(asks?.isWaiting?.(chat.id)),
@@ -641,9 +644,9 @@ export function createIntegrations({ store, runner, timelines = null, asks, netw
     async modelMenu(id, externalChat) {
       const chatId = store.linkedChat(id, externalChat);
       const chat = chatId ? store.getChat(chatId) : null;
-      if (!chat) return { text: "این گفتگو هنوز به ایجنت وصل نیست؛ اول یک پیام بفرست." };
+      if (!chat) return { text: tr("این گفتگو هنوز به ایجنت وصل نیست؛ اول یک پیام بفرست.") };
       const allowed = (await modelChoices?.(chat)) || [];
-      if (!allowed.length) return { text: "مدلی برای این گفتگو فعال نیست." };
+      if (!allowed.length) return { text: tr("مدلی برای این گفتگو فعال نیست.") };
       const pickId = newAskId();
       const buttons = allowed.map((choice, index) => ({ ...choice, index })).map((choice) => ({
         index: choice.index,
@@ -652,7 +655,7 @@ export function createIntegrations({ store, runner, timelines = null, asks, netw
       const lines = allowed.map((choice, i) => `${choice.current ? "✔︎" : i + 1 + "."} ${choice.label}${choice.note ? ` — ${choice.note}` : ""}`).join("\n");
       return {
         pickId,
-        text: `مدل فعلی این گفتگو با علامت است. کدام را برای ادامه؟\n\n${lines}\n\nدکمه‌اش را بزن؛ ران جاری با مدل قبلی تمام می‌شود و نوبت بعد با مدل تازه می‌رود.`.trim(),
+        text: tr("مدل فعلی این گفتگو با علامت است. کدام را برای ادامه؟\n\n{lines}\n\nدکمه‌اش را بزن؛ ران جاری با مدل قبلی تمام می‌شود و نوبت بعد با مدل تازه می‌رود.", { lines }).trim(),
         buttons,
       };
     },
@@ -702,7 +705,7 @@ export function createIntegrations({ store, runner, timelines = null, asks, netw
         log.info?.(`[integrations] person ${profile.id} is disabled — not answering`);
         const channel = channels.get(id);
         if (channel?.kind === "telegram_account") {
-          await channel.deliver("me", { text: `«${profile.display_name || externalChat}» غیرفعال است؛ ${PERSONA.name} جوابش را نداد. برای فعال کردن: صفحهٔ تلگرام → پروفایل او.` }).catch(() => {});
+          await channel.deliver("me", { text: tr("«{name}» غیرفعال است؛ {assistant} جوابش را نداد. برای فعال کردن: صفحهٔ تلگرام → پروفایل او.", { name: profile.display_name || externalChat, assistant: PERSONA.name }) }).catch(() => {});
         }
         return null;
       }
@@ -729,10 +732,10 @@ export function createIntegrations({ store, runner, timelines = null, asks, netw
         // Someone else's words (a forward, a group member) carry who wrote them on the event, so the
         // trust checks that read events (knowledge-trust.mjs, owner-chat-tools.mjs) see them even in
         // one of his own chats he moved onto with /chats (db.mjs linkChat leaves that chat unmarked).
-        const from = ownerText ? null : { kind: "telegram", name: forwarded ? "پیام بازارسال‌شده" : profile?.display_name || title || "تلگرام", ...(!forwarded && profile?.id && !ownMessengerChat(store, id, externalChat) ? { personId: profile.id } : {}) };
+        const from = ownerText ? null : { kind: "telegram", name: forwarded ? tr("پیام بازارسال‌شده") : profile?.display_name || title || tr("تلگرام"), ...(!forwarded && profile?.id && !ownMessengerChat(store, id, externalChat) ? { personId: profile.id } : {}) };
         return await runner.send(chatId, { text, images, intent: runner.isActive(chatId) ? "queue" : "send", ownerText, ...(from ? { from } : {}) });
       } catch (error) {
-        await channels.get(id)?.deliver(externalChat, { text: `خطا: ${error.message}` });
+        await channels.get(id)?.deliver(externalChat, { text: tr("خطا: {error}", { error: error.message }) });
         return null;
       }
     },
@@ -818,7 +821,7 @@ export function createIntegrations({ store, runner, timelines = null, asks, netw
           const target = elsewhere[0].id;
           store.linkChat(id, externalChat, target);
           try {
-            const framed = `[همان درخواست‌کننده «${label}» از مسیر تلگرام — پیام تازه دربارهٔ همین کار]\n\n${text}`;
+            const framed = `[همان درخواست‌کننده «${label}» از مسیر تلگرام — پیام تازه دربارهٔ همین کار]\n\n${text}`; // i18n-ignore: message for the model
             return await runner.send(target, { text: framed, images: [], intent: runner.isActive(target) ? "steer" : "send" });
           } catch (error) {
             log.error?.(`[integrations] peer-agent relink ${userId}: ${error.message}`);
@@ -873,8 +876,8 @@ export function createIntegrations({ store, runner, timelines = null, asks, netw
       if (!open.length) return false;
       const channel = channels.get(id);
       // Saved Messages has no buttons: there the board answers it.
-      const how = channel?.kind === "telegram_account" ? "از «منتظر شما» در صفحهٔ اصلی جواب بدهید" : "دکمهٔ همان سؤال را بزنید";
-      await channel?.deliver(externalChat, { text: `چند سؤال باز است؛ ${how}.`, done: false }).catch(() => {});
+      const how = channel?.kind === "telegram_account" ? tr("از «منتظر شما» در صفحهٔ اصلی جواب بدهید") : tr("دکمهٔ همان سؤال را بزنید");
+      await channel?.deliver(externalChat, { text: tr("چند سؤال باز است؛ {how}.", { how }), done: false }).catch(() => {});
       return true;
     },
 
@@ -911,7 +914,7 @@ export function createIntegrations({ store, runner, timelines = null, asks, netw
   // 15 minutes and sat silent for 26 hours. One line to the owner's bot closes that gap.
   async function tellOwnerUnanswered(chat, why) {
     if (!chat) return;
-    await notifyOwner(`🔕 «${String(chat.title || "رشتهٔ همکار").slice(0, 80)}» بی‌جواب ماند (${String(why).slice(0, 120)}); به همکار چیزی نرفت.`, chat.id);
+    await notifyOwner(tr("🔕 «{title}» بی‌جواب ماند ({why}); به همکار چیزی نرفت.", { title: String(chat.title || tr("رشتهٔ همکار")).slice(0, 80), why: String(why).slice(0, 120) }), chat.id);
   }
   // One line from the bot to the owner, with a link to the chat when there is one.
   async function notifyOwner(text, chatId = null, file = null) {
@@ -974,7 +977,7 @@ export function createIntegrations({ store, runner, timelines = null, asks, netw
     if (!sendFiles()) {
       // An answer that was only a file or a chart says so, instead of «(جوابی نیامد)».
       const kept = out.files.length + out.charts.length;
-      if (kept && !String(out.text || "").trim()) out.text = `📎 ${kept.toLocaleString("fa-IR")} فایل در ${PERSONA.name} ماند`;
+      if (kept && !String(out.text || "").trim()) out.text = tr("📎 {count} فایل در {assistant} ماند", { count: num(kept), assistant: PERSONA.name });
       out.files = [];
       out.charts = [];
     }
@@ -991,7 +994,7 @@ export function createIntegrations({ store, runner, timelines = null, asks, netw
     const toColleague = chat?.caller === COVERAGE_CALLER || String(chat?.caller || "").startsWith("peer:");
     // And a run woken by the owner's note from the web UI (status lines written for the owner
     // once reached the colleague).
-    const internalWake = trigger.startsWith("[گزارش خودکار زیرکارها") || isOwnerNote(trigger);
+    const internalWake = trigger.startsWith("[گزارش خودکار زیرکارها") /* i18n-ignore: matched marker */ || isOwnerNote(trigger);
     if (toColleague && internalWake && pendingWork(chatId) > 0 && !out.files.length && !out.charts.length) {
       for (const link of links) channels.get(link.integration_id)?.deliver(link.external_chat, { clearStatus: true }).catch(() => {});
       return [];
@@ -1000,22 +1003,22 @@ export function createIntegrations({ store, runner, timelines = null, asks, netw
     // "usage limit" reached a colleague). The owner sees it in the chat; the colleague gets nothing.
     if (out.status === "error" && !toOwner && !out.text && !out.files.length && !out.charts.length) {
       for (const link of links) channels.get(link.integration_id)?.deliver(link.external_chat, { clearStatus: true }).catch(() => {});
-      tellOwnerUnanswered(chat, out.error || "خطای موتور").catch(() => {});
+      tellOwnerUnanswered(chat, out.error || tr("خطای موتور")).catch(() => {});
       return [];
     }
     // A cancelled run is the owner's call (takeover, a stale question); the colleague gets nothing,
     // not "⏹ stopped" or a half-written reply (2026-10-06: «⏹ متوقف شد» reached a colleague's bot).
     if (out.status === "cancelled" && !toOwner) {
       for (const link of links) channels.get(link.integration_id)?.deliver(link.external_chat, { clearStatus: true }).catch(() => {});
-      tellOwnerUnanswered(chat, "لغو شد").catch(() => {});
+      tellOwnerUnanswered(chat, tr("لغو شد")).catch(() => {});
       return [];
     }
     let text = out.text;
     // Sent as the owner to a colleague: no emoji (the owner's voice), enforced here, not asked for.
     if (chat?.caller === COVERAGE_CALLER) text = text.replace(/[\p{Extended_Pictographic}\u{FE0F}\u{200D}]/gu, "").replace(/[ \t]+\n/g, "\n").trim();
-    if (out.status === "error" && toOwner) text = `${text ? `${text}\n\n` : ""}⚠️ خطا: ${out.error || "کار ناتمام ماند"}`;
+    if (out.status === "error" && toOwner) text = `${text ? `${text}\n\n` : ""}${tr("⚠️ خطا: {error}", { error: out.error || tr("کار ناتمام ماند") })}`;
     if (out.status === "cancelled") {
-      const note = out.error || "متوقف شد";
+      const note = out.error || tr("متوقف شد");
       text = text ? `${text}\n\n⏹ ${note}` : `⏹ ${note}`;
     }
     if (heading) text = `${heading}\n\n${text}`;
@@ -1036,7 +1039,7 @@ export function createIntegrations({ store, runner, timelines = null, asks, netw
         files.push({ name: `${(chart.title || "chart").slice(0, 40)}.png`, caption: chart.title || null, mimeType: "image/png", data: Buffer.from(media.data) });
       } catch (error) {
         log.error?.(`[integrations] chart ${chart.chartId}: ${error.message}`);
-        if (publicUrl) text += `\n\n📊 ${chart.title || "نمودار"}: ${publicUrl}/#/c/${chatId}`;
+        if (publicUrl) text += `\n\n📊 ${chart.title || tr("نمودار")}: ${publicUrl}/#/c/${chatId}`;
       }
     }
     const results = [];
@@ -1046,11 +1049,11 @@ export function createIntegrations({ store, runner, timelines = null, asks, netw
       if (person && text) store.addPersonMessage({ personId: person.id, direction: "out", text, data: { chatId } });
       const channel = channels.get(link.integration_id);
       if (!channel) {
-        results.push({ integrationId: link.integration_id, chat: link.external_chat, ok: false, error: "اتصال فعال نیست" });
+        results.push({ integrationId: link.integration_id, chat: link.external_chat, ok: false, error: tr("اتصال فعال نیست") });
         continue;
       }
       try {
-        await channel.deliver(link.external_chat, { text: text || "(جوابی نیامد)", files, done: !pendingWork(chatId) });
+        await channel.deliver(link.external_chat, { text: text || tr("(جوابی نیامد)"), files, done: !pendingWork(chatId) });
         results.push({ integrationId: link.integration_id, chat: link.external_chat, ok: true });
       } catch (error) {
         log.error?.(`[integrations] deliver ${link.integration_id}: ${error.message}`);
@@ -1153,11 +1156,11 @@ export function createIntegrations({ store, runner, timelines = null, asks, netw
               const n = bridge.coverageName(link.integration_id, link.external_chat);
               if (n) return n;
             }
-            return "همکار";
+            return tr("همکار");
           })();
           const tagged = registerAsk(chatId, {
             ...question,
-            question: `از گفتگو با «${peerName}»:\n\n${question.question}`,
+            question: tr("از گفتگو با «{name}»:\n\n{question}", { name: peerName, question: question.question }),
           }, { owner: true });
           const fail = (where) => (error) => log.error?.(`[integrations] ask_owner ${where}: ${error.message}`);
   
@@ -1178,7 +1181,7 @@ export function createIntegrations({ store, runner, timelines = null, asks, netw
           } else if (account) {
             // Fallback only if no bot: Saved Messages (legacy).
             account[1].deliver("me", {
-              text: `سؤال از /agent با «${peerName}» — گزینه‌ها در پیام بعد؛ عدد بفرست.`,
+              text: tr("سؤال از /agent با «{name}» — گزینه‌ها در پیام بعد؛ عدد بفرست.", { name: peerName }),
             }).catch(fail("me-alert"));
             markOwnerTarget(tagged.askId, account[0], "me");
             account[1]
@@ -1231,8 +1234,8 @@ export function createIntegrations({ store, runner, timelines = null, asks, netw
           if (!members.length) return;
           const channel = channels.get(pending.integrationId);
           const note = pending.note ? ` — ${pending.note}` : "";
-          const who = members.map((m) => m.display_name).filter(Boolean).join("، ") || bridge.coverageName(pending.integrationId, pending.peer) || pending.peer;
-          await channel?.deliver("me", { text: `رشتهٔ «${store.getChat(chatId)?.title || who}» با «${who}» تمام شد${note}` }).catch(() => {});
+          const who = members.map((m) => m.display_name).filter(Boolean).join(tr("، ")) || bridge.coverageName(pending.integrationId, pending.peer) || pending.peer;
+          await channel?.deliver("me", { text: tr("رشتهٔ «{title}» با «{who}» تمام شد{note}", { title: store.getChat(chatId)?.title || who, who, note }) }).catch(() => {});
         })
         .catch((error) => log.error?.(`[integrations] ${error.message}`));
     }
@@ -1254,10 +1257,10 @@ export function createIntegrations({ store, runner, timelines = null, asks, netw
       if (!bot || !ownerId) continue;
       ensureBotPaired(bot.id, ownerId);
       await bot.channel.deliver(ownerId, {
-        text: `⚠️ اکانت تلگرامِ ${PERSONA.name} قطع است و هیچ پیامی از همکارها به ${PERSONA.name} نمی‌رسد.\nخطا: ${String(lastError || "نامعلوم").slice(0, 200)}\n` +
+        text: tr("⚠️ اکانت تلگرامِ {assistant} قطع است و هیچ پیامی از همکارها به {assistant} نمی‌رسد.\nخطا: {error}\n", { assistant: PERSONA.name, error: String(lastError || tr("نامعلوم")).slice(0, 200) }) +
           (/AUTH_KEY_DUPLICATED|AUTH_KEY_UNREGISTERED|SESSION_REVOKED/.test(String(lastError))
-            ? "سشن باطل شده؛ باید دوباره وارد شوی: تنظیمات → اتصال‌ها."
-            : "تنظیمات → اتصال‌ها را ببین."),
+            ? tr("سشن باطل شده؛ باید دوباره وارد شوی: تنظیمات → اتصال‌ها.")
+            : tr("تنظیمات → اتصال‌ها را ببین.")),
       });
       accountAlerted.set(id, lastError);
     }
@@ -1322,7 +1325,9 @@ export function createIntegrations({ store, runner, timelines = null, asks, netw
     // The host's default Telegram client app ({apiId, apiHash} or null); see telegram-app.mjs.
     telegramApp,
     saveTelegramApp,
+    // i18n-dynamic-start: labels, translated where served (/api/integrations)
     kinds: { ...Object.fromEntries(Object.entries(BOT_KINDS).map(([k, v]) => [k, v.label])), telegram_account: "اکانت تلگرام" },
+    // i18n-dynamic-end
 
     startAll() {
       for (const integration of store.listIntegrations()) startChannel(integration);
@@ -1343,9 +1348,9 @@ export function createIntegrations({ store, runner, timelines = null, asks, netw
     async addBot({ kind, name, token, ownerUserId = null }) {
       if (!BOT_KINDS[kind]) throw new Error("unknown kind");
       // One bot answers one assistant: the same token twice would split its updates between two.
-      if (store.listIntegrations().some((i) => i.secret === token)) throw new Error("این ربات همین حالا به یک دستیار وصل است");
+      if (store.listIntegrations().some((i) => i.secret === token)) throw new Error(tr("این ربات همین حالا به یک دستیار وصل است"));
       const me = await createBotApi({ kind, token, fetchImpl, apiBase: telegramBotApi }).getMe(); // rejects a wrong token before saving
-      const integration = store.createIntegration({ kind, name: name || me.first_name || BOT_KINDS[kind].label, secret: token, ownerUserId, settings: { username: me.username || null, pairingCode: pairingCode(), pairedChats: [] } });
+      const integration = store.createIntegration({ kind, name: name || me.first_name || tr(BOT_KINDS[kind].label), secret: token, ownerUserId, settings: { username: me.username || null, pairingCode: pairingCode(), pairedChats: [] } });
       startChannel(integration);
       return view(store.getIntegration(integration.id));
     },
@@ -1432,7 +1437,7 @@ export function createIntegrations({ store, runner, timelines = null, asks, netw
       // Only to the job's own side: a member's job to that member's bots, the owner's to his.
       const own = new Set(store.listIntegrations({ userId: job?.userId || null }).map((i) => i.id));
       const links = (targets || []).filter((t) => own.has(t.integrationId)).map((t) => ({ integration_id: t.integrationId, external_chat: t.chat }));
-      const heading = job ? `🕒 ${job.name}${status && status !== "finished" ? " (ناتمام)" : ""}` : "";
+      const heading = job ? `🕒 ${job.name}${status && status !== "finished" ? ` (${tr("ناتمام")})` : ""}` : "";
       return deliverRun(chatId, links, { heading });
     },
 
@@ -1509,7 +1514,7 @@ export function integrationRoutes(app, integrations, { fillNames = null } = {}) 
   });
   // A member's own Telegram account is theirs alone (member-account.mjs): not on this list, not changed here.
   const memberAccount = (integ) => integ?.kind === "telegram_account" && Boolean(integ.owner_user_id || integ.ownerUserId);
-  app.get("/api/integrations", (c) => c.json({ integrations: integrations.list().filter((i) => !memberAccount(i)), kinds: integrations.kinds }));
+  app.get("/api/integrations", (c) => c.json({ integrations: integrations.list().filter((i) => !memberAccount(i)), kinds: Object.fromEntries(Object.entries(integrations.kinds).map(([k, v]) => [k, tr(v)])) }));
   // A member's own messenger bots (owner's plan 2026-12-06, step 3): a Telegram or Bale bot of their
   // own, paired to their own assistant. They see and change only theirs; the owner's never appear.
   const memberOf = (c) => c.get?.("authUser") || null;
@@ -1521,7 +1526,7 @@ export function integrationRoutes(app, integrations, { fillNames = null } = {}) 
   app.get("/api/me/messengers", (c) => {
     const member = memberOf(c);
     if (!member) return c.json({ error: "only a member has messengers of their own here" }, 400);
-    return c.json({ integrations: integrations.list({ userId: member.id }), kinds: Object.fromEntries(Object.entries(BOT_KINDS).map(([k, v]) => [k, v.label])) });
+    return c.json({ integrations: integrations.list({ userId: member.id }), kinds: Object.fromEntries(Object.entries(BOT_KINDS).map(([k, v]) => [k, tr(v.label)])) });
   });
   app.post("/api/me/messengers", async (c) => {
     const member = memberOf(c);
@@ -1529,12 +1534,12 @@ export function integrationRoutes(app, integrations, { fillNames = null } = {}) 
     const body = await c.req.json().catch(() => ({}));
     if (!BOT_KINDS[body.kind]) return c.json({ error: "kind must be telegram_bot or bale_bot" }, 400);
     const token = String(body.token || "").trim();
-    if (!/^\d+:[A-Za-z0-9_-]{20,}$/.test(token)) return c.json({ error: "توکن ربات معتبر نیست (مثل 123456:ABC…)" }, 400);
-    if (integrations.list({ userId: member.id }).length >= 3) return c.json({ error: "حداکثر سه ربات برای هر نفر" }, 400);
+    if (!/^\d+:[A-Za-z0-9_-]{20,}$/.test(token)) return c.json({ error: tr("توکن ربات معتبر نیست (مثل 123456:ABC…)") }, 400);
+    if (integrations.list({ userId: member.id }).length >= 3) return c.json({ error: tr("حداکثر سه ربات برای هر نفر") }, 400);
     try {
       return c.json({ integration: await integrations.addBot({ kind: body.kind, name: body.name, token, ownerUserId: member.id }) }, 201);
     } catch (error) {
-      return c.json({ error: `ربات وصل نشد: ${error.message}` }, 400);
+      return c.json({ error: tr("ربات وصل نشد: {error}", { error: error.message }) }, 400);
     }
   });
   app.patch("/api/me/messengers/:id", async (c) => {
@@ -1605,24 +1610,24 @@ export function integrationRoutes(app, integrations, { fillNames = null } = {}) 
   app.post("/api/sessions/note", async (c) => {
     const body = await c.req.json().catch(() => ({}));
     const text = String(body.text || "").trim();
-    if (!text || !body.chatId) return c.json({ error: "chatId و text لازم است" }, 400);
-    return (await integrations.desk.sessionNoteChat(String(body.chatId), text.slice(0, 2000))) ? c.json({ ok: true }) : c.json({ error: "چت پیدا نشد" }, 404);
+    if (!text || !body.chatId) return c.json({ error: tr("chatId و text لازم است") }, 400);
+    return (await integrations.desk.sessionNoteChat(String(body.chatId), text.slice(0, 2000))) ? c.json({ ok: true }) : c.json({ error: tr("چت پیدا نشد") }, 404);
   });
   // A Claude session took this colleague's issue: the assistant hears it now and steps back or keeps a part.
   app.post("/api/telegram/persons/:id/session-note", async (c) => {
     const body = await c.req.json().catch(() => ({}));
     const text = String(body.text || "").trim();
-    if (!text) return c.json({ error: "text لازم است" }, 400);
-    return integrations.sessionNote(c.req.param("id"), text.slice(0, 2000)) ? c.json({ ok: true }) : c.json({ error: "پیدا نشد یا اکانت وصل نیست" }, 404);
+    if (!text) return c.json({ error: tr("text لازم است") }, 400);
+    return integrations.sessionNote(c.req.param("id"), text.slice(0, 2000)) ? c.json({ ok: true }) : c.json({ error: tr("پیدا نشد یا اکانت وصل نیست") }, 404);
   });
   // A person's mother chat. Only for a watched person: the watcher is what makes one.
   app.post("/api/telegram/persons/:id/mother", async (c) => {
     const { store } = integrations;
     const person = store.getPerson(c.req.param("id"));
-    if (!person) return c.json({ error: "پیدا نشد" }, 404);
-    if (!watching(person)) return c.json({ error: "واچر این شخص خاموش است" }, 409);
+    if (!person) return c.json({ error: tr("پیدا نشد") }, 404);
+    if (!watching(person)) return c.json({ error: tr("واچر این شخص خاموش است") }, 409);
     const chatId = await integrations.desk.setWatch(person.id, true);
-    return chatId ? c.json({ chatId }) : c.json({ error: "اکانت تلگرام وصل نیست" }, 404);
+    return chatId ? c.json({ chatId }) : c.json({ error: tr("اکانت تلگرام وصل نیست") }, 404);
   });
   app.get("/api/telegram/persons/:id/threads", (c) => c.json({
     threads: integrations.store.threadsForPerson(c.req.param("id")).map((t) => ({
@@ -1634,8 +1639,8 @@ export function integrationRoutes(app, integrations, { fillNames = null } = {}) 
     const { store, runner } = integrations;
     const body = await c.req.json().catch(() => ({}));
     const person = ownerPerson(store, String(body.person || ""));
-    if (!person) return c.json({ error: "شخص پیدا نشد" }, 404);
-    if (!watching(person)) return c.json({ error: "واچر این شخص خاموش است" }, 409);
+    if (!person) return c.json({ error: tr("شخص پیدا نشد") }, 404);
+    if (!watching(person)) return c.json({ error: tr("واچر این شخص خاموش است") }, 409);
     const chatId = await integrations.desk.setWatch(person.id, true);
     const result = await joinThread(store, runner, { thread: c.req.param("id"), chatId, name: person.display_name });
     return result.error ? c.json({ error: result.error }, 404) : c.json({ ok: true });
@@ -1669,9 +1674,9 @@ export function integrationRoutes(app, integrations, { fillNames = null } = {}) 
       if (access.agent !== undefined) {
         const agent = resolveAgentId(access.agent);
         const profile = integrations.store?.getAgentProfile?.(agent) || null;
-        if (!profile) return c.json({ error: `ایجنت «${access.agent}» را نمی‌شناسم` }, 400);
+        if (!profile) return c.json({ error: tr("ایجنت «{agent}» را نمی‌شناسم", { agent: access.agent }) }, 400);
         if (!profile.meta?.callers?.team) {
-          return c.json({ error: `ایجنت «${profile.label}» برای پوشش تلگرام سهمیه ندارد` }, 400);
+          return c.json({ error: tr("ایجنت «{agent}» برای پوشش تلگرام سهمیه ندارد", { agent: profile.label }) }, 400);
         }
         access.agent = agent;
       }
@@ -1679,7 +1684,7 @@ export function integrationRoutes(app, integrations, { fillNames = null } = {}) 
     }
     const before = integrations.store.getPerson(c.req.param("id"));
     const updated = integrations.bridge.updatePerson(c.req.param("id"), patch);
-    if (!updated) return c.json({ error: "پیدا نشد" }, 404);
+    if (!updated) return c.json({ error: tr("پیدا نشد") }, 404);
     if ("name" in patch) syncMotherNames(integrations.store);
     // Handed back to automatic: its Persian name now, not at the next half-hour pass.
     if ("name" in patch && !updated.fa_name) fillNames?.([updated.id]);
@@ -1694,11 +1699,11 @@ export function integrationRoutes(app, integrations, { fillNames = null } = {}) 
     const body = await c.req.json().catch(() => ({}));
     if (!BOT_KINDS[body.kind]) return c.json({ error: "kind must be telegram_bot or bale_bot" }, 400);
     const token = String(body.token || "").trim();
-    if (!/^\d+:[A-Za-z0-9_-]{20,}$/.test(token)) return c.json({ error: "توکن ربات معتبر نیست (مثل 123456:ABC…)" }, 400);
+    if (!/^\d+:[A-Za-z0-9_-]{20,}$/.test(token)) return c.json({ error: tr("توکن ربات معتبر نیست (مثل 123456:ABC…)") }, 400);
     try {
       return c.json({ integration: await integrations.addBot({ kind: body.kind, name: body.name, token }) }, 201);
     } catch (error) {
-      return c.json({ error: `ربات جواب نداد: ${error.message}` }, 400);
+      return c.json({ error: tr("ربات جواب نداد: {error}", { error: error.message }) }, 400);
     }
   });
   app.patch("/api/integrations/:id", async (c) => {
@@ -1713,7 +1718,7 @@ export function integrationRoutes(app, integrations, { fillNames = null } = {}) 
   // a phone. Write-only: the ids are never sent back.
   app.put("/api/integrations/telegram-account/app", async (c) => {
     const body = await c.req.json().catch(() => ({}));
-    if (!validTelegramApp(body.apiId, body.apiHash)) return c.json({ error: "api_id و api_hash (از my.telegram.org) درست نیست", errorEn: "api_id and api_hash (from my.telegram.org) are not valid" }, 400);
+    if (!validTelegramApp(body.apiId, body.apiHash)) return c.json({ error: tr("api_id و api_hash (از my.telegram.org) درست نیست"), errorEn: "api_id and api_hash (from my.telegram.org) are not valid" }, 400);
     if (!integrations.saveTelegramApp) return c.json({ error: "not available" }, 501);
     integrations.saveTelegramApp({ apiId: String(body.apiId), apiHash: String(body.apiHash) });
     return c.json({ preset: true });
@@ -1726,8 +1731,8 @@ export function integrationRoutes(app, integrations, { fillNames = null } = {}) 
     const typed = body.apiId || body.apiHash;
     const { apiId, apiHash } = typed ? body : integrations.telegramApp?.() || {};
     const phone = normalizePhone(body.phone);
-    if (!/^\+?\d{8,15}$/.test(phone)) return c.json({ error: "شماره درست نیست؛ با کد کشور بنویس، مثل ‎+98912…" }, 400);
-    if (!validTelegramApp(apiId, apiHash)) return c.json({ error: "api_id و api_hash (از my.telegram.org) لازم است" }, 400);
+    if (!/^\+?\d{8,15}$/.test(phone)) return c.json({ error: tr("شماره درست نیست؛ با کد کشور بنویس، مثل ‎+98912…") }, 400);
+    if (!validTelegramApp(apiId, apiHash)) return c.json({ error: tr("api_id و api_hash (از my.telegram.org) لازم است") }, 400);
     try {
       return c.json(await integrations.login.start({ apiId: String(apiId), apiHash: String(apiHash), phone }));
     } catch (error) {

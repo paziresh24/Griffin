@@ -21,7 +21,7 @@ import { PALETTES, findLogo, findPalette, renderLogo } from "../brand-presets.js
 import { reloadBrandAssets } from "./BrandPicker.jsx";
 import { copyText as copyToClipboard } from "../copy.js";
 import { askConfirm } from "../dialog.jsx";
-import { t } from "../i18n.js";
+import { lang, setLang, t } from "../i18n.js";
 import { encodeQrMatrix } from "../lib/qr-svg.js";
 import { setUiPrefs, useLook } from "../ui-prefs.js";
 import { EngineLogo, engineLogoId } from "./EngineLogo.jsx";
@@ -66,6 +66,25 @@ export function QrCodeSvg({ value, size = 148 }) {
 }
 
 /** Monochrome floating Griffin constellation mark (Antigravity Desktop style). */
+// The first line of the first setup: the language, already picked from the server's time zone and this
+// browser's language (apps/server/src/i18n.mjs). A change is the install's default too, then this page's.
+function LanguagePick({ ui }) {
+  const pick = async (id) => {
+    if (id === lang) return;
+    await api("/api/config", { method: "PATCH", body: { LANGUAGE: id } }).catch(() => {});
+    setLang(id);
+  };
+  return (
+    <div className={`mb-6 inline-flex rounded-full border p-0.5 ${ui.tabWrap}`} role="group" aria-label="Language · زبان">{/* i18n-ignore */}
+      {[["fa", "فارسی"], ["en", "English"]].map(([id, label]) => ( // i18n-ignore
+        <button key={id} type="button" onClick={() => pick(id)} aria-pressed={lang === id} className={`press rounded-full px-3.5 py-1 text-[12.5px] font-medium transition ${lang === id ? ui.tabActive : ui.tabIdle}`}>
+          {label}
+        </button>
+      ))}
+    </div>
+  );
+}
+
 function GriffinMark({ className = "size-12" }) {
   return (
     <svg
@@ -1593,6 +1612,7 @@ export function SetupAwakening({ onClose, theme: propTheme, onTheme }) {
             {/* ================= STEP 0: WELCOME TO GRIFFIN ================= */}
             {!subView && step === 0 ? (
               <div className="flex w-full max-w-[430px] flex-col items-center">
+                <LanguagePick ui={ui} />
                 <GriffinMark className={`mb-7 size-12 ${ui.heading}`} />
 
                 <h1 className={`mb-8 text-center text-[26px] font-medium tracking-tight sm:text-[28px] ${ui.heading}`}>

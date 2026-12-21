@@ -6,6 +6,7 @@ import { AGY_ACCESS_BLOCKED, AGY_LICENSE_TEXT, isCreditError } from "./engine-st
 import { resetFromText } from "./plan-fallback.mjs";
 import { maskText } from "./redact.mjs";
 import { normalizeProvider } from "./providers/ids.mjs";
+import { tr } from "./i18n.mjs";
 
 // Self-check and self-repair (owner 2026-10-12: «اصلاح خودش توسط خودش»; a colleague's fresh
 // install «درست کار نمیکنه»: a Claude subscription token went in as an API key, health said ok,
@@ -26,23 +27,23 @@ export function companyChecks(company, now = Date.now()) {
   if (!company || !Array.isArray(company.accounts) || !company.accounts.length) return out;
   if (!Number.isFinite(Date.parse(company.at)) || now - Date.parse(company.at) > COMPANY_FRESH_MS) return out;
   const who = (a) => a.email || a.name || String(a.org || "").slice(0, 8);
-  for (const a of company.accounts) for (const id of a.ids || []) out.names[id] = `${who(a)}، اکانت شرکت`;
+  for (const a of company.accounts) for (const id of a.ids || []) out.names[id] = tr("{who}، اکانت شرکت", { who: who(a) });
   for (const e of company.extras || []) {
-    if (e.why === "other") out.names[e.id] = `${e.email || String(e.org || "").slice(0, 8)}، بیرون از اکانت‌های شرکت`;
-    else if (e.why === "noid") out.names[e.id] = "اکانتش معلوم نیست";
+    if (e.why === "other") out.names[e.id] = tr("{who}، بیرون از اکانت‌های شرکت", { who: e.email || String(e.org || "").slice(0, 8) });
+    else if (e.why === "noid") out.names[e.id] = tr("اکانتش معلوم نیست");
   }
   const lack = company.accounts.filter((a) => a.state !== "ok");
   const have = company.accounts.length - lack.length;
-  const line = (a) => `${who(a)}: ${a.state === "broken" ? (a.broken === "credit" ? "پرداخت یا اعتبارش تمام شده" : "ورودش منقضی شده؛ یک بار دیگر وارد شوید") : "وارد نشده"}`;
+  const line = (a) => `${who(a)}: ${a.state === "broken" ? (a.broken === "credit" ? tr("پرداخت یا اعتبارش تمام شده") : tr("ورودش منقضی شده؛ یک بار دیگر وارد شوید")) : tr("وارد نشده")}`;
   out.checks.push({
     id: "company-accounts",
     level: lack.length ? "warn" : "ok",
-    title: lack.length ? "اکانت‌های Claude شرکت: {have} از {total} وصل است" : "هر {total} اکانت Claude شرکت وصل است",
+    title: lack.length ? tr("اکانت‌های Claude شرکت: {have} از {total} وصل است") : tr("هر {total} اکانت Claude شرکت وصل است"),
     vars: { have, total: company.accounts.length },
     detail: lack.length
-      ? `${lack.map(line).join("\n")}\nبا همهٔ اکانت‌ها، کارها بین آن‌ها پخش می‌شود و وقتی یکی پر شد کار نمی‌ماند. از «افزودن موتور» با همان ایمیل وارد شوید.`
+      ? `${lack.map(line).join("\n")}\n${tr("با همهٔ اکانت‌ها، کارها بین آن‌ها پخش می‌شود و وقتی یکی پر شد کار نمی‌ماند. از «افزودن موتور» با همان ایمیل وارد شوید.")}`
       : null,
-    ...(lack.length ? { fix: { id: "wizard", title: "افزودن اکانت Claude", manual: true } } : {}),
+    ...(lack.length ? { fix: { id: "wizard", title: tr("افزودن اکانت Claude"), manual: true } } : {}),
   });
   // A login that never said whose account it is (an old token): signing in again names it.
   const unknown = (company.extras || []).filter((e) => e.why === "noid" && e.enabled && !e.broken);
@@ -50,9 +51,9 @@ export function companyChecks(company, now = Date.now()) {
     out.checks.push({
       id: "company-accounts:unknown",
       level: "warn",
-      title: "معلوم نیست موتور {engines} با کدام اکانت Claude وصل است",
-      vars: { engines: unknown.map((e) => e.id).join("، ") },
-      detail: "ورود قدیمی با توکن است و شناسهٔ اکانت را نمی‌دهد. اگر یکی از اکانت‌های شرکت است، یک بار حذف و با «افزودن موتور» دوباره وارد شوید تا شناخته شود؛ اگر اکانت شخصی شماست، همین‌طور بماند.",
+      title: tr("معلوم نیست موتور {engines} با کدام اکانت Claude وصل است"),
+      vars: { engines: unknown.map((e) => e.id).join(tr("، ")) },
+      detail: tr("ورود قدیمی با توکن است و شناسهٔ اکانت را نمی‌دهد. اگر یکی از اکانت‌های شرکت است، یک بار حذف و با «افزودن موتور» دوباره وارد شوید تا شناخته شود؛ اگر اکانت شخصی شماست، همین‌طور بماند."),
     });
   }
   return out;
@@ -108,6 +109,7 @@ export function classifyEngineError({ status = 0, text = "", network = false } =
   return "other";
 }
 
+// i18n-dynamic-start
 export const CAUSE_ADVICE = {
   no_key: "کلیدی برای این موتور نیست",
   bad_key: "کلید رد شد (نامعتبر یا منقضی)",
@@ -122,6 +124,7 @@ export const CAUSE_ADVICE = {
   forbidden: "دسترسی رد شد (۴۰۳)",
   other: "خطای ناشناخته",
 };
+// i18n-dynamic-end
 // Causes that do not go away by waiting: an agent on such an engine is moved without asking.
 const PERSISTENT = new Set(["no_key", "bad_key", "blocked", "license", "region", "model"]);
 
@@ -135,7 +138,7 @@ const fillTitle = (title, vars = {}) => String(title).replace(/\{(\w+)\}/g, (all
 export function checkLine(check) {
   const lines = [`${check.level === "error" ? "❌" : "⚠️"} ${fillTitle(check.title, check.vars)}`];
   if (check.detail) lines.push(`   ${String(check.detail).slice(0, 200)}`);
-  if (check.fix && !check.fix.auto) lines.push(`   راه: ${fillTitle(check.fix.title, check.fix.vars)}`);
+  if (check.fix && !check.fix.auto) lines.push(`   ${tr("راه: {fix}", { fix: fillTitle(check.fix.title, check.fix.vars) })}`);
   return lines.join("\n");
 }
 
@@ -214,15 +217,15 @@ export function createDoctor({ store, runner, providers, providerKey, providerCo
         if (planProbe.ok) {
           // A real turn just answered: a «limited» mark left over from an earlier window is stale, and
           // the caller clears it from onProbe's verdict (index.mjs, real turn only — 2026-11-28).
-          return done({ ok: true, status: planProbe.status || 200, plan: providers[id].plan, real: true, detail: `تولید واقعی جواب داد (${planProbe.model || "—"})` });
+          return done({ ok: true, status: planProbe.status || 200, plan: providers[id].plan, real: true, detail: tr("تولید واقعی جواب داد ({model})", { model: planProbe.model || "—" }) });
         }
         r = { ok: false, status: planProbe.status || 0, text: String(planProbe.detail || "no answer") };
       } else {
         const h = await providers[id].health().catch((error) => ({ ok: false, error: String(error?.message || error) }));
         if (h?.ok) {
           if (providers[id].mode === "agy-acp") {
-            if (store.getKv(`agy-license:${id}`) === "1") return done({ ok: false, passive: true, status: 401, cause: "license", detail: CAUSE_ADVICE.license });
-            if (store.getKv(`authfinal:${id}`) === "1") return done({ ok: false, passive: true, status: 401, cause: "blocked", detail: CAUSE_ADVICE.blocked });
+            if (store.getKv(`agy-license:${id}`) === "1") return done({ ok: false, passive: true, status: 401, cause: "license", detail: tr(CAUSE_ADVICE.license) });
+            if (store.getKv(`authfinal:${id}`) === "1") return done({ ok: false, passive: true, status: 401, cause: "blocked", detail: tr(CAUSE_ADVICE.blocked) });
           }
           return done({ ok: true, status: h.status || 200, plan: providers[id].plan, ...(providers[id].mode === "agy-acp" ? { passive: true } : {}) });
         }
@@ -347,7 +350,7 @@ export function createDoctor({ store, runner, providers, providerKey, providerCo
 
     // A sign-in held by a vendor CLI probes as «no key» here but runs fine (engineConnected, index.mjs).
     if (!working.length && !engineConnected()) {
-      add({ id: "engines", level: "error", title: "هیچ موتوری کار نمی‌کند — ایجنت‌ها نمی‌توانند جواب بدهند", fix: { id: "wizard", title: "راه‌اندازی موتور", manual: true } });
+      add({ id: "engines", level: "error", title: tr("هیچ موتوری کار نمی‌کند — ایجنت‌ها نمی‌توانند جواب بدهند"), fix: { id: "wizard", title: tr("راه‌اندازی موتور"), manual: true } });
     }
     let company = null;
     try {
@@ -359,9 +362,9 @@ export function createDoctor({ store, runner, providers, providerKey, providerCo
     // «claude-7 (x@y، اکانت شرکت)»: the slot named by its account.
     const engineName = (id) => (company.names[id] ? `${id} (${company.names[id]})` : id);
     for (const e of engines) {
-      if (e.ok && e.passive) add({ id: `engine:${e.id}`, title: "موتور {engine}: ورود سالم است؛ بررسی زنده خاموش است (با «تست» یک پیام واقعی می‌رود)", vars: { engine: engineName(e.id) } });
-      else if (e.ok) add({ id: `engine:${e.id}`, title: "موتور {engine} سالم است", vars: { engine: engineName(e.id) } });
-      else if (e.cause !== "no_key") add({ id: `engine:${e.id}`, level: "error", title: "موتور {engine}: {why}", vars: { engine: engineName(e.id), why: CAUSE_ADVICE[e.cause] || e.cause }, detail: e.detail, cause: e.cause });
+      if (e.ok && e.passive) add({ id: `engine:${e.id}`, title: tr("موتور {engine}: ورود سالم است؛ بررسی زنده خاموش است (با «تست» یک پیام واقعی می‌رود)"), vars: { engine: engineName(e.id) } });
+      else if (e.ok) add({ id: `engine:${e.id}`, title: tr("موتور {engine} سالم است"), vars: { engine: engineName(e.id) } });
+      else if (e.cause !== "no_key") add({ id: `engine:${e.id}`, level: "error", title: tr("موتور {engine}: {why}"), vars: { engine: engineName(e.id), why: CAUSE_ADVICE[e.cause] ? tr(CAUSE_ADVICE[e.cause]) : e.cause }, detail: e.detail, cause: e.cause });
     }
     for (const c of company.checks) add(c);
 
@@ -370,7 +373,7 @@ export function createDoctor({ store, runner, providers, providerKey, providerCo
       const engine = engines.find((e) => e.id === profile.provider);
       const moved = store.getKv(`doctor:moved:${profile.id}`);
       if (moved && moved !== profile.provider && engines.find((e) => e.id === moved)?.ok) {
-        add({ id: `agent:${profile.id}`, level: "warn", title: "ایجنت {agent} موقتاً روی {engine} است؛ موتور اصلی‌اش ({original}) دوباره سالم است", vars: { agent: profile.label || profile.id, engine: profile.provider, original: moved }, fix: { id: `restore:${profile.id}`, title: "برگرداندن به {original}", vars: { original: moved }, auto: true } });
+        add({ id: `agent:${profile.id}`, level: "warn", title: tr("ایجنت {agent} موقتاً روی {engine} است؛ موتور اصلی‌اش ({original}) دوباره سالم است"), vars: { agent: profile.label || profile.id, engine: profile.provider, original: moved }, fix: { id: `restore:${profile.id}`, title: tr("برگرداندن به {original}"), vars: { original: moved }, auto: true } });
         continue;
       }
       if (!engine || engine.ok) continue;
@@ -382,16 +385,16 @@ export function createDoctor({ store, runner, providers, providerKey, providerCo
       add({
         id: `agent:${profile.id}`,
         level: "error",
-        title: "ایجنت {agent} روی {engine} است که کار نمی‌کند",
+        title: tr("ایجنت {agent} روی {engine} است که کار نمی‌کند"),
         vars: { agent: profile.label || profile.id, engine: profile.provider },
-        ...(target ? { fix: { id: `switch:${profile.id}:${target}`, title: "انتقال به {target}", vars: { target }, auto: PERSISTENT.has(engine.cause) && sameFamily } } : {}),
+        ...(target ? { fix: { id: `switch:${profile.id}:${target}`, title: tr("انتقال به {target}"), vars: { target }, auto: PERSISTENT.has(engine.cause) && sameFamily } } : {}),
       });
     }
 
     // Plan-limit marks on engines that answer now.
     for (const e of engines) {
       const until = Number(store.getKv(`limited:${e.id}`) || 0);
-      if (e.ok && !e.passive && until > now()) add({ id: `limit:${e.id}`, level: "warn", title: "موتور {engine} «سقف پر» علامت خورده ولی الان جواب می‌دهد", vars: { engine: e.id }, fix: { id: `clear_limit:${e.id}`, title: "برداشتن علامت سقف" } });
+      if (e.ok && !e.passive && until > now()) add({ id: `limit:${e.id}`, level: "warn", title: tr("موتور {engine} «سقف پر» علامت خورده ولی الان جواب می‌دهد"), vars: { engine: e.id }, fix: { id: `clear_limit:${e.id}`, title: tr("برداشتن علامت سقف") } });
     }
 
     const runs = recentRuns();
@@ -399,38 +402,38 @@ export function createDoctor({ store, runner, providers, providerKey, providerCo
     // Half the recent runs failed, or the very last one did (a fresh install has one run).
     if (failed.length && (failed.length / runs.length >= 0.5 || failed[0] === runs[0])) {
       const sample = failed.find((r) => r.error)?.error;
-      add({ id: "runs", level: failed.length / runs.length >= 0.5 ? "error" : "warn", title: "{failed} از {total} ران اخیر خطا دادند یا خالی تمام شدند", vars: { failed: failed.length, total: runs.length }, detail: sample ? String(sample).slice(0, 400) : "runs finished with no output" });
-    } else if (runs.length) add({ id: "runs", title: "ران‌های اخیر سالم‌اند" });
+      add({ id: "runs", level: failed.length / runs.length >= 0.5 ? "error" : "warn", title: tr("{failed} از {total} ران اخیر خطا دادند یا خالی تمام شدند"), vars: { failed: failed.length, total: runs.length }, detail: sample ? String(sample).slice(0, 400) : "runs finished with no output" });
+    } else if (runs.length) add({ id: "runs", title: tr("ران‌های اخیر سالم‌اند") });
 
     const stuck = stuckRuns();
-    if (stuck.length) add({ id: "stuck", level: "warn", title: "{count} ران بیش از ۴۵ دقیقه است در جریان است", vars: { count: stuck.length }, fix: { id: "cancel_stuck", title: "متوقف کردن ران‌های گیرکرده" } });
+    if (stuck.length) add({ id: "stuck", level: "warn", title: tr("{count} ران بیش از ۴۵ دقیقه است در جریان است"), vars: { count: stuck.length }, fix: { id: "cancel_stuck", title: tr("متوقف کردن ران‌های گیرکرده") } });
 
     for (const i of integrations?.list?.() || []) {
       if (!i.enabled) continue;
       const state = i.status?.state;
       if (state === "error" || state === "unavailable" || state === "stopped") {
         const relogin = i.kind === "telegram_account" && /AUTH_KEY|SESSION|login/i.test(String(i.status?.error || ""));
-        add({ id: `integration:${i.id}`, level: "warn", title: "اتصال {name} وصل نیست ({state})", vars: { name: i.name, state }, detail: i.status?.error || null, fix: relogin ? { id: "relogin", title: "ورود دوباره در تنظیمات → اتصال‌ها", manual: true } : { id: `restart:${i.id}`, title: "وصل کردن دوباره", auto: true } });
+        add({ id: `integration:${i.id}`, level: "warn", title: tr("اتصال {name} وصل نیست ({state})"), vars: { name: i.name, state }, detail: i.status?.error || null, fix: relogin ? { id: "relogin", title: tr("ورود دوباره در تنظیمات → اتصال‌ها"), manual: true } : { id: `restart:${i.id}`, title: tr("وصل کردن دوباره"), auto: true } });
       }
     }
 
     const free = diskFree();
-    if (free != null && free < 1024 ** 3) add({ id: "disk", level: free < 200 * 1024 ** 2 ? "error" : "warn", title: "فضای دیسک داده کم است: {mb} مگابایت", vars: { mb: Math.round(free / 1024 ** 2) } });
+    if (free != null && free < 1024 ** 3) add({ id: "disk", level: free < 200 * 1024 ** 2 ? "error" : "warn", title: tr("فضای دیسک داده کم است: {mb} مگابایت"), vars: { mb: Math.round(free / 1024 ** 2) } });
 
     const backup = backups?.health?.();
-    if (backup) add({ id: "backup", ...backup, fix: { id: "backup", title: "بکاپ همین حالا" } });
+    if (backup) add({ id: "backup", ...backup, fix: { id: "backup", title: tr("بکاپ همین حالا") } });
     const offsite = backups?.offsiteHealth?.();
-    if (offsite) add({ id: "backup-offsite", ...offsite, ...(offsite.level === "error" ? { fix: { id: "backup", title: "بکاپ همین حالا" } } : {}) });
+    if (offsite) add({ id: "backup-offsite", ...offsite, ...(offsite.level === "error" ? { fix: { id: "backup", title: tr("بکاپ همین حالا") } } : {}) });
 
     const capabilities = getCapabilities ? await getCapabilities(engines).catch(() => null) : null;
     for (const issue of capabilities?.mcpIssues || []) {
       add({
         id: `mcp:${issue.name}`,
         level: "warn",
-        title: "سرور MCP «{name}» مشکل دارد یا تکراری است",
+        title: tr("سرور MCP «{name}» مشکل دارد یا تکراری است"),
         vars: { name: issue.name },
         detail: issue.message,
-        fix: mcpServers?.remove ? { id: `remove_mcp:${issue.name}`, title: "حذف MCP «{name}»", vars: { name: issue.name } } : null,
+        fix: mcpServers?.remove ? { id: `remove_mcp:${issue.name}`, title: tr("حذف MCP «{name}»"), vars: { name: issue.name } } : null,
       });
     }
 
@@ -490,7 +493,7 @@ export function createDoctor({ store, runner, providers, providerKey, providerCo
     }
     if (kind === "remove_mcp" && a && mcpServers?.remove) {
       if (!mcpServers.remove(a)) throw new Error(`MCP server "${a}" not found`);
-      return { ok: true, done: `سرور MCP «${a}» حذف شد` };
+      return { ok: true, done: tr("سرور MCP «{name}» حذف شد", { name: a }) };
     }
     throw new Error(`unknown fix: ${fixId}`);
   }
@@ -514,13 +517,13 @@ export function createDoctor({ store, runner, providers, providerKey, providerCo
     const text = [
       ...news.map((row) => row.line),
       // A fix that did not take is no news: a connection still down is told as the problem it is.
-      ...fixed.filter(({ id }) => !open[id]).map(({ done }) => `🔧 خودکار انجام شد: ${done}`),
-      ...back.map((row) => `✅ درست شد: ${row.line.split("\n")[0].replace(/^\S+ /, "")}`),
+      ...fixed.filter(({ id }) => !open[id]).map(({ done }) => tr("🔧 خودکار انجام شد: {done}", { done })),
+      ...back.map((row) => tr("✅ درست شد: {line}", { line: row.line.split("\n")[0].replace(/^\S+ /, "") })),
     ].join("\n");
     let sent = !text;
     if (text) {
       try {
-        await notify(maskText(`🩺 سلامت گریفین\n${text}`));
+        await notify(maskText(`${tr("🩺 سلامت گریفین")}\n${text}`));
         sent = true;
       } catch (error) {
         console.error(`[doctor] announce: ${error?.message || error}`);

@@ -1,5 +1,6 @@
 import path from "node:path";
 import { genv } from "../env.mjs";
+import { tr } from "../i18n.mjs";
 import { PROVIDER_OPENAI, SECURITY_TRUSTED } from "./ids.mjs";
 import { createAcpAuth, createAcpProvider, removeAcpState } from "./acp-core.mjs";
 import { installAgent, loadRegistry, pickDistribution } from "./acp-registry.mjs";
@@ -31,7 +32,7 @@ export function flavorFromInstall(agent, install, { quirks = ACP_AGENT_QUIRKS } 
     mode: `acp-${agent.id}`,
     stateDir: path.join("acp-state", agent.id),
     binary: { name: path.basename(install.command), fallbacks: [install.command] },
-    installHint: `${agent.name} ${agent.version} ثبت‌شده در رجیستری ACP نصب نشد`,
+    installHint: tr("{name} {version} ثبت‌شده در رجیستری ACP نصب نشد", { name: agent.name, version: agent.version }),
     args: (extra = []) => [...(install.args || []), ...extra],
     env: install.env || {},
     minVersion: null,
@@ -45,9 +46,9 @@ export function flavorFromInstall(agent, install, { quirks = ACP_AGENT_QUIRKS } 
 export async function prepareFlavor(agentId, { dataDir = "", prefer = "auto", env = process.env, loadRegistryImpl = loadRegistry, installImpl = installAgent, fetchImpl } = {}) {
   const { agents } = await loadRegistryImpl({ dataDir: dataDir || genv("DATA", "/data", env), ...(fetchImpl ? { fetchImpl } : {}) });
   const agent = agents.find((a) => a.id === agentId);
-  if (!agent) throw Object.assign(new Error(`ایجنت «${agentId}» در رجیستری ACP نیست.`), { code: "engine_unavailable" });
+  if (!agent) throw Object.assign(new Error(tr("ایجنت «{id}» در رجیستری ACP نیست.", { id: agentId })), { code: "engine_unavailable" });
   const dist = pickDistribution(agent, { prefer });
-  if (!dist) throw Object.assign(new Error(`ایجنت «${agentId}» برای این سرور نسخهٔ اجرایی (binary یا npx) ندارد.`), { code: "engine_unavailable" });
+  if (!dist) throw Object.assign(new Error(tr("ایجنت «{id}» برای این سرور نسخهٔ اجرایی (binary یا npx) ندارد.", { id: agentId })), { code: "engine_unavailable" });
   const install = await installImpl(agent, dist, { root: registryRoot(dataDir, env), ...(fetchImpl ? { fetchImpl } : {}) });
   return { agent, flavor: flavorFromInstall(agent, install) };
 }

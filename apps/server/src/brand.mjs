@@ -115,7 +115,7 @@ const cssBlock = (selector, set) => `${selector}{${Object.entries(COLOR_KEYS).ma
 // (html[data-agent], brand.js applyAgentTheme).
 export const LIGHT_SELECTOR = ":root,:root[data-look]:not([data-agent])";
 export const DARK_SELECTOR = ".dark,:root.dark[data-look]:not([data-agent])";
-export const brandCss = (palette) => `/* Written by Griffin's setup (Settings → ظاهر). */\n${cssBlock(LIGHT_SELECTOR, palette.light)}\n${cssBlock(DARK_SELECTOR, palette.dark)}\n`;
+export const brandCss = (palette) => `/* Written by Griffin's setup (Settings → ظاهر). */\n${cssBlock(LIGHT_SELECTOR, palette.light)}\n${cssBlock(DARK_SELECTOR, palette.dark)}\n`; // i18n-ignore: CSS comment
 /** A brand.css written before the selectors above (or copied by hand): served with them. */
 export const upgradeBrandCss = (css) => String(css || "").replace(/^:root\{/m, `${LIGHT_SELECTOR}{`).replace(/^\.dark\{/m, `${DARK_SELECTOR}{`);
 

@@ -6,6 +6,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { createKnowledge } from "./knowledge.mjs";
 import { agentNameError } from "./identity.mjs";
+import { tr } from "./i18n.mjs";
 
 // users.mjs imports this file, so the caller form ("user:<id>") is read here without importing it back.
 const userIdFromCaller = (caller) => (typeof caller === "string" && caller.startsWith("user:") ? caller.slice(5) : null);
@@ -38,7 +39,7 @@ export function memberAgentView(view, persona, isMain) {
 export function memberPersona(row) {
   if (!row) return null;
   const owner = String(row.display_name || row.username || "").trim();
-  const name = String(row.assistant_name || "").trim() || (owner ? `دستیارِ ${owner}` : "دستیار");
+  const name = String(row.assistant_name || "").trim() || (owner ? tr("دستیارِ {owner}", { owner }) : tr("دستیار"));
   const latin = String(row.assistant_latin || "").trim() || (row.username ? `${row.username}-assistant` : "assistant");
   return { name, latin, logo: row.assistant_logo || null, ownerName: owner, username: row.username || "" };
 }
@@ -87,10 +88,10 @@ export function memberEngines(row) {
 
 /** A list of allowed engines from the users page: names of accounts or account:model, no duplicates. */
 export function enginesFrom(list) {
-  if (!Array.isArray(list)) return { error: "فهرست موتورها باید آرایه باشد." };
+  if (!Array.isArray(list)) return { error: tr("فهرست موتورها باید آرایه باشد.") };
   const names = [...new Set(list.map((e) => String(e || "").trim()).filter(Boolean))];
   const bad = names.filter((e) => !/^[A-Za-z0-9._-]{1,64}(:[A-Za-z0-9._/@+-]{1,120})?$/.test(e));
-  return bad.length ? { error: `این موتورها نامعتبرند: ${bad.join("، ")}` } : { engines: names };
+  return bad.length ? { error: tr("این موتورها نامعتبرند: {engines}", { engines: bad.join(tr("، ")) }) } : { engines: names };
 }
 
 /**
@@ -103,20 +104,20 @@ export function assistantPatch(body = {}) {
     const name = String(body.assistantName ?? "").trim();
     if (name) {
       const bad = agentNameError(name);
-      if (bad) return { error: `نام دستیار پذیرفته نشد: ${bad}` };
+      if (bad) return { error: tr("نام دستیار پذیرفته نشد: {reason}", { reason: bad }) };
     }
     patch.assistantName = name || null;
   }
   if ("assistantLatin" in body) {
     const latin = String(body.assistantLatin ?? "").trim();
-    if (latin && !/^[A-Za-z][A-Za-z0-9 ._-]{0,39}$/.test(latin)) return { error: "نام لاتین دستیار فقط حروف انگلیسی، عدد، فاصله، نقطه یا خط تیره (تا ۴۰ نویسه) باشد." };
+    if (latin && !/^[A-Za-z][A-Za-z0-9 ._-]{0,39}$/.test(latin)) return { error: tr("نام لاتین دستیار فقط حروف انگلیسی، عدد، فاصله، نقطه یا خط تیره (تا ۴۰ نویسه) باشد.") };
     patch.assistantLatin = latin || null;
   }
   if ("assistantLogo" in body) {
     const logo = String(body.assistantLogo ?? "").trim();
-    if (logo && (logo.length > MAX_LOGO_CHARS || !LOGO_RE.test(logo))) return { error: "لوگو باید یک تصویر PNG، JPEG، WebP یا SVG کمتر از ۲۰۰ کیلوبایت باشد." };
+    if (logo && (logo.length > MAX_LOGO_CHARS || !LOGO_RE.test(logo))) return { error: tr("لوگو باید یک تصویر PNG، JPEG، WebP یا SVG کمتر از ۲۰۰ کیلوبایت باشد.") };
     if (logo.startsWith("data:image/svg+xml") && /<script|on[a-z]+\s*=|javascript:/i.test(Buffer.from(logo.split(",")[1] || "", "base64").toString("utf8"))) {
-      return { error: "لوگوی SVG نباید اسکریپت داشته باشد." };
+      return { error: tr("لوگوی SVG نباید اسکریپت داشته باشد.") };
     }
     patch.assistantLogo = logo || null;
   }

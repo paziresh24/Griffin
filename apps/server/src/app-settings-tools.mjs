@@ -16,6 +16,7 @@ import {
 import { agentNameError } from "./identity.mjs";
 import { PERSONA, saveAssistantName } from "./persona.mjs";
 import { consentText } from "./consent-text.mjs";
+import { tr } from "./i18n.mjs";
 
 const FLAG_KEYS = FLAGS.map((f) => f.key);
 
@@ -80,20 +81,20 @@ export function createAppSettingsTools({
 }) {
   const resolveSecretValue = async ({ fromInfisical, secretName }) => {
     if (fromInfisical && typeof fromInfisical === "object") {
-      if (!readInfisical) throw new Error("خواندن از Infisical در این نصب فعال نیست.");
+      if (!readInfisical) throw new Error("خواندن از Infisical در این نصب فعال نیست."); // i18n-ignore: tool result for model
       const val = await readInfisical({
         projectId: fromInfisical.projectId,
         environment: fromInfisical.environment || "prod",
         path: fromInfisical.path || "/",
         name: String(fromInfisical.name || "").trim(),
       });
-      if (!val) throw new Error("کلید خواسته‌شده در Infisical خالی یا پیدا نشد.");
+      if (!val) throw new Error("کلید خواسته‌شده در Infisical خالی یا پیدا نشد."); // i18n-ignore: tool result for model
       return val;
     }
     if (secretName) {
       const name = String(secretName).trim();
       const val = secrets?.get?.(name);
-      if (!val) throw new Error(`سکرت «${name}» در خزانهٔ این نصب پیدا نشد.`);
+      if (!val) throw new Error(`سکرت «${name}» در خزانهٔ این نصب پیدا نشد.`); // i18n-ignore: tool result for model
       return val;
     }
     return null;
@@ -183,14 +184,14 @@ export function createAppSettingsTools({
         } else if (args?.look !== undefined || args?.navStyle !== undefined || (args?.flags && typeof args.flags === "object")) {
           const current = resolvePrefs(store.getKv(UI_PREFS_KEY), skin);
           const nextLook = args.look !== undefined ? args.look : current.look;
-          if (!LOOK_IDS.includes(nextLook)) return errMsg(`ظاهر «${nextLook}» معتبر نیست. گزینه‌ها: ${LOOK_IDS.join(", ")}`);
+          if (!LOOK_IDS.includes(nextLook)) return errMsg(`ظاهر «${nextLook}» معتبر نیست. گزینه‌ها: ${LOOK_IDS.join(", ")}`); // i18n-ignore: tool result for model
           const navPatch = args.navStyle ? navStyleFlags(args.navStyle) : {};
           const rawFlags = { ...current.flags, ...(args.flags || {}), ...navPatch };
           const cleaned = cleanPrefs({ look: nextLook, flags: rawFlags, rev: PREFS_REV });
           // Reject unknown flag keys clearly instead of silently ignoring typos.
           const allowedExtras = new Set(["navHidden", "navStyle", "railPinned", "navOrder"]);
           const unknown = Object.keys(args.flags || {}).filter((k) => !FLAG_KEYS.includes(k) && !allowedExtras.has(k));
-          if (unknown.length) return errMsg(`فلگ ناشناخته: ${unknown.join(", ")} (ابتدا app_settings_get را ببینید).`);
+          if (unknown.length) return errMsg(`فلگ ناشناخته: ${unknown.join(", ")} (ابتدا app_settings_get را ببینید).`); // i18n-ignore: tool result for model
           store.setKv(UI_PREFS_KEY, { look: cleaned.look || nextLook, flags: { ...current.flags, ...cleaned.flags }, rev: PREFS_REV });
           if (args.look !== undefined) changed.push(`look=${nextLook}`);
           if (args.navStyle !== undefined) changed.push(`navStyle=${args.navStyle}`);
@@ -226,7 +227,7 @@ export function createAppSettingsTools({
         }
 
         if (args?.config && typeof args.config === "object" && Object.keys(args.config).length) {
-          if (!config?.set) return errMsg("پیکربندی در این نصب در دسترس نیست.");
+          if (!config?.set) return errMsg("پیکربندی در این نصب در دسترس نیست."); // i18n-ignore: tool result for model
           try {
             const res = config.set(args.config);
             changed.push(`config:${Object.keys(args.config).join(",")}`);
@@ -237,7 +238,7 @@ export function createAppSettingsTools({
           }
         }
 
-        if (!changed.length) return errMsg("هیچ تغییری مشخص نشده است.");
+        if (!changed.length) return errMsg("هیچ تغییری مشخص نشده است."); // i18n-ignore: tool result for model
         if (uiDirty || configDirty) emitPrefs(configDirty ? "settings" : "ui");
         if (configDirty) store.bus?.emit?.("chats", { type: "config" });
 
@@ -267,7 +268,7 @@ export function createAppSettingsTools({
         },
       },
       async execute(args) {
-        if (!providersApi?.list) return errMsg("مدیریت موتورها در این نصب در دسترس نیست.");
+        if (!providersApi?.list) return errMsg("مدیریت موتورها در این نصب در دسترس نیست."); // i18n-ignore: tool result for model
         const data = await providersApi.list({ includeModels: Boolean(args?.includeModels) });
         return okJson(data);
       },
@@ -313,18 +314,18 @@ export function createAppSettingsTools({
         required: ["action"],
       },
       async execute(args, ctx) {
-        if (!providersApi) return errMsg("مدیریت موتورها در این نصب در دسترس نیست.");
+        if (!providersApi) return errMsg("مدیریت موتورها در این نصب در دسترس نیست."); // i18n-ignore: tool result for model
         const action = args?.action;
         try {
           if (action === "settings") {
-            if (typeof args.switchSameKind !== "boolean") return errMsg("مقدار switchSameKind باید true یا false باشد.");
+            if (typeof args.switchSameKind !== "boolean") return errMsg("مقدار switchSameKind باید true یا false باشد."); // i18n-ignore: tool result for model
             await providersApi.setGlobal({ sameKind: args.switchSameKind });
             emitPrefs("providers");
             return okJson({ ok: true, switchSameKind: args.switchSameKind });
           }
 
           if (action === "add") {
-            if (!["claude", "openai", "cursor", "qoder"].includes(args.kind)) return errMsg("نوع موتور باید claude، openai، cursor یا qoder باشد.");
+            if (!["claude", "openai", "cursor", "qoder"].includes(args.kind)) return errMsg("نوع موتور باید claude، openai، cursor یا qoder باشد."); // i18n-ignore: tool result for model
             const apiKey = await resolveSecretValue({ fromInfisical: args.fromInfisical, secretName: args.secretName });
             const created = await providersApi.add({
               kind: args.kind,
@@ -343,7 +344,7 @@ export function createAppSettingsTools({
           }
 
           const id = String(args?.id || "").trim();
-          if (!id) return errMsg("شناسهٔ موتور (id) لازم است.");
+          if (!id) return errMsg("شناسهٔ موتور (id) لازم است."); // i18n-ignore: tool result for model
 
           if (action === "update") {
             const apiKey = await resolveSecretValue({ fromInfisical: args.fromInfisical, secretName: args.secretName });
@@ -390,21 +391,21 @@ export function createAppSettingsTools({
               const info = (await providersApi.list())?.providers?.find((p) => p.id === id);
               const title = info?.label ? `${info.label} (${id})` : id;
               const conf = await confirm(ctx.chatId, {
-                question: `موتور «${title}» حذف شود؟`,
-                detail: `حذف موتور ${title} کلید یا نشست ذخیره‌شدهٔ آن را هم پاک می‌کند.`,
+                question: tr("موتور «{title}» حذف شود؟", { title }),
+                detail: tr("حذف موتور {title} کلید یا نشست ذخیره‌شدهٔ آن را هم پاک می‌کند.", { title }),
                 options: [
-                  { label: "بله، حذف کن", description: `حذف موتور ${title}` },
-                  { label: "لغو", description: "دست نزن" },
+                  { label: tr("بله، حذف کن"), description: tr("حذف موتور {title}", { title }) },
+                  { label: tr("لغو"), description: tr("دست نزن") },
                 ],
               });
-              if (!isApproved(conf)) return okJson({ ok: false, cancelled: true, message: "تأیید نشد." });
+              if (!isApproved(conf)) return okJson({ ok: false, cancelled: true, message: "تأیید نشد." }); // i18n-ignore: tool result for model
             }
             const res = await providersApi.remove(id);
             emitPrefs("providers");
             return okJson({ ok: true, removed: id, ...res });
           }
 
-          return errMsg(`عملیات ناشناخته: ${action}`);
+          return errMsg(`عملیات ناشناخته: ${action}`); // i18n-ignore: tool result for model
         } catch (error) {
           return errMsg(String(error?.message || error));
         }
@@ -480,7 +481,7 @@ export function createAppSettingsTools({
         const action = args?.action;
         try {
           if (action === "set_proxy") {
-            if (!proxyApi?.set) return errMsg("تنظیم پراکسی در این نصب در دسترس نیست.");
+            if (!proxyApi?.set) return errMsg("تنظیم پراکسی در این نصب در دسترس نیست."); // i18n-ignore: tool result for model
             const url = String(args?.proxyUrl ?? "").trim();
             await proxyApi.set(url);
             emitPrefs("connections");
@@ -488,19 +489,19 @@ export function createAppSettingsTools({
           }
 
           if (action === "test_egress") {
-            if (!proxyApi?.test) return errMsg("آزمایش مسیر خروجی در این نصب در دسترس نیست.");
+            if (!proxyApi?.test) return errMsg("آزمایش مسیر خروجی در این نصب در دسترس نیست."); // i18n-ignore: tool result for model
             const res = await proxyApi.test();
             return okJson({ ok: true, egress: res });
           }
 
           if (action === "add_bot") {
-            if (!integrationsApi?.add) return errMsg("افزودن بات در این نصب در دسترس نیست.");
-            if (!["telegram_bot", "bale_bot"].includes(args.kind)) return errMsg("نوع بات باید telegram_bot یا bale_bot باشد.");
+            if (!integrationsApi?.add) return errMsg("افزودن بات در این نصب در دسترس نیست."); // i18n-ignore: tool result for model
+            if (!["telegram_bot", "bale_bot"].includes(args.kind)) return errMsg("نوع بات باید telegram_bot یا bale_bot باشد."); // i18n-ignore: tool result for model
             const token = await resolveSecretValue({ fromInfisical: args.fromInfisical, secretName: args.secretName });
-            if (!token) return errMsg("توکن بات را به‌صورت مستقیم نفرستید؛ مسیر آن در Infisical (fromInfisical) یا نام سکرت در خزانه (secretName) را بدهید.");
+            if (!token) return errMsg("توکن بات را به‌صورت مستقیم نفرستید؛ مسیر آن در Infisical (fromInfisical) یا نام سکرت در خزانه (secretName) را بدهید."); // i18n-ignore: tool result for model
             const created = await integrationsApi.add({
               kind: args.kind,
-              name: String(args.name || "").trim() || (args.kind === "bale_bot" ? "بات بله" : "بات تلگرام"),
+              name: String(args.name || "").trim() || (args.kind === "bale_bot" ? tr("بات بله") : tr("بات تلگرام")),
               token,
               defaultAgent: args.defaultAgent,
             });
@@ -509,48 +510,48 @@ export function createAppSettingsTools({
           }
 
           const id = String(args?.id || "").trim();
-          if (!id) return errMsg("شناسهٔ اتصال (id) لازم است.");
+          if (!id) return errMsg("شناسهٔ اتصال (id) لازم است."); // i18n-ignore: tool result for model
 
           if (action === "update") {
-            if (!integrationsApi?.update) return errMsg("ویرایش اتصال در این نصب در دسترس نیست.");
+            if (!integrationsApi?.update) return errMsg("ویرایش اتصال در این نصب در دسترس نیست."); // i18n-ignore: tool result for model
             const patch = {};
             if (args.name !== undefined) patch.name = String(args.name).trim();
             if (args.enabled !== undefined) patch.enabled = Boolean(args.enabled);
             if (args.defaultAgent !== undefined) patch.defaultAgent = String(args.defaultAgent).trim();
-            if (!Object.keys(patch).length) return errMsg("فیلدی برای تغییر داده نشده است.");
+            if (!Object.keys(patch).length) return errMsg("فیلدی برای تغییر داده نشده است."); // i18n-ignore: tool result for model
             const res = await integrationsApi.update(id, patch);
             emitPrefs("connections");
             return okJson({ ok: true, id, name: res?.name, enabled: res?.enabled, status: res?.status });
           }
 
           if (action === "restart") {
-            if (!integrationsApi?.restart) return errMsg("ری‌استارت اتصال در این نصب در دسترس نیست.");
+            if (!integrationsApi?.restart) return errMsg("ری‌استارت اتصال در این نصب در دسترس نیست."); // i18n-ignore: tool result for model
             await integrationsApi.restart(id);
             emitPrefs("connections");
             return okJson({ ok: true, id, restarted: true });
           }
 
           if (action === "remove") {
-            if (!integrationsApi?.remove) return errMsg("حذف اتصال در این نصب در دسترس نیست.");
+            if (!integrationsApi?.remove) return errMsg("حذف اتصال در این نصب در دسترس نیست."); // i18n-ignore: tool result for model
             if (confirm && ctx?.chatId) {
               const info = (integrationsApi.list?.() || []).find((i) => i.id === id);
               const title = info?.name ? `${info.name} (${id})` : id;
               const conf = await confirm(ctx.chatId, {
-                question: `اتصال «${title}» حذف شود؟`,
-                detail: `حذف این اتصال آن را از پیام‌رسان جدا می‌کند و جفت‌شدگی‌هایش پاک می‌شود.`,
+                question: tr("اتصال «{title}» حذف شود؟", { title }),
+                detail: tr("حذف این اتصال آن را از پیام‌رسان جدا می‌کند و جفت‌شدگی‌هایش پاک می‌شود."),
                 options: [
-                  { label: "بله، حذف کن", description: `حذف اتصال ${title}` },
-                  { label: "لغو", description: "دست نزن" },
+                  { label: tr("بله، حذف کن"), description: tr("حذف اتصال {title}", { title }) },
+                  { label: tr("لغو"), description: tr("دست نزن") },
                 ],
               });
-              if (!isApproved(conf)) return okJson({ ok: false, cancelled: true, message: "تأیید نشد." });
+              if (!isApproved(conf)) return okJson({ ok: false, cancelled: true, message: "تأیید نشد." }); // i18n-ignore: tool result for model
             }
             await integrationsApi.remove(id);
             emitPrefs("connections");
             return okJson({ ok: true, removed: id });
           }
 
-          return errMsg(`عملیات ناشناخته: ${action}`);
+          return errMsg(`عملیات ناشناخته: ${action}`); // i18n-ignore: tool result for model
         } catch (error) {
           return errMsg(String(error?.message || error));
         }

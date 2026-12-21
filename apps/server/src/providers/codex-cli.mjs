@@ -11,6 +11,7 @@ import { hardenedEnv } from "../claude-safety.mjs";
 import { engineEnv } from "./isolation.mjs";
 import { accountEgressEnv } from "../account-egress.mjs";
 import { maskText } from "../redact.mjs";
+import { tr } from "../i18n.mjs";
 import { createTurnGate, gateAgent, maxTurnsFromEnv } from "./turn-gate.mjs";
 import os from "node:os";
 
@@ -31,7 +32,9 @@ const REQUEST_TIMEOUT_MS = 30_000;
 const SETUP_DEADLINE_MS = 120_000; // initialize, thread start/resume, turn start: longer silence = a wedged app-server
 const SETUP_METHODS = new Set(["initialize", "thread/start", "thread/resume", "turn/start"]);
 // Codex holds a writer lock on a thread for as long as any app-server sharing the CODEX_HOME has it loaded.
+// i18n-dynamic-start
 export const THREAD_IN_USE_MESSAGE = "این گفتگو در برنامهٔ دیگری از Codex (اپ، CLI یا افزونهٔ IDE) باز است و Codex هر بار فقط یک برنامه را اجازهٔ نوشتن می‌دهد. آن برنامه را ببندید و پیام را دوباره بفرستید.";
+// i18n-dynamic-end
 export const isActiveWriterError = (e) => e?.rpc?.code === -32600 && String(e.rpc.message || "").includes("already has an active writer");
 // «thread not found: <id>» and, after a CODEX_HOME was cleaned or an install moved, «no rollout found for thread id <id>»
 // (34 failed runs in one week, 2026-12): both mean the thread is gone and the chat should start a fresh one, not fail.
@@ -149,7 +152,7 @@ export function createAppServer({ id, bin, env, spawnImpl = nodeSpawn, requestTi
       ready = null;
       failAll(error);
     };
-    proc.once("error", (e) => gone(e?.code === "ENOENT" ? Object.assign(new Error("باینری codex نصب نیست؛ `npm i -g @openai/codex` یا GRIFFIN_CODEX_BIN."), { code: "engine_unavailable" }) : e));
+    proc.once("error", (e) => gone(e?.code === "ENOENT" ? Object.assign(new Error(tr("باینری codex نصب نیست؛ `npm i -g @openai/codex` یا GRIFFIN_CODEX_BIN.")), { code: "engine_unavailable" }) : e));
     proc.once("close", (code) => gone(new Error(`codex app-server exited (${code})${stderrTail ? `: ${stderrTail.trim().slice(-300)}` : ""}`)));
   }
 
@@ -299,11 +302,11 @@ export function createCodexCliAuth({ dataDir = "", binary = "", egressOf = () =>
       this.cancel(id);
       const server = serverOf(id);
       const r = await server.request("account/login/start", { type: "chatgptDeviceCode" });
-      if (!r?.userCode || !r?.verificationUrl) throw new Error("codex کد ورود نداد");
+      if (!r?.userCode || !r?.verificationUrl) throw new Error(tr("codex کد ورود نداد"));
       const flow = { plan: "codex", status: "pending", userCode: String(r.userCode), verificationUrl: String(r.verificationUrl), loginId: r.loginId, expiresAt: now() + 15 * 60_000, off: null };
       flow.off = server.onNotification((m) => {
         if (m.method !== "account/login/completed" || (m.params?.loginId && m.params.loginId !== flow.loginId)) return;
-        finish(id, flow, m.params?.success ? { status: "ready" } : { status: "failed", error: String(m.params?.error || "ورود انجام نشد") });
+        finish(id, flow, m.params?.success ? { status: "ready" } : { status: "failed", error: String(m.params?.error || tr("ورود انجام نشد")) });
       });
       flows.set(id, flow);
       return this.status(id);
@@ -311,13 +314,13 @@ export function createCodexCliAuth({ dataDir = "", binary = "", egressOf = () =>
     status(id) {
       const flow = flows.get(id);
       if (!flow) return { status: "idle" };
-      if (flow.status === "pending" && now() >= flow.expiresAt) finish(id, flow, { status: "failed", error: "مهلت ۱۵ دقیقه‌ای کد تمام شد؛ دوباره شروع کنید." });
+      if (flow.status === "pending" && now() >= flow.expiresAt) finish(id, flow, { status: "failed", error: tr("مهلت ۱۵ دقیقه‌ای کد تمام شد؛ دوباره شروع کنید.") });
       return { plan: "codex", status: flow.status, userCode: flow.userCode, verificationUrl: flow.verificationUrl, ...(flow.error ? { error: flow.error } : {}), expiresAt: flow.expiresAt };
     },
     identity,
     refreshIdentity,
     async submit() {
-      throw new Error("ورود کدکس با کد دستگاه است؛ کدی برای ثبت نیست.");
+      throw new Error(tr("ورود کدکس با کد دستگاه است؛ کدی برای ثبت نیست."));
     },
     async logout(id) {
       await serverOf(id).request("account/logout", {}).catch(() => {});
@@ -372,7 +375,7 @@ export function codexInput(message, text, { tmpRoot = os.tmpdir(), onDir = () =>
       paths.push(p);
     });
   }
-  const body = paths.length ? `${text}\n\n[فایل PDF پیوست: ${paths.join("، ")}]` : text;
+  const body = paths.length ? `${text}\n\n[فایل PDF پیوست: ${paths.join("، ")}]` : text; // i18n-ignore: prompt for the model
   return [
     { type: "text", text: body || (images.length ? "(image)" : ""), text_elements: [] },
     ...images.map((image) => ({ type: "image", url: `data:${image.mimeType || "image/png"};base64,${String(image.data)}` })),
@@ -611,7 +614,7 @@ export function createCodexCliProvider({ id, defaultModel = DEFAULT_CODEX_CLI_MO
                 .slice(-24)
                 .map((m) => `${m.role === "assistant" ? "Assistant" : "User"}: ${String(m.content || "").slice(0, 2000)}`)
                 .join("\n\n");
-              if (transcript) text = `[سابقهٔ گفتگوی قبلی — صرفاً برای تداوم زمینه]\n${transcript}\n\n[پیام فعلی]\n${rawText}`;
+              if (transcript) text = `[سابقهٔ گفتگوی قبلی — صرفاً برای تداوم زمینه]\n${transcript}\n\n[پیام فعلی]\n${rawText}`; // i18n-ignore: prompt for the model
             }
             const turn = await srv.request("turn/start", {
               threadId,
@@ -625,7 +628,7 @@ export function createCodexCliProvider({ id, defaultModel = DEFAULT_CODEX_CLI_MO
           } catch (error) {
             finish({
               status: interrupted ? "cancelled" : "error",
-              error: isActiveWriterError(error) ? { message: THREAD_IN_USE_MESSAGE, code: "thread_busy" } : { message: String(error?.message || error), ...(error?.code ? { code: error.code } : {}) },
+              error: isActiveWriterError(error) ? { message: tr(THREAD_IN_USE_MESSAGE), code: "thread_busy" } : { message: String(error?.message || error), ...(error?.code ? { code: error.code } : {}) },
             });
           } finally {
             off();

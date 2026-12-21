@@ -10,6 +10,7 @@ import fs from "node:fs";
 import path from "node:path";
 import crypto from "node:crypto";
 import { fileURLToPath } from "node:url";
+import { tr } from "./i18n.mjs";
 
 export const GEMINI_WEB_PRESET = "gemini-web";
 // The second program (github.com/Sophomoresty/gemini-web2api, MIT, one Python file): chat and tools through
@@ -25,10 +26,10 @@ const BIN_NAME = "gemini-web-to-api";
 /** The Cookie header must carry both session cookies Gemini Web needs (the program refuses it otherwise). */
 export function cookieProblem(cookie) {
   const text = String(cookie || "");
-  if (!text.trim()) return "کوکی خالی است";
-  if (/[\r\n]/.test(text)) return "کوکی باید یک خط باشد";
-  if (!/(?:^|;\s*)__Secure-1PSID=/.test(text)) return "کوکی __Secure-1PSID ندارد";
-  if (!/(?:^|;\s*)__Secure-1PSIDTS=/.test(text)) return "کوکی __Secure-1PSIDTS ندارد";
+  if (!text.trim()) return tr("کوکی خالی است");
+  if (/[\r\n]/.test(text)) return tr("کوکی باید یک خط باشد");
+  if (!/(?:^|;\s*)__Secure-1PSID=/.test(text)) return tr("کوکی __Secure-1PSID ندارد");
+  if (!/(?:^|;\s*)__Secure-1PSIDTS=/.test(text)) return tr("کوکی __Secure-1PSIDTS ندارد");
   return null;
 }
 
@@ -135,11 +136,11 @@ export function proxyProblem(value) {
   if (!v || v === "direct") return null;
   try {
     const u = new URL(v);
-    if (!["http:", "https:", "socks5:", "socks5h:"].includes(u.protocol)) return "پراکسی باید http، https یا socks5 باشد";
-    if (!u.hostname) return "آدرس پراکسی میزبان ندارد";
+    if (!["http:", "https:", "socks5:", "socks5h:"].includes(u.protocol)) return tr("پراکسی باید http، https یا socks5 باشد");
+    if (!u.hostname) return tr("آدرس پراکسی میزبان ندارد");
     return null;
   } catch {
-    return "آدرس پراکسی درست نیست";
+    return tr("آدرس پراکسی درست نیست");
   }
 }
 

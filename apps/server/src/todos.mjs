@@ -4,6 +4,7 @@
 // watchTodos; the OpenAI-compatible engine has none, so it gets todo_write.
 
 import { maskText } from "./redact.mjs";
+import { tr } from "./i18n.mjs";
 import { addOwnerTask, listOwnerTasks, removeOwnerTask } from "./inbox.mjs";
 
 export const TODO_TOOL = "todo_write";
@@ -112,7 +113,7 @@ export function todoWriteTool({ store, chatId }) {
       if (todos.filter((t) => t.status === "in_progress").length > 1) return reply("only one step may be in_progress", true);
       saveTodos(store, chatId, todos);
       const done = todos.filter((t) => t.status === "completed" || t.status === "cancelled").length;
-      return reply(`${done}/${todos.length} انجام شد`);
+      return reply(`${done}/${todos.length} انجام شد`); // i18n-ignore: tool result for the model
     },
   };
 }
@@ -128,7 +129,7 @@ export const offersOwnerTask = ({ rootCaller, unattended }) => !unattended && ro
 export function ownerTaskTool({ store, chatId, askedIn = null, agent }) {
   return {
     description:
-      "Ask the owner for ACCESS you lack — besides a decision (ask_owner), the only thing that is his. Never work: a code change, the fixes a review asked for, editing a workflow, telling someone, running a fix — those are yours (do them or delegate them). Name the exact access: which permission or credential, on which system, and where it should land (e.g. «Maintainer برای کاربر griffin روی alice/search-service», «API key پنل n8n در صفحهٔ سکرت‌های همین نصب»). It lands on his main page; when he grants it the main conversation is told which thread asked, and the work goes on there. Do what you can meanwhile. " +
+      "Ask the owner for ACCESS you lack — besides a decision (ask_owner), the only thing that is his. Never work: a code change, the fixes a review asked for, editing a workflow, telling someone, running a fix — those are yours (do them or delegate them). Name the exact access: which permission or credential, on which system, and where it should land (e.g. «Maintainer برای کاربر griffin روی alice/search-service», «API key پنل n8n در صفحهٔ سکرت‌های همین نصب»). It lands on his main page; when he grants it the main conversation is told which thread asked, and the work goes on there. Do what you can meanwhile. " + // i18n-ignore: tool description
       "The card stays on his page until it is closed: once the access is there (he said so in this chat, or you saw it work) and you have tested it, close it with {done: <its id>} — never leave a granted access waiting on him.",
     inputSchema: {
       type: "object",
@@ -145,13 +146,13 @@ export function ownerTaskTool({ store, chatId, askedIn = null, agent }) {
         const task = listOwnerTasks(store).find((t) => t.id === done);
         if (!task || task.chatId !== chatId) return reply(`no open card ${done} of this conversation`, true);
         removeOwnerTask(store, done);
-        return reply(JSON.stringify({ closed: done, note: "از صفحهٔ اصلی Owner برداشته شد" }));
+        return reply(JSON.stringify({ closed: done, note: "از صفحهٔ اصلی Owner برداشته شد" })); // i18n-ignore: tool result for the model
       }
       const access = String(args?.access || "").trim();
-      const task = access ? addOwnerTask(store, { title: `دسترسی: ${access}`, detail: args?.why, chatId, askedIn, agent, access }) : null;
+      const task = access ? addOwnerTask(store, { title: tr("دسترسی: {access}", { access }), detail: args?.why, chatId, askedIn, agent, access }) : null;
       if (!task) return reply("access is required: which permission or credential, on which system (or done: a card id)", true);
       // The id lets the board's «باز کردن» find this call's card in the chat (web focus.js).
-      return reply(JSON.stringify({ placed: "روی صفحهٔ اصلی Owner گذاشته شد", id: task.id }));
+      return reply(JSON.stringify({ placed: "روی صفحهٔ اصلی Owner گذاشته شد", id: task.id })); // i18n-ignore: tool result for the model
     },
   };
 }
@@ -162,7 +163,7 @@ export function openChoresLine(store, chatId) {
   const open = listOwnerTasks(store).filter((t) => t.chatId === root && t.access);
   if (!open.length) return null;
   const lines = open.map((t) => `#${t.id} «${t.access}»`).join("\n");
-  return `[کارت‌های دسترسی این گفتگو که هنوز روی صفحهٔ اصلی Owner منتظرند:\n${lines}\nاگر دسترسی رسیده (Owner در همین گفتگو گفته یا دیده‌ای کار می‌کند)، اول خودت تستش کن و بعد با owner_task {done: "<id>"} ببندش.]`;
+  return `[کارت‌های دسترسی این گفتگو که هنوز روی صفحهٔ اصلی Owner منتظرند:\n${lines}\nاگر دسترسی رسیده (Owner در همین گفتگو گفته یا دیده‌ای کار می‌کند)، اول خودت تستش کن و بعد با owner_task {done: "<id>"} ببندش.]`; // i18n-ignore: context line for the model
 }
 
 // Copies the native engines' lists, and clears a chat's row when its run ends — unless it still

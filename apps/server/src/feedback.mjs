@@ -9,8 +9,11 @@ import fs from "node:fs";
 import path from "node:path";
 import crypto from "node:crypto";
 import { maskText } from "./redact.mjs";
+import { tr } from "./i18n.mjs";
 
+// i18n-dynamic-start: tr() in feedbackMessage
 const KINDS = { feedback: "بازخورد", support: "درخواست پشتیبانی", bug: "گزارش مشکل" };
+// i18n-dynamic-end
 const cut = (value, max) => maskText(String(value ?? "").slice(0, max * 2)).slice(0, max);
 
 /** The stored report from the browser's body; null when nothing was written. */
@@ -39,16 +42,16 @@ export function feedbackReport(body, { commit = null, owner = "", install = "", 
 /** The report as one plain message (the owner's Telegram): the details under the person's words. */
 export function feedbackMessage(r) {
   const lines = [
-    `${KINDS[r.kind]} از ${r.owner || "یک کاربر"} (${r.install || "نصب نامعلوم"})`,
+    tr("{kind} از {from} ({install})", { kind: tr(KINDS[r.kind]), from: r.owner || tr("یک کاربر"), install: r.install || tr("نصب نامعلوم") }),
     "",
     r.text,
     "",
-    `نسخهٔ سرور: ${r.commit || "؟"} · نسخهٔ صفحه: ${r.client.version || "؟"}`,
-    `مرورگر: ${r.client.browser || "؟"} (${r.client.viewport || "؟"})`,
-    `صفحه: ${r.client.page || "؟"}${r.client.chatId ? ` · گفتگو: ${r.client.chatId}` : ""}`,
+    tr("نسخهٔ سرور: {server} · نسخهٔ صفحه: {page}", { server: r.commit || tr("؟"), page: r.client.version || tr("؟") }),
+    tr("مرورگر: {browser} ({viewport})", { browser: r.client.browser || tr("؟"), viewport: r.client.viewport || tr("؟") }),
+    tr("صفحه: {page}", { page: r.client.page || tr("؟") }) + (r.client.chatId ? tr(" · گفتگو: {chat}", { chat: r.client.chatId }) : ""),
   ];
-  if (r.clientErrors.length) lines.push("", "خطاهای اخیر صفحه:", ...r.clientErrors.map((e) => `- ${e}`));
-  if (r.serverErrors.length) lines.push("", "خطاهای اخیر سرور:", ...r.serverErrors.map((e) => `- ${e}`));
+  if (r.clientErrors.length) lines.push("", tr("خطاهای اخیر صفحه:"), ...r.clientErrors.map((e) => `- ${e}`));
+  if (r.serverErrors.length) lines.push("", tr("خطاهای اخیر سرور:"), ...r.serverErrors.map((e) => `- ${e}`));
   return lines.join("\n");
 }
 
@@ -122,7 +125,7 @@ export function createFeedback({ dataDir, network = null, supportHost = () => ""
 
   async function submit(body) {
     const report = feedbackReport(body, context());
-    if (!report) return { ok: false, error: "متن بازخورد خالی است" };
+    if (!report) return { ok: false, error: tr("متن بازخورد خالی است") };
     const screenshot = shotOf(body?.screenshot) ? body.screenshot : null;
     fs.appendFileSync(file, `${JSON.stringify({ ...report, screenshot: Boolean(screenshot) })}\n`, { mode: 0o600 });
     const host = String(supportHost() || "").toLowerCase();

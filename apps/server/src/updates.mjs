@@ -3,9 +3,11 @@
 // Tool args/results pass through redactArgs/redactResult: the event log is a chat timeline,
 // and secrets must not persist in it (the agent still gets the real result).
 
+import { tr } from "./i18n.mjs";
 import { redactArgs, redactResult } from "./redact.mjs";
 
 const MAX_STRING = 32_000;
+// i18n-dynamic-start
 const NUDGE_NOTES = {
   stale: "بعد از سکوت طولانی، تذکر ادامه به موتور داده شد",
   leaked: "جواب شبیه خلاصهٔ داخلی موتور بود؛ دوباره خواسته شد",
@@ -18,6 +20,7 @@ const NUDGE_NOTES = {
   stuck: "همان فراخوانی تکرار شد؛ تذکر داده شد",
   note: "یادداشت وضعیت به موتور رسید",
 };
+// i18n-dynamic-end
 
 export function eventsFromUpdate(update) {
   switch (update?.type) {
@@ -43,7 +46,7 @@ export function eventsFromUpdate(update) {
       return [{ type: "user.read", data: {} }];
     // A system nudge an engine put into its own session (providers/openai.mjs): shown, never hidden.
     case "nudge":
-      return [{ type: "run.phase", data: { phase: "nudge", note: NUDGE_NOTES[update.kind] || "تذکر سیستمی به موتور", detail: { kind: update.kind || null } } }];
+      return [{ type: "run.phase", data: { phase: "nudge", note: tr(NUDGE_NOTES[update.kind] || "تذکر سیستمی به موتور"), detail: { kind: update.kind || null } } }];
     case "summary-started":
       return [{ type: "run.phase", data: { phase: "summarizing" } }];
     // An engine retrying a refused/dropped request, or a closed plan window (web run-phase.js labels).

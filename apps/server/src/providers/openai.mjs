@@ -18,6 +18,7 @@ import { buildCheckpoint } from "../checkpoint.mjs";
 import { laneEffort } from "../work-lanes.mjs";
 import { createEgressFetch } from "../account-egress.mjs";
 import { AGY_ACCESS_BLOCKED, AGY_VERIFY_TEXT } from "../engine-state.mjs";
+import { tr } from "../i18n.mjs";
 
 export { PROVIDER_OPENAI };
 
@@ -55,6 +56,7 @@ const CONTEXT_OVERFLOW =
 // Stuck detection (OpenHands/Gemini-CLI pattern): identical tool rounds in a row mean a loop.
 // First offence gets an in-band nudge the model must answer; repeating after it fails loudly.
 const STUCK_AFTER = Math.max(2, Number(process.env.GRIFFIN_OPENAI_STUCK_AFTER) || 3);
+// i18n-ignore-start: nudges for the model
 const STUCK_NUDGE =
   "[تذکر سیستمی] همین فراخوانی ابزار را با آرگومان‌های یکسان چند بار پشت‌سرهم زدی و نتیجه همان بود. " +
   "از حلقه خارج شو: یا نتیجه را بپذیر و کار را ادامه بده، یا روش دیگری امتحان کن. همان فراخوانی را دوباره تکرار نکن.";
@@ -73,6 +75,7 @@ const SMALL_CMD_NUDGE =
 const SILENT_NUDGE =
   "[تذکر سیستمی] بیش از ده فراخوانی ابزار بدون هیچ متنی گذشته است. همین حالا یک خط پیشرفت کوتاه فارسی برای اونر بنویس " +
   "(تا اینجا چه پیدا شد، بعدش چه می‌کنی)، بعد کار را ادامه بده.";
+// i18n-ignore-end
 
 // A round is "small-terminal" when it is exactly one debug_exec carrying a single short command —
 // no newlines, no chaining. That is the breadcrumb pattern the nudge is there to break.
@@ -85,12 +88,13 @@ const SILENT_NUDGE =
 const CLEAR_AT_TOKENS = Math.max(20_000, Number(process.env.GRIFFIN_OPENAI_CLEAR_AT) || 80_000);
 const CLEAR_KEEP = Math.max(2, Number(process.env.GRIFFIN_OPENAI_CLEAR_KEEP) || 8);
 const CLEAR_MIN = 6;
-const CLEARED_MARK = "[نتیجهٔ قدیمی ابزار";
+const CLEARED_MARK = "[نتیجهٔ قدیمی ابزار"; // i18n-ignore: marker for the model
 
 // Error streak (Fowler's "sensor whose message says how to self-correct"): consecutive failing
 // tool calls with different args slip past the identical-round stuck detector — the model keeps
 // guessing paths/domains. One in-band nudge per send.
 const ERROR_STREAK = Math.max(2, Number(process.env.GRIFFIN_OPENAI_ERROR_STREAK) || 3);
+// i18n-ignore-start: nudges for the model
 const ERROR_NUDGE =
   "[تذکر سیستمی] چند فراخوانی پشت‌سرهم خطا داد. حدس نزن و همان را با تغییر جزئی تکرار نکن: پیام خطا و hint آن را بخوان؛ " +
   "اگر مسیر واقعاً بسته است (دسترسی/سرویس پایین)، همان را مانعِ کار گزارش کن، وگرنه با ابزار درست مقدار واقعی را پیدا کن (مسیر، دامنه، نام).";
@@ -132,6 +136,7 @@ export function looksLikeLeakedContext(text) {
 const LEAKED_ANSWER_NUDGE =
   "[تذکر سیستمی] پاسخ قبلی‌ات به‌جای جوابِ کاربر، قطعهٔ داخلی فشرده‌سازی/کانتکست خودت بود (تگ‌های entity یا «برای درک کامل…»). " +
   "همین سؤال را با جواب واقعی و کامل به فارسی پاسخ بده؛ هیچ تگ یا placeholder داخلی در متن جواب نگذار.";
+// i18n-ignore-end
 
 /** A user turn: joined to the user turn right before it (no two user turns in a row), else pushed. */
 export function pushUser(session, content) {
@@ -173,7 +178,7 @@ export function clipToolText(value, max) {
   if (value.length <= max) return value;
   const head = Math.floor(max * 0.6);
   const tail = max - head;
-  return `${value.slice(0, head)}\n… [خروجی ${value.length} کاراکتری کوتاه شد: ${value.length - max} کاراکتر از وسط حذف شد] …\n${value.slice(-tail)}`;
+  return `${value.slice(0, head)}\n… [خروجی ${value.length} کاراکتری کوتاه شد: ${value.length - max} کاراکتر از وسط حذف شد] …\n${value.slice(-tail)}`; // i18n-ignore: tool result for the model
 }
 
 function isSmallTerminalRound(toolCalls) {
@@ -476,7 +481,7 @@ export function createOpenAIProvider({
       const content = String(session.messages[i].content);
       session.messages[i] = {
         ...session.messages[i],
-        content: `${CLEARED_MARK} (${content.length} کاراکتر) برای سبک‌کردن کانتکست پاک شد. ابتدایش: «${content.slice(0, 300)}…» — اگر دوباره لازمش داری، ابزار را دوباره بزن.]`,
+        content: `${CLEARED_MARK} (${content.length} کاراکتر) برای سبک‌کردن کانتکست پاک شد. ابتدایش: «${content.slice(0, 300)}…» — اگر دوباره لازمش داری، ابزار را دوباره بزن.]`, // i18n-ignore: stub for the model
       };
     }
     session.promptTokens = 0;
@@ -521,11 +526,12 @@ export function createOpenAIProvider({
       emitted.add(item.key);
       out.push(item.message);
       const total = counts.get(item.key) || 1;
-      if (total > 1) out.push({ role: "tool", content: `[همان نتیجهٔ فوق — در این بخش ${total} بار تکرار شد]` });
+      if (total > 1) out.push({ role: "tool", content: `[همان نتیجهٔ فوق — در این بخش ${total} بار تکرار شد]` }); // i18n-ignore: for the model
     }
     return out;
   }
 
+  // i18n-ignore-start: compaction text for the model
   function renderForSummary(messages) {
     const lines = [];
     for (const message of pruneMiddle(messages)) {
@@ -584,6 +590,7 @@ export function createOpenAIProvider({
       },
       ...kept,
     ];
+    // i18n-ignore-end
     session.promptTokens = 0; // re-measured on the next completion
     log.error?.(`[openai] session compacted (${reason}): ${middle.length} messages summarized, ${kept.length} kept`);
     return true;
@@ -940,7 +947,7 @@ export function createOpenAIProvider({
             if (isTextRepeatLoop(out.text)) {
               repeatLoop = true;
               out.finishReason = "repetition_loop";
-              const note = "\n\n⚠️ خروجی مدل در حلقهٔ تکرار افتاد و قطع شد؛ دوباره بفرستید یا مدل را عوض کنید.";
+              const note = `\n\n${tr("⚠️ خروجی مدل در حلقهٔ تکرار افتاد و قطع شد؛ دوباره بفرستید یا مدل را عوض کنید.")}`;
               out.text += note;
               state.text = true;
               await emit({ type: "text-delta", text: (prefixHeld ? heldText : "") + note });
@@ -1149,7 +1156,7 @@ export function createOpenAIProvider({
               if (!pressureCompacted && contextTokens(session, modelId) > effectiveCompactAt) {
                 pressureCompacted = true;
                 await emit({ type: "summary-started" });
-                const done0 = await compactSession(session, { modelId, keep: compactKeepRecent, reason: "فشار کانتکست" });
+                const done0 = await compactSession(session, { modelId, keep: compactKeepRecent, reason: "فشار کانتکست" }); // i18n-ignore: for the model
                 if (done0) persistSession(agentId, session, options?.stateDir || options?.cwd);
               }
               let completion;
@@ -1184,7 +1191,7 @@ export function createOpenAIProvider({
                   const shrunk = await compactSession(session, {
                     modelId,
                     keep: overflowCompactions === 1 ? compactKeepRecent : 2,
-                    reason: `سرریز کانتکست (تلاش ${overflowCompactions})`,
+                    reason: `سرریز کانتکست (تلاش ${overflowCompactions})`, // i18n-ignore: for the model
                   });
                   if (shrunk) {
                     persistSession(agentId, session, options?.stateDir || options?.cwd);
@@ -1322,7 +1329,7 @@ export function createOpenAIProvider({
                 session.messages.push({
                   role: "user",
                   content: [
-                    { type: "text", text: "[تصویر/های خروجی ابزار بالا]" },
+                    { type: "text", text: "[تصویر/های خروجی ابزار بالا]" }, // i18n-ignore: for the model
                     ...toolImages.map((img) => ({
                       type: "image_url",
                       image_url: { url: `data:${img.mimeType || "image/png"};base64,${img.data}` },
@@ -1404,7 +1411,7 @@ export function createOpenAIProvider({
                   continue;
                 }
                 throw new Error(
-                  `stuck: ${stuckAfter * 2} near-identical tool rounds in a row even after the nudge — حلقه متوقف شد: مدل پشت‌سرهم همان ابزار را با آرگومان‌های تقریباً یکسان صدا زد`,
+                  `stuck: ${stuckAfter * 2} near-identical tool rounds in a row even after the nudge — ${tr("حلقه متوقف شد: مدل پشت‌سرهم همان ابزار را با آرگومان‌های تقریباً یکسان صدا زد")}`,
                 );
               }
             }
@@ -1664,7 +1671,7 @@ export function createOpenAIProvider({
           if (!quota.available) return { error: quota.reason };
           return {
             provider: PROVIDER_OPENAI,
-            windows: quota.rows.map((r) => ({ label: "هفتگی (برمی‌گردد: هر ۲۰۲ دقیقه ۲٪)", used: r.used, limit: r.total, remaining: r.remaining, percentage: r.percent, resetAt: r.regen.fullAt })),
+            windows: quota.rows.map((r) => ({ label: tr("هفتگی (برمی‌گردد: هر ۲۰۲ دقیقه ۲٪)"), used: r.used, limit: r.total, remaining: r.remaining, percentage: r.percent, resetAt: r.regen.fullAt })),
           };
         } catch (error) {
           return { error: error?.name === "TimeoutError" ? "timeout" : String(error?.message || error) };
@@ -1694,7 +1701,7 @@ export function createOpenAIProvider({
         if (!response.ok) return { error: `http ${response.status}` };
         const limits = (await response.json())?.data?.limits || [];
         // Observed 2026-10-05 (pro plan): unit 3 + number 5 = the 5-hour window, unit 6 + number 1 = weekly.
-        const label = (l) => (l.unit === 3 ? `${l.number} ساعته` : l.unit === 6 ? (l.number === 1 ? "هفتگی" : `${l.number} هفته`) : l.unit === 5 ? "روزانه" : `${l.number}×${l.unit}`);
+        const label = (l) => (l.unit === 3 ? `${l.number} ساعته` : l.unit === 6 ? (l.number === 1 ? "هفتگی" : `${l.number} هفته`) : l.unit === 5 ? "روزانه" : `${l.number}×${l.unit}`); // i18n-ignore: window labels matched by accounting.mjs (web translates)
         const windows = limits.map((l) => ({
           label: label(l),
           used: l.currentValue ?? 0,
@@ -1921,7 +1928,7 @@ function errorText(body, rawText = "") {
     // Google (Antigravity) asks the account holder to verify the account — «Verify your account to continue.»
     // with the link only in details; without it the person cannot act (2026-11-22).
     const verify = (Array.isArray(item?.error?.details) ? item.error.details : []).map((d) => d?.metadata?.validation_url).find((u) => typeof u === "string" && /^https:\/\/accounts\.google\.com\//.test(u));
-    const link = verify ? ` — حساب گوگل باید یک بار تأیید شود: این لینک را با همان حساب باز کنید: ${verify}` : "";
+    const link = verify ? tr(" — حساب گوگل باید یک بار تأیید شود: این لینک را با همان حساب باز کنید: {link}", { link: verify }) : "";
     return `${String(message)}${hint}${link}`;
   }
   const raw = String(rawText || "").trim();

@@ -2,6 +2,7 @@
 // a chat read on the desktop stops reading as unread on the phone. { map: { [chatId]: <the chat's
 // updatedAt when it was last seen> | "unread" }, rev }. `rev` counts writes, so a page that polls
 // with the revision it has gets `unchanged` instead of the whole map.
+import { tr } from "./i18n.mjs";
 const KEY = "seen";
 const MARKED_UNREAD = "unread";
 const MAX_CHATS = 20000;
@@ -33,7 +34,7 @@ export function seenRoutes(app, { store }) {
   // device uploads its own copy plus a baseline); it never overwrites what a device already saved.
   app.put("/api/seen", async (c) => {
     const body = await c.req.json().catch(() => null);
-    if (!body || typeof body.set !== "object" || body.set === null || Array.isArray(body.set)) return c.json({ error: "بدنهٔ JSON با set لازم است." }, 400);
+    if (!body || typeof body.set !== "object" || body.set === null || Array.isArray(body.set)) return c.json({ error: tr("بدنهٔ JSON با set لازم است.") }, 400);
     const saved = state(c);
     if (body.init === true && saved) return c.json({ seen: saved.map, rev: saved.rev });
     const map = { ...(saved?.map || {}) };
@@ -51,7 +52,7 @@ export function seenRoutes(app, { store }) {
     };
     apply(body.soft, true);
     apply(body.set, false);
-    if (Object.keys(map).length > MAX_CHATS) return c.json({ error: "تعداد گفتگوها از حد بیشتر است." }, 400);
+    if (Object.keys(map).length > MAX_CHATS) return c.json({ error: tr("تعداد گفتگوها از حد بیشتر است.") }, 400);
     const rev = (saved?.rev || 0) + (changed || !saved ? 1 : 0);
     if (changed || !saved) store.setKv(keyOf(c), { map, rev, at: new Date().toISOString() });
     return c.json({ rev, ...(body.init === true ? { seen: map } : {}) });

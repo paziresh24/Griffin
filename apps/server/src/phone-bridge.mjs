@@ -1,6 +1,7 @@
 import crypto from "node:crypto";
 import net from "node:net";
 import { refuseForeignOrigin } from "./ws-origin.mjs";
+import { tr } from "./i18n.mjs";
 
 // The person's Android phone through their browser (WebUSB, the webadb way): the page holds the USB side
 // and sends whole ADB packets over a WebSocket; here they are served as an adbd on this machine's loopback,
@@ -150,7 +151,7 @@ export function createPhoneBridge({ store = null, port = Number(process.env.GRIF
       tcp.on("error", () => tcp.destroy());
     });
     server.on("error", (e) => {
-      try { rec.socket.write(wsFrame(JSON.stringify({ state: `پورت ${port} روی سرور آزاد نیست (${e.code || e.message}).` }), 0x1)); } catch {}
+      try { rec.socket.write(wsFrame(JSON.stringify({ state: tr("پورت {port} روی سرور آزاد نیست ({reason}).", { port, reason: e.code || e.message }) }), 0x1)); } catch {}
       end(rec, `listen ${e.code || e.message}`);
     });
     server.listen(port, host, () => {
@@ -220,7 +221,7 @@ export function createPhoneBridge({ store = null, port = Number(process.env.GRIF
   function promptLine() {
     const s = status();
     if (!s.connected && !store?.getKv("phone:last")) return "";
-    if (!s.connected) return "\n\nPhone: none connected now. To work on the owner's Android phone, ask them to open Settings → «گوشی» in Chrome/Edge on the computer the phone is plugged into (USB debugging on) and press «اتصال گوشی»; then adb from your shell reaches it.";
+    if (!s.connected) return "\n\nPhone: none connected now. To work on the owner's Android phone, ask them to open Settings → «گوشی» in Chrome/Edge on the computer the phone is plugged into (USB debugging on) and press «اتصال گوشی»; then adb from your shell reaches it."; // i18n-ignore: prompt for the model
     return `\n\nPhone: connected right now through the owner's browser (${s.phone.label || "Android"}). In your shell: \`adb connect ${s.serial}\`, then \`adb -s ${s.serial} …\` (install, shell, logcat, reverse, exec-out screencap -p). The first connect shows «Allow USB debugging?» on the phone — if adb says unauthorized, ask the owner to tap «Always allow». It stays only while that browser tab is open.`;
   }
 

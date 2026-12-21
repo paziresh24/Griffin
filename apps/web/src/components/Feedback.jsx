@@ -1,11 +1,11 @@
 import { openImageLightbox } from "./ImageLightbox.jsx";
 import { useEffect, useState } from "react";
 import { Dialog } from "radix-ui";
-import { Bug, Info, LifeBuoy, Loader2, LogOut, MessageSquareHeart, Send, UserRound, X } from "lucide-react";
+import { Bug, Info, Languages, LifeBuoy, Loader2, LogOut, MessageSquareHeart, Send, UserRound, X } from "lucide-react";
 import { toast } from "sonner";
 import { api } from "../api.js";
 import { BRAND } from "../brand.js";
-import { isRtl, locale, num, t } from "../i18n.js";
+import { isRtl, lang, locale, num, setLang, t } from "../i18n.js";
 import { ABOUT_EVENT, FEEDBACK_EVENT, feedbackPayload, openAbout, openFeedback, recentErrors } from "../feedback.js";
 
 // The feedback / support form and the «درباره» (about) card, mounted once (App.jsx) and opened from
@@ -168,6 +168,8 @@ export const PROFILE_ITEMS = [
   { id: "profile", icon: UserRound, label: t("ویرایش پروفایل") },
   { id: "about", icon: Info, label: t("درباره") },
   { id: "support", icon: LifeBuoy, label: t("پشتیبانی") },
+  // The other language, named in itself: whoever cannot read this one still finds it.
+  { id: "language", icon: Languages, label: lang === "fa" ? "English" : "فارسی" }, // i18n-ignore (language names)
   { id: "logout", icon: LogOut, label: t("خروج"), rule: true },
 ];
 const logout = () =>
@@ -185,6 +187,7 @@ const logout = () =>
 export function profileAction(id, { editProfile }) {
   if (id === "profile") return editProfile();
   if (id === "about") return openAbout();
+  if (id === "language") return setLang(lang === "fa" ? "en" : "fa");
   if (id === "logout") return logout();
   return openFeedback(id);
 }
@@ -245,10 +248,10 @@ export function FeedbackInbox() {
           <details className="mt-2 text-xs text-muted-foreground">
             <summary className="cursor-pointer">{t("جزئیات")}</summary>
             <dl dir="ltr" className="mt-2 grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 break-all rounded-xl bg-muted/50 p-3 font-mono">
-              <dt>server</dt><dd>{f.commit || "?"}</dd>
-              <dt>page build</dt><dd>{f.client?.version || "?"}</dd>
-              <dt>page</dt><dd>{f.client?.page || "?"}{f.client?.chatId ? ` · chat ${f.client.chatId}` : ""}</dd>
-              <dt>browser</dt><dd>{f.client?.browser || "?"} ({f.client?.viewport || "?"})</dd>
+              <dt>{t("سرور")}</dt><dd>{f.commit || "?"}</dd>
+              <dt>{t("نسخهٔ صفحه")}</dt><dd>{f.client?.version || "?"}</dd>
+              <dt>{t("صفحه")}</dt><dd>{f.client?.page || "?"}{f.client?.chatId ? ` · chat ${f.client.chatId}` : ""}</dd>
+              <dt>{t("مرورگر")}</dt><dd>{f.client?.browser || "?"} ({f.client?.viewport || "?"})</dd>
             </dl>
             {f.clientErrors?.length || f.serverErrors?.length ? (
               <pre dir="ltr" className="mt-2 max-h-48 overflow-auto whitespace-pre-wrap break-all rounded-lg bg-muted/50 p-2 text-[11px]">{[...(f.clientErrors || []).map((e) => `page: ${e}`), ...(f.serverErrors || []).map((e) => `server: ${e}`)].join("\n")}</pre>

@@ -200,12 +200,32 @@ used to need an env edit: public URL, ops room mode, self-repair, reviewers, col
 `griffin config restart`) restarts the app when no run is in progress — the container's restart
 policy brings it back. Paths, ports, the broker socket, `OWNER_NAME` and `TZ` stay env-only.
 
+## Language
+
+Griffin speaks Persian and English, both complete. The install has a default language, `LANGUAGE`
+(`fa` or `en`, **Settings → Configuration** or `GRIFFIN_LANGUAGE`): server messages, Telegram/Bale
+texts the server writes, and the pages of anyone who has not picked a language use it. Each person can
+switch their own language from the user menu or **Settings → Account**; the pick is kept in the browser
+and sent to the server, so errors, health checks and setup texts come back in it too. A Telegram
+colleague whose app is set to Persian or English gets the bot's fixed texts in that language.
+
+The default is decided once, at first setup, without asking any outside service:
+
+1. a server on Tehran time (`GRIFFIN_TZ`, else `TZ`, else the system zone is `Asia/Tehran`) → `fa`;
+2. otherwise the first browser that opens the page decides from its `Accept-Language` — Persian
+   first → `fa`, anything else → `en`.
+
+An install that was set up before this setting existed stays `fa`. The first setup page shows the
+language as its first line, already picked; changing it there changes the install default too. The
+assistant itself answers each person in the language they write in.
+
 ## Environment
 
 | Variable | Meaning |
 |---|---|
 | `GRIFFIN_DATA` | data dir: SQLite, API keys, TLS, owner token |
-| `GRIFFIN_TZ` | time zone for job schedules and times in messages (default: the server's own, e.g. `Europe/Berlin`) |
+| `GRIFFIN_TZ` | time zone for job schedules and times in messages (default: the server's own, e.g. `Europe/Berlin`); `Asia/Tehran` also makes a new install Persian |
+| `GRIFFIN_LANGUAGE` | the install's default language, `fa` or `en` (normally decided at first setup, see [Language](#language)) |
 | `GRIFFIN_BROKER` | `off` to run without infrastructure tools even if a socket exists |
 | `GRIFFIN_WEB` | `off` to run headless: API, MCP, messengers and jobs, no web UI |
 | `GRIFFIN_TOKEN`, `GRIFFIN_URL` | used by the terminal client (`bin/griffin.mjs`) |

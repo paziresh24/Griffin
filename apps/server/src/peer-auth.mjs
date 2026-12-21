@@ -1,5 +1,6 @@
 import crypto from "node:crypto";
-import { DEFAULT_PEER_MESSAGES, WINDOWS, cloneDefaults, mergeLimits, peerSettings } from "./peer-limits.mjs";
+import { WINDOWS, cloneDefaults, defaultPeerMessages, mergeLimits, peerSettings } from "./peer-limits.mjs";
+import { currentLang, tr } from "./i18n.mjs";
 
 // Identity for external agents (MCP now, A2A later). A peer user is a person (one id per human);
 // each of their agents/devices is a client with its own Bearer token. Runs started by a peer use
@@ -23,21 +24,22 @@ const esc = (s) => String(s).replace(/[&<>"']/g, (ch) => ({ "&": "&amp;", "<": "
 
 function pickupPage({ code = null, token = null, mcpUrl = "", gone = false }) {
   const body = gone
-    ? `<p>این لینک قبلاً استفاده شده یا منقضی شده. از Owner لینک تازه بخواهید.</p>`
+    ? `<p>${tr("این لینک قبلاً استفاده شده یا منقضی شده. از Owner لینک تازه بخواهید.")}</p>`
     : token
-      ? `<p><b>توکن فقط همین یک‌بار نمایش داده می‌شود.</b> آن را جای امنی (مثلاً Infisical) نگه دارید.</p>
+      ? `<p><b>${tr("توکن فقط همین یک‌بار نمایش داده می‌شود.")}</b> ${tr("آن را جای امنی (مثلاً Infisical) نگه دارید.")}</p>
 <pre dir="ltr">${esc(token)}</pre>
-<p>اتصال Claude Code:</p>
+<p>${tr("اتصال Claude Code:")}</p>
 <pre dir="ltr">claude mcp add --transport http griffin ${esc(mcpUrl)} --header "Authorization: Bearer ${esc(token)}"</pre>`
-      : `<p>با این دکمه یک توکن اتصال ایجنت (MCP) برای شما ساخته می‌شود. لینک یک‌بارمصرف است.</p>
-<form method="post" action="/peer/pickup/${esc(code)}"><button type="submit">دریافت توکن</button></form>`;
-  return `<!doctype html><html lang="fa" dir="rtl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<meta name="robots" content="noindex"><title>اتصال ایجنت</title>
+      : `<p>${tr("با این دکمه یک توکن اتصال ایجنت (MCP) برای شما ساخته می‌شود. لینک یک‌بارمصرف است.")}</p>
+<form method="post" action="/peer/pickup/${esc(code)}"><button type="submit">${tr("دریافت توکن")}</button></form>`;
+  const lang = currentLang();
+  return `<!doctype html><html lang="${lang}" dir="${lang === "fa" ? "rtl" : "ltr"}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex"><title>${tr("اتصال ایجنت")}</title>
 <style>body{font-family:Vazirmatn,system-ui,sans-serif;max-width:40rem;margin:2rem auto;padding:0 1rem;line-height:1.8;background:#fafafa;color:#1c1c1c}
 pre{background:#fff;border:1px solid #ddd;border-radius:.5rem;padding:.75rem;white-space:pre-wrap;word-break:break-all}
 button{font:inherit;background:#e8702a;color:#fff;border:0;border-radius:999px;padding:.6rem 1.4rem;cursor:pointer}
 @media (prefers-color-scheme:dark){body{background:#161616;color:#eee}pre{background:#222;border-color:#333}}</style></head>
-<body><h1>اتصال ایجنت</h1>${body}</body></html>`;
+<body><h1>${tr("اتصال ایجنت")}</h1>${body}</body></html>`;
 }
 
 export function createPeerAuth({ store, now = () => Date.now(), publicUrl = "" }) {
@@ -109,7 +111,7 @@ export function createPeerAuth({ store, now = () => Date.now(), publicUrl = "" }
           type: "object",
           properties: {
             id: { type: "string", description: "identity slug (a-z, 0-9, -) — usually their secret-manager project name, e.g. sara-karimi" },
-            label: { type: "string", description: "Persian display name, e.g. آقای رضایی" },
+            label: { type: "string", description: "Persian display name, e.g. آقای رضایی" }, // i18n-ignore: tool schema for the model
             projectId: { type: "string", description: "Infisical project id; omit to resolve by project name = id" },
           },
           required: ["id", "label"],
@@ -158,7 +160,7 @@ export function createPeerAuth({ store, now = () => Date.now(), publicUrl = "" }
                 created,
                 clientId: client.id,
                 secret: { manager: "infisical", projectId, environment, path: secretPath, key },
-                howToTellThem: `توکن MCP در Infisical پروژهٔ خودت (${projectId}، ${environment}، مسیر ${secretPath}، کلید ${key}) است؛ اتصال: POST https://<host>/mcp با هدر Authorization: Bearer <همان توکن>. سهمیه فعلی فقط خواندنی/تشخیصی است.`,
+                howToTellThem: `توکن MCP در Infisical پروژهٔ خودت (${projectId}، ${environment}، مسیر ${secretPath}، کلید ${key}) است؛ اتصال: POST https://<host>/mcp با هدر Authorization: Bearer <همان توکن>. سهمیه فعلی فقط خواندنی/تشخیصی است.`, // i18n-ignore: tool result for the model
               }),
             }],
           };
@@ -211,7 +213,7 @@ export function createPeerAuth({ store, now = () => Date.now(), publicUrl = "" }
       };
       app.get("/api/peers", (c) =>
         c.json({
-          defaultMessages: DEFAULT_PEER_MESSAGES,
+          defaultMessages: defaultPeerMessages(),
           users: store.listPeerUsers().map((u) => ({
             ...u,
             enabled: Boolean(u.enabled),

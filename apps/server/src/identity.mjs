@@ -2,11 +2,12 @@
 // SIGNATURE setting says (persona.mjs outgoingSignature): «— <name>» by default, or the longer
 // shape «— <name>، دستیارِ <owner> · <product>».
 import { genv } from "./env.mjs";
+import { tr } from "./i18n.mjs";
 import { nameOf } from "./profile.mjs";
 
 // Which product this install presents itself as (env PRODUCT; Griffin is the only one).
 export const PRODUCTS = {
-  griffin: { id: "griffin", name: "گریفین", latin: "Griffin", skin: "griffin" },
+  griffin: { id: "griffin", name: "گریفین", latin: "Griffin", skin: "griffin" }, // i18n-ignore: product name, matched in signatures
 };
 export const PRODUCT_MARKS = Object.values(PRODUCTS).map((p) => p.name);
 
@@ -25,7 +26,7 @@ const graphemes = new Intl.Segmenter(undefined, { granularity: "grapheme" });
 export function agentNameError(label) {
   const name = nameOf(label);
   if (!name) return "the name is empty";
-  if (NOT_A_NAME.test(String(label))) return "نام نمی‌تواند علامت نگارشی، گیومه یا پرانتز یا چند خط داشته باشد";
+  if (NOT_A_NAME.test(String(label))) return tr("نام نمی‌تواند علامت نگارشی، گیومه یا پرانتز یا چند خط داشته باشد");
   if ([...graphemes.segment(name)].length > MAX_AGENT_NAME) return `a name is at most ${MAX_AGENT_NAME} characters`;
   if (isProductName(name)) return "the product's name is not the assistant's name";
   return null;

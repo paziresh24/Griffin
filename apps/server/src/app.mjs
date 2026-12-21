@@ -1,4 +1,5 @@
 import { stallMiddleware } from "./stall.mjs";
+import { langMiddleware, tr } from "./i18n.mjs";
 import { SCORE_ABOVE, SCORE_BELOW, resolveScore, scoreCeiling, scoreRows } from "./model-tier.mjs";
 import { canUserAccessChat, memberApiGuard, registerUserRoutes, userCaller } from "./users.mjs";
 import { CapError, openTeam, registerTeamRoutes, roleOf } from "./team.mjs";
@@ -87,7 +88,9 @@ export function withStartingCall(store, chatId, tasks) {
   }
   return tasks.map((t) => (t.toolUseId && found.has(t.toolUseId) ? { ...t, detail: found.get(t.toolUseId) } : t));
 }
+// i18n-dynamic-start
 const NO_MCP_SESSION = "هیچ جلسهٔ باز Claude Code نیست؛ در یک گفتگو پیامی بفرستید تا سرورهای MCP بالا بیایند، بعد دوباره ببینید.";
+// i18n-dynamic-end
 
 // Name, status, scope and tool count of an MCP server: never its config (headers, env, URLs with keys).
 export function publicMcpServer(server) {
@@ -137,6 +140,8 @@ export function createApp({ store, runner, heldToDefaults = () => false, modelUn
     }
   };
 
+  // Everything a request does speaks its reader's language (i18n.mjs).
+  app.use("*", langMiddleware);
   // What each stall of the event loop was serving (stall.mjs).
   app.use("*", stallMiddleware);
 
@@ -331,7 +336,7 @@ export function createApp({ store, runner, heldToDefaults = () => false, modelUn
     const reading = c.req.method === "GET" || c.req.method === "HEAD";
     if (canUserAccessChat(store, authUser, id)) {
       // A viewer keeps reading their own chats (a member turned viewer) but changes nothing in them.
-      if (roleOf(authUser) === "viewer" && !reading) return c.json({ error: "نقش «بیننده» فقط می‌خواند." }, 403);
+      if (roleOf(authUser) === "viewer" && !reading) return c.json({ error: tr("نقش «بیننده» فقط می‌خواند.") }, 403);
       return next();
     }
     if (reading && SHARED_READ.test(c.req.path) && team.shareAccess(authUser.id, id)) return next();
@@ -355,7 +360,7 @@ export function createApp({ store, runner, heldToDefaults = () => false, modelUn
     return c.json({ ...updates.state(), live });
   });
   app.post("/api/update", async (c) => {
-    if (!updates) return c.json({ error: "این نصب آپدیت از داخل برنامه ندارد" }, 404);
+    if (!updates) return c.json({ error: tr("این نصب آپدیت از داخل برنامه ندارد") }, 404);
     const body = await readJson(c);
     const out = updates.request(typeof body.commit === "string" ? body.commit : null);
     return c.json(out, out.error ? 409 : 200);
@@ -457,7 +462,7 @@ export function createApp({ store, runner, heldToDefaults = () => false, modelUn
         if (!byId.has(h.id) || seen.has(h.id)) continue;
         seen.add(h.id);
         const cleanSnip = String(h.snippet || "").replace(/[\u0002\u0003]/g, "").trim();
-        merged.push({ id: h.id, reason: cleanSnip || "تطابق در متن پیام‌ها" });
+        merged.push({ id: h.id, reason: cleanSnip || tr("تطابق در متن پیام‌ها") });
         if (merged.length >= MAX_PICKS) break;
       }
       for (const w of wordFallback(description, chats)) {
@@ -487,8 +492,8 @@ export function createApp({ store, runner, heldToDefaults = () => false, modelUn
       // A thread asked: the root steers that thread (a send to the child itself would not report back).
       let thread = task.askedIn ? store.getChat(task.askedIn) : null;
       while (thread?.parent_chat_id && thread.parent_chat_id !== task.chatId) thread = store.getChat(thread.parent_chat_id);
-      const asker = thread?.parent_chat_id === task.chatId ? ` رشتهٔ «${thread.title || thread.id}» (id ${thread.id}) خواسته بود: با subtasks steer همان را ادامه بده.` : " کار را خودت ادامه بده.";
-      const line = `دسترسی را دادم: «${task.access}».${asker}`;
+      const asker = thread?.parent_chat_id === task.chatId ? ` رشتهٔ «${thread.title || thread.id}» (id ${thread.id}) خواسته بود: با subtasks steer همان را ادامه بده.` : " کار را خودت ادامه بده."; // i18n-ignore: message for the model
+      const line = `دسترسی را دادم: «${task.access}».${asker}`; // i18n-ignore: message for the model
       const text = mother ? coverageOwnerNote(mother.name, line) : line;
       await runner.send(task.chatId, { text, from: { kind: "owner_web" }, intent: runner.isActive(task.chatId) ? "queue" : "send" }).catch((error) => console.error(`[inbox] wake ${task.chatId}: ${error.message}`));
     }
@@ -561,7 +566,7 @@ export function createApp({ store, runner, heldToDefaults = () => false, modelUn
     // A stronger model or a higher effort starts a chat only when the owner confirmed it by hand
     // (model-policy.mjs); otherwise the chat opens on the default, Sonnet at «medium».
     const asked = typeof body.model === "string" && body.model ? body.model : null;
-    if (asked && !engineAllowed(asked, userId)) return { error: "این موتور برای شما باز نیست" };
+    if (asked && !engineAllowed(asked, userId)) return { error: tr("این موتور برای شما باز نیست") };
     const heavyOk = body.confirm === true;
     const picked = asked && (heavyOk || !isHeavyModel(asked)) ? asked : isHeavyModel(profile?.model) ? null : profile?.model || null;
     // A chat never opens pinned on a model no account can serve right now (every account that runs it is
@@ -681,7 +686,7 @@ export function createApp({ store, runner, heldToDefaults = () => false, modelUn
       let chat;
       if (row.chat_id) {
         chat = store.getChat(row.chat_id);
-        if (!chat || (ownerUserId && chat.user_id !== ownerUserId)) return await fail("چتِ مقصد دیگر وجود ندارد", 404);
+        if (!chat || (ownerUserId && chat.user_id !== ownerUserId)) return await fail(tr("چتِ مقصد دیگر وجود ندارد"), 404);
         const reminder = reminderMessage(row);
         if (reminder) await runner.send(chat.id, { text: reminder, images: [], intent: "queue", from: { kind: "reminder" } });
         else await runner.send(chat.id, { ...ownerFramed(chat, { text: row.text, images: [] }), intent: "queue", ownerText: !ownerUserId });
@@ -696,7 +701,7 @@ export function createApp({ store, runner, heldToDefaults = () => false, modelUn
       await tell(note, { chat: fresh });
       return { note, chat: publicChat(store, fresh) };
     } catch (error) {
-      return await fail(error instanceof BusyError ? "چت مشغول بود؛ دوباره اجرا کنید" : String(error?.message || error), 409);
+      return await fail(error instanceof BusyError ? tr("چت مشغول بود؛ دوباره اجرا کنید") : String(error?.message || error), 409);
     }
   };
 
@@ -965,7 +970,7 @@ export function createApp({ store, runner, heldToDefaults = () => false, modelUn
     let pageGrant = false;
     if (patch.mode && !chat.parent_chat_id && colleagueCaller(chat.caller)) {
       pageGrant = patch.mode === "agent" && chat.mode !== "agent";
-      if (patch.mode === "agent") grantFullAccess(store, chat.id, { why: "از صفحهٔ چت" });
+      if (patch.mode === "agent") grantFullAccess(store, chat.id, { why: tr("از صفحهٔ چت") });
       else endFullAccess(store, chat.id);
     }
     // A chat's repo changes here only until its worktree exists (the first run makes it); after
@@ -980,7 +985,7 @@ export function createApp({ store, runner, heldToDefaults = () => false, modelUn
       const need = needsConfirm({ model: typeof body.model === "string" ? body.model : null, effort: "effort" in body ? effortOf(body.effort) : null });
       if (need.length) return c.json({ error: "confirm_required", needs: need }, 409);
     }
-    if (typeof body.model === "string" && body.model && !engineAllowed(body.model, c.get?.("authUser")?.id || null)) return c.json({ error: "این موتور برای شما باز نیست" }, 403);
+    if (typeof body.model === "string" && body.model && !engineAllowed(body.model, c.get?.("authUser")?.id || null)) return c.json({ error: tr("این موتور برای شما باز نیست") }, 403);
     if (typeof body.model === "string") {
       patch.model = body.model || null;
       // A model from another provider ("claude:haiku") moves the chat there; the session handle
@@ -1093,14 +1098,14 @@ export function createApp({ store, runner, heldToDefaults = () => false, modelUn
     if (/^\s*\/compact\s*$/.test(input.text || "") && !input.images?.length && !input.files?.length && runner.engineOf?.(chat) === "openai") {
       if (runner.isActive(chat.id)) return c.json({ error: "busy" }, 409);
       store.setAgentId(chat.id, null);
-      addTurn(store, chat.id, input.text.trim(), "گفتگو فشرده شد: نوبت بعد با متن گفتگو (بدون ابزارها و نتیجه‌هایشان) از نو شروع می‌شود.");
+      addTurn(store, chat.id, input.text.trim(), tr("گفتگو فشرده شد: نوبت بعد با متن گفتگو (بدون ابزارها و نتیجه‌هایشان) از نو شروع می‌شود."));
       return c.json({ delivered: "compacted" }, 202);
     }
     // The run is parked on a question to the owner: a typed message answers it instead of waiting
     // in the queue for the answer the owner believes they just gave. Not a "/" command.
     // With files, the text answers and the files follow as the next message (they cannot ride an
     // answer, and the question would otherwise stay open while they wait behind it).
-    const answerText = input.files?.length ? `${input.text}\n\n[${input.files.length} فایل پیوست در پیام بعدی می‌رسد]` : input.text;
+    const answerText = input.files?.length ? `${input.text}\n\n[${input.files.length} فایل پیوست در پیام بعدی می‌رسد]` : input.text; // i18n-ignore: message for the model
     // An exact approval word settles this chat's own plan card (asks.approvePlanByText), never a
     // plan card elsewhere in the chain; any other text answers the oldest open question as before.
     if (asks?.isWaiting(chat.id) && !input.images?.length && !input.files?.length && asks.approvePlanByText?.(chat.id, input.text)) {
@@ -1113,7 +1118,7 @@ export function createApp({ store, runner, heldToDefaults = () => false, modelUn
       if (input.files?.length) {
         // The answer is in; the files must not be lost silently if they cannot follow it.
         try {
-          await runner.send(chat.id, { ...ownerFramed(chat, { text: "فایل‌های پیوستِ پاسخِ قبلی:", images: [] }), files: input.files, intent: "queue", ownerText: !c.get?.("authUser") });
+          await runner.send(chat.id, { ...ownerFramed(chat, { text: "فایل‌های پیوستِ پاسخِ قبلی:", images: [] }), files: input.files, intent: "queue", ownerText: !c.get?.("authUser") }); // i18n-ignore: message for the model
           notePdfs(store, chat.id, input.files);
         } catch (error) {
           return c.json({ delivered: "answer", filesError: String(error?.message || error) }, 202);
@@ -1156,7 +1161,7 @@ export function createApp({ store, runner, heldToDefaults = () => false, modelUn
       const last = store.db.prepare("SELECT status, error FROM runs WHERE chat_id = ? ORDER BY started_at DESC LIMIT 1").get(chat.id);
       if (last?.status !== "error") return c.json(kept, 202);
       runner.cancelLimitResume?.(chat.id);
-      const text = `کار قبلی با خطا قطع شد${last.error ? `: «${String(last.error).slice(0, 200)}»` : ""}. از همان‌جا که ماند ادامه بده.`;
+      const text = `کار قبلی با خطا قطع شد${last.error ? `: «${String(last.error).slice(0, 200)}»` : ""}. از همان‌جا که ماند ادامه بده.`; // i18n-ignore: message for the model
       return c.json({ ...(await runner.send(chat.id, { ...ownerFramed(chat, { text, images: [] }), intent: "send" })), delivered: "continue" }, 202);
     } catch (error) {
       if (error instanceof BusyError) return c.json({ error: "busy" }, 409);
@@ -1179,7 +1184,7 @@ export function createApp({ store, runner, heldToDefaults = () => false, modelUn
         store.setKv("tgwaiting", left);
         for (const w of waiting) {
           if (left.includes(w) || store.getKv(`tgstate:${w.personId}`)?.state !== "failed") continue;
-          store.setKv(`tgstate:${w.personId}`, { state: "no_reply", line: "حل شد", at: new Date().toISOString() });
+          store.setKv(`tgstate:${w.personId}`, { state: "no_reply", line: tr("حل شد"), at: new Date().toISOString() });
         }
       }
     }
@@ -1206,7 +1211,7 @@ export function createApp({ store, runner, heldToDefaults = () => false, modelUn
     const id = c.req.param("msgId");
     if (!/^[A-Za-z0-9_-]{1,64}$/.test(id)) return c.json({ error: "bad id" }, 400);
     if (runner.isActive?.(chat.id)) return c.json({ error: "busy" }, 409);
-    if (!runner.dropKept(chat.id, id)) return c.json({ error: "این پیام دیگر در فهرست ارسال‌نشده‌ها نیست؛ صفحه را تازه کنید." }, 404);
+    if (!runner.dropKept(chat.id, id)) return c.json({ error: tr("این پیام دیگر در فهرست ارسال‌نشده‌ها نیست؛ صفحه را تازه کنید.") }, 404);
     store.bus.emit("chats", { type: "updated", chatId: chat.id });
     return c.json({ ok: true, pendingUndelivered: keptIds(store, chat.id).length });
   });
@@ -1244,7 +1249,7 @@ export function createApp({ store, runner, heldToDefaults = () => false, modelUn
     if (!chat) return c.json({ error: "not found" }, 404);
     if ((chat.caller || "owner") !== "owner") return c.json({ error: "owner only" }, 403);
     const file = runner.taskOutputFile?.(chat.id, c.req.param("taskId"));
-    if (!file) return c.json({ error: "خروجی این کار در دسترس نیست (فقط کارهای تمام‌شدهٔ همین اجرای گریفین)." }, 404);
+    if (!file) return c.json({ error: tr("خروجی این کار در دسترس نیست (فقط کارهای تمام‌شدهٔ همین اجرای گریفین).") }, 404);
     c.header("cache-control", "no-store");
     try {
       const handle = await fs.open(file, "r");
@@ -1258,7 +1263,7 @@ export function createApp({ store, runner, heldToDefaults = () => false, modelUn
         await handle.close();
       }
     } catch {
-      return c.json({ error: "فایل خروجی دیگر خواندنی نیست؛ Claude Code آن را پاک کرده است." }, 404);
+      return c.json({ error: tr("فایل خروجی دیگر خواندنی نیست؛ Claude Code آن را پاک کرده است.") }, 404);
     }
   });
 
@@ -1277,18 +1282,18 @@ export function createApp({ store, runner, heldToDefaults = () => false, modelUn
   });
   app.get("/api/mcp", async (c) => {
     const chatId = runner.latestSessionChat?.() || null;
-    if (!chatId) return c.json({ available: false, reason: NO_MCP_SESSION });
+    if (!chatId) return c.json({ available: false, reason: tr(NO_MCP_SESSION) });
     return c.json({ ...(await mcpView(chatId)), chatId, chatTitle: store.getChat(chatId)?.title || "" });
   });
   app.post("/api/mcp", async (c) => {
     const chatId = runner.latestSessionChat?.() || null;
-    if (!chatId) return c.json({ error: NO_MCP_SESSION }, 409);
+    if (!chatId) return c.json({ error: tr(NO_MCP_SESSION) }, 409);
     return mcpAction(c, chatId);
   });
   async function mcpView(chatId) {
     try {
       const servers = await runner.mcpStatus?.(chatId);
-      if (!Array.isArray(servers)) return { available: false, reason: NO_MCP_SESSION };
+      if (!Array.isArray(servers)) return { available: false, reason: tr(NO_MCP_SESSION) };
       return { available: true, servers: servers.map(publicMcpServer) };
     } catch (error) {
       return { available: false, reason: maskText(String(error?.message || error)) };
@@ -1296,11 +1301,11 @@ export function createApp({ store, runner, heldToDefaults = () => false, modelUn
   }
   async function mcpAction(c, chatId) {
     const body = await readJson(c);
-    if (!["reconnect", "toggle"].includes(body.action) || typeof body.name !== "string" || !body.name) return c.json({ error: "action باید reconnect یا toggle باشد و name نام سرور MCP." }, 400);
-    if (body.action === "toggle" && typeof body.enabled !== "boolean") return c.json({ error: "enabled باید true یا false باشد." }, 400);
+    if (!["reconnect", "toggle"].includes(body.action) || typeof body.name !== "string" || !body.name) return c.json({ error: tr("action باید reconnect یا toggle باشد و name نام سرور MCP.") }, 400);
+    if (body.action === "toggle" && typeof body.enabled !== "boolean") return c.json({ error: tr("enabled باید true یا false باشد.") }, 400);
     try {
       const done = await runner.mcpControl?.(chatId, body.action, body.name, body.enabled);
-      if (!done) return c.json({ error: NO_MCP_SESSION }, 409);
+      if (!done) return c.json({ error: tr(NO_MCP_SESSION) }, 409);
       return c.json(await mcpView(chatId));
     } catch (error) {
       return c.json({ error: maskText(String(error?.message || error)) }, 409);
@@ -1423,11 +1428,11 @@ export function createApp({ store, runner, heldToDefaults = () => false, modelUn
     // Editing or rewinding while the agent works on it: stop that turn first (as the Stop button
     // would), then cut. A preview changes nothing, so it never stops anything.
     if (runner.isActive(chat.id) && body.dryRun !== true && !(await stopTurn(chat.id))) {
-      return c.json({ error: "busy", message: "کار در حال اجرا هنوز متوقف نشده؛ چند ثانیه بعد دوباره بفرستید." }, 409);
+      return c.json({ error: "busy", message: tr("کار در حال اجرا هنوز متوقف نشده؛ چند ثانیه بعد دوباره بفرستید.") }, 409);
     }
     const edited = typeof body.text === "string" ? body.text.trim() : "";
     const moved = store.getKv(`repomove:${chat.id}`);
-    if (moved?.noteId && eventId <= moved.noteId) return c.json({ error: "این گفتگو بعد از آن پیام به ریپوی دیگری رفته؛ برگشت به قبل از آن ممکن نیست" }, 409);
+    if (moved?.noteId && eventId <= moved.noteId) return c.json({ error: tr("این گفتگو بعد از آن پیام به ریپوی دیگری رفته؛ برگشت به قبل از آن ممکن نیست") }, 409);
     // What to take back: the files, the conversation, or both (default). dryRun
     // previews the files without changing anything, for the dialog's choices.
     const wantFiles = body.files !== false;
@@ -1436,7 +1441,7 @@ export function createApp({ store, runner, heldToDefaults = () => false, modelUn
       const preview = (await runner.rewindFiles?.(chat, eventId, { dryRun: true }).catch(() => null)) || null;
       return c.json({ files: preview?.error ? { canRewind: false, changed: 0 } : preview || { canRewind: false, changed: 0 }, conversation: { canRewind: true } });
     }
-    if (!wantFiles && !wantConversation) return c.json({ error: "چیزی برای برگشت انتخاب نشده؛ فایل‌ها، گفتگو یا هر دو را انتخاب کنید." }, 400);
+    if (!wantFiles && !wantConversation) return c.json({ error: tr("چیزی برای برگشت انتخاب نشده؛ فایل‌ها، گفتگو یا هر دو را انتخاب کنید.") }, 400);
     // Before the cut: the files Claude changed since that message go back too (runner.rewindFiles).
     const files = wantFiles ? await runner.rewindFiles?.(chat, eventId) : null;
     const fileResult = files ? { files } : {};
@@ -1484,7 +1489,7 @@ export function createApp({ store, runner, heldToDefaults = () => false, modelUn
     const body = await readJson(c);
     const askId = typeof body.askId === "string" && /^[a-f0-9]{6,16}$/i.test(body.askId) ? body.askId.toLowerCase() : null;
     const selected = Array.isArray(body.selected) ? body.selected.map(String).slice(0, 6) : [];
-    const answer = [selected.join("، "), typeof body.text === "string" ? body.text.trim() : ""].filter(Boolean).join(" — ").slice(0, 4000);
+    const answer = [selected.join("، "), typeof body.text === "string" ? body.text.trim() : ""].filter(Boolean).join(" — ").slice(0, 4000); // i18n-ignore: answer text for the model
     if (!answer) return c.json({ error: "empty answer" }, 400);
     store.keepJobChat?.(chat.id);
     // A card that names its question answers exactly that one. If it is no longer open it was
@@ -1494,7 +1499,7 @@ export function createApp({ store, runner, heldToDefaults = () => false, modelUn
       // A plan-limit card (PLAN_FALLBACK=ask) is the runner's own; a stale one falls through to 409.
       if (runner.answerFallback?.(chat.id, askId, selected)) return c.json({ delivered: "tool" });
       if (asks?.answer(chat.id, { answer, selected, askId })) return c.json({ delivered: "tool" });
-      return c.json({ error: "این سؤال دیگر باز نیست", gone: true }, 409);
+      return c.json({ error: tr("این سؤال دیگر باز نیست"), gone: true }, 409);
     }
     const asked = typeof body.question === "string" ? body.question : null;
     // A stale card (its run stopped or its question timed out, Ask.jsx) is a follow-up message: never
@@ -1516,7 +1521,7 @@ export function createApp({ store, runner, heldToDefaults = () => false, modelUn
       }
     }
     const question = typeof body.question === "string" ? body.question.slice(0, 500) : "";
-    const text = question ? `پاسخ به سؤالت «${question}»: ${answer}` : answer;
+    const text = question ? `پاسخ به سؤالت «${question}»: ${answer}` : answer; // i18n-ignore: message for the model
     const intent = runner.isActive(chat.id) ? "queue" : "send";
     return c.json(await runner.send(chat.id, { text, images: [], intent }), 202);
   });
@@ -1585,8 +1590,8 @@ export function createApp({ store, runner, heldToDefaults = () => false, modelUn
     const chat = (asked && (!authUser || canUserAccessChat(store, authUser, asked)) ? store.getChat(asked) : null) || null;
     const engine = runner.engineOf?.(chat) ?? null;
     const local = [
-      { name: "clear", description: "گفتگوی تازه", argumentHint: "", local: true },
-      ...(engine === "openai" ? [{ name: "compact", description: "فشرده کردن گفتگو: نوبت بعد فقط با متن گفتگو شروع می‌شود", argumentHint: "", local: true }] : []),
+      { name: "clear", description: tr("گفتگوی تازه"), argumentHint: "", local: true },
+      ...(engine === "openai" ? [{ name: "compact", description: tr("فشرده کردن گفتگو: نوبت بعد فقط با متن گفتگو شروع می‌شود"), argumentHint: "", local: true }] : []),
     ];
     // Claude: the live session list (runner.commandsFor, cached from onCommands). Every other
     // engine: the repo's own command files, read from disk (slash-commands.mjs) — a chat without

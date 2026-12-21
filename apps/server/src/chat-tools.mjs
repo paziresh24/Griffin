@@ -16,7 +16,7 @@ export const SUGGEST_NOTE_MAX = 2000;
 export function withOwnerNote(prompt, note, position) {
   const text = String(note ?? "").trim();
   if (!text) return prompt;
-  const line = `تذکر مالک: ${text}`;
+  const line = `تذکر مالک: ${text}`; // i18n-ignore: prompt for the model
   return position === "before" ? `${line}\n\n${prompt}` : `${prompt}\n\n${line}`;
 }
 

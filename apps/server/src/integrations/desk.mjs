@@ -14,6 +14,7 @@
 import { randomBytes } from "node:crypto";
 import { OWNER_NAME } from "../owner.mjs";
 import { OWNER, PERSONA } from "../persona.mjs";
+import { currentLang, num, tr } from "../i18n.mjs";
 import { finalText, foldEvents, lastRun } from "@griffin/timeline";
 import { coverageOwnerNote } from "./coverage.mjs";
 import { ensureGlobal, joinThread, joinedNames, motherChatId, motherInfo, openThreads, allMothers, subscribe, watching } from "./mother.mjs";
@@ -53,7 +54,9 @@ const MAX_TEXT = 3800; // one Telegram message with the signature
 const CATCH_UP_GRACE_MS = 5 * 60_000; // at boot, queued batches wait for the account's catch-up at most this long
 const GREETING_MS = 12 * 3_600_000; // a lone «سلام» waits this long for the message it introduces, then lapses unanswered
 const LATE_MS = 60_000; // a caught-up message older than this came while Griffin was down
+// i18n-dynamic-start
 const GREETING_WHY = "فقط سلام و احوال‌پرسی؛ با پیام بعدی‌اش جواب می‌گیرد";
+// i18n-dynamic-end
 // Telegram's answer to a change that cannot be made now or ever — not worth keeping a draft for.
 const PERMANENT = /MESSAGE_NOT_MODIFIED|EDIT_TIME_EXPIRED|MESSAGE_ID_INVALID|no longer in the chat/i;
 const SEEN_MS = 2 * 3_600_000; // one supervisor note per finding in this window
@@ -67,9 +70,11 @@ const PICKUP = (integrationId) => `pickup:${integrationId}`;
 const PICKUP_MEDIA = (integrationId, key) => `tgmedia:${integrationId}:${key}`;
 const MEDIA_KEEP = { images: 6, files: 4 };
 const fa = (n) => Number(n).toLocaleString("fa-IR");
-const clock = (ms) => new Intl.DateTimeFormat("fa-IR", { hour: "2-digit", minute: "2-digit", hour12: false }).format(new Date(ms));
+const clock = (ms) => new Intl.DateTimeFormat(currentLang() === "fa" ? "fa-IR" : "en-GB", { hour: "2-digit", minute: "2-digit", hour12: false }).format(new Date(ms));
 const isGroup = (p) => String(p.external_id).startsWith("-") || ["group", "channel"].includes(p.meta?.chatType);
 // Sent as the owner to a colleague: no emoji (his voice), enforced here, not asked for.
+// The list separator of a line a person reads.
+const sep = () => tr("، ");
 const plain = (text) => String(text || "").replace(/[\p{Extended_Pictographic}\u{FE0F}\u{200D}]/gu, "").replace(/[ \t]+\n/g, "\n").trim();
 
 export function createDesk({ store, runner, channelOf, accountChannel = () => null, motherChat, timelines = null, pendingWork = () => 0, burstMs = 0, network = null, log = console, now = Date.now }) {
@@ -123,8 +128,8 @@ export function createDesk({ store, runner, channelOf, accountChannel = () => nu
   const paused = (integrationId) => store.getIntegration(integrationId)?.settings?.autoThreads === false;
   const accountId = () => store.listIntegrations().find((i) => i.kind === "telegram_account")?.id || null;
   function pausedNote(person, name) {
-    setState(person.id, "paused", "پاسخ خودکار کلاً خاموش است");
-    if (once("paused", person.id)) note({ kind: "paused", personId: person.id, name, chatId: null, text: "پاسخ خودکار خاموش است؛ پیامش بی‌جواب ماند" });
+    setState(person.id, "paused", tr("پاسخ خودکار کلاً خاموش است"));
+    if (once("paused", person.id)) note({ kind: "paused", personId: person.id, name, chatId: null, text: tr("پاسخ خودکار خاموش است؛ پیامش بی‌جواب ماند") });
     return "paused";
   }
 
@@ -162,7 +167,7 @@ export function createDesk({ store, runner, channelOf, accountChannel = () => nu
       }
     }
     if (!chatId) return;
-    store.appendEvent(chatId, null, "tg.note", { kind: "owner_line", name: by === "owner" ? "شما" : "جلسهٔ دیگر", text, by, personId: person?.id || null });
+    store.appendEvent(chatId, null, "tg.note", { kind: "owner_line", name: by === "owner" ? tr("شما") : tr("جلسهٔ دیگر"), text, by, personId: person?.id || null });
     if (busy) {
       const name = person?.display_name || key;
       const said = by === "owner" ? threadOwnerPrompt({ name, text }) : sessionLinePrompt({ name, text, sent });
@@ -235,8 +240,8 @@ export function createDesk({ store, runner, channelOf, accountChannel = () => nu
     }
     all[key] = batch;
     store.setKv(PICKUP(integrationId), all);
-    if (batch.greeting) setState(person.id, "greeting", GREETING_WHY);
-    else if (!greeting) setState(person.id, "queued", `${why} — در صف تا ${clock(batch.due)}`); // a greeting joining a real batch changes nothing
+    if (batch.greeting) setState(person.id, "greeting", tr(GREETING_WHY));
+    else if (!greeting) setState(person.id, "queued", tr("{why} — در صف تا {time}", { why, time: clock(batch.due) })); // a greeting joining a real batch changes nothing
     log.info?.(`[desk] queued peer=${key} items=${batch.items.length} due=${new Date(batch.due).toISOString()} (${why})`);
     armWake();
     return "queued";
@@ -271,16 +276,16 @@ export function createDesk({ store, runner, channelOf, accountChannel = () => nu
     if (!byOwner && !asked && owner?.at > item.at) return answered(integrationId, key, person, name);
     if (!byOwner && smallTalk(text) && (!picture || bareMedia)) return queue(integrationId, key, person, name, [item], item.at + GREETING_MS, GREETING_WHY, { greeting: true });
     if (!byOwner && !wantsGriffin(text)) {
-      if (!asked && owner?.at && now() - owner.at < OWNER_QUIET_MS) return queue(integrationId, key, person, name, [item], owner.at + OWNER_QUIET_MS, "شما همین الان در گفتگو بودید", { media: { images, files } });
+      if (!asked && owner?.at && now() - owner.at < OWNER_QUIET_MS) return queue(integrationId, key, person, name, [item], owner.at + OWNER_QUIET_MS, tr("شما همین الان در گفتگو بودید"), { media: { images, files } });
       const every = Number(person.access?.pickupEvery) || 0;
-      if (every > 0 && !called) return queue(integrationId, key, person, name, [item], now() + every * 60_000, "برداشت زمان‌بندی‌شده", { media: { images, files } });
+      if (every > 0 && !called) return queue(integrationId, key, person, name, [item], now() + every * 60_000, tr("برداشت زمان‌بندی‌شده"), { media: { images, files } });
       // A burst («سلام» «یه سوال» «پایپ‌لاین فیل شده») is one turn: wait burstMs after the latest
       // message, but no longer than BURST_CAP windows after the first. A photo runs now (a batch
       // carries text only), taking what waited before it along.
       if (burstMs > 0 && !called && !picture) {
         const waiting = (store.getKv(PICKUP(integrationId)) || {})[key];
         const first = waiting && !waiting.greeting ? waiting.opened : now(); // a held «سلام» is not the burst's start
-        return queue(integrationId, key, person, name, [item], Math.min(now() + burstMs, first + BURST_CAP * burstMs), "جمع کردن پیام‌های پشت‌سرهم");
+        return queue(integrationId, key, person, name, [item], Math.min(now() + burstMs, first + BURST_CAP * burstMs), tr("جمع کردن پیام‌های پشت‌سرهم"));
       }
     }
     // Running now (a call word, a mention, a photo, the owner's /agent): what was waiting before it
@@ -295,9 +300,9 @@ export function createDesk({ store, runner, channelOf, accountChannel = () => nu
 
   async function run(integrationId, key, person, name, items, images = [], { force = false, files = [] } = {}) {
     if (!force && !brakeOk(key)) {
-      queue(integrationId, key, person, name, items, now() + BRAKE_MS, "بیش از ۲۰ بار در ساعت", { media: { images, files } });
+      queue(integrationId, key, person, name, items, now() + BRAKE_MS, tr("بیش از ۲۰ بار در ساعت"), { media: { images, files } });
       if (!waitingList().some((w) => w.kind === "brake" && w.personId === person.id)) {
-        addWaiting({ kind: "brake", personId: person.id, name, chatId: motherChatId(store, integrationId, key), text: `پیام‌های «${name}» به‌خاطر ترمز (۲۰ اجرا در ساعت) صبر می‌کنند`, integrationId, key });
+        addWaiting({ kind: "brake", personId: person.id, name, chatId: motherChatId(store, integrationId, key), text: tr("پیام‌های «{name}» به‌خاطر ترمز (۲۰ اجرا در ساعت) صبر می‌کنند", { name }), integrationId, key });
       }
       return "brake";
     }
@@ -308,7 +313,7 @@ export function createDesk({ store, runner, channelOf, accountChannel = () => nu
     const budget = pdfBudgetProblem(store, chatId, files);
     if (budget) {
       files = files.filter((file) => !isPdf(file.mimeType));
-      text += `\n\n[یک PDF هم فرستاده شد ولی ضمیمه نشد: ${budget}]`;
+      text += `\n\n[یک PDF هم فرستاده شد ولی ضمیمه نشد: ${budget}]`; // i18n-ignore: model input
     }
     store.setKv(`tglastin:${chatId}`, now()); // his lines written before this are in the transcript
     store.setKv(`tglastturn:${chatId}`, { text, at: now() }); // what forward_to_chat passes on
@@ -319,10 +324,10 @@ export function createDesk({ store, runner, channelOf, accountChannel = () => nu
       await runner.send(chatId, { text, images, files, from: { kind: "colleague", name, personId: person.id, ...(force ? { forced: true } : {}), ...(last != null ? { msgId: last } : {}) }, intent: runner.isActive(chatId) ? "queue" : "send" });
       notePdfs(store, chatId, files);
     } catch (error) {
-      outcome({ personId: person.id, name, chatId }, "failed", `اجرا نشد: ${error.message}`);
+      outcome({ personId: person.id, name, chatId }, "failed", tr("اجرا نشد: {error}", { error: error.message }));
       return "failed";
     }
-    setState(person.id, "working", "در حال بررسی");
+    setState(person.id, "working", tr("در حال بررسی"));
     if (last != null) channelOf(integrationId)?.picked?.(key, last);
     return "run";
   }
@@ -340,7 +345,7 @@ export function createDesk({ store, runner, channelOf, accountChannel = () => nu
     const last = waiting.findLast((i) => i.id != null)?.id;
     // The colleague's words and a line that already reached them: not a private note to edit.
     await runner.send(chatId, { text: lines, images: kept.images, files: kept.files, from: { kind: "colleague", name, personId: person.id, forced: true, ...(last != null ? { msgId: last } : {}) }, intent: runner.isActive(chatId) ? "queue" : "send" });
-    setState(person.id, "working", "شما سپردید");
+    setState(person.id, "working", tr("شما سپردید"));
   }
 
   // ---- the owner's own chats that wrote to a person ----
@@ -380,6 +385,7 @@ export function createDesk({ store, runner, channelOf, accountChannel = () => nu
       .filter(Boolean)
       .reverse();
   }
+  // i18n-ignore-start: the why lines are for the model
   function candidates(integrationId, key, motherChat) {
     const out = new Map();
     for (const a of askers(integrationId, key)) out.set(String(a.chatId), { chatId: String(a.chatId), title: a.title, at: a.at, why: a.fwd ? "پیام‌های ایشان قبلاً به این گفتگو رفته" : "به ایشان پیام داده", said: a.text });
@@ -399,6 +405,7 @@ export function createDesk({ store, runner, channelOf, accountChannel = () => nu
     }
     return [...out.values()];
   }
+  // i18n-ignore-end
   // The ops room's open incidents (set once the incident layer is up; index.mjs builds it after the
   // integrations): a colleague reporting what an alert already shows («سایت کنده») is that incident's
   // human evidence — it goes to the room, not to a new thread.
@@ -428,6 +435,7 @@ export function createDesk({ store, runner, channelOf, accountChannel = () => nu
         impact: triage?.impact ? String(triage.impact).slice(0, 160) : "",
       }));
   }
+  // i18n-ignore-start: prompt for the model
   function incidentsNote(name) {
     const incs = incidentCandidates();
     if (!incs.length) return null;
@@ -449,6 +457,7 @@ export function createDesk({ store, runner, channelOf, accountChannel = () => nu
       .join("\n");
     return [`[کارهای خودِ ${OWNER_NAME} که ممکن است پیام «${mother.name}» مال یکی‌شان باشد:\n${lines}\nپیام تازه (و اگر جوابی به خط اخیر «${OWNER_NAME} در تلگرام به ${mother.name}» است، موضوع همان خط) را با موضوع و آخرین پیام‌های این کارها بسنج. وقتی آشکارا دنبالهٔ یکی از این کارهاست — آن گفتگو به ایشان پیام داده، یا ${OWNER_NAME} خروجی/گزارش همان موضوع را در هر دو جا مطرح کرده، یا پیام دقیقاً دربارهٔ همان سیستم و همان مسئلهٔ جاری آن گفتگوست — ابزار forward_to_chat {chat, why} را صدا بزن (اگر ابزارش deferred است اول با ToolSearch لودش کن) و خودت رشتهٔ تکراری باز نکن و به ایشان جواب نده؛ هم‌محصول یا موضوع صرفاً نزدیک کافی نیست و در شک، مثل همیشه خودت رسیدگی کن.]`, incNote].filter(Boolean).join("\n");
   }
+  // i18n-ignore-end
   /** forward_to_chat: this turn's colleague messages, to one of the owner chats listed in the turn's note. */
   async function forwardToChat(motherChat, target, note = "", why = "") {
     const mother = motherInfo(store, motherChat);
@@ -473,8 +482,8 @@ export function createDesk({ store, runner, channelOf, accountChannel = () => nu
     store.setKv(`fwdback:${entry.chatId}`, { motherChat, name: mother.name, text: String(turn.text).slice(0, 2000), at: now(), ...(entry.shared ? { shared: true } : {}) });
     // From now on this chat is one of their threads: their next messages reach the mother past the gates.
     askedBy(mother.integrationId, mother.key, entry.chatId, "", { fwd: true });
-    store.appendEvent(motherChat, null, "tg.note", { kind: "forwarded", name: mother.name, text: `به گفتگوی «${entry.title || entry.chatId}» داده شد`, chatId: entry.chatId, personId: mother.personId || null });
-    if (mother.personId) setState(mother.personId, "forwarded", `به گفتگوی «${entry.title || "شما"}» رفت`);
+    store.appendEvent(motherChat, null, "tg.note", { kind: "forwarded", name: mother.name, text: tr("به گفتگوی «{title}» داده شد", { title: entry.title || entry.chatId }), chatId: entry.chatId, personId: mother.personId || null });
+    if (mother.personId) setState(mother.personId, "forwarded", tr("به گفتگوی «{title}» رفت", { title: entry.title || tr("شما") }));
     return { forwarded: true, chat: entry.chatId, title: entry.title };
   }
 
@@ -500,8 +509,8 @@ export function createDesk({ store, runner, channelOf, accountChannel = () => nu
       }
       if (room) store.setKv(seenKey, now());
     }
-    store.appendEvent(motherChat, null, "tg.note", { kind: "forwarded", name: mother.name, text: `به حادثهٔ «${entry.title}» در اتاق عملیات داده شد`, chatId: room, personId: mother.personId || null });
-    if (mother.personId) setState(mother.personId, "forwarded", `به حادثهٔ «${entry.title}» رفت`);
+    store.appendEvent(motherChat, null, "tg.note", { kind: "forwarded", name: mother.name, text: tr("به حادثهٔ «{title}» در اتاق عملیات داده شد", { title: entry.title }), chatId: room, personId: mother.personId || null });
+    if (mother.personId) setState(mother.personId, "forwarded", tr("به حادثهٔ «{title}» رفت", { title: entry.title }));
     return {
       forwarded: true,
       incident: entry.chatId,
@@ -517,7 +526,7 @@ export function createDesk({ store, runner, channelOf, accountChannel = () => nu
   }
 
   function answered(integrationId, key, person, name) {
-    outcome({ personId: person.id, name, chatId: motherChatId(store, integrationId, key) }, "owner", "🔇 خودتان جواب دادید");
+    outcome({ personId: person.id, name, chatId: motherChatId(store, integrationId, key) }, "owner", tr("🔇 خودتان جواب دادید"));
     return "owner";
   }
 
@@ -531,8 +540,8 @@ export function createDesk({ store, runner, channelOf, accountChannel = () => nu
     const asked = hasAskers(integrationId, key); // an owner chat waits on them (askedBy)
     if (person) store.setKv(WAITING, waitingList().filter((w) => !(w.kind === "brake" && w.personId === person.id)));
     if (!person || (!watching(person) && !asked)) {
-      const said = batch.items.map((i) => `«${String(i.text || "").slice(0, 60)}»`).join("، ");
-      outcome({ personId: person?.id || null, name, chatId: null }, "paused", `واچر خاموش شد؛ پیام‌های در صف بی‌جواب ماند: ${said}`);
+      const said = batch.items.map((i) => `«${String(i.text || "").slice(0, 60)}»`).join(sep());
+      outcome({ personId: person?.id || null, name, chatId: null }, "paused", tr("واچر خاموش شد؛ پیام‌های در صف بی‌جواب ماند: {said}", { said }));
       return "unwatched";
     }
     if (paused(integrationId) && !force) return pausedNote(person, name);
@@ -543,8 +552,8 @@ export function createDesk({ store, runner, channelOf, accountChannel = () => nu
       // A held greeting is drained only at its lapse time; small talk queued another way waits now.
       const until = Math.min(...batch.items.map((i) => i.at || now())) + GREETING_MS;
       if (!batch.greeting && until > now()) return queue(integrationId, key, person, name, batch.items, until, GREETING_WHY, { greeting: true, media });
-      const said = batch.items.map((i) => `«${String(i.text || "").slice(0, 40)}»`).join("، ");
-      outcome({ personId: person.id, name, chatId: motherChatId(store, integrationId, key) }, "no_reply", `فقط سلام و احوال‌پرسی بود و پیامی بعدش نیامد: ${said}`);
+      const said = batch.items.map((i) => `«${String(i.text || "").slice(0, 40)}»`).join(sep());
+      outcome({ personId: person.id, name, chatId: motherChatId(store, integrationId, key) }, "no_reply", tr("فقط سلام و احوال‌پرسی بود و پیامی بعدش نیامد: {said}", { said }));
       return "greeting";
     }
     return run(integrationId, key, person, name, batch.items, media.images, { force, files: media.files });
@@ -584,7 +593,7 @@ export function createDesk({ store, runner, channelOf, accountChannel = () => nu
   async function deliver(mother, raw, chatId, { replyTo = null } = {}) {
     const text = withoutInertMarks(raw);
     const channel = channelOf(mother.integrationId);
-    if (!channel) return { error: "اکانت تلگرام وصل نیست" };
+    if (!channel) return { error: tr("اکانت تلگرام وصل نیست") };
     let id = null;
     try {
       id = (await channel.deliver(mother.key, { text, ...(replyTo ? { replyTo } : {}) })) ?? null;
@@ -619,8 +628,10 @@ export function createDesk({ store, runner, channelOf, accountChannel = () => nu
     if (!mother?.personId) return null;
     const list = unanswered(mother.personId);
     if (!list.length) return null;
+    // i18n-ignore-start: prompt for the model
     const lines = list.map((m) => `#${m.id} (${clock(m.at)}${m.edited ? "، ویرایش‌شده" : ""}) «${String(m.text).slice(0, 160)}»`).join("\n");
     return `[پیام‌هایی که برای «${mother.name}» فرستاده‌ای و هنوز جوابی نداده (${fa(list.length)}):\n${lines}\nپیش از پیام تازه ببین کدام کهنه شده: خط موقت را با edit_sent به‌روز کن؛ نتیجهٔ نهایی را پیام تازه بفرست (ویرایش اعلان نمی‌دهد) و خط موقتی که جایش را گرفته با delete_sent بردار؛ پیام غلط را با edit_sent درست کن.]`;
+    // i18n-ignore-end
   }
   // Mark one of its sends after a change, on the list as it is now (a send may have landed meanwhile).
   function markSent(personId, id, patch) {
@@ -633,7 +644,7 @@ export function createDesk({ store, runner, channelOf, accountChannel = () => nu
   async function applyChange(mother, id, { remove, body: raw }) {
     const body = raw == null ? raw : withoutInertMarks(raw);
     const channel = channelOf(mother.integrationId);
-    if (!channel?.edit) return { error: "اکانت تلگرام وصل نیست" };
+    if (!channel?.edit) return { error: tr("اکانت تلگرام وصل نیست") };
     try {
       if (remove) await channel.remove(mother.key, Number(id));
       else await channel.edit(mother.key, Number(id), body);
@@ -651,7 +662,7 @@ export function createDesk({ store, runner, channelOf, accountChannel = () => nu
     markSent(mother.personId, id, remove ? { deleted: true } : { text: body, edited: true });
     return remove ? { deleted: true, id: Number(id) } : { edited: true, id: Number(id) };
   }
-  const changeLine = (id, { remove, body }) => (remove ? `پیام #${id} را برداشت` : `پیام #${id} را به «${body.slice(0, 60)}» تغییر داد`);
+  const changeLine = (id, { remove, body }) => (remove ? tr("پیام #{id} را برداشت", { id }) : tr("پیام #{id} را به «{text}» تغییر داد", { id, text: body.slice(0, 60) }));
   async function changeSent(chatId, rawId, text, { remove = false } = {}) {
     const mother = motherInfo(store, chatId);
     if (!mother?.personId) return { error: "this is not a colleague's mother chat" };
@@ -667,7 +678,7 @@ export function createDesk({ store, runner, channelOf, accountChannel = () => nu
     if (reason) {
       // Like a held send: the change waits for the owner as a draft he can apply.
       turnOf(chatId).held = true;
-      const item = addWaiting({ kind: "draft", op: remove ? "delete" : "edit", msgId: entry.id, reason, personId: mother.personId, name: mother.name, chatId, text: remove ? `برداشتن پیام #${entry.id}: «${String(entry.text).slice(0, 120)}»` : body, integrationId: mother.integrationId, key: mother.key });
+      const item = addWaiting({ kind: "draft", op: remove ? "delete" : "edit", msgId: entry.id, reason, personId: mother.personId, name: mother.name, chatId, text: remove ? tr("برداشتن پیام #{id}: «{text}»", { id: entry.id, text: String(entry.text).slice(0, 120) }) : body, integrationId: mother.integrationId, key: mother.key });
       return { held: true, reason, waiting: item.id };
     }
     const result = await applyChange(mother, entry.id, { remove, body });
@@ -679,7 +690,7 @@ export function createDesk({ store, runner, channelOf, accountChannel = () => nu
   function threadClosed(parentChatId) {
     const mother = parentChatId ? motherInfo(store, parentChatId) : null;
     if (!mother?.personId || pendingWork(parentChatId) > 0 || runner.isActive(parentChatId)) return;
-    if (store.getKv(`tgstate:${mother.personId}`)?.state === "working") setState(mother.personId, "no_reply", "رشته را بستید");
+    if (store.getKv(`tgstate:${mother.personId}`)?.state === "working") setState(mother.personId, "no_reply", tr("رشته را بستید"));
   }
   /** The account's catch-up after (re)connecting finished: its queued batches may run now. */
   function caughtUp(integrationId) {
@@ -705,14 +716,14 @@ export function createDesk({ store, runner, channelOf, accountChannel = () => nu
     const reason = holdReason(chatId, mother);
     if (reason) return { held: true, reason, note: "not put, and no draft waits: a reaction is just dropped — leave it" };
     const channel = channelOf(mother.integrationId);
-    if (!channel?.react) return { error: "اکانت تلگرام وصل نیست" };
+    if (!channel?.react) return { error: tr("اکانت تلگرام وصل نیست") };
     try {
       await channel.react(mother.key, id, emoji);
     } catch (error) {
       return { error: error.message };
     }
     const turn = turnOf(chatId);
-    turn.reacted = [...(turn.reacted || []), emoji ? `${emoji} روی پیام #${id}` : `واکنش پیام #${id} را برداشت`];
+    turn.reacted = [...(turn.reacted || []), emoji ? tr("{emoji} روی پیام #{id}", { emoji, id }) : tr("واکنش پیام #{id} را برداشت", { id })];
     return { reacted: true, id, emoji: emoji || null };
   }
   const turnStart = (chatId) => Date.parse(store.db.prepare("SELECT started_at FROM runs WHERE chat_id = ? ORDER BY started_at DESC LIMIT 1").get(chatId)?.started_at || "") || null;
@@ -830,37 +841,37 @@ export function createDesk({ store, runner, channelOf, accountChannel = () => nu
     const { text, prompt, from } = await finalTextOf(chatId);
     const who = { personId: mother.personId, name: mother.name, chatId };
     let state = "no_reply";
-    let line = "پیامی نفرستاد";
+    let line = tr("پیامی نفرستاد");
     // A later turn went through: the earlier failure is answered, its card would only replay it.
     if (status === "finished" || turn.sent.length) dropFailed(chatId);
     if (turn.sent.length) {
       // What went out went out, even if the turn broke after it: no retry to send it twice.
       state = "sent";
-      line = `فرستاد: «${turn.sent.at(-1).slice(0, 80)}»${turn.sent.length > 1 ? ` (${fa(turn.sent.length)} پیام)` : ""}${turn.changed.length || turn.reacted?.length ? `؛ ${[...turn.changed, ...(turn.reacted || [])].join("، ")}` : ""}${status === "error" ? ` — بعدش خطا: ${String(error || "").slice(0, 120)}` : ""}`;
+      line = `${tr("فرستاد: «{text}»", { text: turn.sent.at(-1).slice(0, 80) })}${turn.sent.length > 1 ? ` ${tr("({n} پیام)", { n: num(turn.sent.length) })}` : ""}${turn.changed.length || turn.reacted?.length ? tr("؛ {changes}", { changes: [...turn.changed, ...(turn.reacted || [])].join(sep()) }) : ""}${status === "error" ? ` ${tr("— بعدش خطا: {error}", { error: String(error || "").slice(0, 120) })}` : ""}`;
     } else if (status === "error") {
       state = "failed";
-      line = `خطا: ${String(error || "کار ناتمام ماند").slice(0, 200)}${turn.changed.length ? ` (قبلش: ${turn.changed.join("، ")})` : ""}`;
+      line = `${tr("خطا: {error}", { error: String(error || tr("کار ناتمام ماند")).slice(0, 200) })}${turn.changed.length ? ` ${tr("(قبلش: {changes})", { changes: turn.changed.join(sep()) })}` : ""}`;
       // One failed item per chat: an engine that stays down does not pile them up.
       dropFailed(chatId);
       addWaiting({ kind: "failed", ...who, text: line, prompt, ...(from ? { from } : {}), integrationId: mother.integrationId, key: mother.key });
     } else if (turn.held) {
       state = "waiting";
-      line = `پیش‌نویسی منتظر شماست${turn.changed.length ? ` (${turn.changed.join("، ")})` : ""}`;
+      line = `${tr("پیش‌نویسی منتظر شماست")}${turn.changed.length ? ` (${turn.changed.join(sep())})` : ""}`;
     } else if (pendingWork(chatId) > 0) {
       state = "working";
-      line = `رشته در کار است${turn.changed.length ? ` (${turn.changed.join("، ")})` : ""}`;
+      line = `${tr("رشته در کار است")}${turn.changed.length ? ` (${turn.changed.join(sep())})` : ""}`;
     } else if (turn.changed.length) {
       // An edit does not notify them: not «جواب رفت».
       state = "edited";
-      line = [...turn.changed, ...(turn.reacted || [])].join("، ");
+      line = [...turn.changed, ...(turn.reacted || [])].join(sep());
     } else if (turn.reacted?.length) {
       state = "reacted";
-      line = turn.reacted.join("، ");
+      line = turn.reacted.join(sep());
     } else if (status === "cancelled") {
-      line = "متوقف شد";
+      line = tr("متوقف شد");
     } else if (pendingWork(chatId) > 0) {
       state = "working";
-      line = "رشته در کار است";
+      line = tr("رشته در کار است");
     }
     outcome(who, state, line, { text: String(text || line).trim().slice(0, 600), sent: turn.sent });
   }
@@ -887,8 +898,8 @@ export function createDesk({ store, runner, channelOf, accountChannel = () => nu
       // never heard back). A shared thread already reports to everyone waiting on it (subscribe).
       if (back.shared || !String(text || "").trim()) return;
       const answer = String(text).trim().slice(0, 3000);
-      store.appendEvent(back.motherChat, null, "tg.note", { kind: "forward_answer", name: back.name, text: `گفتگوی «${title}» جواب داد`, chatId });
-      const body = `[جواب گفتگوی «${title}» به پیامی از «${back.name}» که به آن دادی — این را آن گفتگو نوشته، نه ${OWNER.nameFa}. اگر جوابی به ایشان لازم است، خودت با send_to_person بفرست (اگر ${OWNER.nameFa} در گفتگو بوده، پیش‌نویس می‌ماند)؛ اگر لازم نیست، کاری نکن.]\n${answer}`;
+      store.appendEvent(back.motherChat, null, "tg.note", { kind: "forward_answer", name: back.name, text: tr("گفتگوی «{title}» جواب داد", { title }), chatId });
+      const body = `[جواب گفتگوی «${title}» به پیامی از «${back.name}» که به آن دادی — این را آن گفتگو نوشته، نه ${OWNER.nameFa}. اگر جوابی به ایشان لازم است، خودت با send_to_person بفرست (اگر ${OWNER.nameFa} در گفتگو بوده، پیش‌نویس می‌ماند)؛ اگر لازم نیست، کاری نکن.]\n${answer}`; // i18n-ignore: prompt for the model
       await runner.send(back.motherChat, { text: body, images: [], intent: runner.isActive(back.motherChat) ? "queue" : "send" });
       return;
     }
@@ -897,8 +908,8 @@ export function createDesk({ store, runner, channelOf, accountChannel = () => nu
       const list = askers(mother.integrationId, mother.key).filter((a) => String(a.chatId) !== String(chatId));
       store.setKv(askedKey(mother.integrationId, mother.key), list);
     }
-    store.appendEvent(back.motherChat, null, "tg.note", { kind: "bounced", name: back.name, text: `گفتگوی «${title}» گفت به کارش ربطی نداشت؛ برگشت`, chatId, personId: mother?.personId || null });
-    const body = `[گفتگوی «${title}» گفت پیام «${back.name}» به کارش ربطی نداشت و رویش کاری نکرد. دیگر آن‌جا نفرست؛ خودت مثل همیشه رسیدگی کن.]\n${back.text}`;
+    store.appendEvent(back.motherChat, null, "tg.note", { kind: "bounced", name: back.name, text: tr("گفتگوی «{title}» گفت به کارش ربطی نداشت؛ برگشت", { title }), chatId, personId: mother?.personId || null });
+    const body = `[گفتگوی «${title}» گفت پیام «${back.name}» به کارش ربطی نداشت و رویش کاری نکرد. دیگر آن‌جا نفرست؛ خودت مثل همیشه رسیدگی کن.]\n${back.text}`; // i18n-ignore: prompt for the model
     await runner.send(back.motherChat, { text: body, images: [], intent: runner.isActive(back.motherChat) ? "steer" : "send" });
   }
   const onEvent = (chatId, event) => {
@@ -948,11 +959,11 @@ export function createDesk({ store, runner, channelOf, accountChannel = () => nu
   async function act(id, action) {
     if (!["send", "dismiss"].includes(action)) return { error: "action must be send or dismiss", status: 400 };
     const item = takeWaiting(id);
-    if (!item) return { error: "پیدا نشد", status: 404 };
+    if (!item) return { error: tr("پیدا نشد"), status: 404 };
     if (action === "dismiss") {
       // The chip said «waiting» / «failed» for this item; nothing waits any more.
       const shown = { draft: "waiting", failed: "failed" }[item.kind];
-      if (shown && store.getKv(`tgstate:${item.personId}`)?.state === shown) setState(item.personId, "no_reply", "کنار گذاشته شد");
+      if (shown && store.getKv(`tgstate:${item.personId}`)?.state === shown) setState(item.personId, "no_reply", tr("کنار گذاشته شد"));
       // The runner kept the same turn (kept:<chat>): let go of it too, or it comes back as
       // «پیام نرسید» on the board and is retried later.
       if (item.kind === "failed") {
@@ -969,7 +980,7 @@ export function createDesk({ store, runner, channelOf, accountChannel = () => nu
       if (item.op) {
         // A held edit / delete of one of its messages, applied now by the owner.
         const change = { remove: item.op === "delete", body: item.text };
-        const result = mother ? await applyChange(mother, item.msgId, change) : { error: "چت مادر پیدا نشد" };
+        const result = mother ? await applyChange(mother, item.msgId, change) : { error: tr("چت مادر پیدا نشد") };
         if (result.error) {
           if (!PERMANENT.test(result.error)) addWaiting(item);
           return { error: result.error, status: 502 };
@@ -977,12 +988,12 @@ export function createDesk({ store, runner, channelOf, accountChannel = () => nu
         outcome(who, "edited", changeLine(item.msgId, change));
         return { ok: true };
       }
-      const result = mother ? await deliver(mother, item.text, item.chatId, { replyTo: item.replyTo || null }) : { error: "چت مادر پیدا نشد" };
+      const result = mother ? await deliver(mother, item.text, item.chatId, { replyTo: item.replyTo || null }) : { error: tr("چت مادر پیدا نشد") };
       if (result.error) {
         addWaiting(item);
         return { error: result.error, status: 502 };
       }
-      outcome(who, "sent", `فرستاد: «${item.text.slice(0, 80)}»`, { sent: [item.text] });
+      outcome(who, "sent", tr("فرستاد: «{text}»", { text: item.text.slice(0, 80) }), { sent: [item.text] });
       return { ok: true };
     }
     if (item.kind === "brake") {
@@ -1091,6 +1102,7 @@ export function createDesk({ store, runner, channelOf, accountChannel = () => nu
       .all(new Date(now() - SESSION_TELL_MS).toISOString())
       .map((c) => ({ id: c.id, title: String(c.title || "").slice(0, 140), running: Boolean(c.running), at: Date.parse(c.at) }));
   // For a colleague-facing turn (mother, a colleague's bot): what the owner's Claude sessions work on.
+  // i18n-ignore-start: context for the model and the owner's Claude sessions
   function sessionsBlock() {
     // Only a session active in the last half hour is «on it»; an older one covers nothing new.
     const recent = [...sessions.entries()].filter(([, v]) => now() - v.at <= SESSION_TELL_MS).slice(-5);
@@ -1123,6 +1135,7 @@ export function createDesk({ store, runner, channelOf, accountChannel = () => nu
       ...reports.map((r) => `- گزارش ${clock(Date.parse(r.at))}: «${r.name || ""}» ${r.text}`),
     ].join("\n");
   }
+  // i18n-ignore-end
 
   const threadsView = () => openThreads(store).map((t) => ({ ...t, joined: joinedNames(store, t.thread) }));
   function feed() {
@@ -1155,11 +1168,13 @@ export function createDesk({ store, runner, channelOf, accountChannel = () => nu
   // The mother chat of a watched person, made if needed; an error string otherwise.
   async function motherOf(query) {
     const light = findByName(query);
+    // i18n-ignore-start: tool results for the model
     if (!light) return { error: `«${query}» را در تلگرام پیدا نکردم` };
     if (light.ambiguous) return { error: `چند نفر با «${query}» جورند: ${light.ambiguous.join("، ")}؛ نام کامل یا @username را بدهید` };
     if (!watching(light)) return { error: `واچر «${light.display_name}» خاموش است؛ اول از صفحهٔ تلگرام روشنش کنید` };
+    // i18n-ignore-end
     const integrationId = accountId();
-    if (!integrationId) return { error: "اکانت تلگرام وصل نیست" };
+    if (!integrationId) return { error: tr("اکانت تلگرام وصل نیست") };
     const person = store.getPerson(light.id);
     return { person, chatId: await motherChat(integrationId, String(person.external_id), { name: person.display_name, person }) };
   }
@@ -1249,17 +1264,17 @@ export function createDesk({ store, runner, channelOf, accountChannel = () => nu
       // Still visible and unanswered: an interim line it took back, or a reply in between, is not a flood.
       const sends = unanswered(p.id).filter((m) => t - m.at < FLOOD.ms);
       if (sends.length >= FLOOD.count && firstTime(`flood:${p.id}`)) {
-        found.push({ kind: "flood", personId: p.id, name: p.name, chatId: p.chatId, text: `«${p.name}» در ۳۰ دقیقهٔ اخیر ${fa(sends.length)} پیام از ${PERSONA.name} گرفت — چت مادرش را ببینید` });
+        found.push({ kind: "flood", personId: p.id, name: p.name, chatId: p.chatId, text: tr("«{name}» در ۳۰ دقیقهٔ اخیر {n} پیام از {assistant} گرفت — چت مادرش را ببینید", { name: p.name, n: num(sends.length), assistant: PERSONA.name }) });
       }
       const st = p.state;
       const since = Date.parse(st?.at || "") || t;
       const quiet = !p.running && !p.queued && !(p.chatId && pendingWork(p.chatId) > 0);
       if (["working", "queued"].includes(st?.state) && t - since > STALE_MS && quiet && firstTime(`stale:${p.id}:${st.at}`, FOR_GOOD)) {
-        found.push({ kind: "stale", personId: p.id, name: p.name, chatId: p.chatId, text: `کار «${p.name}» از ${clock(since)} بی‌خبر مانده («${st.line || st.state}») و چیزی در جریان نیست` });
+        found.push({ kind: "stale", personId: p.id, name: p.name, chatId: p.chatId, text: tr("کار «{name}» از {time} بی‌خبر مانده («{state}») و چیزی در جریان نیست", { name: p.name, time: clock(since), state: st.line || st.state }) });
       }
     }
     const drafts = waitingList().filter((w) => w.kind === "draft" && t - Date.parse(w.at) > STALE_MS && firstTime(`draft:${w.id}`, FOR_GOOD));
-    if (drafts.length) found.push({ kind: "drafts", text: `${fa(drafts.length)} پیش‌نویس بیش از ۲۰ دقیقه منتظر شماست: ${[...new Set(drafts.map((d) => `«${d.name}»`))].join("، ")}` });
+    if (drafts.length) found.push({ kind: "drafts", text: tr("{n} پیش‌نویس بیش از ۲۰ دقیقه منتظر شماست: {names}", { n: num(drafts.length), names: [...new Set(drafts.map((d) => `«${d.name}»`))].join(sep()) }) });
     recentIn = recentIn.filter((m) => t - m.at < SAME_ISSUE_MS);
     const mothers = new Map(watched.map((p) => [p.id, p.chatId]));
     const joined = together();
@@ -1269,7 +1284,7 @@ export function createDesk({ store, runner, channelOf, accountChannel = () => nu
         if (a.personId === b.personId || !sameIssue(a.text, b.text)) continue;
         if (joined.has(`${mothers.get(a.personId)}|${mothers.get(b.personId)}`)) continue;
         if (!firstTime(`same:${[a.personId, b.personId].sort().join(":")}`)) continue;
-        found.push({ kind: "same_issue", personId: a.personId, name: a.name, chatId: mothers.get(a.personId) || null, text: `«${a.name}» و «${b.name}» احتمالاً یک مسئله را گفته‌اند: «${a.text.slice(0, 70)}» / «${b.text.slice(0, 70)}» — اگر یکی است، در پنل رشته‌های یکی «همان مسئلهٔ…» را بزنید` });
+        found.push({ kind: "same_issue", personId: a.personId, name: a.name, chatId: mothers.get(a.personId) || null, text: tr("«{a}» و «{b}» احتمالاً یک مسئله را گفته‌اند: «{textA}» / «{textB}» — اگر یکی است، در پنل رشته‌های یکی «همان مسئلهٔ…» را بزنید", { a: a.name, b: b.name, textA: a.text.slice(0, 70), textB: b.text.slice(0, 70) }) });
       }
     }
     for (const f of found) note({ ...f, kind: "watch", finding: f.kind });

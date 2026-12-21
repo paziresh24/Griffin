@@ -3,6 +3,7 @@
 // ungrouped). Griffin groups each sidebar section on its own: { groupBy: { [section]: grouping } }. A
 // body without a section (an older client) sets the main list ("manual"). The sort, its direction and the
 // filter are one choice for the whole list: { sort, reverse, filter }.
+import { tr } from "./i18n.mjs";
 import { uiPrefsRoutes } from "./ui-prefs.mjs";
 import { seenRoutes } from "./seen.mjs";
 
@@ -44,19 +45,19 @@ export function listPrefsRoutes(app, { store }) {
     const next = {};
     for (const [key, allowed] of Object.entries(CHOICES)) {
       if (body?.[key] === undefined) continue;
-      if (!allowed.includes(body[key])) return c.json({ error: `${key} باید یکی از این‌ها باشد: ${allowed.join("، ")}` }, 400);
+      if (!allowed.includes(body[key])) return c.json({ error: tr("{key} باید یکی از این‌ها باشد: {allowed}", { key, allowed: allowed.join(tr("، ")) }) }, 400);
       next[key] = body[key];
     }
     if (body?.sectionOrder !== undefined) {
       const given = body.sectionOrder;
       const ok = given && typeof given === "object" && !Array.isArray(given) && Object.entries(given).every(([g, list]) => GROUPINGS.includes(g) && Array.isArray(list) && list.length <= 300 && list.every((k) => typeof k === "string" && k.length <= 300));
-      if (!ok) return c.json({ error: "sectionOrder باید { گروه‌بندی: [کلید بخش‌ها] } باشد." }, 400);
+      if (!ok) return c.json({ error: tr("sectionOrder باید { گروه‌بندی: [کلید بخش‌ها] } باشد.") }, 400);
       next.sectionOrder = { ...sectionOrder(c), ...given };
     }
     if (body?.groupBy !== undefined || !Object.keys(next).length) {
-      if (!GROUPINGS.includes(body?.groupBy)) return c.json({ error: `groupBy باید یکی از این‌ها باشد: ${GROUPINGS.join("، ")}` }, 400);
+      if (!GROUPINGS.includes(body?.groupBy)) return c.json({ error: tr("groupBy باید یکی از این‌ها باشد: {allowed}", { allowed: GROUPINGS.join(tr("، ")) }) }, 400);
       const section = body.section == null ? "manual" : String(body.section);
-      if (!SECTION.test(section)) return c.json({ error: "section نامعتبر است." }, 400);
+      if (!SECTION.test(section)) return c.json({ error: tr("section نامعتبر است.") }, 400);
       next.groupBy = { ...sections(c), [section]: body.groupBy };
     }
     const key = keyOf(c);

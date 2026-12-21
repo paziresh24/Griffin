@@ -9,6 +9,7 @@
 // there as a note, and the owner talks to the assistant about all of Telegram from it.
 import { OWNER, outgoingSignature, PERSONA } from "../persona.mjs";
 import { DEFAULT_AGENT } from "../agents/registry.mjs";
+import { tr } from "../i18n.mjs";
 
 const MOTHER_OF = "motherof:"; // motherof:<chatId> -> { integrationId, key, personId, name }
 const MOTHER_AT = "mother:"; // mother:<integrationId>:<key> -> chatId
@@ -63,7 +64,7 @@ export function ensureGlobal(store) {
     if (chat.archived) store.updateChat(id, { archived: false });
     return id;
   }
-  const made = store.createChat({ title: `🌐 ${PERSONA.name} — همه`, mode: "agent", caller: "owner", agent: DEFAULT_AGENT });
+  const made = store.createChat({ title: tr("🌐 {name} — همه", { name: PERSONA.name }), mode: "agent", caller: "owner", agent: DEFAULT_AGENT });
   store.setKv(GLOBAL, made.id);
   return made.id;
 }
@@ -138,6 +139,7 @@ export function subscribe(store, thread, motherChat) {
   return true;
 }
 
+// i18n-ignore-start: prompts, tool descriptions and reports for the model
 /** A mother chat (chatId, the person called `name`) joins another person's open thread on the same issue. */
 export async function joinThread(store, runner, { thread, chatId, name, note = "" }) {
   const target = openThreads(store).find((t) => t.thread === thread);
@@ -368,6 +370,7 @@ export function watchJoinedThreads({ store, runner, finalTextOf, log = console }
       .catch((error) => log.error?.(`[mother] joined report: ${error.message}`));
   });
 }
+// i18n-ignore-end
 
 // Telegram v2, once: the per-message threads of before (thread_links) close unless something is
 // still going on in them; mother chats keep only their pointer; empty mothers go; the global chat

@@ -1034,7 +1034,7 @@ function UserBar({ onNavigate, nova = false, theme = "dark", onTheme = null }) {
             </button>
             <div className="my-1 border-t border-border/60" />
             {PROFILE_ITEMS.map(({ id, icon: Icon, label, rule }) => {
-              if (member && id !== "profile" && id !== "logout") return null;
+              if (member && id !== "profile" && id !== "language" && id !== "logout") return null;
               return (
                 <div key={id}>
                   {rule ? <div className="my-1 border-t border-border/60" /> : null}
@@ -1110,7 +1110,7 @@ function UserBar({ onNavigate, nova = false, theme = "dark", onTheme = null }) {
               </>
             ) : null}
             {PROFILE_ITEMS.map(({ id, icon: Icon, label, rule }) => {
-              if (member && id !== "profile" && id !== "logout") return null;
+              if (member && id !== "profile" && id !== "language" && id !== "logout") return null;
               return (
               <div key={id}>
                 {rule ? <div className="my-1 border-t" /> : null}

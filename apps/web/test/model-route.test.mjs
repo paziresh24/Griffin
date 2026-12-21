@@ -106,5 +106,5 @@ test("model picker uses OrbitGlyph, groups «همه» by capability with heavy m
   assert.match(controls, /family: "__all__"/, "«همه» tab on the rail");
   assert.match(controls, /aria-label=\{t\("نحوهٔ نمایش"\)\}/, "steady 2-icon segmented toggle inside provider tabs");
   assert.match(controls, /bg-card p-2\.5 text-xs text-card-foreground shadow-xl/, "hover card uses theme-native dark/light surface");
-  assert.match(controls, /EFFORT_SHORT_EN = \{ low: "Low", medium: "Medium", high: "High", xhigh: "Xhigh", max: "Max" \}/, "English effort chips separated from Persian copy");
+  assert.match(controls, /EFFORT_SHORT_EN = isRtl \? \{ low: t\("کم"\)[^\n]*: \{ low: "Low", medium: "Medium", high: "High", xhigh: "Xhigh", max: "Max" \}/, "effort chips: Claude's English words, Persian words in the Persian UI");
 });

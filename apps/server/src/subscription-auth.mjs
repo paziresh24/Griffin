@@ -1,6 +1,7 @@
 import crypto from "node:crypto";
 import http from "node:http";
 import { createEgressFetch } from "./account-egress.mjs";
+import { currentLang, tr } from "./i18n.mjs";
 import { TRAE_SITES, newTraeDevice, traeDeviceProof, traeHost, traeSiteOf, traeTokenHost } from "./providers/trae-transport.mjs";
 import {
   DOUBAO_ACCOUNTS_HOST,
@@ -122,6 +123,7 @@ export function mimoCookieHeader(cookies) {
   return parts.join("; ");
 }
 
+// i18n-dynamic-start
 export const PLANS = {
   codex: { id: "codex", label: "ChatGPT (Codex)", baseUrl: CODEX_BASE_URL, model: "gpt-5.5" },
   antigravity: { id: "antigravity", label: "Google Antigravity", baseUrl: ANTIGRAVITY_BASE_URL, model: "gemini-4-hydrogen" },
@@ -130,6 +132,7 @@ export const PLANS = {
   // Signed in and run by the official opencode 2 binary (providers/opencode-google.mjs); Griffin holds no grant.
   "google-ultra": { id: "google-ultra", label: "Google AI Ultra (OpenCode)", baseUrl: "", model: "gemini-4-hydrogen" },
   mimo: { id: "mimo", label: "Xiaomi MiMo", baseUrl: MIMO_BASE_URL, model: "mimo-pro" },
+  // i18n-dynamic-end
   copilot: { id: "copilot", label: "GitHub Copilot (OAuth)", baseUrl: COPILOT_BASE_URL, model: "gpt-4.1" },
   kimi: { id: "kimi", label: "Kimi Coding (.com)", baseUrl: KIMI_BASE_URL, model: "kimi-for-coding" },
   "kimi-ai": { id: "kimi-ai", label: "Kimi Coding (.ai Global)", baseUrl: KIMI_AI_BASE_URL, model: "kimi-for-coding" },
@@ -338,7 +341,7 @@ export function createSubscriptionAuth({
   async function codexStart(id) {
     const r = await postFor(id, `${CODEX_ISSUER}/api/accounts/deviceauth/usercode`, { json: { client_id: CODEX_CLIENT_ID } });
     if (!r.ok || !r.body?.device_auth_id || !(r.body.user_code || r.body.usercode)) {
-      throw r.status === 404 ? new Error("OpenAI ورود با کد دستگاه را برای این سرویس باز نکرده است") : httpError("device code", r);
+      throw r.status === 404 ? new Error(tr("OpenAI ورود با کد دستگاه را برای این سرویس باز نکرده است")) : httpError("device code", r);
     }
     const flow = {
       plan: "codex",
@@ -357,7 +360,7 @@ export function createSubscriptionAuth({
 
   async function codexPoll(id, flow) {
     if (flows.get(id) !== flow || flow.status !== "pending") return;
-    if (now() >= flow.expiresAt) return fail(flow, "مهلت ۱۵ دقیقه‌ای کد تمام شد؛ دوباره شروع کنید.");
+    if (now() >= flow.expiresAt) return fail(flow, tr("مهلت ۱۵ دقیقه‌ای کد تمام شد؛ دوباره شروع کنید."));
     let r;
     try {
       r = await postFor(id, `${CODEX_ISSUER}/api/accounts/deviceauth/token`, { json: { device_auth_id: flow.deviceAuthId, user_code: flow.userCode } });
@@ -410,11 +413,11 @@ export function createSubscriptionAuth({
   async function googleCloudSubmit(id, flow, input) {
     if (now() >= flow.expiresAt) {
       flows.delete(id);
-      throw new Error("مهلت ورود تمام شد؛ دوباره شروع کنید.");
+      throw new Error(tr("مهلت ورود تمام شد؛ دوباره شروع کنید."));
     }
     const got = pastedCode(input);
-    if (!got) throw new Error("در متنی که گذاشتید کدی پیدا نشد؛ کل آدرس صفحهٔ برگشت (http://localhost:...) را بگذارید.");
-    if (got.state && got.state !== flow.state) throw new Error("این آدرس مال ورود دیگری است؛ «شروع دوباره» را بزنید و از همان صفحهٔ تازه وارد شوید.");
+    if (!got) throw new Error(tr("در متنی که گذاشتید کدی پیدا نشد؛ کل آدرس صفحهٔ برگشت (http://localhost:...) را بگذارید."));
+    if (got.state && got.state !== flow.state) throw new Error(tr("این آدرس مال ورود دیگری است؛ «شروع دوباره» را بزنید و از همان صفحهٔ تازه وارد شوید."));
     const isGeminiCli = flow.plan === "gemini-cli";
     const tokens = await postFor(id, "https://oauth2.googleapis.com/token", {
       form: {
@@ -511,7 +514,7 @@ export function createSubscriptionAuth({
 
   async function copilotPoll(id, flow) {
     if (flows.get(id) !== flow || flow.status !== "pending") return;
-    if (now() >= flow.expiresAt) return fail(flow, "مهلت کد دستگاه GitHub تمام شد؛ دوباره شروع کنید.");
+    if (now() >= flow.expiresAt) return fail(flow, tr("مهلت کد دستگاه GitHub تمام شد؛ دوباره شروع کنید."));
     let r;
     try {
       r = await postFor(id, `${COPILOT_GITHUB_URL}/login/oauth/access_token`, {
@@ -590,7 +593,7 @@ export function createSubscriptionAuth({
 
   async function kimiPoll(id, flow) {
     if (flows.get(id) !== flow || flow.status !== "pending") return;
-    if (now() >= flow.expiresAt) return fail(flow, "مهلت ورود Kimi تمام شد؛ دوباره شروع کنید.");
+    if (now() >= flow.expiresAt) return fail(flow, tr("مهلت ورود Kimi تمام شد؛ دوباره شروع کنید."));
     let r;
     try {
       r = await postFor(id, `${flow.authHost}/api/oauth/token`, {
@@ -663,7 +666,7 @@ export function createSubscriptionAuth({
 
   async function metaPoll(id, flow) {
     if (flows.get(id) !== flow || flow.status !== "pending") return;
-    if (now() >= flow.expiresAt) return fail(flow, "مهلت ورود Meta Muse تمام شد؛ دوباره شروع کنید.");
+    if (now() >= flow.expiresAt) return fail(flow, tr("مهلت ورود Meta Muse تمام شد؛ دوباره شروع کنید."));
     let r;
     try {
       r = await postFor(id, `${META_AUTH_HOST}/oidc/device/token/`, {
@@ -731,7 +734,7 @@ export function createSubscriptionAuth({
 
   async function xaiPoll(id, flow) {
     if (flows.get(id) !== flow || flow.status !== "pending") return;
-    if (now() >= flow.expiresAt) return fail(flow, "مهلت ورود xAI تمام شد؛ دوباره شروع کنید.");
+    if (now() >= flow.expiresAt) return fail(flow, tr("مهلت ورود xAI تمام شد؛ دوباره شروع کنید."));
     let r;
     try {
       r = await postFor(id, flow.tokenEndpoint, {
@@ -794,9 +797,9 @@ export function createSubscriptionAuth({
       },
     });
     const data = wbUnwrap(r, `${spec.name} sign-in`);
-    if (!data?.state || !data?.authUrl) throw new Error(`${spec.name} صفحهٔ ورود معتبر برنگرداند.`);
+    if (!data?.state || !data?.authUrl) throw new Error(tr("{service} صفحهٔ ورود معتبر برنگرداند.", { service: spec.name }));
     const authUrl = new URL(String(data.authUrl));
-    if (authUrl.protocol !== "https:") throw new Error(`${spec.name} آدرس ناامن برگرداند.`);
+    if (authUrl.protocol !== "https:") throw new Error(tr("{service} آدرس ناامن برگرداند.", { service: spec.name }));
     authUrl.searchParams.set("version", WORKBUDDY_APP_VERSION);
     authUrl.searchParams.set("loginSessionId", crypto.randomBytes(16).toString("hex"));
     const flow = {
@@ -816,7 +819,7 @@ export function createSubscriptionAuth({
 
   async function workbuddyPoll(id, flow) {
     if (flows.get(id) !== flow || flow.status !== "pending") return;
-    if (now() >= flow.expiresAt) return fail(flow, `مهلت ۵ دقیقه‌ای ورود ${flow.spec.name} تمام شد؛ دوباره شروع کنید.`);
+    if (now() >= flow.expiresAt) return fail(flow, tr("مهلت ۵ دقیقه‌ای ورود {service} تمام شد؛ دوباره شروع کنید.", { service: flow.spec.name }));
     let tokData;
     try {
       const r = await getFor(id, `${flow.spec.endpoint}/v2/plugin/auth/token?state=${encodeURIComponent(flow.vendorState)}`, {
@@ -848,7 +851,7 @@ export function createSubscriptionAuth({
       if ((e?.wbCode === "11217" || e?.wbCode === "12151") && !tokData.uid) return schedulePoll(id, flow, workbuddyPoll);
     }
     const uid = String(who.uid || tokData.uid || "").trim();
-    if (!uid) return fail(flow, `${flow.spec.name}: شناسهٔ کاربری از ورود دریافت نشد.`);
+    if (!uid) return fail(flow, tr("{service}: شناسهٔ کاربری از ورود دریافت نشد.", { service: flow.spec.name }));
     const expAt = parseTraeEpochMs(tokData.expiresAt) || (Number(tokData.expiresIn) > 0 ? now() + Number(tokData.expiresIn) * 1000 : now() + 3600_000);
     const email = String(who.email || who.nickname || who.phoneNumber || uid).trim();
     if (flows.get(id) !== flow) return;
@@ -953,7 +956,7 @@ export function createSubscriptionAuth({
   async function traeFinalizeCallback(id, flow, params) {
     const spec = flow.spec;
     const errDesc = params.get("error_description") || params.get("error");
-    if (errDesc) throw new Error(`${spec.realm}: ورود رد شد (${String(errDesc).slice(0, 140)})`);
+    if (errDesc) throw new Error(tr("{service}: ورود رد شد ({detail})", { service: spec.realm, detail: String(errDesc).slice(0, 140) }));
     let jwtObj = {};
     try { jwtObj = JSON.parse(params.get("userJwt") || "{}") || {}; } catch {}
     let infoObj = {};
@@ -991,7 +994,7 @@ export function createSubscriptionAuth({
         region: grant.region || ex.region || undefined,
       };
     }
-    if (!grant.access || !grant.refresh) throw new Error(`${spec.realm}: توکن ورود در آدرس برگشتی پیدا نشد.`);
+    if (!grant.access || !grant.refresh) throw new Error(tr("{service}: توکن ورود در آدرس برگشتی پیدا نشد.", { service: spec.realm }));
     if (!grant.expires) grant.expires = Number(jwtClaims(grant.access).exp) * 1000 || now() + 24 * 3600_000;
     if (spec.deviceExchange) {
       try {
@@ -1029,18 +1032,18 @@ export function createSubscriptionAuth({
         const cur = flows.get(id);
         if (!cur || cur.status !== "pending") {
           res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
-          res.end("<!doctype html><meta charset='utf-8'><p>نشست ورود قبلاً بسته شده است.</p>");
+          res.end(`<!doctype html><meta charset='utf-8'><p>${tr("نشست ورود قبلاً بسته شده است.")}</p>`);
           return;
         }
         traeFinalizeCallback(id, cur, reqUrl.searchParams)
           .then(() => {
             res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
-            res.end("<!doctype html><meta charset='utf-8'><body dir='rtl' style='font-family:sans-serif;padding:2rem'><h2>ورود به Trae انجام شد</h2><p>می‌توانید این تب را ببندید.</p></body>");
+            res.end(`<!doctype html><meta charset='utf-8'><body dir='${currentLang() === "en" ? "ltr" : "rtl"}' style='font-family:sans-serif;padding:2rem'><h2>${tr("ورود به Trae انجام شد")}</h2><p>${tr("می‌توانید این تب را ببندید.")}</p></body>`);
           })
           .catch((e) => {
             fail(cur, plain(e));
             res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
-            res.end("<!doctype html><meta charset='utf-8'><body dir='rtl' style='font-family:sans-serif;padding:2rem'><h2>خطا در تکمیل ورود Trae</h2></body>");
+            res.end(`<!doctype html><meta charset='utf-8'><body dir='${currentLang() === "en" ? "ltr" : "rtl"}' style='font-family:sans-serif;padding:2rem'><h2>${tr("خطا در تکمیل ورود Trae")}</h2></body>`);
           });
       });
       await new Promise((resolve, reject) => {
@@ -1158,7 +1161,7 @@ export function createSubscriptionAuth({
     const d = r.body?.data || {};
     const errCode = Number(d.error_code) || 0;
     if (r.status === 401 || [710012000, 710012001, 8, 1009].includes(errCode) || d.is_visitor_account) {
-      throw Object.assign(new Error("نشست Doubao Work منقضی شده است؛ دوباره وارد شوید."), { status: 401, code: "auth" });
+      throw Object.assign(new Error(tr("نشست Doubao Work منقضی شده است؛ دوباره وارد شوید.")), { status: 401, code: "auth" });
     }
     const uid = String(d.user_id_str || d.user_id || "").trim();
     if (!r.ok || !uid || uid === "0") throw httpError("Doubao account check", r);
@@ -1242,7 +1245,7 @@ export function createSubscriptionAuth({
   async function doubaoPoll(id, flow) {
     if (flows.get(id) !== flow || flow.status !== "pending") return;
     const nowMs = now();
-    if (nowMs >= flow.expiresAt) return fail(flow, "مهلت ۵ دقیقه‌ای اسکن QR تمام شد؛ دوباره شروع کنید.");
+    if (nowMs >= flow.expiresAt) return fail(flow, tr("مهلت ۵ دقیقه‌ای اسکن QR تمام شد؛ دوباره شروع کنید."));
 
     if (!flow.scanned && nowMs >= flow.qrExpireAtMs - 5_000) {
       try {
@@ -1281,7 +1284,7 @@ export function createSubscriptionAuth({
     if (!st || st === "new" || st === "waiting") return schedulePoll(id, flow, doubaoPoll);
     if (st === "scanned") {
       flow.scanned = true;
-      flow.hint = "کد QR اسکن شد؛ ورود را در اپلیکیشن Doubao روی گوشی تأیید کنید.";
+      flow.hint = tr("کد QR اسکن شد؛ ورود را در اپلیکیشن Doubao روی گوشی تأیید کنید.");
       return schedulePoll(id, flow, doubaoPoll);
     }
     if (st === "expired") {
@@ -1298,7 +1301,7 @@ export function createSubscriptionAuth({
       }
       return schedulePoll(id, flow, doubaoPoll);
     }
-    if (["refused", "canceled", "cancelled"].includes(st)) return fail(flow, "ورود در اپلیکیشن Doubao لغو شد.");
+    if (["refused", "canceled", "cancelled"].includes(st)) return fail(flow, tr("ورود در اپلیکیشن Doubao لغو شد."));
     if (st !== "confirmed") return schedulePoll(id, flow, doubaoPoll);
 
     const redir = String(r.body?.data?.redirect_url || "").trim();
@@ -1314,7 +1317,7 @@ export function createSubscriptionAuth({
       } catch {}
     }
     if (!findDoubaoCookie(flow.cookies, "sessionid", "sessionid_ss", "sid_tt")) {
-      return fail(flow, "Doubao Work کوکی نشست معتبر برنگرداند.");
+      return fail(flow, tr("Doubao Work کوکی نشست معتبر برنگرداند."));
     }
     const acct = await doubaoAccountInfo(id, flow.deviceId, flow.installId, flow.cookies);
     const cred = {
@@ -1497,7 +1500,7 @@ export function createSubscriptionAuth({
 
   async function mimoPoll(id, flow) {
     while (flows.get(id) === flow && flow.status === "pending") {
-      if (now() >= flow.expiresAt) return fail(flow, "مهلت ورود شیائومی تمام شد؛ دوباره شروع کنید.");
+      if (now() >= flow.expiresAt) return fail(flow, tr("مهلت ورود شیائومی تمام شد؛ دوباره شروع کنید."));
       try {
         const left = flow.expiresAt - now();
         const res = await fetchFor(id)(flow.lp, {
@@ -1548,7 +1551,7 @@ export function createSubscriptionAuth({
     }
     if (grant.plan === "codex") {
       const r = await postFor(id, `${CODEX_ISSUER}/oauth/token`, { json: { client_id: CODEX_CLIENT_ID, grant_type: "refresh_token", refresh_token: grant.refresh, scope: "openid profile email" } });
-      if (!r.ok || !r.body?.access_token) throw Object.assign(httpError("ورود ChatGPT تمدید نشد", r), { code: r.status === 400 || r.status === 401 ? "auth" : undefined });
+      if (!r.ok || !r.body?.access_token) throw Object.assign(httpError(tr("ورود ChatGPT تمدید نشد"), r), { code: r.status === 400 || r.status === 401 ? "auth" : undefined });
       const who = r.body.id_token ? codexIdentity(r.body.id_token) : {};
       return { ...grant, access: r.body.access_token, refresh: r.body.refresh_token || grant.refresh, idToken: r.body.id_token || grant.idToken, expires: expiryOf(r.body), accountId: who.accountId || grant.accountId, email: who.email || grant.email };
     }
@@ -1562,7 +1565,7 @@ export function createSubscriptionAuth({
         form: { client_id: KIMI_CLIENT_ID, grant_type: "refresh_token", refresh_token: grant.refresh },
         headers: kimiCommonHeaders(grant.deviceId || crypto.randomUUID()),
       });
-      if (!r.ok || !r.body?.access_token) throw Object.assign(httpError("ورود Kimi تمدید نشد", r), { code: [400, 401, 403].includes(r.status) ? "auth" : undefined });
+      if (!r.ok || !r.body?.access_token) throw Object.assign(httpError(tr("ورود Kimi تمدید نشد"), r), { code: [400, 401, 403].includes(r.status) ? "auth" : undefined });
       return { ...grant, access: r.body.access_token, refresh: r.body.refresh_token || grant.refresh, expires: expiryOf(r.body) };
     }
     if (grant.plan === "meta") {
@@ -1574,7 +1577,7 @@ export function createSubscriptionAuth({
       const r = await postFor(id, tokenEndpoint, {
         form: { grant_type: "refresh_token", client_id: XAI_CLIENT_ID, refresh_token: grant.refresh },
       });
-      if (!r.ok || !r.body?.access_token) throw Object.assign(httpError("ورود xAI تمدید نشد", r), { code: [400, 401, 403].includes(r.status) ? "auth" : undefined });
+      if (!r.ok || !r.body?.access_token) throw Object.assign(httpError(tr("ورود xAI تمدید نشد"), r), { code: [400, 401, 403].includes(r.status) ? "auth" : undefined });
       return { ...grant, access: r.body.access_token, refresh: r.body.refresh_token || grant.refresh, idToken: r.body.id_token || grant.idToken, tokenEndpoint, expires: expiryOf(r.body) };
     }
     if (grant.plan === "workbuddy" || grant.plan === "workbuddy-ai") {
@@ -1594,7 +1597,7 @@ export function createSubscriptionAuth({
       } catch (e) {
         throw Object.assign(e, { code: [401, 403].includes(r.status) ? "auth" : undefined });
       }
-      if (!tok?.accessToken) throw Object.assign(new Error(`${spec.name}: توکن تازه برنگشت`), { code: "auth" });
+      if (!tok?.accessToken) throw Object.assign(new Error(tr("{service}: توکن تازه برنگشت", { service: spec.name })), { code: "auth" });
       const expAt = parseTraeEpochMs(tok.expiresAt) || (Number(tok.expiresIn) > 0 ? now() + Number(tok.expiresIn) * 1000 : now() + 3600_000);
       return { ...grant, access: String(tok.accessToken), refresh: String(tok.refreshToken || grant.refresh), domain: String(tok.domain || domain), expires: expAt };
     }
@@ -1668,14 +1671,14 @@ export function createSubscriptionAuth({
         refresh_token: grant.refresh,
       },
     });
-    if (!r.ok || !r.body?.access_token) throw Object.assign(httpError("ورود Google تمدید نشد", r), { code: r.status === 400 || r.status === 401 ? "auth" : undefined });
+    if (!r.ok || !r.body?.access_token) throw Object.assign(httpError(tr("ورود Google تمدید نشد"), r), { code: r.status === 400 || r.status === 401 ? "auth" : undefined });
     return { ...grant, access: r.body.access_token, refresh: r.body.refresh_token || grant.refresh, expires: expiryOf(r.body) };
   }
 
   /** The grant with an access token good for at least two more minutes (refreshed and saved if not). */
   async function credentials(id, { force = false } = {}) {
     const grant = parseGrant(secrets.get(`engine/${id}`));
-    if (!grant) throw Object.assign(new Error("این حساب هنوز وارد نشده؛ در «موتورها» دوباره وارد شوید."), { code: "auth" });
+    if (!grant) throw Object.assign(new Error(tr("این حساب هنوز وارد نشده؛ در «موتورها» دوباره وارد شوید.")), { code: "auth" });
     if (!force && grant.access && Number(grant.expires) - now() > 120_000) return grant;
     if (!refreshing.has(id)) {
       refreshing.set(
@@ -1724,23 +1727,23 @@ export function createSubscriptionAuth({
     },
     status(id) {
       const flow = flows.get(id);
-      if (flow && flow.status === "pending" && now() >= flow.expiresAt) fail(flow, "مهلت ورود تمام شد؛ دوباره شروع کنید.");
+      if (flow && flow.status === "pending" && now() >= flow.expiresAt) fail(flow, tr("مهلت ورود تمام شد؛ دوباره شروع کنید."));
       return publicFlow(flow);
     },
     async submit(id, input) {
       const flow = flows.get(id);
-      if (!flow || flow.status !== "pending") throw new Error("ورودی در جریان نیست؛ دکمهٔ ورود را دوباره بزنید.");
+      if (!flow || flow.status !== "pending") throw new Error(tr("ورودی در جریان نیست؛ دکمهٔ ورود را دوباره بزنید."));
       if (flow.plan === "antigravity" || flow.plan === "antigravity-oauth" || flow.plan === "gemini-cli") {
         return googleCloudSubmit(id, flow, input);
       }
       if (flow.plan === "trae" || flow.plan === "trae-cn") {
         const params = parseCallbackQuery(input);
         if (!params || (!params.get("userJwt") && !params.get("refreshToken") && !params.get("error"))) {
-          throw new Error("آدرس کامل صفحهٔ برگشت Trae (که با http://127.0.0.1 شروع می‌شود و شامل userJwt است) را بچسبانید.");
+          throw new Error(tr("آدرس کامل صفحهٔ برگشت Trae (که با http://127.0.0.1 شروع می‌شود و شامل userJwt است) را بچسبانید."));
         }
         return traeFinalizeCallback(id, flow, params);
       }
-      throw new Error("این سرویس کد یا آدرس دستی دریافت نمی‌کند.");
+      throw new Error(tr("این سرویس کد یا آدرس دستی دریافت نمی‌کند."));
     },
     cancel(id) {
       const flow = flows.get(id);

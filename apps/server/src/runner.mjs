@@ -10,6 +10,7 @@ import { rootCallerOf } from "./agents/profiles.mjs";
 import { explainEgress } from "./egress-down.mjs";
 import { colleagueCaller, fullAccessLive } from "./colleague-access.mjs";
 import { UPGRADE_TOOL, upgradeNote } from "./model-upgrade.mjs";
+import { currentLang, num, tr } from "./i18n.mjs";
 import { accountMoveNote, doneTools, droppedNote, ENGINE_UNAVAILABLE, resetFromText, FALLBACK_KEY, FALLBACK_OFFERS_KEY, fallbackNote, fallbackQuestion, saidWait, saidYes, storableMessage, withLeadNote } from "./plan-fallback.mjs";
 
 // Kept messages: the owner's message whose run ended in an error before anything
@@ -38,7 +39,6 @@ export const BG_TASKS_KEY = "background-tasks";
 // { chatId: { crons, at } } of the wake-ups (ScheduleWakeup, CronCreate, /loop) kept sessions hold:
 // a restart ends those processes and their wake-ups with them, so the boot says so and continues.
 export const WAKEUPS_KEY = "session-wakeups";
-const fa = (n) => Number(n || 0).toLocaleString("fa-IR");
 const WAKEUP_RESTORE_MS = Math.max(0, Number(process.env.GRIFFIN_WAKEUP_KEEP_HOURS ?? 24)) * 3_600_000;
 
 // The continue after a restart ended a chat's background tasks: nothing else would wake it, however
@@ -46,9 +46,9 @@ const WAKEUP_RESTORE_MS = Math.max(0, Number(process.env.GRIFFIN_WAKEUP_KEEP_HOU
 export function lostTasksPrompt(names = []) {
   const lines = names.slice(0, 12).map((name) => `- «${String(name).slice(0, 400)}»`);
   return (
-    "[ادامه پس از ری‌استارت سرور — این پیام را سیستم فرستاده، نه Owner]\n" +
-    `این کارهای پس‌زمینهٔ این گفتگو با ری‌استارت متوقف شدند و نتیجه‌شان دیگر نمی‌رسد:\n${lines.join("\n")}\n` +
-    "اگر هنوز لازم است، اول ببین هر کدام کجا مانده و بعد از همان‌جا ادامه بده یا دوباره راهش بینداز و نتیجه را بگو؛ کور تکرارش نکن. اگر دیگر لازم نیست، یک خط بگو و رهایش کن."
+    "[ادامه پس از ری‌استارت سرور — این پیام را سیستم فرستاده، نه Owner]\n" + // i18n-ignore: prompt for the model
+    `این کارهای پس‌زمینهٔ این گفتگو با ری‌استارت متوقف شدند و نتیجه‌شان دیگر نمی‌رسد:\n${lines.join("\n")}\n` + // i18n-ignore: prompt for the model
+    "اگر هنوز لازم است، اول ببین هر کدام کجا مانده و بعد از همان‌جا ادامه بده یا دوباره راهش بینداز و نتیجه را بگو؛ کور تکرارش نکن. اگر دیگر لازم نیست، یک خط بگو و رهایش کن." // i18n-ignore: prompt for the model
   );
 }
 
@@ -56,9 +56,9 @@ export function lostTasksPrompt(names = []) {
 export function lostWakeupsPrompt(crons = []) {
   const lines = (Array.isArray(crons) ? crons : []).slice(0, 12).map((cron) => `- ${cron.schedule ? `«${cron.schedule}» ` : ""}${cron.recurring ? "(تکرارشونده) " : ""}«${String(cron.prompt || "بی‌متن").slice(0, 400)}»`);
   return (
-    "[ادامه پس از ری‌استارت سرور — این پیام را سیستم فرستاده، نه Owner]\n" +
-    `این بیدارباش‌های زمان‌بندی‌شدهٔ این گفتگو (ScheduleWakeup / CronCreate / /loop) با ری‌استارت پاک شدند و دیگر خودشان اجرا نمی‌شوند:\n${lines.join("\n")}\n` +
-    "هر کدام که هنوز لازم است را با همان ابزار و همان متن دوباره زمان‌بندی کن؛ اگر موعدش گذشته، همین حالا انجامش بده و نتیجه را بگو. اگر دیگر لازم نیست، یک خط بگو و رهایش کن."
+    "[ادامه پس از ری‌استارت سرور — این پیام را سیستم فرستاده، نه Owner]\n" + // i18n-ignore: prompt for the model
+    `این بیدارباش‌های زمان‌بندی‌شدهٔ این گفتگو (ScheduleWakeup / CronCreate / /loop) با ری‌استارت پاک شدند و دیگر خودشان اجرا نمی‌شوند:\n${lines.join("\n")}\n` + // i18n-ignore: prompt for the model
+    "هر کدام که هنوز لازم است را با همان ابزار و همان متن دوباره زمان‌بندی کن؛ اگر موعدش گذشته، همین حالا انجامش بده و نتیجه را بگو. اگر دیگر لازم نیست، یک خط بگو و رهایش کن." // i18n-ignore: prompt for the model
   );
 }
 // ponytail: continues per chat per hour, so a turn that kills the process cannot restart-loop it;
@@ -76,9 +76,9 @@ const LIMIT_RESUME_SLACK_MS = 60_000;
 // A reset further away than this (a weekly limit) is not waited for: days later is a surprise.
 const LIMIT_RESUME_MAX_WAIT_MS = 6 * 60 * 60_000;
 const LIMIT_RESUME_KEY = "limit-resume";
-export const WAKE_REFUSED_TEXT = "(خودکار) نوبتی که بعد از تمام شدن یک کار پس‌زمینه خودت شروع کردی بی‌جواب ماند. ببین کارهای پس‌زمینه کجا مانده‌اند؛ هر کدام با سقف حساب یا خطا ایستاده از همان‌جا ادامه بده و نتیجه را بگو.";
-export const LIMIT_RESUME_TEXT = "(خودکار) سقف مصرف باز شد. از همان‌جا که کار ماند ادامه بده.";
-const clock = (ms) => new Intl.DateTimeFormat("fa-IR", { hour: "2-digit", minute: "2-digit", hour12: false }).format(new Date(ms));
+export const WAKE_REFUSED_TEXT = "(خودکار) نوبتی که بعد از تمام شدن یک کار پس‌زمینه خودت شروع کردی بی‌جواب ماند. ببین کارهای پس‌زمینه کجا مانده‌اند؛ هر کدام با سقف حساب یا خطا ایستاده از همان‌جا ادامه بده و نتیجه را بگو."; // i18n-ignore: prompt for the model
+export const LIMIT_RESUME_TEXT = "(خودکار) سقف مصرف باز شد. از همان‌جا که کار ماند ادامه بده."; // i18n-ignore: prompt for the model
+const clock = (ms) => new Intl.DateTimeFormat(currentLang() === "fa" ? "fa-IR" : "en-US", { hour: "2-digit", minute: "2-digit", hour12: false }).format(new Date(ms));
 
 // The composer's «/» list (Claude Code's commands and skills): name, description, argument hint.
 export const COMMANDS_KEY = "slash-commands";
@@ -249,7 +249,9 @@ export function createRunner({
     else store.deleteKv?.(WAKEUPS_KEY);
   };
   const wakeAgents = new Map(); // chatId -> agent whose kept process holds wake-ups
+  // i18n-dynamic-start
   const BG_STATUS = { completed: "تمام شد", failed: "شکست خورد", stopped: "متوقف شد", killed: "متوقف شد" };
+  // i18n-dynamic-end
   const taskName = (task) => task.description || task.id;
   function wireBackground(chatId, agent) {
     if (typeof agent?.setBackgroundListener !== "function") return;
@@ -268,16 +270,16 @@ export function createRunner({
           while (files.size > 30) files.delete(files.keys().next().value);
           taskOutputs.set(chatId, files);
         }
-        store.appendEvent(chatId, null, "note", { text: `کار پس‌زمینه ${BG_STATUS[event.status] || event.status} (${taskName(event.task)})${summary}`, ...(event.outputFile ? { taskId: event.task.id } : {}) });
+        store.appendEvent(chatId, null, "note", { text: tr("کار پس‌زمینه {status} ({task}){summary}", { status: BG_STATUS[event.status] ? tr(BG_STATUS[event.status]) : event.status, task: taskName(event.task), summary }), ...(event.outputFile ? { taskId: event.task.id } : {}) });
       } else if (event.type === "lost" && !stopping) {
-        store.appendEvent(chatId, null, "note", { text: `این کارهای پس‌زمینه با بسته شدن Claude Code متوقف شدند: ${event.tasks.map(taskName).join("، ")}` });
+        store.appendEvent(chatId, null, "note", { text: tr("این کارهای پس‌زمینه با بسته شدن Claude Code متوقف شدند: {tasks}", { tasks: event.tasks.map(taskName).join(tr("، ")) }) });
       } else if (event.type === "crons") {
         if (event.crons.length) wakeAgents.set(chatId, agent);
         else if (wakeAgents.get(chatId) === agent) wakeAgents.delete(chatId);
         if (!stopping) saveWake(chatId, event.crons);
         store.bus?.emit?.("chats", { type: "live", chatId });
       } else if (event.type === "lost-crons" && !stopping) {
-        store.appendEvent(chatId, null, "note", { text: `این بیدارباش‌ها با بسته شدن Claude Code (بیش از ${fa(Math.round(WAKEUP_RESTORE_MS / 3_600_000))} ساعت بی‌استفاده) از بین رفتند: ${event.crons.map((cron) => String(cron.prompt || cron.schedule).slice(0, 120)).join("، ")}` });
+        store.appendEvent(chatId, null, "note", { text: tr("این بیدارباش‌ها با بسته شدن Claude Code (بیش از {hours} ساعت بی‌استفاده) از بین رفتند: {wakeups}", { hours: num(Math.round(WAKEUP_RESTORE_MS / 3_600_000)), wakeups: event.crons.map((cron) => String(cron.prompt || cron.schedule).slice(0, 120)).join(tr("، ")) }) });
       } else if (event.type === "turn") {
         return adoptTurn(chatId, event);
       }
@@ -306,7 +308,7 @@ export function createRunner({
       queue: [],
       lastEventAt: Date.now(),
       keptId: null,
-      turn: { text: "ادامهٔ کاری که بعد از تمام شدن یک کار پس‌زمینه خودت شروع کرده بودی", ids: [] },
+      turn: { text: "ادامهٔ کاری که بعد از تمام شدن یک کار پس‌زمینه خودت شروع کرده بودی", ids: [] }, // i18n-ignore: prompt for the model
       carried: [],
       raw: null,
     };
@@ -372,7 +374,7 @@ export function createRunner({
   function followUp(chatId, follow) {
     if (!follow || stopping || nudged.has(chatId)) return false;
     nudged.add(chatId);
-    store.appendEvent(chatId, null, "note", { text: "ایجنت گفت ادامه می‌دهد ولی چیزی بیدارش نمی‌کرد؛ خودکار دوباره راهش انداختم تا کار را تمام کند." });
+    store.appendEvent(chatId, null, "note", { text: tr("ایجنت گفت ادامه می‌دهد ولی چیزی بیدارش نمی‌کرد؛ خودکار دوباره راهش انداختم تا کار را تمام کند.") });
     startRun(chatId, followThroughNudge({ claude: sdkFor(store.getChat(chatId))?.kind === "claude" }));
     return true;
   }
@@ -407,7 +409,7 @@ export function createRunner({
     const cont = Boolean(entry.cut) && status === "cancelled";
     runq.save(chatId, cont ? entry.turn : null, entry.queue);
     const follow = shouldFollowUp(chatId, entry, status);
-    emit("run.finished", { status, ...(error ? { error } : cont ? { error: "به‌خاطر ری‌استارت سرور قطع شد — بعد از بالا آمدن ادامه می‌دهد" } : {}), ...(follow ? { continues: true } : {}) });
+    emit("run.finished", { status, ...(error ? { error } : cont ? { error: tr("به‌خاطر ری‌استارت سرور قطع شد — بعد از بالا آمدن ادامه می‌دهد") } : {}), ...(follow ? { continues: true } : {}) });
     store.finishRun(chatId, entry.runId, status, error);
     active.delete(chatId);
     if (stopping) {
@@ -421,7 +423,7 @@ export function createRunner({
     if (followUp(chatId, follow)) return;
     const refused = wakeRefused(chatId, entry, result, status, emit);
     if (refused && !entry.queue.length && kept.next(chatId) < 0) {
-      emit("note", { text: "نوبت خودکار این چت بی‌جواب ماند؛ دوباره راهش انداختم تا کار متوقف نماند." });
+      emit("note", { text: tr("نوبت خودکار این چت بی‌جواب ماند؛ دوباره راهش انداختم تا کار متوقف نماند.") });
       startRun(chatId, WAKE_REFUSED_TEXT);
       return;
     }
@@ -438,7 +440,7 @@ export function createRunner({
   const stoppedTasks = []; // [chatId, names]: the boot wakes these chats (below)
   for (const [chatId, tasks] of Object.entries(bgSaved())) {
     if (store.getChat(chatId) && Array.isArray(tasks) && tasks.length) {
-      store.appendEvent(chatId, null, "note", { text: `این کارهای پس‌زمینه با راه‌اندازی دوبارهٔ برنامه متوقف شدند: ${tasks.map(taskName).join("، ")}` });
+      store.appendEvent(chatId, null, "note", { text: tr("این کارهای پس‌زمینه با راه‌اندازی دوبارهٔ برنامه متوقف شدند: {tasks}", { tasks: tasks.map(taskName).join(tr("، ")) }) });
       stoppedTasks.push([chatId, tasks.map(taskName)]);
     }
   }
@@ -593,11 +595,11 @@ export function createRunner({
     const now = store.getChat(chatId);
     if (!now) return true;
     if (now.archived) {
-      note(`گفتگو بایگانی شده بود؛ به ${to.name} نرفت. اگر هنوز لازم است، از بایگانی درش بیاورید و پیام بدهید.`);
+      note(tr("گفتگو بایگانی شده بود؛ به {name} نرفت. اگر هنوز لازم است، از بایگانی درش بیاورید و پیام بدهید.", { name: to.name }));
       return true;
     }
     if (active.has(chatId)) {
-      note(`گفتگو همین حالا مشغول است؛ به ${to.name} نرفت. اگر هنوز لازم است، مدل را از انتخاب‌گر عوض کنید.`);
+      note(tr("گفتگو همین حالا مشغول است؛ به {name} نرفت. اگر هنوز لازم است، مدل را از انتخاب‌گر عوض کنید.", { name: to.name }));
       return true;
     }
     clearLimitResume(chatId);
@@ -674,12 +676,12 @@ export function createRunner({
     const resetsAt = Math.max(rawResetAt, Date.now());
     if (!rawResetAt || resetsAt - Date.now() > LIMIT_RESUME_MAX_WAIT_MS) return;
     if (tries >= MAX_LIMIT_RESUMES) {
-      emit("note", { text: `سقف مصرف ${MAX_LIMIT_RESUMES} بار پشت هم دوباره پر شد؛ دیگر خودکار ادامه نمی‌دهد. هر وقت خواستید پیام بدهید.` });
+      emit("note", { text: tr("سقف مصرف {n} بار پشت هم دوباره پر شد؛ دیگر خودکار ادامه نمی‌دهد. هر وقت خواستید پیام بدهید.", { n: MAX_LIMIT_RESUMES }) });
       return;
     }
     const at = resetsAt + LIMIT_RESUME_SLACK_MS;
     store.setKv(LIMIT_RESUME_KEY, { ...limitResumes(), [chatId]: { at, tries } });
-    emit("note", { text: `سقف مصرف پر شد. حدود ساعت ${clock(at)} خودکار ادامه می‌دهد؛ برای لغو، هر پیامی بفرستید.` });
+    emit("note", { text: tr("سقف مصرف پر شد. حدود ساعت {time} خودکار ادامه می‌دهد؛ برای لغو، هر پیامی بفرستید.", { time: clock(at) }) });
     live(chatId);
   }
 
@@ -744,9 +746,9 @@ export function createRunner({
     const chat = store.getChat(run.chat_id);
     store.appendEvent(run.chat_id, run.id, "run.finished", {
       status: "cancelled",
-      error: "به‌خاطر ری‌استارت سرور قطع شد — در حال ازسرگیری",
+      error: tr("به‌خاطر ری‌استارت سرور قطع شد — در حال ازسرگیری"),
     });
-    store.finishRun(run.chat_id, run.id, "cancelled", "به‌خاطر ری‌استارت سرور قطع شد — در حال ازسرگیری");
+    store.finishRun(run.chat_id, run.id, "cancelled", tr("به‌خاطر ری‌استارت سرور قطع شد — در حال ازسرگیری"));
     // A crash left it running: it continues after this boot like a turn our own stop cut.
     if (chat) pending.add(chat.id, true);
   }
@@ -1078,7 +1080,7 @@ export function createRunner({
           emit("tool.started", { callId, name: UPGRADE_TOOL, args: { model: up.model } });
           emit("tool.done", { callId, name: UPGRADE_TOOL, result: { content: [{ type: "text", text: JSON.stringify({ model: up.model }) }] } });
         }
-        emit("note", { text: `ادامه با مدل قوی‌تر (${up.model})${up.reason ? ` — ${up.reason}` : ""}` });
+        emit("note", { text: tr("ادامه با مدل قوی‌تر ({model})", { model: up.model }) + (up.reason ? ` — ${up.reason}` : "") });
         result = await goOn(upgradeNote(up.reason), { model: { id: up.model }, ...(up.effort ? { effort: up.effort } : {}) });
       }
       // An answer to a colleague that says the owner was told, or leaves a decision with him, while
@@ -1218,7 +1220,7 @@ export function createRunner({
         const keep = status === "error" && !entry.produced && !entry.retryOnFallback;
         // Cut by our own stop (a deploy), not by the owner: the turn continues after the next boot.
         cont = Boolean(entry.cut) && status === "cancelled";
-        if (cont) error = "به‌خاطر ری‌استارت سرور قطع شد — بعد از بالا آمدن ادامه می‌دهد";
+        if (cont) error = tr("به‌خاطر ری‌استارت سرور قطع شد — بعد از بالا آمدن ادامه می‌دهد");
         // The queued messages this turn carries and the engine never got: a cancel dropped them.
         // Kept, retried elsewhere, or continued later, they are still waiting.
         if (!keep && !cont && !entry.retryOnFallback && !entry.run) markQueued(chatId, entry.turn.ids, "dropped");
@@ -1231,7 +1233,7 @@ export function createRunner({
           kept.update(chatId, entry.keptId, (k) => [{ ...k, fails: k.fails + 1 }]);
           if (kept.list(chatId).find((k) => k.id === entry.keptId)?.fails === MAX_KEPT_RETRIES) {
             entry.keptGaveUp = true;
-            emit("note", { text: `این پیام ${MAX_KEPT_RETRIES} بار بی‌جواب ماند؛ دیگر خودکار فرستاده نمی‌شود و پیام‌های تازه‌تر منتظرش نمی‌مانند. «دوباره» یا «حل شد» (یا «بستن») را بزنید.` });
+            emit("note", { text: tr("این پیام {n} بار بی‌جواب ماند؛ دیگر خودکار فرستاده نمی‌شود و پیام‌های تازه‌تر منتظرش نمی‌مانند. «دوباره» یا «حل شد» (یا «بستن») را بزنید.", { n: MAX_KEPT_RETRIES }) });
           }
         }
         // A retry that got an answer out: the kept message is delivered.
@@ -1505,7 +1507,7 @@ export function createRunner({
         current.cancelRequested = true;
         current.cancelRequestedAt = Date.now();
         current.wakeConnecting?.();
-        store.appendEvent(chatId, current.runId, "note", { text: "کار قبلی برای پیام فوری قطع شد؛ ایجنت با همین پیام ادامه می‌دهد." });
+        store.appendEvent(chatId, current.runId, "note", { text: tr("کار قبلی برای پیام فوری قطع شد؛ ایجنت با همین پیام ادامه می‌دهد.") });
         if (current.run) await cancelSdkRun(current.run);
         return { runId: current.runId, delivered: "forced" };
       }
@@ -1555,7 +1557,7 @@ export function createRunner({
         if (entry.cancelRequested) {
           if (entry.forcedDone || now - entry.cancelRequestedAt <= forceMs) continue;
           entry.forcedDone = true;
-          const note = "لغو درخواست شد ولی SDK جواب نداد — محلی بسته شد";
+          const note = tr("لغو درخواست شد ولی SDK جواب نداد — محلی بسته شد");
           store.appendEvent(chatId, entry.runId, "run.finished", { status: "cancelled", error: note });
           store.finishRun(chatId, entry.runId, "cancelled", note);
           // As the normal end does: the engine never took the turn, so what it carries is dropped
@@ -1581,7 +1583,7 @@ export function createRunner({
           entry.blockedSince ??= now;
           if (now - entry.blockedSince <= blockedMs) continue;
           const hours = Math.round((now - entry.blockedSince) / 3_600_000);
-          store.appendEvent(chatId, entry.runId, "run.phase", { phase: "stale", note: `${hours} ساعت منتظر جواب سؤال ماند — اجرا بسته شد؛ سؤال را می‌شود دوباره پرسید` });
+          store.appendEvent(chatId, entry.runId, "run.phase", { phase: "stale", note: tr("{hours} ساعت منتظر جواب سؤال ماند — اجرا بسته شد؛ سؤال را می‌شود دوباره پرسید", { hours }) });
           log.error?.(`[runner] chat ${chatId}: blocked on a question for ${hours}h — cancelling`);
           await this.cancel(chatId).catch((cancelError) => log.error?.(`[runner] blocked cancel ${chatId}: ${cancelError.message}`));
           acted.push({ chatId, action: "cancelled-blocked", hours });
@@ -1599,13 +1601,13 @@ export function createRunner({
           entry.nudgedAt = now;
           store.appendEvent(chatId, entry.runId, "run.phase", {
             phase: "nudge",
-            note: `${silentMinutes} دقیقه سکوت — قبل از لغو، تذکر ادامه تزریق شد`,
+            note: tr("{minutes} دقیقه سکوت — قبل از لغو، تذکر ادامه تزریق شد", { minutes: silentMinutes }),
           });
           log.error?.(`[runner] chat ${chatId}: silent ${silentMinutes}m — nudging before stale-cancel`);
           try {
             entry.run.nudge(
-              "[تذکر بعد از سکوت] مدت‌ها هیچ رویدادی ثبت نشده. همین‌جا وضعیت بده: چه کردی، چه چیزی مانده؛ " +
-                "همین کار را بدون تکرار مراحل انجام‌شده به پایان برسان و نتیجه را بده.",
+              "[تذکر بعد از سکوت] مدت‌ها هیچ رویدادی ثبت نشده. همین‌جا وضعیت بده: چه کردی، چه چیزی مانده؛ " + // i18n-ignore: prompt for the model
+                "همین کار را بدون تکرار مراحل انجام‌شده به پایان برسان و نتیجه را بده.", // i18n-ignore: prompt for the model
             );
           } catch {
             /* fall through to cancel on the next sweep */
@@ -1614,7 +1616,7 @@ export function createRunner({
           continue;
         }
         const minutes = Math.round((now - entry.lastEventAt) / 60_000);
-        store.appendEvent(chatId, entry.runId, "run.phase", { phase: "stale", note: `${minutes} دقیقه بدون رویداد — گیرکرده فرض و لغو شد` });
+        store.appendEvent(chatId, entry.runId, "run.phase", { phase: "stale", note: tr("{minutes} دقیقه بدون رویداد — گیرکرده فرض و لغو شد", { minutes }) });
         log.error?.(`[runner] chat ${chatId}: no event for ${minutes}m — cancelling as stuck`);
         await this.cancel(chatId).catch((cancelError) => log.error?.(`[runner] stale cancel ${chatId}: ${cancelError.message}`));
         acted.push({ chatId, action: "cancelled", minutes });
@@ -1987,18 +1989,18 @@ function lastUserPrompt(store, chatId) {
 export function resumePrompt(lastUser) {
   if (lastUser) {
     const who = lastUser.startsWith("📥 ")
-      ? "پیام قبلی (از شخص ثالث — نه درخواست Owner) این بود"
+      ? "پیام قبلی (از شخص ثالث — نه درخواست Owner) این بود" // i18n-ignore: prompt for the model
       : /^\[(گزارش خودکار|درخواست ایجنتِ همکار|درخواست از|ادامه|پیام «)/.test(lastUser)
-        ? "آخرین پیام این گفتگو (نه حرف Owner) این بود"
-        : "درخواست قبلی Owner این بود";
+        ? "آخرین پیام این گفتگو (نه حرف Owner) این بود" // i18n-ignore: prompt for the model
+        : "درخواست قبلی Owner این بود"; // i18n-ignore: prompt for the model
     return (
-      `[ادامه پس از ری‌استارت سرور]\n` +
+      `[ادامه پس از ری‌استارت سرور]\n` + // i18n-ignore: prompt for the model
       `${who}:\n«${lastUser.slice(0, 4000)}»\n\n` +
-      `از جایی که قطع شدی ادامه بده. مراحل و ابزارهایی که قبلاً درست انجام شده را تکرار نکن؛ بقیه را تمام کن و نتیجه بده. سؤالی که با ری‌استارت بی‌جواب بسته شد «نه» نبود؛ اگر هنوز لازم است یک بار دیگر بپرس (با ابزار ask_owner تا کارت دکمه‌دار برسد، نه با متن ساده)، نه بیشتر.`
+      `از جایی که قطع شدی ادامه بده. مراحل و ابزارهایی که قبلاً درست انجام شده را تکرار نکن؛ بقیه را تمام کن و نتیجه بده. سؤالی که با ری‌استارت بی‌جواب بسته شد «نه» نبود؛ اگر هنوز لازم است یک بار دیگر بپرس (با ابزار ask_owner تا کارت دکمه‌دار برسد، نه با متن ساده)، نه بیشتر.` // i18n-ignore: prompt for the model
     );
   }
   return (
-    `[ادامه پس از ری‌استارت سرور]\n` +
-    `اجرای قبلی قطع شد. از همان‌جا ادامه بده؛ کار تکراری نکن و نتیجه را بده.`
+    `[ادامه پس از ری‌استارت سرور]\n` + // i18n-ignore: prompt for the model
+    `اجرای قبلی قطع شد. از همان‌جا ادامه بده؛ کار تکراری نکن و نتیجه را بده.` // i18n-ignore: prompt for the model
   );
 }

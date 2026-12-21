@@ -1,4 +1,5 @@
 // Persian names for the Telegram page: every name there reads in Persian.
+// i18n-ignore-file: prompt for the model and Persian name data
 // Every Telegram person whose name has no Persian letter gets one: one tool-less completion per
 // batch writes them all, and only an answer that is a clean Persian name is kept. The owner's own
 // edits (updatePerson) are never overwritten: only rows with fa_name still empty are filled.

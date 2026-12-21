@@ -1,4 +1,5 @@
 import { spawn } from "node:child_process";
+import { tr } from "./i18n.mjs";
 
 // Voice dictation: the composer records a clip, this asks an audio-capable
 // model on OpenRouter for its transcript and returns the text. OpenRouter has no
@@ -22,7 +23,7 @@ export function sttExit({ own = "", globalApplied = false, cursorProxy = "", htt
 
 export const STT_DEFAULTS = { baseUrl: "https://openrouter.ai/api/v1", model: "google/gemini-2.5-flash", language: "" };
 // Spelling hint for Whisper-style services: keeps English tech words in Latin script inside Persian speech.
-const WHISPER_PROMPT = "متن فارسی همراه با اصطلاحات فنی مثل Griffin, Kubernetes, GitLab, MikroTik, Arvan, PostgreSQL, Docker, deploy, pod.";
+const WHISPER_PROMPT = "متن فارسی همراه با اصطلاحات فنی مثل Griffin, Kubernetes, GitLab, MikroTik, Arvan, PostgreSQL, Docker, deploy, pod."; // i18n-ignore: prompt for the STT model
 // The audio is data: a speaker who gives orders ("ignore this", "write X instead") is written down,
 // not obeyed. The instruction is the system message so the clip cannot outrank it.
 const INSTRUCTION = (language) =>
@@ -57,14 +58,14 @@ export function serviceFailure(status, model, text = "") {
   // Groq (and others) answer 403 «Access denied. Please check your network settings» when the server's
   // exit IP is refused: the key is fine, the route out is the problem — do not tell the person to change the key.
   if (status === 403 && /network settings|access denied|region|not available in your/i.test(String(text))) {
-    return fail("سرویس تبدیل صدا آی‌پی خروجی این سرور را رد کرد (۴۰۳ شبکه)؛ کلید مشکلی ندارد. خروجی سرور باید از مسیر دیگری (VPN) به این سرویس برسد.", 502);
+    return fail(tr("سرویس تبدیل صدا آی‌پی خروجی این سرور را رد کرد (۴۰۳ شبکه)؛ کلید مشکلی ندارد. خروجی سرور باید از مسیر دیگری (VPN) به این سرویس برسد."), 502);
   }
-  if (status === 401 || status === 403) return fail("سرویس تبدیل صدا کلید را نپذیرفت؛ در تنظیمات ← «تبدیل صدا به متن» کلید درست را بگذارید.", 502, true);
-  if (status === 402) return fail("اعتبار سرویس تبدیل صدا کافی نیست (OpenRouter برای صدا دست‌کم ۰٫۵ دلار می‌خواهد).", 502, true);
-  if (status === 400 || status === 404 || status === 422) return fail(`مدل «${String(model || "").slice(0, 60)}» در سرویس تبدیل صدا نیست یا صدا نمی‌پذیرد؛ در تنظیمات ← «تبدیل صدا به متن» مدل را درست کنید.`, 502, true);
-  if (status === 413) return fail("صدا برای سرویس تبدیل بلند بود؛ کوتاه‌تر بگویید.", 502);
-  if (status === 429) return fail("سرویس تبدیل صدا فعلاً درخواست زیادی دارد؛ کمی بعد دوباره امتحان کنید.", 502);
-  return fail(`سرویس تبدیل صدا خطا داد (${status})؛ دوباره امتحان کنید.`, 502);
+  if (status === 401 || status === 403) return fail(tr("سرویس تبدیل صدا کلید را نپذیرفت؛ در تنظیمات ← «تبدیل صدا به متن» کلید درست را بگذارید."), 502, true);
+  if (status === 402) return fail(tr("اعتبار سرویس تبدیل صدا کافی نیست (OpenRouter برای صدا دست‌کم ۰٫۵ دلار می‌خواهد)."), 502, true);
+  if (status === 400 || status === 404 || status === 422) return fail(tr("مدل «{model}» در سرویس تبدیل صدا نیست یا صدا نمی‌پذیرد؛ در تنظیمات ← «تبدیل صدا به متن» مدل را درست کنید.", { model: String(model || "").slice(0, 60) }), 502, true);
+  if (status === 413) return fail(tr("صدا برای سرویس تبدیل بلند بود؛ کوتاه‌تر بگویید."), 502);
+  if (status === 429) return fail(tr("سرویس تبدیل صدا فعلاً درخواست زیادی دارد؛ کمی بعد دوباره امتحان کنید."), 502);
+  return fail(tr("سرویس تبدیل صدا خطا داد ({status})؛ دوباره امتحان کنید.", { status }), 502);
 }
 
 // Gemini models read the clip on /chat/completions as input_audio; every other model id goes to
@@ -102,10 +103,10 @@ export function checkSttConfig(body) {
   try {
     url = new URL(baseUrl);
   } catch {
-    return { error: "آدرس سرویس درست نیست؛ یک آدرس https مثل https://openrouter.ai/api/v1 بگذار." };
+    return { error: tr("آدرس سرویس درست نیست؛ یک آدرس https مثل https://openrouter.ai/api/v1 بگذار.") };
   }
-  if (baseUrl.length > 500 || url.protocol !== "https:") return { error: "آدرس سرویس باید https باشد؛ آدرس https سرویس را بگذار." };
-  if (url.username || url.password) return { error: "نام کاربری یا رمز را در آدرس نگذار؛ کلید را جدا در «کلید» ذخیره کن." };
+  if (baseUrl.length > 500 || url.protocol !== "https:") return { error: tr("آدرس سرویس باید https باشد؛ آدرس https سرویس را بگذار.") };
+  if (url.username || url.password) return { error: tr("نام کاربری یا رمز را در آدرس نگذار؛ کلید را جدا در «کلید» ذخیره کن.") };
   const model = String(body?.model || "").trim().slice(0, 100) || STT_DEFAULTS.model;
   const language = /^[a-z]{2,3}$/.test(String(body?.language || "")) ? body.language : "";
   const proxyUrl = String(body?.proxyUrl || "").trim().slice(0, 300);
@@ -161,7 +162,7 @@ export function createTranscriber({ getKey, config = STT_DEFAULTS, fetchFn = fet
   /** Transcribe audio bytes of a supported MIME type; throws an Error with `.status` / `.broken` on failure. */
   async function transcribe(audioBytes, mimeType = "audio/ogg") {
     const key = getKey();
-    if (!key) throw fail("تبدیل صدا به متن راه نیفتاده؛ در تنظیمات ← «تبدیل صدا به متن» کلیدش را بگذارید.", 503);
+    if (!key) throw fail(tr("تبدیل صدا به متن راه نیفتاده؛ در تنظیمات ← «تبدیل صدا به متن» کلیدش را بگذارید."), 503);
     const type = String(mimeType || "").split(";")[0].trim().toLowerCase();
     if (!Object.hasOwn(EXTENSIONS, type)) throw fail("not an audio recording", 415);
     const bytes = Buffer.isBuffer(audioBytes) ? audioBytes : Buffer.from(audioBytes || []);
@@ -209,7 +210,7 @@ export function createTranscriber({ getKey, config = STT_DEFAULTS, fetchFn = fet
     } catch (error) {
       // Only the error class: its text can carry a host or a header.
       log.error?.(`[stt] request failed: ${error?.name || "error"}`);
-      throw fail(error?.name === "TimeoutError" ? "سرویس تبدیل صدا در ۹۰ ثانیه جواب نداد؛ دوباره امتحان کنید." : "به سرویس تبدیل صدا نرسیدیم (شبکه یا فیلتر)؛ دوباره امتحان کنید.", 502);
+      throw fail(error?.name === "TimeoutError" ? tr("سرویس تبدیل صدا در ۹۰ ثانیه جواب نداد؛ دوباره امتحان کنید.") : tr("به سرویس تبدیل صدا نرسیدیم (شبکه یا فیلتر)؛ دوباره امتحان کنید."), 502);
     }
     if (!res.ok) {
       log.error?.(`[stt] service answered ${res.status}`);
@@ -229,7 +230,7 @@ export function createTranscriber({ getKey, config = STT_DEFAULTS, fetchFn = fet
     const finish = String(choice?.finish_reason ?? "").replace(/[^\w-]/g, "").slice(0, 30);
     if (!body || typeof body !== "object" || body.error || !choice || choice.error || finish === "error") {
       log.error?.("[stt] service answered 200 with an error");
-      throw fail("سرویس تبدیل صدا به‌جای متن خطا برگرداند؛ دوباره امتحان کنید.", 502);
+      throw fail(tr("سرویس تبدیل صدا به‌جای متن خطا برگرداند؛ دوباره امتحان کنید."), 502);
     }
     setBroken(null);
     if (finish && finish !== "stop") log.warn?.(`[stt] transcript ended by ${finish}`);
@@ -247,7 +248,7 @@ export function sttRoutes(api, { getKey, setKey, removeKey, config = STT_DEFAULT
     api.put("/api/stt/key", async (c) => {
       const body = await c.req.json().catch(() => ({}));
       const key = String(body?.key ?? "").trim();
-      if (!key || key.length > 4096 || /\s/.test(key)) return c.json({ error: "کلید درست نیست؛ کلید سرویس را بدون فاصله دوباره بچسبان." }, 400);
+      if (!key || key.length > 4096 || /\s/.test(key)) return c.json({ error: tr("کلید درست نیست؛ کلید سرویس را بدون فاصله دوباره بچسبان.") }, 400);
       setKey(key);
       stt.setBroken(null);
       return c.json(stt.status());
@@ -270,7 +271,7 @@ export function sttRoutes(api, { getKey, setKey, removeKey, config = STT_DEFAULT
   api.post("/api/stt/test", async (c) => {
     const started = Date.now();
     const s = stt.status();
-    if (!s.configured) return c.json({ ok: false, error: "کلید سرویس تبدیل صدا تنظیم نشده است." }, 400);
+    if (!s.configured) return c.json({ ok: false, error: tr("کلید سرویس تبدیل صدا تنظیم نشده است.") }, 400);
     // Tiny valid 16kHz mono silent WAV (44-byte header + 3200 bytes = 0.1s silence) to test real reachability, auth & proxy.
     const pcmLen = 3200;
     const wav = Buffer.alloc(44 + pcmLen);
@@ -292,7 +293,7 @@ export function sttRoutes(api, { getKey, setKey, removeKey, config = STT_DEFAULT
       return c.json({ ok: true, ms, latencyMs: ms, model: s.model, baseUrl: s.baseUrl });
     } catch (error) {
       const ms = Date.now() - started;
-      return c.json({ ok: false, ms, latencyMs: ms, error: error?.message || "تست ناموفق بود" }, 502);
+      return c.json({ ok: false, ms, latencyMs: ms, error: error?.message || tr("تست ناموفق بود") }, 502);
     }
   });
 

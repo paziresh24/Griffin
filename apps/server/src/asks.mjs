@@ -19,6 +19,7 @@ import { randomBytes } from "node:crypto";
 import { maskText } from "./redact.mjs";
 import { consentText } from "./consent-text.mjs";
 import { motherInfo } from "./integrations/mother.mjs";
+import { tr } from "./i18n.mjs";
 
 export const ASK_TOOL = "ask_owner";
 
@@ -73,7 +74,7 @@ const inputSchema = {
     question: {
       type: "string",
       description:
-        "One short question in everyday Persian, the way you would ask a colleague out loud: who wants what, what you would do, OK? — e.g. «خانم تهرانی می‌خوان … ؛ برای این کار باید روی گیت‌وی cilium یه route اضافه کنم. اوکیه؟». No table/column/pod/tool names, IDs or JSON; the detail goes in `detail` or lives in the chat link.",
+        "One short question in everyday Persian, the way you would ask a colleague out loud: who wants what, what you would do, OK? — e.g. «خانم تهرانی می‌خوان … ؛ برای این کار باید روی گیت‌وی cilium یه route اضافه کنم. اوکیه؟». No table/column/pod/tool names, IDs or JSON; the detail goes in `detail` or lives in the chat link.", // i18n-ignore: tool description for model
     },
     detail: {
       type: "string",
@@ -122,7 +123,7 @@ export function toolChoiceQuestion(args) {
 }
 const TOOL_CHOICE_REFUSAL = {
   isError: true,
-  content: [{ type: "text", text: "انتخاب ابزار یا مسیر کار با خودت است، نه با آدم‌ها — بهترین گزینه را بزن و ادامه بده؛ اگر واقعاً مانعی هست، همان مانع را در جواب نهایی بگو." }],
+  content: [{ type: "text", text: "انتخاب ابزار یا مسیر کار با خودت است، نه با آدم‌ها — بهترین گزینه را بزن و ادامه بده؛ اگر واقعاً مانعی هست، همان مانع را در جواب نهایی بگو." }], // i18n-ignore: tool result for model
 };
 
 // Told at the moment it matters: 2026-11-05 the owner answered «first show me», and the agent wrote the
@@ -135,7 +136,7 @@ const OPS_ASK_MS = 30 * 60_000;
 
 // Typed plan approval (config PLAN_APPROVAL): free text on a plan is often a
 // change request, so only these exact words approve.
-const PLAN_APPROVAL_WORDS = new Set(["برو", "تأیید", "مرج کن", "go", "approve"]);
+const PLAN_APPROVAL_WORDS = new Set(["برو", "تأیید", "مرج کن", "go", "approve"]); // i18n-ignore: words that parse answers
 export function isPlanApprovalText(text) {
   return PLAN_APPROVAL_WORDS.has(String(text || "").trim().toLowerCase());
 }
@@ -160,7 +161,7 @@ export function createAsks({ store = null, onSettled = () => {}, log = console, 
   // common filler dropped. The re-asked variants of one approval share its identifiers
   // (MR, 966, finmodel, مرج …) while a genuinely different question does not; and when both
   // questions carry numbers, different numbers mean different changes — never a nag match.
-  const STOP = new Set(["شود", "است", "بود", "میشود", "میکنید", "دوباره", "هنوز", "باز", "برای", "را", "از", "با", "که", "این", "آن", "همان", "بشه", "کن", "کنید", "what", "the"]);
+  const STOP = new Set(["شود", "است", "بود", "میشود", "میکنید", "دوباره", "هنوز", "باز", "برای", "را", "از", "با", "که", "این", "آن", "همان", "بشه", "کن", "کنید", "what", "the"]); // i18n-ignore: stopwords for matching
   function tokens(text) {
     const norm = String(text || "")
       .replace(/[۰-۹]/g, (d) => "۰۱۲۳۴۵۶۷۸۹".indexOf(d))
@@ -209,7 +210,7 @@ export function createAsks({ store = null, onSettled = () => {}, log = console, 
     if (isMemberChat && args.via === "guard") {
       return Promise.resolve({
         answered: false,
-        reason: "این عملیات فقط با مجوز مدیر نصب (Owner) مجاز است و برای حساب کاربر عضو غیرفعال است.",
+        reason: "این عملیات فقط با مجوز مدیر نصب (Owner) مجاز است و برای حساب کاربر عضو غیرفعال است.", // i18n-ignore: reason for the model
       });
     }
     const audience = isMemberChat || args.audience === REQUESTER ? REQUESTER : OWNER;
@@ -243,7 +244,7 @@ export function createAsks({ store = null, onSettled = () => {}, log = console, 
       return Promise.resolve({
         answered: false,
         duplicate: true,
-        reason: `این سؤال ${mins} دقیقه پیش جواب گرفته: «${String(prior.answer?.answer || "").slice(0, 160)}». همان جواب معتبر است و دوباره پرسیدن ممنوع — اگر منظورت همان کار قبلی است، ابزارش را صدا بزن (تأییدش را خود سیستم می‌پوشاند)؛ اگر واقعاً سؤال/تغییر دیگری است، جزئیات متمایزش را واضح بنویس و یک‌بار بپرس.`,
+        reason: `این سؤال ${mins} دقیقه پیش جواب گرفته: «${String(prior.answer?.answer || "").slice(0, 160)}». همان جواب معتبر است و دوباره پرسیدن ممنوع — اگر منظورت همان کار قبلی است، ابزارش را صدا بزن (تأییدش را خود سیستم می‌پوشاند)؛ اگر واقعاً سؤال/تغییر دیگری است، جزئیات متمایزش را واضح بنویس و یک‌بار بپرس.`, // i18n-ignore: reason for the model
       });
     }
     const options = Array.isArray(args.options)
@@ -441,7 +442,7 @@ export function createAsks({ store = null, onSettled = () => {}, log = console, 
     // The options travel with the question: a delegated child's confirm is delivered from its
     // mirror on the root chat, and without them it reached Telegram with no buttons.
     // detail: the literal call (a shell command) the card shows folded under the question.
-    confirm(chatId, { question, options = [{ label: "بله" }, { label: "نه" }], detail = null }) {
+    confirm(chatId, { question, options = [{ label: tr("بله") }, { label: tr("نه") }], detail = null }) {
       // via:"guard" — the guard's own approval flow manages its own repeats (decision cache +
       // unanswered map), so the nag guard must not swallow its questions.
       return enqueue(chatId, String(question || ""), { audience: OWNER, options, via: "guard", detail });

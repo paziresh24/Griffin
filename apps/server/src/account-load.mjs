@@ -10,6 +10,7 @@
 
 import { parsePlanUsage } from "./plan-usage.mjs";
 import { windowWeight } from "./account-balance.mjs";
+import { tr } from "./i18n.mjs";
 
 export const REFRESH_MS = 15 * 60_000;
 const FIRST_DELAY_MS = 30_000;
@@ -92,8 +93,8 @@ export function planLoad(raw, now = Date.now()) {
     };
     const fromRunRows = [];
     if (rawWin && typeof rawWin === "object") {
-      const w5 = rowFromRun(rawWin.five_hour || rawWin.fiveHour || rawWin["5h"], "five_hour", "پنجرهٔ ۵ ساعته");
-      const w7 = rowFromRun(rawWin.seven_day || rawWin.sevenDay || rawWin["7d"], "seven_day", "سهمیهٔ هفتگی");
+      const w5 = rowFromRun(rawWin.five_hour || rawWin.fiveHour || rawWin["5h"], "five_hour", tr("پنجرهٔ ۵ ساعته"));
+      const w7 = rowFromRun(rawWin.seven_day || rawWin.sevenDay || rawWin["7d"], "seven_day", tr("سهمیهٔ هفتگی"));
       if (w5) fromRunRows.push(w5);
       if (w7) fromRunRows.push(w7);
     }

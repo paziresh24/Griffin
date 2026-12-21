@@ -12,6 +12,7 @@ const mcpResult = (value, isError = false) => ({
 // The demo answers in the language of the message: Persian in, Persian out; anything else, English.
 const isFa = (text) => /[\u0600-\u06FF]/.test(String(text || ""));
 const L = (text, en, fa) => (isFa(text) ? fa : en);
+// i18n-ignore-file: fake model replies, already bilingual by the message language (L above)
 
 function script(text) {
   const words = (s) => s.split(/(?<= )/).map((chunk) => ({ type: "text-delta", text: chunk }));

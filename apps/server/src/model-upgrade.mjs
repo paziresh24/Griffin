@@ -16,11 +16,13 @@ const fail = (error) => ({ isError: true, content: [{ type: "text", text: JSON.s
 // and what the cheap model did; this only says who takes over and why.
 export function upgradeNote(reason) {
   const why = String(reason || "").trim();
+  // i18n-ignore-start: note for the model
   return [
     "[ارتقای مدل] مدل سبک این نوبت را به تو سپرد" + (why ? ` — دلیل: ${why}` : "") + ".",
     "همان آخرین پیام بالا را از همان‌جا که مانده کامل انجام بده و جواب نهایی را بنویس؛ کاری را که در این نوبت انجام شده دوباره نکن.",
     "این پیام از طرف هیچ آدمی نیست؛ به آن جواب نده.",
   ].join("\n");
+  // i18n-ignore-end
 }
 
 /**

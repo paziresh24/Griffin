@@ -451,7 +451,7 @@ export function UserMenu({ onNavigate }) {
           >
             {/* «جای بخش‌ها: منوی کاربر»: the sections first (SectionNav.jsx); nothing otherwise. */}
             <SectionMenuItems onPick={() => { setOpen(false); onNavigate?.(); }} rowClass="kc-row" iconClass="size-4 kc-muted" />
-            {PROFILE_ITEMS.filter((item) => item.id !== "logout" && (!member || item.id === "profile")).map(({ id, icon, label }) => (
+            {PROFILE_ITEMS.filter((item) => item.id !== "logout" && (!member || item.id === "profile" || item.id === "language")).map(({ id, icon, label }) => (
               <MenuRow key={id} icon={icon} label={label} onClick={() => { setOpen(false); profileAction(id, { editProfile: () => go("/settings", "account") }); }} />
             ))}
             <div className="my-1 border-t" />

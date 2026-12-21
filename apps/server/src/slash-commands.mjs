@@ -122,5 +122,5 @@ export function expandSlash(text, dir) {
     });
     if (!/\$ARGUMENTS|\$[1-9]/.test(cmd.body)) body = `${body}\n\n${args}`; // no placeholder: append
   }
-  return `[دستور /${cmd.name} از ریپوی این گفتگو — به‌جای پیام شما اجرا می‌شود]\n\n${body}`;
+  return `[دستور /${cmd.name} از ریپوی این گفتگو — به‌جای پیام شما اجرا می‌شود]\n\n${body}`; // i18n-ignore: prompt for the model
 }

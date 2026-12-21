@@ -5,7 +5,7 @@ import { toast } from "sonner";
 import { api } from "../api.js";
 import { loadLevel } from "../host-health.js";
 import { EngineLogo, engineLogoId, engineIconSrc } from "./EngineLogo.jsx";
-import { isRtl, locale, num, t } from "../i18n.js";
+import { isRtl, locale, num, t, tWindow } from "../i18n.js";
 import { clockLabel } from "../elapsed.js";
 
 // The server's live resources (GET /api/host) behind the sidebar's alert line (HostNotice), and the
@@ -225,11 +225,11 @@ export function UsageRing({ chatId, running, provider = null }) {
   const troubleProviders = (usage?.providers || []).filter(
     (p) => !seenProviders.has(p.id) && p.enabled && (p.blocked || p.licenseRequired || p.limitedUntil || ["auth", "credit"].includes(p.state)),
   );
-  const title = [hasContext ? t("پنجرهٔ زمینه {fa}٪", { fa: fa(percent) }) : t("پنجرهٔ زمینه"), worst ? t("سهمیهٔ موتور این گفتگو ({engine} · {label}): {fa}٪", { engine: worst.engine, label: worst.label, fa: fa(worst.pct) }) : null].filter(Boolean).join(" · ");
+  const title = [hasContext ? t("پنجرهٔ زمینه {fa}٪", { fa: fa(percent) }) : t("پنجرهٔ زمینه"), worst ? t("سهمیهٔ موتور این گفتگو ({engine} · {label}): {fa}٪", { engine: worst.engine, label: tWindow(worst.label), fa: fa(worst.pct) }) : null].filter(Boolean).join(" · ");
   return (
     <Popover.Root open={open} onOpenChange={onOpenChange}>
       <Popover.Trigger asChild>
-        <button type="button" className="kc-usage-trigger gap-1 text-muted-foreground hover:text-foreground" aria-label={t("مصرف: {n}٪ از پنجرهٔ زمینه", { n: fa(percent) })} title={t({title})}>
+        <button type="button" className="kc-usage-trigger gap-1 text-muted-foreground hover:text-foreground" aria-label={t("مصرف: {n}٪ از پنجرهٔ زمینه", { n: fa(percent) })} title={title}>
           <svg viewBox="0 0 16 16" className="kc-usage-ring" data-level={level(percent)} aria-hidden>
             <circle cx="8" cy="8" r="6" />
             <circle cx="8" cy="8" r="6" data-fill="" strokeDasharray={`${(percent / 100) * circumference} ${circumference}`} />
@@ -343,7 +343,7 @@ export function UsageRing({ chatId, running, provider = null }) {
                       .map((w, i) => (
                         <div key={i} className="kc-usage-limit">
                           <div className="kc-usage-head">
-                            <span>{w.label}</span>
+                            <span>{tWindow(w.label)}</span>
                             <span className="ltr kc-usage-num">{w.pct == null ? "—" : t("{fa}٪", { fa: fa(w.pct) })}</span>
                           </div>
                           <Bar percent={w.pct} />

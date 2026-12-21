@@ -55,8 +55,8 @@ export function createJobTools({ jobs, targets = () => [], chatId = null, writer
         available.find((t) => String(t.chat) === String(want) || String(t.name).toLowerCase() === q || String(t.integrationName).toLowerCase() === q) ||
         available.find((t) => String(t.name).toLowerCase().includes(q) || String(t.integrationName).toLowerCase().includes(q));
       if (!hit) {
-        const names = available.map((t) => t.name).filter(Boolean).join("، ") || "هیچ گفتگوی وصل‌شده‌ای نیست";
-        throw new TriggerError(`مقصد «${want}» پیدا نشد. وصل‌شده‌ها: ${names}`);
+        const names = available.map((t) => t.name).filter(Boolean).join("، ") || "هیچ گفتگوی وصل‌شده‌ای نیست"; // i18n-ignore: tool result for the model
+        throw new TriggerError(`مقصد «${want}» پیدا نشد. وصل‌شده‌ها: ${names}`); // i18n-ignore: tool result for the model
       }
       resolved.push({ integrationId: hit.integrationId, chat: hit.chat });
     }
@@ -158,9 +158,9 @@ export function createJobTools({ jobs, targets = () => [], chatId = null, writer
       async execute(args) {
         try {
           const current = jobs.get(args?.id);
-          if (!current) return fail("جاب پیدا نشد");
+          if (!current) return fail("جاب پیدا نشد"); // i18n-ignore: tool result for the model
           const job = jobs.update(current.id, inputFromTool(args || {}, current));
-          return job ? ok(summarize(job)) : fail("جاب پیدا نشد");
+          return job ? ok(summarize(job)) : fail("جاب پیدا نشد"); // i18n-ignore: tool result for the model
         } catch (error) {
           return fail(error);
         }
@@ -177,7 +177,7 @@ export function createJobTools({ jobs, targets = () => [], chatId = null, writer
       },
       async execute(args) {
         const id = String(args?.id || "");
-        if (!jobs.get(id)) return fail("جاب پیدا نشد");
+        if (!jobs.get(id)) return fail("جاب پیدا نشد"); // i18n-ignore: tool result for the model
         jobs.remove(id);
         return ok({ ok: true, id });
       },
@@ -193,8 +193,8 @@ export function createJobTools({ jobs, targets = () => [], chatId = null, writer
       },
       async execute(args) {
         const id = String(args?.id || "");
-        if (!jobs.get(id)) return fail("جاب پیدا نشد");
-        if (jobs.isRunning(id)) return fail("این جاب همین حالا در حال اجراست");
+        if (!jobs.get(id)) return fail("جاب پیدا نشد"); // i18n-ignore: tool result for the model
+        if (jobs.isRunning(id)) return fail("این جاب همین حالا در حال اجراست"); // i18n-ignore: tool result for the model
         // Who fired it decides the run's tools as much as who wrote it (jobs/owner-jobs.mjs).
         jobs.run(id, "manual", { by: writer() }).catch(() => {});
         return ok({ started: true, id });

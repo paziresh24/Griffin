@@ -3,6 +3,7 @@
 // messages (kv kept:<chat>), failed «بعداً» notes, and chores the assistant left him (kv ownertasks).
 // Nothing here reads the events table; kv is read by primary-key ranges only.
 
+import { tr } from "./i18n.mjs";
 import { randomBytes } from "node:crypto";
 import { ownerAnswers } from "./asks.mjs";
 import { motherInfo } from "./integrations/mother.mjs";
@@ -72,7 +73,7 @@ function whoOf(store, root) {
     const id = root.caller.slice(5);
     return store.getPeerUser?.(id)?.label || id;
   }
-  if (root.caller === "ops") return "اتاق عملیات";
+  if (root.caller === "ops") return tr("اتاق عملیات");
   return null;
 }
 
@@ -187,7 +188,7 @@ export function buildInbox({ store, asks, isActive = () => false }) {
 export function inboxTool({ store, asks }) {
   return {
     description:
-      "List what is waiting for the owner on his main page right now: questions and approvals from every chain, held Telegram drafts, undelivered messages, failed «بعداً» notes, chores left for him. Read-only. Use it to answer «چی منتظر منه؟» and before asking him something that may already be waiting.",
+      "List what is waiting for the owner on his main page right now: questions and approvals from every chain, held Telegram drafts, undelivered messages, failed «بعداً» notes, chores left for him. Read-only. Use it to answer «چی منتظر منه؟» and before asking him something that may already be waiting.", // i18n-ignore: tool description for model
     inputSchema: { type: "object", properties: {}, additionalProperties: false },
     async execute() {
       const { items } = buildInbox({ store, asks });

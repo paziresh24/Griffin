@@ -5,12 +5,15 @@
 // refused with MissingSessionID, so the caller passes the provider's own extra headers.
 // Pure parser + one fetch; no state here. The engines card, /api/usage and the account-load reader share it.
 import { parsePlanUsage } from "./plan-usage.mjs";
+import { tr } from "./i18n.mjs";
 
+// i18n-dynamic-start
 const WINDOWS = [
   ["rolling", "five_hour", "پنجرهٔ ۵ ساعته"],
   ["weekly", "seven_day", "سهمیهٔ هفتگی"],
   ["monthly", "monthly", "سهمیهٔ ماهانه"],
 ];
+// i18n-dynamic-end
 
 const percent = (v) => {
   const n = Number(v);
@@ -27,7 +30,7 @@ export function parseGoUsage(raw) {
     const w = usage[key];
     const p = w && typeof w === "object" ? percent(w.percent ?? w.used) : null;
     if (p == null) continue;
-    limits[id] = { utilization: p, resets_at: iso(w.resetsAt ?? w.resets_at), label };
+    limits[id] = { utilization: p, resets_at: iso(w.resetsAt ?? w.resets_at), label: tr(label) };
   }
   if (!Object.keys(limits).length) return null;
   // plan-usage.mjs only keeps five_hour/seven_day in `rows`; the monthly one rides along as `extra` rows.

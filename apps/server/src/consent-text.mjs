@@ -1,3 +1,4 @@
+// i18n-ignore-file: word lists that parse replies
 // What an owner's typed reply means for an approval: "yes", "no" or "other", in Persian and English.
 // One reader for every place free text turns into consent (guard.mjs consentOf/isYes/isOwnerOrder,
 // asks.mjs ownerSaidYes, the settings tools' delete confirmations). Each used to carry its own

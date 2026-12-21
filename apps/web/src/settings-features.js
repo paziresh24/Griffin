@@ -26,6 +26,9 @@ export const FEATURE_GROUPS = [
   { id: "stt", label: t("تبدیل صدا به متن"), section: "voice" },
 ];
 
+// The model's thinking levels, named in the UI's language.
+const EFFORT_CHOICES = { low: t("کم"), medium: t("متوسط"), high: t("زیاد"), xhigh: t("بسیار زیاد"), max: t("بیشینه") };
+
 export const FEATURES = [
   { key: "PROMPT_SUGGESTIONS", group: "chat", title: t("پیشنهاد پیام بعدی"), help: t("بعد از هر جواب، پیام بعدی احتمالی شما پیشنهاد می‌شود و با Tab پذیرفته می‌شود. فقط روی Claude کار می‌کند و هر پیشنهاد کمی از سهم مصرف می‌برد."), def: "on" },
   { key: "NEXT_STEP_RETURNS", group: "chat", title: t("برگشتن پیشنهاد وقتی کادر خالی شد"), help: t("با تایپ کردن، پیشنهاد کنار می‌رود. این کلید روشن باشد، وقتی متن را پاک کنید دوباره نشان داده می‌شود؛ مثل Claude Code."), def: "off", requires: "PROMPT_SUGGESTIONS", since: "2026-10-15" },
@@ -81,6 +84,7 @@ export const FEATURES = [
   { key: "COMPACT_EVENTS", group: "upkeep", title: t("فشرده کردن پاسخ‌های قدیمی"), help: t("یک بار، در پس‌زمینه و فقط وقتی کاری در جریان نیست، تکه‌های پاسخ‌های قدیمی در پایگاه داده یکی می‌شوند. گفتگوهای بزرگ سریع‌تر باز می‌شوند و آنچه هر گفتگو نشان می‌دهد عوض نمی‌شود؛ ردیف‌های ذخیره‌شده بازنویسی می‌شوند."), def: "off", since: "2026-10-29", careful: true },
   { key: "LIVE_BROWSER", group: "live", title: t("مرورگر زندهٔ سرور"), help: t("چت‌های خود شما یک Chrome مشترک با صفحه‌نمایش در سندباکس دارند که زنده می‌بینید و با آن کار می‌کنید؛ لاگین‌هایش می‌ماند."), def: "off", since: "2026-10-31" },
   { key: "SIGNATURE", group: "identity", title: t("امضای پیام‌ها"), help: t("زیر پیام‌هایی که دستیار می‌فرستد می‌آید. {name} نام دستیار، {owner} نام شما و {product} نام محصول است؛ مثلاً «— {name}، دستیار {owner} · {product}».") },
+  { key: "LANGUAGE", group: "identity", title: t("زبان پیش‌فرض نصب"), help: t("پیام‌های سرور و تلگرام، و صفحهٔ کسی که خودش زبانی انتخاب نکرده، به این زبان است. هر کس از منوی کاربر زبان خودش را عوض می‌کند. اولین راه‌اندازی از منطقهٔ زمانی سرور و زبان مرورگر تعیینش می‌کند."), def: "fa", choices: { fa: "فارسی", en: "English" }, since: "2026-12-21" }, // i18n-ignore (language names)
   { key: "PUBLIC_URL", group: "identity", title: t("آدرس عمومی"), help: t("برای لینک نمودار و فایل در پیام‌رسان‌ها."), restart: true },
   { key: "GIT_NAME", group: "git", title: t("نام شما برای کامیت‌ها"), help: t("با ایمیل کامیت کامل می‌شود. خالی: کامیت‌ها با نام دستیار ساخته می‌شوند.") },
   { key: "GIT_EMAIL", group: "git", title: t("ایمیل شما برای کامیت‌ها"), help: t("همراه با نام کامیت.") },
@@ -92,12 +96,12 @@ export const FEATURES = [
   { key: "GLM_FALLBACK_MODEL", group: "models", title: t("مدل جایگزین موتور OpenAI-compatible"), help: t("وقتی موتور OpenAI-compatible پر شد، این مدل Claude جایش را می‌گیرد.") },
   { key: "PEER_PROVIDER", group: "models", title: t("ایجنت همکاران: حساب موتور"), help: t("حسابی که ایجنت همکاران روی شبکه با آن کار می‌کنند. خالی: مثل پروفایل ایجنت.") },
   { key: "PEER_MODEL", group: "models", title: t("ایجنت همکاران: مدل شروع"), help: t("مدلی که ایجنت همکاران با آن شروع می‌کنند.") },
-  { key: "PEER_EFFORT", group: "models", title: t("ایجنت همکاران: میزان فکر"), help: t("میزان فکر ایجنت همکاران روی شبکه.") },
+  { key: "PEER_EFFORT", group: "models", title: t("ایجنت همکاران: میزان فکر"), help: t("میزان فکر ایجنت همکاران روی شبکه."), choices: EFFORT_CHOICES },
   { key: "UPGRADE_MODEL", group: "models", title: t("مدل ارتقا برای کار واقعی"), help: t("اگر پیام همکار واقعاً کار بود، همان نوبت و همان session به این مدل قوی‌تر می‌رود و پیام بعدی با مدل شروع برمی‌گردد. مثلاً opus. خالی: خاموش. فقط حساب‌های Claude.") },
-  { key: "UPGRADE_EFFORT", group: "models", title: t("میزان فکر بعد از ارتقا"), help: t("خالی: پیش‌فرض مدل.") },
+  { key: "UPGRADE_EFFORT", group: "models", title: t("میزان فکر بعد از ارتقا"), help: t("خالی: پیش‌فرض مدل."), choices: EFFORT_CHOICES },
   { key: "TEAM_PROVIDER", group: "models", title: t("رشته‌های همکاران: حساب موتور"), help: t("حسابی که رشته‌های همکاران با آن اجرا می‌شوند.") },
   { key: "TEAM_MODEL", group: "models", title: t("رشته‌های همکاران: مدل"), help: t("مدل رشته‌های همکاران.") },
-  { key: "TEAM_EFFORT", group: "models", title: t("رشته‌های همکاران: میزان فکر"), help: t("میزان فکر رشته‌های همکاران.") },
+  { key: "TEAM_EFFORT", group: "models", title: t("رشته‌های همکاران: میزان فکر"), help: t("میزان فکر رشته‌های همکاران."), choices: EFFORT_CHOICES },
   { key: "TEAM_SUB_PROVIDER", group: "models", title: t("زیرکارهای همکار: حساب موتور"), help: t("حسابی که زیرکارهای رشتهٔ همکار با آن اجرا می‌شوند.") },
   { key: "TEAM_SUB_MODEL", group: "models", title: t("زیرکارهای همکار: مدل"), help: t("مدل زیرکارهای رشتهٔ همکار.") },
   { key: "WEB_SEARCH_URL", group: "web", title: t("آدرس SearXNG"), help: t("آدرس SearXNG خودتان برای جستجو، مثل https://searx.example.com/search. خالی: DuckDuckGo بدون کلید.") },

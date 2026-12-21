@@ -1,3 +1,4 @@
+import { tr } from "../i18n.mjs";
 import { MAX_AUDIO_BYTES } from "../stt.mjs";
 
 const VOICE_CACHE_KV = "tg:voice-cache";
@@ -70,13 +71,13 @@ export async function transcribeTelegramMessage({ client, message, peerId = "", 
   const cached = fresh ? null : cache?.get(peerId, msgId);
   if (cached !== null && cached !== undefined) return { ok: true, text: cached, cached: true };
   if (Number(message.document?.size || 0) > maxBytes) {
-    return { ok: false, reason: "too_large", status: 413, error: "این پیام صوتی بزرگ‌تر از ۱۵ مگابایت است." };
+    return { ok: false, reason: "too_large", status: 413, error: tr("این پیام صوتی بزرگ‌تر از ۱۵ مگابایت است.") };
   }
   if (typeof transcribe !== "function") {
-    return { ok: false, reason: "unconfigured", status: 503, error: "تبدیل صدا به متن راه نیفتاده؛ در تنظیمات ← «تبدیل صدا به متن» کلیدش را بگذارید." };
+    return { ok: false, reason: "unconfigured", status: 503, error: tr("تبدیل صدا به متن راه نیفتاده؛ در تنظیمات ← «تبدیل صدا به متن» کلیدش را بگذارید.") };
   }
   if (!client || typeof client.downloadMedia !== "function") {
-    return { ok: false, reason: "no_client", status: 503, error: "اکانت تلگرام وصل نیست." };
+    return { ok: false, reason: "no_client", status: 503, error: tr("اکانت تلگرام وصل نیست.") };
   }
 
   const dedupKey = msgId != null ? `${String(peerId || "")}:${Number(msgId)}` : null;
@@ -85,13 +86,13 @@ export async function transcribeTelegramMessage({ client, message, peerId = "", 
   const task = (async () => {
     try {
       const buf = await client.downloadMedia(message, {});
-      if (!buf?.length) return { ok: false, reason: "empty", status: 404, error: "فایل صوتی پیدا نشد." };
+      if (!buf?.length) return { ok: false, reason: "empty", status: 404, error: tr("فایل صوتی پیدا نشد.") };
       const text = String((await transcribe(Buffer.from(buf), voiceMimeType(message))) || "").trim();
       cache?.set(peerId, msgId, text);
       return { ok: true, text, cached: false };
     } catch (error) {
       log.warn?.(`[tg-voice] transcribe failed (${peerId}/${msgId ?? "?"}): ${error?.message || "error"}`);
-      return { ok: false, reason: "failed", status: error?.status || 502, error: error?.message || "تبدیل ویس به متن انجام نشد." };
+      return { ok: false, reason: "failed", status: error?.status || 502, error: error?.message || tr("تبدیل ویس به متن انجام نشد.") };
     } finally {
       if (dedupKey) inFlight.delete(dedupKey);
     }
