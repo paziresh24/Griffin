@@ -27,7 +27,7 @@ export const FEATURE_GROUPS = [
 ];
 
 // The model's thinking levels, named in the UI's language.
-const EFFORT_CHOICES = { low: t("کم"), medium: t("متوسط"), high: t("زیاد"), xhigh: t("بسیار زیاد"), max: t("بیشینه") };
+const EFFORT_CHOICES = { low: "Low", medium: "Medium", high: "High", xhigh: "Extra high", max: "Max" }; // English in both languages
 
 export const FEATURES = [
   { key: "PROMPT_SUGGESTIONS", group: "chat", title: t("پیشنهاد پیام بعدی"), help: t("بعد از هر جواب، پیام بعدی احتمالی شما پیشنهاد می‌شود و با Tab پذیرفته می‌شود. فقط روی Claude کار می‌کند و هر پیشنهاد کمی از سهم مصرف می‌برد."), def: "on" },
@@ -133,9 +133,9 @@ export const FEATURES = [
   { key: "TELEGRAM_BOT_VOICE_STT", group: "stt", title: t("تبدیل خودکار ویس ربات"), help: t("پیام‌های صوتی دریافتی در ربات تلگرام/بله به متن تبدیل شوند."), def: "on" },
   { key: "ORCHESTRATOR", group: "models", title: t("هماهنگ‌کنندهٔ چندایجنتی (Orchestrator)"), help: t("کارهای پیچیده را بین زیرکارگرهای موازی تقسیم و جمع‌بندی می‌کند."), def: "on" },
   { key: "AGY_ORCH_PLANNER", group: "models", title: t("Antigravity: مدل برنامه‌ریز (Planner)"), help: t("برای مدل‌های «Orchestrator» در Antigravity، مدل برنامه‌ریز را مشخص می‌کند؛ مثلاً gemini-4-neon. خالی یعنی پیش‌فرض خود agy. فهرست مدل‌ها با «agy models»؛ با نخستین پیام بعد از تغییر اعمال می‌شود."), since: "2026-12-19" },
-  { key: "AGY_ORCH_PLANNER_EFFORT", group: "models", title: t("Antigravity: سطح تلاش Planner"), help: t("میزان تلاش مدل برنامه‌ریز در Orchestrator. خالی یعنی پیش‌فرض agy."), requires: "AGY_ORCH_PLANNER", since: "2026-12-19", choices: { low: t("کم"), medium: t("متوسط"), high: t("زیاد"), xhigh: t("خیلی زیاد") } },
+  { key: "AGY_ORCH_PLANNER_EFFORT", group: "models", title: t("Antigravity: سطح تلاش Planner"), help: t("میزان تلاش مدل برنامه‌ریز در Orchestrator. خالی یعنی پیش‌فرض agy."), requires: "AGY_ORCH_PLANNER", since: "2026-12-19", choices: { low: "Low", medium: "Medium", high: "High", xhigh: "Extra high" } },
   { key: "AGY_ORCH_EXECUTOR", group: "models", title: t("Antigravity: مدل اجراکننده (Executor)"), help: t("برای مدل‌های «Orchestrator» در Antigravity، مدل اجراکننده را مشخص می‌کند؛ مثلاً gemini-helium. خالی یعنی پیش‌فرض خود agy."), since: "2026-12-19" },
-  { key: "AGY_ORCH_EXECUTOR_EFFORT", group: "models", title: t("Antigravity: سطح تلاش Executor"), help: t("میزان تلاش مدل اجراکننده در Orchestrator. خالی یعنی پیش‌فرض agy."), requires: "AGY_ORCH_EXECUTOR", since: "2026-12-19", choices: { low: t("کم"), medium: t("متوسط"), high: t("زیاد"), xhigh: t("خیلی زیاد") } },
+  { key: "AGY_ORCH_EXECUTOR_EFFORT", group: "models", title: t("Antigravity: سطح تلاش Executor"), help: t("میزان تلاش مدل اجراکننده در Orchestrator. خالی یعنی پیش‌فرض agy."), requires: "AGY_ORCH_EXECUTOR", since: "2026-12-19", choices: { low: "Low", medium: "Medium", high: "High", xhigh: "Extra high" } },
   { key: "WORKER_MODELS", group: "models", title: t("مدل‌های زیرکارگر (Workers)"), help: t("فهرست مدل‌های مجاز برای زیرکارهای موازی هماهنگ‌کننده (اختیاری).") },
   { key: "SUBAGENT_MODEL", group: "models", title: t("مدل پیش‌فرض زیرایجنت‌های Claude"), help: t("مدل سبک پیش‌فرض (مثلاً haiku) برای زیرایجنت‌های Agent در Claude Code تا مدل‌های قوی مثل Opus و Sonnet کارهای جمع‌آوری داده را سریع و ارزان واگذار کنند. off یعنی همان مدل والد.") },
 ];

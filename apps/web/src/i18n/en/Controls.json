@@ -137,5 +137,8 @@
   "همهٔ مدل‌ها": "All models",
   "همهٔ مدل‌های در دسترس با دسته‌بندی سطح و کاربرد": "All available models grouped by level & use case",
   "· برای انتخاب، روی یک مدل بزنید": "· tap a model to use it",
-  "ثابت": "Fixed"
+  "ثابت": "Fixed",
+  "فعلاً با": "Running on",
+  "هم‌رده": "Same tier",
+  "مدل دیگر": "Different model"
 }
