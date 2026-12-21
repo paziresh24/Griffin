@@ -3936,7 +3936,7 @@ const runner = createRunner({
     // that override every rule above («بدون پرسیدن», a full-access grant).
     // Claude Code lists its skills by itself; every other engine reads them through `skill`.
     const skillsBlock = !usingClaudeCode && SKILL_TOOL in filtered ? skillsPromptBlock(listSkills({ userDir: access.asOwner ? USER_SKILLS_DIR : null })) : "";
-    const knowledge = knowledgeBlock(ruleOptions);
+    const knowledgeText = knowledgeBlock(ruleOptions);
     const rules =
       buildRules({ ...ruleOptions, knowledgeRoot: null }) +
       sharedContext +
@@ -3944,7 +3944,7 @@ const runner = createRunner({
       (mother ? motherContext(mother.name) : desk ? globalContext() : "") +
       (inboxChat ? INBOX_PROMPT : "") +
       (RUN_WORKERS_TOOL in filtered ? ORCHESTRATOR_NOTE : "") +
-      knowledge +
+      knowledgeText +
       (repoContext ? `\n\n${repoRules(repoContext)}` : "") +
       workDirLine +
       relatedRules(relatedOpen, channelOf(store, chat)) +
@@ -3955,7 +3955,7 @@ const runner = createRunner({
       (ownerBypass ? BYPASS_NOTE : "");
     // What each turn sends besides the messages, for the /context breakdown of engines that count none
     // themselves (app.mjs): memory = the owner's CLAUDE.md/memory and the knowledge notes.
-    const memory = estimateTextTokens(sharedContext) + estimateTextTokens(knowledge);
+    const memory = estimateTextTokens(sharedContext) + estimateTextTokens(knowledgeText);
     const skills = estimateTextTokens(skillsBlock);
     contextParts.set(chat.id, {
       system_prompt: Math.max(0, estimateTextTokens(rules) - memory - skills),
