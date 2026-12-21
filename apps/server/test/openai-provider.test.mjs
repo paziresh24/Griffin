@@ -165,6 +165,19 @@ describe("openai-compatible provider", () => {
     assert.equal(health.status, 200);
   });
 
+  it("carries each model's window from /models (OpenRouter context_length), not the family table", async () => {
+    // Owner 2026-12-21: DeepSeek V4.1 Flash on OpenRouter is 1M; Griffin showed 128k (the DeepSeek family row).
+    mock.on((req) =>
+      req.url === "/v1/models"
+        ? { body: { data: [{ id: "deepseek/deepseek-v4.1-flash-1214", context_length: 1048576 }, { id: "x/y", top_provider: { context_length: 64000 } }, { id: "no/size" }] } }
+        : { status: 404 },
+    );
+    const models = await providerFor(baseUrl).listModels();
+    assert.equal(models.find((m) => m.id === "deepseek/deepseek-v4.1-flash-1214").contextWindow, 1048576);
+    assert.equal(models.find((m) => m.id === "x/y").contextWindow, 64000);
+    assert.equal("contextWindow" in models.find((m) => m.id === "no/size"), false);
+  });
+
   it("a refused key is unhealthy (but reachable: it has a status), and reports missing config", async () => {
     mock.on(() => ({ status: 401, body: { error: { message: "bad key" } } }));
     const provider = providerFor(baseUrl);

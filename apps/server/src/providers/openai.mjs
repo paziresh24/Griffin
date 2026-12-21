@@ -264,6 +264,9 @@ export function createOpenAIProvider({
   const limiter = rateLimiter || createAdaptiveLimiter();
   const sessions = new Map(); // agentId -> { messages: [] } (OpenAI messages; system rebuilt per send)
   const keys = Array.isArray(apiKeys) ? parseApiKeys(apiKeys) : parseApiKeys(apiKey);
+  // Each model's window as the endpoint's own /models lists it (OpenRouter: context_length), so a
+  // DeepSeek V4.1 Flash reads 1M instead of the family table's 128k. The owner's number still wins.
+  const listedWindows = new Map();
   const poolEntries = Array.isArray(fallbackPool)
     ? fallbackPool
         .map((entry) => {
@@ -1129,7 +1132,7 @@ export function createOpenAIProvider({
             if (!hasAnyKeyOrAnon()) throw new Error("OpenAI API key missing");
             if (!root && !poolEntries.length) throw new Error("OpenAI base url missing");
             const modelId = sendOptions.model?.id || options?.model?.id || defaultModel;
-            const windowTokens = modelContextWindow({ model: modelId, configWindow: configuredWindow(contextWindows, modelId), envWindow: process.env.GRIFFIN_CONTEXT_WINDOW });
+            const windowTokens = modelContextWindow({ model: modelId, configWindow: configuredWindow(contextWindows, modelId) || listedWindows.get(modelId), envWindow: process.env.GRIFFIN_CONTEXT_WINDOW });
             const effectiveClearAt = Math.min(clearAtTokens, Math.max(20_000, Math.floor(windowTokens * 0.35)));
             const effectiveCompactAt = Math.min(compactAtTokens, Math.max(40_000, Math.floor(windowTokens * 0.65)));
             // xhigh/max are Claude levels; an OpenAI-style endpoint gets its own top level unless allowXhigh is enabled (e.g. Gemini 4 Hydrogen).
@@ -1545,7 +1548,9 @@ export function createOpenAIProvider({
             (freeOnlyModels ? filtered : rawList).map((m) => {
               const id = String(m.id);
               const more = /(?:^|\/)glm-.*(?:flash|air|lite)/i.test(id);
-              return { id, name: String(m.name || m.id), provider: PROVIDER_OPENAI, ...(more ? { more: true } : {}) };
+              const size = Math.floor(Number(m.context_length || m.top_provider?.context_length || m.context_window || 0));
+              if (size > 0) listedWindows.set(id, size);
+              return { id, name: String(m.name || m.id), provider: PROVIDER_OPENAI, ...(more ? { more: true } : {}), ...(size > 0 ? { contextWindow: size } : {}) };
             }),
           );
           if (!curated.length) return remote;
