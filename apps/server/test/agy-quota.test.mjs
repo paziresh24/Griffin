@@ -1,6 +1,10 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { agyExhausted, agyFamilyOf, agyUsageError, agyUsageWindows, parseAgyUsage, readAgyUsage } from "../src/agy-quota.mjs";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { agyExhausted, agyFamilyOf, agyUsageError, agyUsageRows, agyUsageWindows, parseAgyUsage, readAgyUsage } from "../src/agy-quota.mjs";
+import { agyDirs, agyPoolOfBanner, createAgyAcpProvider } from "../src/providers/agy-acp.mjs";
 import { pickRoute } from "../src/plan-fallback.mjs";
 
 const SAMPLE = [
@@ -62,6 +66,51 @@ describe("agy quota pools", () => {
     assert.equal(await readAgyUsage({ bin: "agy", run: bad, key: "t-fail", cacheMs: 0 }), null);
     assert.match(agyUsageError("t-fail"), /Eligibility check failed/);
     assert.ok(await readAgyUsage({ bin: "agy", run: bad, key: "t-fail" })); // inside the cache window the good reading answers
+  });
+});
+
+describe("an account's usage on its card", () => {
+  it("gives the Claude card's rows for both pools, and the pool a quota banner names", () => {
+    const rows = agyUsageRows(parseAgyUsage(SAMPLE));
+    assert.equal(rows.length, 4);
+    assert.deepEqual(rows.map((r) => r.family), ["gemini", "gemini", "claude", "claude"]);
+    const spent = rows.find((r) => r.family === "gemini" && r.percent === 100);
+    assert.equal(spent.resetsAt, "2026-12-20T10:30:48.000Z");
+    assert.equal(rows.find((r) => r.family === "claude").resetsAt, null, "1970 = window not started");
+    assert.equal(agyPoolOfBanner("⚠ Third-party quota reached. Please switch to Gemini models or upgrade your subscription to increase your limits. Resets in 142h6m47s."), "claude");
+    assert.equal(agyPoolOfBanner("⚠ Individual quota reached. Please upgrade your subscription to increase your limits. Resets in 3h7m1s."), "gemini");
+  });
+
+  it("reads usage only for the Google login the card holds now, never a removed or earlier one", async () => {
+    const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), "agy-usage-"));
+    const env = { ...process.env, GRIFFIN_DATA: dataDir };
+    const id = "openai-antigravity9";
+    const tokenFile = path.join(agyDirs(id, env).home, ".gemini", "antigravity-cli", "antigravity-oauth-token");
+    const signIn = (email) => {
+      fs.mkdirSync(path.dirname(tokenFile), { recursive: true });
+      fs.writeFileSync(tokenFile, JSON.stringify({ id_token_email: email }));
+    };
+    let calls = 0;
+    const runUsage = (_b, _a, _o, cb) => { calls += 1; cb(null, SAMPLE, ""); return {}; };
+    const p = createAgyAcpProvider({ id, dataDir, env, runUsage });
+    try {
+      assert.equal((await p.usage()).quotaUnavailable, true, "not signed in: nothing to read");
+      assert.equal(calls, 0, "…and agy is not even run");
+      signIn("old@example.com");
+      const first = await p.usage({ fresh: true });
+      assert.equal(first.rows.length, 4);
+      assert.equal((await p.usage({ peek: true })).rows.length, 4, "peek answers from the last reading");
+      assert.equal(calls, 1, "…without running agy");
+      // Another Google account signs in on the same card: the old reading is not its reading.
+      signIn("new@example.com");
+      assert.equal((await p.usage({ peek: true })).quotaUnavailable, true);
+      // Removed (forgetUsage) and made again with the first login: it starts with no reading.
+      p.forgetUsage();
+      signIn("old@example.com");
+      assert.equal((await p.usage({ peek: true })).quotaUnavailable, true);
+    } finally {
+      fs.rmSync(dataDir, { recursive: true, force: true });
+    }
   });
 });
 

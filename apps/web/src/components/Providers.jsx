@@ -548,11 +548,11 @@ function EngineCard({ p, groupSiblings = 0, presets, claudeEndpoints, editing, o
     setLoadingUsage(true);
     try {
       const r = await api(`/api/providers/${p.id}/usage`, { method: "POST" });
-      if (r?.usage) {
+      if (r?.usage && !r.usage.quotaUnavailable) {
         setUsage(r.usage);
         toast.success(t("سهمیه به‌روزرسانی شد"));
       } else {
-        toast.message(t("اطلاعات سهمیه برای این حساب در دسترس نبود"));
+        toast.message(t("اطلاعات سهمیه برای این حساب در دسترس نبود"), r?.usage?.error ? { description: r.usage.error } : undefined);
       }
     } catch (e) {
       toast.error(e.message);
@@ -596,6 +596,7 @@ function EngineCard({ p, groupSiblings = 0, presets, claudeEndpoints, editing, o
     p.state === "credit" ||
     p.state === "auth" ||
     p.state === "limited" ||
+    Boolean(p.limitedPools) ||
     (!probe && p.enabled && p.hasKey && p.health && !p.health.ok)
   );
   const actionBtn = "press inline-flex items-center gap-1.5 rounded-lg border bg-background px-2.5 py-1.5 text-xs font-medium text-foreground/90 transition-colors hover:bg-muted disabled:opacity-50";
@@ -788,7 +789,7 @@ function EngineCard({ p, groupSiblings = 0, presets, claudeEndpoints, editing, o
           )}
 
           {/* Claude 5h & 7d quota bars */}
-          {isPlainClaude && p.enabled && p.hasKey ? (
+          {(isPlainClaude || p.plan === "antigravity") && p.enabled && p.hasKey ? (
             <div className="border-t border-border/50 pt-2.5">
               {usage?.rows?.length ? (
                 <div className="space-y-2">

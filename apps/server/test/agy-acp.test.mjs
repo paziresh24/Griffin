@@ -183,6 +183,31 @@ describe("agy-acp provider", () => {
     assert.equal(agyReplyError(`The error you quoted is: ${banner}`, { sawThought: true }), null);
   });
 
+  it("turns agy's quota banner at the end of a turn into a plan-limit error with its pool and reset, also after tools", async () => {
+    const p = createAgyAcpProvider({ id: idOf("openai-banner"), dataDir, spawnImpl, env, settle: { debounceMs: 50, quietLimitMs: 500, unlearnedLimitMs: 100, pollMs: 10 } });
+    const cases = [
+      ["BANNER_AFTER_TOOLS", "claude", 142 * 3600_000, "The build is still running."],
+      ["BANNER_INLINE", "gemini", 3 * 3600_000, "Half an answer.\n"],
+    ];
+    for (const [prompt, pool, aboutMs, shown] of cases) {
+      const deltas = [];
+      const before = Date.now();
+      const res = await (await p.create({ customTools: tools }).send(prompt, { onDelta: (d) => deltas.push(d.update) })).wait();
+      assert.equal(res.status, "error", prompt);
+      assert.equal(res.error.code, "plan_limit");
+      assert.equal(res.error.pool, pool);
+      assert.match(res.error.message, /^⚠ (Third-party|Individual) quota reached/);
+      assert.ok(res.error.resetsAt > before + aboutMs && res.error.resetsAt < before + aboutMs + 3600_000, prompt);
+      // The answer before it stays; the banner itself never becomes assistant text.
+      assert.equal(deltas.filter((d) => d.type === "text-delta").map((d) => d.text).join(""), shown);
+    }
+    // A ⚠ line the model writes itself, with more answer after it, is text.
+    const deltas = [];
+    const ok = await (await p.create({ customTools: tools }).send("WARN_IN_ANSWER", { onDelta: (d) => deltas.push(d.update) })).wait();
+    assert.equal(ok.status, "finished", JSON.stringify(ok));
+    assert.equal(deltas.filter((d) => d.type === "text-delta").map((d) => d.text).join(""), "Steps:\n⚠ back up first\n⚠ The rate limit of your API is 10 req/s; stay under it. Then deploy.");
+  });
+
   it("keeps a license refusal distinct from a quota error, including at sign-in", async () => {
     for (const step of ["prompt", "authenticate"]) {
       const p = createAgyAcpProvider({ id: idOf(`openai-license-${step}`), dataDir, spawnImpl: spawnWith({ FAKE_SIGNED_IN: "1", FAKE_LICENSE_AT: step }), env });

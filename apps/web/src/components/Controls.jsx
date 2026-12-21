@@ -412,7 +412,18 @@ export function familyOf(info, id) {
   const host = hostOf(info.baseUrl);
   return !host || host === "openai.com" ? "openai" : host;
 }
-const limitedNow = (info) => Boolean(info?.limitedUntil && info.limitedUntil > Date.now());
+// When the account (or, for an Antigravity model, its quota pool: server `limitedPools`, model row `pool`) opens again; 0 = open now.
+const limitUntil = (info, m = null) => {
+  const until = Math.max(info?.limitedUntil || 0, (m?.pool && info?.limitedPools?.[m.pool]) || 0);
+  return until > Date.now() ? until : 0;
+};
+const limitedNow = (info, m = null) => limitUntil(info, m) > 0;
+// An account with one pool spent still runs the other's models: its row says which pool waits, and until when.
+const poolNote = (info) =>
+  Object.entries(info?.limitedPools || {})
+    .filter(([, until]) => until > Date.now())
+    .map(([pool, until]) => t("سقف {pool} پر تا {time}", { pool: pool === "claude" ? t("Claude و GPT") : "Gemini", time: untilText(until) }))
+    .join(" · ") || null;
 const brokenInfo = (info) => Boolean(info?.blocked || info?.licenseRequired || info?.state === "auth" || info?.state === "credit");
 const accountIssueTag = (info) => {
   if (!info) return null;
@@ -621,7 +632,7 @@ export function ModelPicker({ model, onChange, agent = "griffin", compact = fals
   };
   const isBroken = (id) => bad.has(id) || brokenInfo(infoOf(id));
   // Runs now: on, with a key, not blocked/broken, and not at its plan limit.
-  const usable = (id) => ready(id) && !isBroken(id) && !limitedNow(infoOf(id));
+  const usable = (id, m = null) => ready(id) && !isBroken(id) && !limitedNow(infoOf(id), m);
   const families = [];
   for (const id of [...new Set([...accounts.map((a) => a.id), ...models.map((m) => m.provider)])]) {
     const key = familyOf(infoOf(id), id);
@@ -663,9 +674,9 @@ export function ModelPicker({ model, onChange, agent = "griffin", compact = fals
       }
     }
     return [...byId.values()].map((e) => {
-      const target = e.has.includes(sel) && usable(sel) ? sel : e.has.find(usable) || null;
-      const waiting = target ? [] : e.has.filter((id) => ready(id) && !isBroken(id) && limitedNow(infoOf(id)));
-      const until = waiting.length ? Math.min(...waiting.map((id) => infoOf(id).limitedUntil)) : null;
+      const target = e.has.includes(sel) && usable(sel, e.m) ? sel : e.has.find((id) => usable(id, e.m)) || null;
+      const waiting = target ? [] : e.has.filter((id) => ready(id) && !isBroken(id) && limitedNow(infoOf(id), e.m));
+      const until = waiting.length ? Math.min(...waiting.map((id) => limitUntil(infoOf(id), e.m))) : null;
       const selected = Boolean(model) && pinnedId === e.id && e.has.includes(pinnedAccount);
       return { ...e, target, until, selected, name: humanModelName(e.m, f.key) };
     });
@@ -888,6 +899,7 @@ export function ModelPicker({ model, onChange, agent = "griffin", compact = fals
         const info = infoOf(id);
         const can = usable(id);
         const reason = accountIssueTag(info) || (bad.has(id) ? t("کلید این موتور رد شده است") : limitedNow(info) ? t("سقف پر تا {time}", { time: untilText(info.limitedUntil) }) : null);
+        const pools = can ? poolNote(info) : null;
         return (
           <button
             key={id}
@@ -905,6 +917,7 @@ export function ModelPicker({ model, onChange, agent = "griffin", compact = fals
             <span aria-hidden className={`size-2 shrink-0 rounded-full ${dot(id)}`} />
             <span className={`min-w-0 flex-1 truncate text-start ${can ? "" : "text-muted-foreground/60"}`}><span className="ltr">{accountName(id, accounts, models)}</span></span>
             {!can && reason ? <span className={tag}>{reason}</span> : null}
+            {pools ? <span className={tag}>{pools}</span> : null}
             {id === browse ? <Check className="size-4 shrink-0 text-primary" /> : null}
           </button>
         );

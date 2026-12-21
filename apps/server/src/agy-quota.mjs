@@ -56,6 +56,10 @@ export function agyUsageWindows(parsed) {
   return rows;
 }
 
+/** The same windows as the Claude card's bars (Providers.jsx UsageBar): { id, label, percent, resetsAt }. */
+export const agyUsageRows = (parsed) =>
+  agyUsageWindows(parsed).map((w) => ({ id: `${w.family}.${w.label}`, label: w.label, percent: w.used, resetsAt: w.resetAt ? new Date(w.resetAt).toISOString() : null, family: w.family }));
+
 /** Pools with a spent window and when the pool opens again (a spent weekly window outlasts a spent five-hour one). */
 export function agyExhausted(parsed, now = Date.now()) {
   const out = {};
@@ -72,9 +76,15 @@ const cache = new Map(); // key -> { at, value }
 const failures = new Map(); // key -> why the last reading failed (agy's own line, e.g. the eligibility check)
 export const agyUsageError = (key) => failures.get(key) || null;
 export const agyUsageSeenAt = (key) => cache.get(key)?.at || 0;
-/** Reads one account's pools. `run` is the same signature as child_process.execFile; cached briefly because the engines page polls. */
-export function readAgyUsage({ bin, env, cwd, run = execFile, timeoutMs = 25_000, cacheMs = 16 * 60_000, key = null, now = Date.now() } = {}) {
+/**
+ * Reads one account's pools. `run` is the same signature as child_process.execFile; cached briefly because the engines page polls.
+ * `peek` answers from the last reading only (any age), never running agy: the Engines page payload uses it.
+ * The key names the account AND the Google login it holds (agy-acp.mjs), so a removed account or an earlier
+ * login on the same card never lends its reading to the one there now (owner 2026-12-21).
+ */
+export function readAgyUsage({ bin, env, cwd, run = execFile, timeoutMs = 25_000, cacheMs = 16 * 60_000, key = null, now = Date.now(), peek = false } = {}) {
   const hit = key && cache.get(key);
+  if (peek) return Promise.resolve(hit?.value || null);
   if (hit && now - hit.at < cacheMs) return Promise.resolve(hit.value);
   return new Promise((resolve) => {
     let child;
@@ -93,4 +103,7 @@ export function readAgyUsage({ bin, env, cwd, run = execFile, timeoutMs = 25_000
     }
   });
 }
-export const forgetAgyUsage = (key) => cache.delete(key);
+/** Drops every reading of an account (any login): on removal and on a new sign-in. */
+export function forgetAgyUsage(prefix) {
+  for (const map of [cache, failures]) for (const key of [...map.keys()]) if (key === prefix || key.startsWith(`${prefix}:`)) map.delete(key);
+}
