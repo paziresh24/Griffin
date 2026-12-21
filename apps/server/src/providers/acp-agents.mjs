@@ -2,7 +2,7 @@ import path from "node:path";
 import { genv } from "../env.mjs";
 import { tr } from "../i18n.mjs";
 import { PROVIDER_OPENAI, SECURITY_TRUSTED } from "./ids.mjs";
-import { createAcpAuth, createAcpProvider, removeAcpState } from "./acp-core.mjs";
+import { acpDirs, createAcpAuth, createAcpProvider, removeAcpState } from "./acp-core.mjs";
 import { installAgent, loadRegistry, pickDistribution } from "./acp-registry.mjs";
 import { KIMI_QUIRKS } from "./kimi-acp.mjs";
 
@@ -132,6 +132,10 @@ export function createAcpRegistryProvider({
     create: (options = {}) => lazyAgent(options.agentId || null, options),
     resume: (agentId_, options = {}) => lazyAgent(agentId_, options),
     resetSession: () => {},
+    // An agent whose plan quota can be read without a model call (Kimi: readKimiUsage) answers usage(); the rest have none.
+    ...(ACP_AGENT_QUIRKS[agentId]?.readUsage
+      ? { usage: () => ACP_AGENT_QUIRKS[agentId].readUsage({ home: acpDirs({ stateDir: path.join("acp-state", agentId) }, id, dataDir ? { ...env, GRIFFIN_DATA: dataDir } : env).home, ...(fetchImpl ? { fetchImpl } : {}) }) }
+      : {}),
     get flavorReady() {
       return Boolean(inner);
     },

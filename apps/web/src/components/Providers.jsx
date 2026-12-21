@@ -469,6 +469,102 @@ function UsageBar({ row }) {
   );
 }
 
+// Why a plan reading failed, in words: the server's codes, else its own line.
+function usageError(error) {
+  if (!error) return "";
+  if (error === "token_expired") return t("توکن ورود Kimi پانزده دقیقه عمر دارد و فقط خود Kimi تازه‌اش می‌کند؛ بعد از نوبت بعدی این حساب خوانده می‌شود.");
+  if (error === "no usage source") return t("این سرویس سهمیه‌اش را اعلام نمی‌کند.");
+  return String(error);
+}
+
+const compact = (n) => Number(n || 0).toLocaleString(locale, { notation: "compact", maximumFractionDigits: 1 });
+
+// The plan's quota on an engine card: bars from the plan's own reading, or — for a plan that does not tell — what this
+// install sent through the account (an estimate: other devices on the same plan are not in it).
+function PlanUsage({ usage, loading, onRefresh }) {
+  const refresh = (
+    <button
+      type="button"
+      onClick={onRefresh}
+      disabled={loading}
+      title={t("به‌روزرسانی سهمیه")}
+      aria-label={t("به‌روزرسانی سهمیه")}
+      className="press inline-flex size-7 items-center justify-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground disabled:opacity-50"
+    >
+      <RefreshCw className={`size-3.5 ${loading ? "animate-spin" : ""}`} />
+    </button>
+  );
+  const rows = (usage?.rows || []).filter((row) => row.percent != null && Number.isFinite(Number(row.percent)));
+  if (rows.length) {
+    return (
+      <div className="space-y-2">
+        <div className="flex items-center justify-between gap-2">
+          <span className="inline-flex items-center gap-1.5 text-[11px] font-medium text-muted-foreground">
+            <Gauge className="size-3.5" />
+            {t("مصرف سهمیهٔ اشتراک")}
+            {usage.updatedAt ? <span className="text-[10px] opacity-75">({t("آخرین بررسی {time}", { time: formatTehranTime(usage.updatedAt) })})</span> : null}
+          </span>
+          {refresh}
+        </div>
+        <div className="grid gap-2.5 sm:grid-cols-2">
+          {rows.slice(0, 4).map((row) => <UsageBar key={row.id || row.label} row={row} />)}
+        </div>
+      </div>
+    );
+  }
+  if (usage?.estimated) {
+    const stat = (label, s) => (
+      <div className="rounded-lg border border-border/60 bg-background/60 px-2.5 py-1.5">
+        <div className="text-[10.5px] text-muted-foreground">{label}</div>
+        <div className="text-xs font-medium tabular-nums">
+          {t("{n} درخواست", { n: compact(s?.requests) })} <span className="text-muted-foreground">· {t("{n} توکن", { n: compact(s?.tokens) })}</span>
+        </div>
+      </div>
+    );
+    const until = usage.lastLimit?.until ? formatTehranTime(usage.lastLimit.until) : "";
+    return (
+      <div className="space-y-2">
+        <div className="flex items-center justify-between gap-2">
+          <span className="inline-flex items-center gap-1.5 text-[11px] font-medium text-muted-foreground">
+            <Gauge className="size-3.5" />
+            {t("مصرف از همین نصب")}
+            <span className="rounded bg-muted px-1.5 py-0.5 text-[10px]" title={t("این سرویس سهمیه‌اش را اعلام نمی‌کند؛ اعداد فقط کار همین نصب روی این حساب است.")}>{t("برآورد")}</span>
+          </span>
+          {usage.readable ? refresh : null}
+        </div>
+        <div className="grid gap-2 sm:grid-cols-2">
+          {stat(t("۵ ساعت اخیر"), usage.last5h)}
+          {stat(t("۷ روز اخیر"), usage.last7d)}
+        </div>
+        {usage.lastLimit?.at ? (
+          <div className="text-[11px] text-muted-foreground">
+            {t("آخرین سقف {at}", { at: formatTehranTime(usage.lastLimit.at) })}
+            {until && Number(usage.lastLimit.until) > Date.now() ? ` · ${t("باز می‌شود {time}", { time: until })}` : ""}
+          </div>
+        ) : null}
+        {usage.error ? <div className="text-[11px] text-muted-foreground">{usageError(usage.error)}</div> : null}
+      </div>
+    );
+  }
+  return (
+    <div className="flex items-center justify-between gap-2 text-xs text-muted-foreground">
+      <span className="inline-flex items-center gap-1.5">
+        <Gauge className="size-3.5" />
+        {usage?.error ? usageError(usage.error) : t("سهمیهٔ ۵ ساعته و هفتگی هنوز خوانده نشده است.")}
+      </span>
+      <button
+        type="button"
+        onClick={onRefresh}
+        disabled={loading}
+        className="press inline-flex shrink-0 items-center gap-1.5 rounded-lg border bg-background px-2.5 py-1 text-[11px] font-medium text-foreground hover:bg-muted disabled:opacity-50"
+      >
+        {loading ? <Loader2 className="size-3 animate-spin" /> : <RefreshCw className="size-3" />}
+        {t("خواندن سهمیه")}
+      </button>
+    </div>
+  );
+}
+
 // A Z.ai engine: Claude Code on its Anthropic-compatible endpoint, or the OpenAI-compatible preset.
 const isZai = (p) => p.endpoint === "zai" || /\bz\.ai\b/.test(p.baseUrl || "");
 
@@ -557,7 +653,8 @@ function EngineCard({ p, groupSiblings = 0, presets, claudeEndpoints, editing, o
         setUsage(r.usage);
         toast.success(t("سهمیه به‌روزرسانی شد"));
       } else {
-        toast.message(t("اطلاعات سهمیه برای این حساب در دسترس نبود"), r?.usage?.error ? { description: r.usage.error } : undefined);
+        const why = usageError(r?.usage?.error || r?.error);
+        toast.message(t("اطلاعات سهمیه برای این حساب در دسترس نبود"), why ? { description: why } : undefined);
       }
     } catch (e) {
       toast.error(e.message);
@@ -594,6 +691,9 @@ function EngineCard({ p, groupSiblings = 0, presets, claudeEndpoints, editing, o
   });
 
   const isPlainClaude = p.kind === "claude" && !p.endpoint;
+  // Claude and Antigravity always show their bars (or «not read yet»); any other engine once the server has a reading or an estimate.
+  // A Z.ai card shows its own quota box (ZaiQuota).
+  const showUsage = p.enabled && p.hasKey && !zaiQuota && (isPlainClaude || p.plan === "antigravity" || Boolean(usage));
   const planChip = formatPlanLabel(p.signedInAs?.plan, p.kind);
   const authChip = formatAuthMethod(p.signedInAs?.method);
   const showErrorBanner = !checking && (
@@ -740,8 +840,8 @@ function EngineCard({ p, groupSiblings = 0, presets, claudeEndpoints, editing, o
         </div>
       </div>
 
-      {/* Account identity + Claude quota panel */}
-      {(p.signedInAs || isPlainClaude) ? (
+      {/* Account identity + plan quota panel */}
+      {(p.signedInAs || isPlainClaude || showUsage) ? (
         <div className="mx-4 mb-3 space-y-2.5 rounded-xl border border-border/60 bg-muted/25 p-3">
           {p.signedInAs ? (
             <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 text-xs">
@@ -782,7 +882,7 @@ function EngineCard({ p, groupSiblings = 0, presets, claudeEndpoints, editing, o
                 ) : null}
               </div>
             </div>
-          ) : (
+          ) : isPlainClaude ? (
             <div className="flex items-center gap-2 text-xs text-muted-foreground">
               <KeyRound className="size-3.5 shrink-0" />
               <span>
@@ -791,55 +891,12 @@ function EngineCard({ p, groupSiblings = 0, presets, claudeEndpoints, editing, o
                   : t("هنوز وارد حساب Claude نشده‌اید؛ دکمهٔ «ورود به حساب» را بزنید.")}
               </span>
             </div>
-          )}
+          ) : null}
 
-          {/* Claude 5h & 7d quota bars */}
-          {(isPlainClaude || p.plan === "antigravity") && p.enabled && p.hasKey ? (
-            <div className="border-t border-border/50 pt-2.5">
-              {usage?.rows?.length ? (
-                <div className="space-y-2">
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="inline-flex items-center gap-1.5 text-[11px] font-medium text-muted-foreground">
-                      <Gauge className="size-3.5" />
-                      {t("مصرف سهمیهٔ اشتراک")}
-                      {usage.updatedAt ? (
-                        <span className="text-[10px] opacity-75">
-                          ({t("آخرین بررسی {time}", { time: formatTehranTime(usage.updatedAt) })})
-                        </span>
-                      ) : null}
-                    </span>
-                    <button
-                      type="button"
-                      onClick={refreshUsage}
-                      disabled={loadingUsage}
-                      title={t("به‌روزرسانی سهمیه")}
-                      aria-label={t("به‌روزرسانی سهمیه")}
-                      className="press inline-flex size-7 items-center justify-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground disabled:opacity-50"
-                    >
-                      <RefreshCw className={`size-3.5 ${loadingUsage ? "animate-spin" : ""}`} />
-                    </button>
-                  </div>
-                  <div className="grid gap-2.5 sm:grid-cols-2">
-                    {usage.rows.filter((row) => row.percent != null && Number.isFinite(Number(row.percent))).slice(0, 4).map((row) => <UsageBar key={row.id || row.label} row={row} />)}
-                  </div>
-                </div>
-              ) : (
-                <div className="flex items-center justify-between gap-2 text-xs text-muted-foreground">
-                  <span className="inline-flex items-center gap-1.5">
-                    <Gauge className="size-3.5" />
-                    {t("سهمیهٔ ۵ ساعته و هفتگی هنوز خوانده نشده است.")}
-                  </span>
-                  <button
-                    type="button"
-                    onClick={refreshUsage}
-                    disabled={loadingUsage}
-                    className="press inline-flex items-center gap-1.5 rounded-lg border bg-background px-2.5 py-1 text-[11px] font-medium text-foreground hover:bg-muted disabled:opacity-50"
-                  >
-                    {loadingUsage ? <Loader2 className="size-3 animate-spin" /> : <RefreshCw className="size-3" />}
-                    {t("خواندن سهمیه")}
-                  </button>
-                </div>
-              )}
+          {/* Plan quota bars (Claude, Antigravity, and every engine with a reading or an estimate) */}
+          {showUsage ? (
+            <div className={p.signedInAs || isPlainClaude ? "border-t border-border/50 pt-2.5" : ""}>
+              <PlanUsage usage={usage} loading={loadingUsage} onRefresh={refreshUsage} />
             </div>
           ) : null}
         </div>

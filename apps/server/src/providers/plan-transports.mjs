@@ -235,6 +235,27 @@ export function codexWindows(body) {
     }));
 }
 
+/**
+ * `codex app-server` account/rateLimits/read (camelCase): one snapshot per metered limit id (`rateLimitsByLimitId`,
+ * else the single `rateLimits`), each with a primary and a secondary window. A limit other than «codex» (a model's own
+ * bucket) carries `pool`, so a spent one never closes the whole account.
+ */
+export function codexCliWindows(r) {
+  const byId = r?.rateLimitsByLimitId && typeof r.rateLimitsByLimitId === "object" ? Object.values(r.rateLimitsByLimitId) : [];
+  const buckets = byId.length ? byId : r?.rateLimits ? [r.rateLimits] : [];
+  return buckets.flatMap((b) => {
+    const pool = b?.limitId && b.limitId !== "codex" ? String(b.limitId) : null;
+    return [b?.primary, b?.secondary]
+      .filter((w) => w && Number.isFinite(Number(w.usedPercent)))
+      .map((w) => ({
+        label: `${pool ? `${b.limitName || pool} · ` : ""}${windowName(Number(w.windowDurationMins) * 60) || "سهمیه"}`, // i18n-ignore: window label (web translates)
+        percentage: Math.round(Number(w.usedPercent)),
+        resetAt: w.resetsAt ? new Date(Number(w.resetsAt) * 1000).toISOString() : null,
+        ...(pool ? { pool } : {}),
+      }));
+  });
+}
+
 // ---------------------------------------------------------------- antigravity & gemini-cli (Gemini over Cloud Code)
 
 const SCHEMA_KEYS = new Set(["type", "description", "properties", "required", "items", "enum", "format", "nullable", "minItems", "maxItems", "minimum", "maximum"]);
@@ -426,6 +447,18 @@ export const geminiCliTransport = {
     };
   },
   consume: antigravityTransport.consume,
+  // The daily per-model quota Gemini CLI's /stats shows (v1internal:retrieveUserQuota).
+  async usage(grant, { baseUrl, fetchImpl = fetch } = {}) {
+    const root = String(baseUrl || GEMINI_CLI_BASE_URL).replace(/\/+$/, "");
+    const res = await fetchImpl(`${root}/v1internal:retrieveUserQuota`, {
+      method: "POST",
+      headers: { authorization: `Bearer ${grant.access}`, "content-type": "application/json", "User-Agent": GEMINI_CLI_USER_AGENT },
+      body: JSON.stringify({ project: grant.projectId }),
+      signal: AbortSignal.timeout(15_000),
+    });
+    if (!res.ok) throw Object.assign(new Error(`gemini quota http ${res.status}`), { status: res.status });
+    return geminiQuotaWindows(await res.json().catch(() => ({})));
+  },
   async models(grant, { baseUrl, fetchImpl = fetch } = {}) {
     const root = String(baseUrl || GEMINI_CLI_BASE_URL).replace(/\/+$/, "");
     try {
@@ -446,6 +479,18 @@ export const geminiCliTransport = {
     ];
   },
 };
+
+/** retrieveUserQuota `buckets` (remainingFraction per model and token type) -> one window per model, its fullest bucket. */
+export function geminiQuotaWindows(body) {
+  const byModel = new Map();
+  for (const b of Array.isArray(body?.buckets) ? body.buckets : []) {
+    const left = Number(b?.remainingFraction);
+    if (!b?.modelId || !Number.isFinite(left)) continue;
+    const w = { label: String(b.modelId), percentage: Math.round((1 - left) * 100), resetAt: b.resetTime || null, pool: String(b.modelId) };
+    if (!byModel.has(w.label) || w.percentage > byModel.get(w.label).percentage) byModel.set(w.label, w);
+  }
+  return [...byModel.values()];
+}
 
 const LEVELS = ["low", "medium", "high", "xhigh"];
 export function pickLevel(levels, effort) {
@@ -690,7 +735,42 @@ export const copilotTransport = {
   },
 };
 
+// Copilot's plan: GET api.github.com/copilot_internal/user with the GitHub sign-in (grant.refresh) answers
+// quota_snapshots per kind (premium_interactions, chat, completions) and one monthly quota_reset_date.
+const COPILOT_QUOTA = { premium_interactions: "Premium", chat: "Chat", completions: "Completions" };
+export function copilotWindows(body) {
+  const reset = body?.quota_reset_date_utc || body?.quota_reset_date || null;
+  const at = reset ? Date.parse(reset) : NaN;
+  return Object.entries(body?.quota_snapshots || {})
+    .filter(([, q]) => q && !q.unlimited && Number.isFinite(Number(q.percent_remaining)))
+    .map(([kind, q]) => ({ label: COPILOT_QUOTA[kind] || kind, percentage: Math.round(100 - Number(q.percent_remaining)), resetAt: Number.isFinite(at) ? new Date(at).toISOString() : null }));
+}
+copilotTransport.usage = async (grant, { fetchImpl = fetch } = {}) => {
+  if (!grant?.refresh) return [];
+  const res = await fetchImpl("https://api.github.com/copilot_internal/user", {
+    headers: { authorization: `token ${grant.refresh}`, accept: "application/json", "User-Agent": COPILOT_USER_AGENT },
+    signal: AbortSignal.timeout(10_000),
+  });
+  if (!res.ok) throw Object.assign(new Error(`copilot usage http ${res.status}`), { status: res.status });
+  return copilotWindows(await res.json().catch(() => ({})));
+};
+
 // ---------------------------------------------------------------- kimi & kimi-ai (Moonshot Kimi Coding Plan)
+
+// Kimi Code's plan quota (GET <coding base>/usages, what `kimi` /usage shows), measured 2026-12-21:
+// { usages: { limit_5h, limit_7d?, limit_month_total, limit_month_code } }, each { used_ratio 0–1, reset_time }.
+// The month's «code» share is part of its total, so it is not a window of its own.
+// i18n-ignore-start: window labels (web translates)
+const KIMI_WINDOWS = [["limit_5h", "5 ساعته"], ["limit_7d", "هفتگی"], ["limit_month_total", "ماهانه"]];
+// i18n-ignore-end
+export function kimiWindows(body) {
+  const u = body?.usages || {};
+  return KIMI_WINDOWS.filter(([key]) => Number.isFinite(Number(u[key]?.used_ratio))).map(([key, label]) => ({
+    label,
+    percentage: Math.round(Number(u[key].used_ratio) * 100),
+    resetAt: u[key].reset_time || null,
+  }));
+}
 
 function kimiHeaders(grant) {
   return {
@@ -764,6 +844,12 @@ function makeKimiTransport(defaultBase) {
         { id: "kimi-for-coding", name: "Kimi for Coding" },
         { id: "kimi-for-coding-highspeed", name: "Kimi for Coding (Highspeed)" },
       ];
+    },
+    async usage(grant, { baseUrl, fetchImpl = fetch } = {}) {
+      const root = String(grant.base || baseUrl || defaultBase).replace(/\/+$/, "");
+      const res = await fetchImpl(`${root}/usages`, { headers: { ...kimiHeaders(grant), accept: "application/json" }, signal: AbortSignal.timeout(10_000) });
+      if (!res.ok) throw Object.assign(new Error(`kimi usage http ${res.status}`), { status: res.status });
+      return kimiWindows(await res.json().catch(() => ({})));
     },
   };
 }

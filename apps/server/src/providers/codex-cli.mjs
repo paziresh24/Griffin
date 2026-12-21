@@ -12,6 +12,7 @@ import { engineEnv } from "./isolation.mjs";
 import { accountEgressEnv } from "../account-egress.mjs";
 import { maskText } from "../redact.mjs";
 import { tr } from "../i18n.mjs";
+import { codexCliWindows } from "./plan-transports.mjs";
 import { createTurnGate, gateAgent, maxTurnsFromEnv } from "./turn-gate.mjs";
 import os from "node:os";
 
@@ -652,6 +653,16 @@ export function createCodexCliProvider({ id, defaultModel = DEFAULT_CODEX_CLI_MO
     defaultModel,
     listModels,
     health,
+    // The plan's windows as Codex itself reads them (account/rateLimits/read: a backend read, no model call).
+    // A key account has no ChatGPT plan behind it.
+    async usage() {
+      if (keyed) return null;
+      try {
+        return { windows: codexCliWindows(await server().request("account/rateLimits/read", {})) };
+      } catch (error) {
+        return { error: String(error?.rpc?.message || error?.message || error).slice(0, 200) };
+      }
+    },
     create: (options = {}) => gateAgent(makeAgent(options.agentId || null, options), turnGate),
     resume: (agentId, options = {}) => gateAgent(makeAgent(agentId, options), turnGate),
     resetSession: () => {},

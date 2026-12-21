@@ -2182,6 +2182,21 @@ export function openStore(file, { seedProvider, coalesceMs = Number(process.env.
       return { requests: Number(row.requests), input: Number(row.input), output: Number(row.output), cached: Number(row.cached) };
     },
 
+    // Requests and tokens per engine account since `since` (ISO), by the run's account (runs.provider): the estimate an
+    // Engines card shows for a plan with no reader of its own.
+    usageByProviderSince(since) {
+      const rows = db
+        .prepare(
+          `SELECT r.provider AS provider, COUNT(*) AS requests,
+             COALESCE(SUM(COALESCE(json_extract(e.data,'$.prompt_tokens'), json_extract(e.data,'$.inputTokens'), json_extract(e.data,'$.input_tokens'), 0)), 0)
+             + COALESCE(SUM(COALESCE(json_extract(e.data,'$.completion_tokens'), json_extract(e.data,'$.outputTokens'), json_extract(e.data,'$.output_tokens'), 0)), 0) AS tokens
+           FROM events e INDEXED BY events_usage_at JOIN runs r ON r.id = e.run_id
+           WHERE e.type = 'usage' AND e.at >= ? AND r.provider IS NOT NULL GROUP BY r.provider`,
+        )
+        .all(String(since));
+      return Object.fromEntries(rows.map((r) => [r.provider, { requests: Number(r.requests), tokens: Number(r.tokens) }]));
+    },
+
     /** When the first usage record of this install was written (null: none). */
     firstUsageAt() {
       return db.prepare("SELECT MIN(at) AS at FROM events INDEXED BY events_usage_at WHERE type = 'usage'").get()?.at || null;

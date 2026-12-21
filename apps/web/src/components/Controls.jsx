@@ -424,6 +424,11 @@ const poolNote = (info) =>
     .filter(([, until]) => until > Date.now())
     .map(([pool, until]) => t("سقف {pool} پر تا {time}", { pool: pool === "claude" ? t("Claude و GPT") : "Gemini", time: untilText(until) }))
     .join(" · ") || null;
+// The fullest window of the account's last plan reading (server `usage.rows`, the Engines card's bars), or null.
+const usedPercent = (info) => {
+  const pcts = (info?.usage?.rows || []).map((r) => Number(r.percent)).filter(Number.isFinite);
+  return pcts.length ? Math.round(Math.max(...pcts)) : null;
+};
 const brokenInfo = (info) => Boolean(info?.blocked || info?.licenseRequired || info?.state === "auth" || info?.state === "credit");
 const accountIssueTag = (info) => {
   if (!info) return null;
@@ -902,6 +907,7 @@ export function ModelPicker({ model, onChange, agent = "griffin", compact = fals
         const can = usable(id);
         const reason = accountIssueTag(info) || (bad.has(id) ? t("کلید این موتور رد شده است") : limitedNow(info) ? t("سقف پر تا {time}", { time: untilText(info.limitedUntil) }) : null);
         const pools = can ? poolNote(info) : null;
+        const used = can ? usedPercent(info) : null;
         return (
           <button
             key={id}
@@ -920,6 +926,7 @@ export function ModelPicker({ model, onChange, agent = "griffin", compact = fals
             <span className={`min-w-0 flex-1 truncate text-start ${can ? "" : "text-muted-foreground/60"}`}><span className="ltr">{accountName(id, accounts, models)}</span></span>
             {!can && reason ? <span className={tag}>{reason}</span> : null}
             {pools ? <span className={tag}>{pools}</span> : null}
+            {used != null ? <span className={`${tag} tabular-nums`} title={t("مصرف سهمیه (پرترین پنجره)")}>{t("{n}٪", { n: used.toLocaleString(locale) })}</span> : null}
             {id === browse ? <Check className="size-4 shrink-0 text-primary" /> : null}
           </button>
         );
