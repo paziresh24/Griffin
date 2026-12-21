@@ -122,3 +122,24 @@ test("login route: the same Telegram user signing in again renews his integratio
   integrations.stopAll?.();
   store.close();
 });
+
+// 2026-12-21: two answers reached the owner's Telegram starting with a literal <div dir="rtl"> and
+// ending with </div> — the web's RTL wrapper (AGENTS.md) went through the messenger formatter as is.
+test("the web's <div dir=rtl> wrapper never reaches a messenger: HTML, plain and signed text", async () => {
+  const { markdownToPlain, markdownToTelegramHtml, splitMarkdown, withAgentFooter } = await import("../src/integrations/format.mjs");
+  const answer = "<div dir=\"rtl\">\n\nمتن\n• مورد\n\n</div>\n\n⏱ ۱۲:۴۳ · ۳۰ث";
+  const signed = withAgentFooter(answer);
+  const parts = splitMarkdown(signed, 3500);
+  for (const out of [signed, ...parts.map(markdownToTelegramHtml), ...parts.map(markdownToPlain)]) {
+    assert.doesNotMatch(out, /<\/?(div|p|span)\b|&lt;\/?div/, out);
+    assert.match(out, /^متن\n• مورد\n\n⏱ ۱۲:۴۳ · ۳۰ث/);
+  }
+  // The sign-off stays one line «— name», never a lone «—».
+  const last = signed.split("\n").at(-1);
+  assert.match(last, /^— \S/);
+  assert.ok(!signed.split("\n").some((line) => line.trim() === "—"));
+  // Inline wrappers go too; code keeps its tags.
+  assert.equal(markdownToPlain('<p dir="rtl">سلام <span dir="ltr">MC</span></p>'), "سلام MC");
+  assert.match(markdownToTelegramHtml("```\n<div>x</div>\n```"), /&lt;div&gt;x&lt;\/div&gt;/);
+  assert.match(markdownToPlain("`<div>`"), /<div>/);
+});

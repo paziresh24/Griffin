@@ -130,11 +130,25 @@ export function liveStatusLine(event) {
   return null;
 }
 
+// Agents wrap a Persian answer in <div dir="rtl">…</div> for the web (AGENTS.md); a messenger has no
+// such tag and showed it raw (2026-12-21, the owner's bot chat). The wrapper goes (div/p/span, open
+// or close, whole line or inline), its markdown stays; code blocks and `code` are left alone.
+const WRAP_LINE = /^[ \t]*<\/?(?:div|p|span)\b[^>\n]*>[ \t]*(?:\n|$)/gim;
+const WRAP_TAG = /<\/?(?:div|p|span)\b[^>\n]*>/gi;
+export function withoutWrapTags(markdown) {
+  const given = String(markdown ?? "");
+  const out = given
+    .split(/(```[\s\S]*?```|`[^`\n]+`)/g)
+    .map((part, i) => (i % 2 ? part : part.replace(WRAP_LINE, "").replace(WRAP_TAG, "")))
+    .join("");
+  return out === given ? given : out.replace(/\n{3,}/g, "\n\n").trim();
+}
+
 // Telegram HTML: the small subset it accepts (b, i, code, pre, a). Tables and code blocks become <pre>.
 export function markdownToTelegramHtml(markdown) {
   const escape = (s) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
   const blocks = [];
-  let text = String(markdown || "").replace(/```[^\n]*\n([\s\S]*?)```/g, (_, code) => {
+  let text = withoutWrapTags(markdown).replace(/```[^\n]*\n([\s\S]*?)```/g, (_, code) => {
     blocks.push(`<pre>${escape(code.replace(/\n$/, ""))}</pre>`);
     return PLACEHOLDER(blocks.length - 1);
   });
@@ -159,7 +173,7 @@ export function markdownToTelegramHtml(markdown) {
 
 // Bale and plain fallbacks: strip markup, keep structure readable.
 export function markdownToPlain(markdown) {
-  return String(markdown || "")
+  return withoutWrapTags(markdown)
     .replace(/```[^\n]*\n([\s\S]*?)```/g, "$1")
     .replace(/^\|\s*:?-{2,}.*$\n?/gm, "")
     .replace(/^\|(.*)\|\s*$/gm, (_, row) => row.split("|").map((c) => c.trim()).join(" │ "))
@@ -328,7 +342,7 @@ export function withAgentFooter(text, footerOverride = null) {
   // signature line «— …، دستیارِ … · گریفین», whole or in part.
   const footer = footerOverride || agentFooter();
   const { signed: SIGNED, oldNameTail, endsSigned } = signatureRegexes();
-  const given = String(text ?? "");
+  const given = withoutWrapTags(text);
   // A copy of this install's own signature (free-form, SIGNATURE), with any note after it.
   const raw = cutCopiedSignature(beforeSignature(given, footer) ?? given);
   const signed = raw.match(SIGNED);

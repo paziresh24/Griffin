@@ -196,7 +196,6 @@ export function createBotChannel({ integration, api, bridge, transcribe = null, 
   const statusByChat = new Map(); // chatId -> { messageId, text }
   const questionByChat = new Map(); // chatId -> messageId of the currently-open ask_owner question
   const modelMenuByChat = new Map(); // chatId -> { messageId, pickId } of the last /model menu
-  const askByMessage = new Map(); // question messageId -> askId: a reply to it answers that ask in words
 
   async function setStatus(chatId, line) {
     const body = `⏳ ${withoutInertMarks(line || tr("در حال کار…")).slice(0, 180)}`;
@@ -267,10 +266,6 @@ export function createBotChannel({ integration, api, bridge, transcribe = null, 
           : {});
         const messageId = sent?.message_id ?? sent?.id;
         if (messageId != null) questionByChat.set(String(externalChat), messageId);
-        if (messageId != null && askId) {
-          askByMessage.set(Number(messageId), askId);
-          if (askByMessage.size > 500) askByMessage.delete(askByMessage.keys().next().value);
-        }
         return sent;
       }
       // A question that is no longer open: leave the message in place but strip its buttons and
@@ -458,22 +453,34 @@ export function createBotChannel({ integration, api, bridge, transcribe = null, 
       // owner only (manager.mjs senderOwns): anyone else's number is an ordinary message.
       const choice = text.match(/^([1-6])$/);
       const senderId = message.from?.id ?? null;
-      // A reply to a question message, in the owner's (or requester's) own words.
-      const repliedAsk = message.reply_to_message ? askByMessage.get(Number(message.reply_to_message.message_id)) : null;
-      if (repliedAsk && text && !choice) {
+      // A reply to a question card, in the owner's (or requester's) own words or as an option's
+      // number. The card is looked up in the database (manager.mjs askForCard), so one sent before a
+      // restart, or closed and asked again since, still reaches its chat's open question; a reply to
+      // a card with nothing open behind it is never a new request.
+      const repliedTo = message.reply_to_message?.message_id;
+      const card = repliedTo != null ? bridge.askForCard?.(id, from, Number(repliedTo)) : null;
+      const answerCard = async (words) => {
+        const closeCard = (note) => channel.deliver(from, { closeQuestion: { messageId: Number(repliedTo), note: card.text ? `❓ ${card.text}\n\n${note}` : note } });
+        // A number picks the card's own option; on a later question of the chat it goes as that label.
+        const picked = choice && words === text ? Number(choice[1]) - 1 : null;
+        const index = picked != null && !card.successor ? picked : null;
+        const answer = index != null ? null : picked != null && card.options[picked] ? card.options[picked] : words;
         const done =
-          (await bridge.answerOwnerAsk?.(id, null, repliedAsk, { senderId, text })) ||
-          (paired().has(from) ? await bridge.answer(id, from, null, repliedAsk, { senderId, text }) : false);
-        await sendText(from, done ? tr("✅ گرفتم.") : tr("این سؤال دیگر باز نیست.")).catch(() => {});
-        return;
-      }
-      // A number in reply to one question picks that question's option, however many are open.
-      if (repliedAsk && choice) {
-        const index = Number(choice[1]) - 1;
-        const done =
-          (await bridge.answerOwnerAsk?.(id, index, repliedAsk, { senderId })) ||
-          (paired().has(from) ? await bridge.answer(id, from, index, repliedAsk, { senderId }) : false);
-        await sendText(from, done ? tr("✅ گرفتم.") : tr("این سؤال دیگر باز نیست.")).catch(() => {});
+          !card.closed &&
+          ((await bridge.answerOwnerAsk?.(id, index, card.askId, { senderId, text: answer })) ||
+            (paired().has(from) ? await bridge.answer(id, from, index, card.askId, { senderId, text: answer }) : false));
+        if (!done) {
+          if (card.closed) await closeCard(tr("⏹ این سؤال دیگر باز نیست."));
+          await sendText(from, tr("این سؤال دیگر باز نیست.")).catch(() => {});
+          return;
+        }
+        // The card answered was this one's successor: this one shows the answer too (its own is
+        // closed by clearQuestion).
+        if (card.successor) await closeCard(tr("✅ پاسخ: {answer}", { answer: String(answer).slice(0, 200) }));
+        await sendText(from, card.title ? tr("✅ گرفتم — به «{title}» رسید.", { title: card.title }) : tr("✅ گرفتم.")).catch(() => {});
+      };
+      if (card && text) {
+        await answerCard(text);
         return;
       }
       if (choice && (bridge.ownerAskCountFor?.(id, senderId) || 0) > 0) {
@@ -571,11 +578,8 @@ export function createBotChannel({ integration, api, bridge, transcribe = null, 
               return;
             }
           }
-          if (repliedAsk && transcript) {
-            const done =
-              (await bridge.answerOwnerAsk?.(id, null, repliedAsk, { senderId, text: transcript })) ||
-              (await bridge.answer(id, from, null, repliedAsk, { senderId, text: transcript }));
-            await sendText(from, done ? tr("✅ گرفتم.") : tr("این سؤال دیگر باز نیست.")).catch(() => {});
+          if (card && transcript) {
+            await answerCard(transcript);
             return;
           }
           if (!transcript && !text && !images.length) {
