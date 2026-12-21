@@ -2386,7 +2386,7 @@ export function openStore(file, { seedProvider, coalesceMs = Number(process.env.
       const built = searchMatch(query);
       if (!built) return [];
       const hits = new Map();
-      const read = db.prepare(`SELECT f.rowid AS id, f.chat_id, c.title, e.type, e.run_id FROM events_fts f JOIN chats c ON c.id = f.chat_id JOIN events e ON e.id = f.rowid
+      const read = db.prepare(`SELECT f.rowid AS id, f.chat_id, c.title, c.updated_at, c.job_id, c.parent_chat_id, c.side_of, e.type, e.run_id FROM events_fts f JOIN chats c ON c.id = f.chat_id JOIN events e ON e.id = f.rowid
         WHERE events_fts MATCH ? AND c.user_id IS ? ${chatId ? "AND f.chat_id = ?" : ""} ORDER BY f.rowid DESC LIMIT ?`);
       const collect = (match, isLoose) => {
         const args = chatId ? [match, userId == null ? null : String(userId), String(chatId), scan] : [match, userId == null ? null : String(userId), scan];
@@ -2396,7 +2396,10 @@ export function openStore(file, { seedProvider, coalesceMs = Number(process.env.
           if (hits.has(key)) continue;
           // The timeline message that shows it (@griffin/timeline ids): u<event>, n<event>, r<run>.
           const message = r.type === "user" ? `u${r.id}` : r.type === "tg.note" ? `n${r.id}` : r.run_id ? `r${r.run_id}` : null;
-          hits.set(key, { id: r.chat_id, row: r.id, title: r.title, message, match, loose: isLoose });
+          // A scheduled job's run («job», with its job) or a sub/side chat («sub»): the sidebar groups and
+          // labels those apart from the person's own chats.
+          const kind = r.job_id ? "job" : r.parent_chat_id || r.side_of ? "sub" : null;
+          hits.set(key, { id: r.chat_id, row: r.id, title: r.title, updatedAt: r.updated_at, kind, jobId: r.job_id, message, match, loose: isLoose });
         }
       };
       try {
@@ -2409,7 +2412,7 @@ export function openStore(file, { seedProvider, coalesceMs = Number(process.env.
       // ignored while scanning FTS (it returns the first matching row, hence the wrong snippet).
       const snip = db.prepare("SELECT snippet(events_fts, 1, char(2), char(3), '…', 14) AS s FROM events_fts WHERE events_fts MATCH ? AND rowid = CAST(? AS INTEGER)");
       return [...hits.values()].map((h, i) => {
-        const out = { id: h.id, event: h.row, title: h.title ?? null, ...(h.message ? { message: h.message } : {}), ...(h.loose ? { loose: true } : {}) };
+        const out = { id: h.id, event: h.row, title: h.title ?? null, updatedAt: h.updatedAt ?? null, ...(h.kind ? { kind: h.kind } : {}), ...(h.kind === "job" ? { jobId: h.jobId } : {}), ...(h.message ? { message: h.message } : {}), ...(h.loose ? { loose: true } : {}) };
         if (i < snippets) {
           try {
             const s = snip.get(h.match, h.row)?.s;

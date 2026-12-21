@@ -222,7 +222,8 @@ test("GET /api/chats/search: off by default (titles only); CHAT_SEARCH_MESSAGES=
     assert.deepEqual(await (await off.request("/api/chats/search?q=" + encodeURIComponent("نمونه"))).json(), { ids: [], hits: [], on: false, ready: true });
     const on = createApp({ store, runner: {}, asks: {}, searchMessages: () => true });
     const event = store.db.prepare("SELECT id FROM events WHERE chat_id = ? AND type = 'user'").get(chat.id).id;
-    assert.deepEqual(await (await on.request("/api/chats/search?q=" + encodeURIComponent("نمونه"))).json(), { ids: [chat.id], hits: [{ id: chat.id, event, title: "x", message: `u${event}`, snippet: "کلاستر \u0002نمونه\u0003" }], on: true });
+    const updatedAt = store.db.prepare("SELECT updated_at FROM chats WHERE id = ?").get(chat.id).updated_at;
+    assert.deepEqual(await (await on.request("/api/chats/search?q=" + encodeURIComponent("نمونه"))).json(), { ids: [chat.id], hits: [{ id: chat.id, event, title: "x", updatedAt, message: `u${event}`, snippet: "کلاستر \u0002نمونه\u0003" }], on: true });
   } finally {
     store.close();
   }
@@ -344,6 +345,29 @@ test("the server's backfill thread (search-worker.mjs) indexes an old DB step by
     assert.deepEqual(store.searchChatIds("شماره0"), [chat.id]);
   } finally {
     await worker.terminate();
+    store.close();
+  }
+});
+
+test("each hit says when its chat last moved and whether it is a job run or a sub chat", () => {
+  const store = searchable();
+  try {
+    const own = store.createChat({ title: "own", model: "m", mode: "agent" });
+    const run = store.createChat({ title: "run", model: "m", mode: "agent" });
+    const sub = store.createChat({ title: "sub", model: "m", mode: "agent" });
+    const side = store.createChat({ title: "side", model: "m", mode: "agent" });
+    store.db.prepare("UPDATE chats SET job_id = 'j1' WHERE id = ?").run(run.id);
+    store.db.prepare("UPDATE chats SET parent_chat_id = ? WHERE id = ?").run(own.id, sub.id);
+    store.db.prepare("UPDATE chats SET side_of = ? WHERE id = ?").run(own.id, side.id);
+    for (const c of [own, run, sub, side]) store.appendEvent(c.id, null, "user", { text: "گزارش سهمیه" });
+    const hits = new Map(store.searchChatHits("سهمیه").map((h) => [h.id, h]));
+    assert.equal(hits.get(own.id).kind, undefined);
+    assert.deepEqual([hits.get(run.id).kind, hits.get(run.id).jobId], ["job", "j1"]);
+    assert.equal(hits.get(sub.id).kind, "sub");
+    assert.equal(hits.get(side.id).kind, "sub");
+    assert.equal(hits.get(sub.id).jobId, undefined);
+    assert.equal(hits.get(own.id).updatedAt, store.db.prepare("SELECT updated_at FROM chats WHERE id = ?").get(own.id).updated_at);
+  } finally {
     store.close();
   }
 });

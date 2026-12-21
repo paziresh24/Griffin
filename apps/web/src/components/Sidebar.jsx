@@ -11,7 +11,7 @@ import { NovaMascot } from "./NovaMascot.jsx";
 import { NovaSheet, useIsMobile } from "./NovaSheet.jsx";
 import { PROFILE_EVENT, ownerView } from "../profile.js";
 import { textDir } from "../dir.js";
-import { FILTERS, GROUPS, MORE_DAYS, SORTS, ago, chatState, moreSteps, describedChats, filterChats, groupChats, reminderLabel, searchChats, searchPool, sortChats } from "../chat-list.js";
+import { FILTERS, GROUPS, MORE_DAYS, SORTS, ago, chatState, moreSteps, describedChats, filterChats, groupChats, reminderLabel, searchChats, searchPool, sortChats, splitSearch } from "../chat-list.js";
 import { DescribeButton, SearchOffer, useChatSearch } from "./ChatSearch.jsx";
 import { isUnreadChat, markSeen, markUnread, seenOf, useSeenOf, useSeenVersion } from "../seen.js";
 import { isPlainClick } from "../sidebar-width.js";
@@ -24,7 +24,7 @@ import { useInbox } from "../inbox.js";
 import { peoplePath } from "../inbox-people.js";
 import { exactTime } from "../elapsed.js";
 import { inboxRow, shortAgo } from "../shell-parts.js";
-import { OneList, RepoNewChat, SearchSnippet, UserMenu } from "./SidebarOneList.jsx";
+import { MoreButton, OneList, RepoNewChat, SearchSnippet, UserMenu, searchSections } from "./SidebarOneList.jsx";
 import { focusText } from "../focus.js";
 import { ListStatus } from "./ListStatus.jsx";
 import { NoticeBell } from "./Notices.jsx";
@@ -244,6 +244,8 @@ function TabList({ section, chats, archived, groups, looseAt, loading, failed, o
     try { sessionStorage.setItem(MORE_KEY, JSON.stringify(next)); } catch { /* no storage: this page only */ }
     return next;
   });
+  // A new search starts short: the job runs and sub chats it found are not left open from the last one.
+  useEffect(() => setMore(`${section}/search-elsewhere`, 0), [query, section]);
   // A filter lasts this visit only: kept across reloads it hid chats with no sign that it was on. App
   // holds it, so it survives the phone drawer closing and a visit to Settings.
   const setFilter = (value) => onFilter?.(value);
@@ -289,7 +291,7 @@ function TabList({ section, chats, archived, groups, looseAt, loading, failed, o
 
   const sections = useMemo(
     () =>
-      query.trim() ? (prepared.length ? [{ key: "search", chats: prepared }] : []) : groupChats(prepared, groupBy, {
+      query.trim() ? searchList(prepared) : groupChats(prepared, groupBy, {
         isUnread,
         agentLabel: (id) => agentMeta(id).label,
         groups,
@@ -504,7 +506,7 @@ function TabList({ section, chats, archived, groups, looseAt, loading, failed, o
                     drag={dragOf(item)}
                     collapsible={item.collapsible || Boolean(item.title)}
                     collapsed={(item.collapsible || Boolean(item.title)) && Boolean(collapsed[item.key])}
-                    limit={item.title ? SECTION_LIMIT : 0}
+                    limit={item.limit ?? (item.title ? SECTION_LIMIT : 0)}
                     more={Number(expanded[`${section}/${item.key}`]) || 0}
                     onMore={(value) => setMore(`${section}/${item.key}`, value)}
                     onToggle={() => toggleGroup(item.key)}
@@ -1283,6 +1285,14 @@ const groupFailed = () => {
 // A titled section shows its first few chats and «بیشتر» for the rest (owner 2026-10-16); the open
 // chat always shows. Folding the whole section is its title's chevron.
 const SECTION_LIMIT = 5;
+
+// A search: one untitled list of its results, or, when it found job runs or sub chats by their
+// messages, those in a section of their own after the person's chats (SidebarOneList searchSections).
+function searchList(found) {
+  const { own, elsewhere } = splitSearch(found);
+  if (elsewhere.length) return searchSections(own, elsewhere, { counted: false });
+  return own.length ? [{ key: "search", chats: own }] : [];
+}
 const MORE_KEY = "griffin.sidebar.more";
 
 function Section({ title, group = null, repo = null, chats, groups, activeId, onOpen, dropTarget = null, drag = null, collapsible = false, collapsed = false, onToggle, onGroupCreated, onNewChat, newLoose = false, limit = 0, more = false, onMore }) {
@@ -1390,36 +1400,6 @@ function Section({ title, group = null, repo = null, chats, groups, activeId, on
         </Collapse>
       )) : null}
       {plan && !collapsed && plan.steps.length ? <MoreButton steps={plan.steps} opened={opened} onMore={onMore} /> : null}
-    </div>
-  );
-}
-
-const MORE_ROW = "flex items-center gap-1.5 rounded-md px-3 py-1 text-[11px] text-muted-foreground hover:bg-muted hover:text-foreground";
-
-/** What the next click opens, said on the button: «بیشتر (امروز ۴)», «۵ روز اخیر (۱۲)», «۱۰ تای بعدی»;
- *  how many are still hidden beside it, muted; all open, «کمتر». */
-function MoreButton({ steps, opened, onMore }) {
-  const next = steps[opened];
-  const left = steps.slice(opened).reduce((sum, step) => sum + step.chats.length, 0);
-  const n = num(next?.chats.length || 0);
-  const label = !next ? t("کمتر")
-    : next.kind === "today" ? t("بیشتر (امروز {n})", { n })
-      : next.kind === "days" ? t("{days} روز اخیر ({n})", { days: num(MORE_DAYS), n })
-        : t("{n} تای بعدی", { n });
-  return (
-    <div className="flex items-center">
-      <button type="button" onClick={() => onMore(next ? opened + 1 : 0)} aria-expanded={!next} className={`${MORE_ROW} min-w-0 flex-1`}>
-        <ChevronDown className={`size-3 shrink-0 transition-transform duration-200 ${next ? "" : "rotate-180"}`} aria-hidden />
-        <span className="truncate">{label}</span>
-        {next && left > next.chats.length ? <span className="shrink-0">{t("· {n} مانده", { n: num(left) })}</span> : null}
-      </button>
-      {/* «کمتر» from the first click on, drawn like «بیشتر» so it is seen (owner 2026-12-21: «تا همش رو باز نکنی دکمه کمتر نمیاد»). */}
-      {next && opened ? (
-        <button type="button" onClick={() => onMore(0)} className={`${MORE_ROW} shrink-0 border-s border-border/60`}>
-          <ChevronUp className="size-3 shrink-0" aria-hidden />
-          {t("کمتر")}
-        </button>
-      ) : null}
     </div>
   );
 }
@@ -1650,7 +1630,7 @@ const ChatItem = memo(function ChatItem({ chat, active, onOpen, groups = [], onG
         </DropdownMenu.Portal>
       )}
       </DropdownMenu.Root>
-      {chat.searchSnippet || chat.searchWhy ? <SearchSnippet chat={chat} onOpen={onOpen} /> : null}
+      {chat.searchSnippet || chat.searchWhy || chat.searchKind ? <SearchSnippet chat={chat} onOpen={onOpen} /> : null}
     </li>
   );
 });

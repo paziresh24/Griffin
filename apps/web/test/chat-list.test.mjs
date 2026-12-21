@@ -290,6 +290,33 @@ test("search: a message hit from another tab is listed, not dropped; one no list
   assert.equal(searchPool(tab, all, null), tab);
 });
 
+test("search: job runs fold into their newest run, labelled apart from the person's own chats", async () => {
+  const { searchChats, searchPool, splitSearch } = await import("../src/chat-list.js");
+  const tab = [{ id: "a", title: "گروه کاری" }];
+  const run = (id, at, jobId = "j1") => ({ id, title: "گزارش روزانه", kind: "job", jobId, updatedAt: `2026-12-${at} 08:10:00`, snippet: "\u0002گروه\u0003" });
+  const hits = [run("r2", 20), run("r3", 21), run("r1", 19), run("other", 18, "j2"), { id: "s", title: "ایجنت: سهمیه", kind: "sub", updatedAt: "2026-12-21 09:00:00" }, { id: "tg", title: "تلگرام" }];
+  const pool = searchPool(tab, tab, hits);
+  assert.deepEqual(pool.map((c) => c.id), ["a", "r3", "other", "s", "tg"], "one row per job, the newest run kept");
+  assert.equal(pool[1].searchRuns, 3);
+  assert.equal(pool[1].updatedAt, "2026-12-21 08:10:00", "the row shows its time");
+  assert.equal(pool[2].searchRuns, 1);
+  assert.equal(pool[3].searchKind, "sub");
+  assert.equal(pool[4].searchKind, undefined, "a chat of another tab stays with the person's own");
+  // Without a job id, the same title is the same job.
+  assert.deepEqual(searchPool([], [], [run("x1", 1, null), run("x2", 2, null)]).map((c) => [c.id, c.searchRuns]), [["x2", 2]]);
+  const { own, elsewhere } = splitSearch(searchChats(pool, "گروه", hits));
+  assert.deepEqual(own.map((c) => c.id), ["a", "tg"]);
+  assert.deepEqual(elsewhere.map((c) => c.id), ["r3", "other", "s"]);
+  // A sub chat already drawn under its parent's row is not listed again.
+  assert.deepEqual(splitSearch([{ id: "p", children: [{ id: "s" }] }, { id: "s", searchKind: "sub" }]).elsewhere, []);
+  // Nor the older runs of a job whose newest run is in the person's list.
+  const withRun = searchPool([{ id: "r9", title: "گزارش روزانه گروه", jobId: "j1" }], [], hits);
+  assert.deepEqual(splitSearch(searchChats(withRun, "گروه", hits)).elsewhere.map((c) => c.id), ["other", "s"]);
+  const withR9 = [{ id: "r9", snippet: "گروه" }, ...hits];
+  const bySource = searchPool([{ id: "r9", title: "گزارش روزانه", source: "job" }], [], withR9);
+  assert.deepEqual(splitSearch(searchChats(bySource, "گروه", withR9)).elsewhere.map((c) => c.id), ["s"], "no job id in the list: its title");
+});
+
 test("descriptive search: the model's order, its reason kept even when the title also matches", async () => {
   const { describedChats } = await import("../src/chat-list.js");
   const all = [{ id: "a", title: "QuestDB" }, { id: "b", title: "x" }];
