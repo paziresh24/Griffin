@@ -75,19 +75,26 @@ export function workingTasks(chats, todos = {}, { limit = 12 } = {}) {
     .slice(0, limit);
 }
 
-// "resolved": an error the owner marked «حل شد»; it stays here with the ✓.
-const DONE = new Set(["finished", "error", "cancelled", "resolved"]);
-const DAY = 24 * 3600_000;
-
-// «تازه تمام شد»: the owner's and colleagues' (/mcp) tasks that ended in the last day — Telegram,
-// jobs and the ops room report elsewhere. Unread first.
-export function recentDone(chats, { isUnread = () => false, now = Date.now(), limit = 6 } = {}) {
+// «ادامه بدهید» on the home page: the owner's own chats (not Telegram, jobs or the ops room, which
+// report elsewhere) to pick up again — what is at work first, then the latest. A row is
+// { chat, working, todo, background, resumeAt } (stepLine reads it).
+export function continueChats(chats, todos = {}, { limit = 5 } = {}) {
+  const working = new Map(workingTasks(chats, todos, { limit: 50 }).map((row) => [row.chat.id, row]));
   return (chats || [])
-    .filter((c) => ["manual", "peer"].includes(c.source || "manual") && !c.mother && !c.global)
-    // Waiting for the plan limit is still work (it is listed under «در حال کار»).
-    .filter((c) => DONE.has(c.runStatus) && !runningChildren(c) && !c.limitResumeAt && !background(c) && now - Date.parse(c.updatedAt) <= DAY)
-    .sort((a, b) => Number(Boolean(isUnread(b))) - Number(Boolean(isUnread(a))) || time(b.updatedAt) - time(a.updatedAt))
+    .filter((c) => (c.source || "manual") === "manual" && !c.mother && !c.global && !c.parentChatId)
+    .map((chat) => ({ chat, working: working.has(chat.id), ...(working.get(chat.id) || {}) }))
+    .sort((a, b) => Number(b.working) - Number(a.working) || time(b.chat.updatedAt) - time(a.chat.updatedAt))
     .slice(0, limit);
+}
+
+// «امروز»: the scheduled jobs that run before the day ends, soonest first.
+export function todayJobs(jobs, now = new Date()) {
+  const end = new Date(now);
+  end.setHours(23, 59, 59, 999);
+  return (jobs || [])
+    .filter((j) => j.enabled && j.nextAt && time(j.nextAt) <= end.getTime() && time(j.nextAt) >= now.getTime() - 60_000)
+    .sort((a, b) => time(a.nextAt) - time(b.nextAt))
+    .slice(0, 5);
 }
 
 // A working row's second line: «۲/۵ — <step>», when it resumes by itself, or plain «در حال کار».
@@ -110,8 +117,3 @@ export function cardHead(item) {
     who: item?.who ? t("از گفتگو با «{who}»", { who: item.who }) : null,
   };
 }
-
-// Whether the home page shows the board instead of the hero's blurb. `openSuggestions` (how many
-// suggested chats are open) counts: they are listed under «منتظر شما» too.
-export const hasBoard = (inbox, chats, openSuggestions = 0) =>
-  Boolean(inbox?.count) || openSuggestions > 0 || workingTasks(chats).length > 0 || recentDone(chats).length > 0;

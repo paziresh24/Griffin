@@ -39,18 +39,6 @@ export function pushSupportIssue({ serviceWorker, PushManager, Notification, isS
   return null;
 }
 
-// The corner card «اعلان را روشن کنید» (PushNudge.jsx): offered to everyone whose device has no
-// subscription yet, not forced. «بعداً» puts it away for a week.
-export const PUSH_NUDGE_LATER_KEY = "griffin.push.later";
-export const PUSH_NUDGE_LATER_MS = 7 * 86_400_000;
-
-/** Whether the card shows: push can work here, this device is not subscribed, permission was not refused, and «بعداً» is not still running. */
-export function showPushNudge({ issue, permission, subscribed, laterAt, now = Date.now() }) {
-  if (issue || subscribed || permission === "denied") return false;
-  const at = Number(laterAt);
-  return !(at > 0 && now - at < PUSH_NUDGE_LATER_MS);
-}
-
 /** Ask permission, subscribe this device and tell the server. Returns "granted" or "refused". */
 export async function enablePush({ api, Notification: N = window.Notification, serviceWorker = navigator.serviceWorker }) {
   if ((await N.requestPermission()) !== "granted") return "refused";

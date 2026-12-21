@@ -5,7 +5,7 @@ import { browserSupportsWebAuthn, startRegistration } from "@simplewebauthn/brow
 import { toast } from "sonner";
 import { api } from "../api.js";
 import { Group, Item } from "./SettingsParts.jsx";
-import { TWO_STEP_EVENT } from "../two-step-nudge.js";
+import { TWO_STEP_EVENT } from "../notices.js";
 import { locale, t } from "../i18n.js";
 import { askConfirm } from "../dialog.jsx";
 import { copyText } from "../copy.js";
@@ -27,7 +27,7 @@ export function TwoStepSection({ required = false, onDone = null }) {
       api("/api/auth/2fa").then(
         (s) => {
           setState(s);
-          // The sidebar's «روشن کنید» line (TwoStepNotice.jsx) follows what this page sees.
+          // The 2FA notice (notices.js) follows what this page sees.
           window.dispatchEvent(new CustomEvent(TWO_STEP_EVENT, { detail: s }));
         },
         () => setState({ enabled: false, failed: true }),

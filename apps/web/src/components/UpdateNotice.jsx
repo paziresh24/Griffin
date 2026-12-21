@@ -22,49 +22,15 @@ async function copyCommand(command) {
 
 const GLOWED = "griffin.updateGlowed"; // the release whose arrival the sidebar item already lit up
 
-// Bottom of the sidebar: a newer release, its Persian changes and details. The host downloads it on
-// its own; «ری‌استارت و اعمال» only switches to it (owner 2026-10-18: «خودکار آپدیت رو اعمال کنه
-// منتظر نمونه، فقط یوزرا دکمه ری‌استارت رو بزنن… توی صفحه آپدیتا جزئیات بیشتری ارائه بده»).
-// Nothing opens by itself in the middle of work (owner, later the same day: «پاپ آپ نسخهٔ تازه میاد
-// تو چش آدم وسط کار»): the item has its own «اعمال», a click on it opens the details, and a new
-// release only lights the item up softly a few times.
-// One slim line, like Claude Code's «Update available →» (owner 2026-10-24, after a colleague: «در دست‌وپاست؛
-// چرا باید جلوی پرکاربردترین بخش بیاید؟»); with «آپدیت فقط در تنظیمات» (ui-prefs.js updateInSettings) the
-// sidebar has none, a dot marks the Settings button (useUpdateDot) and the same line sits in Settings.
-// «دکمهٔ آپدیت بالای صفحه» (updateTopButton, a colleague's idea the same day: «با اومدن آپدیت روشن میشه و
-// بازدنش ریستارت انجام بشه»): one icon at the top of the page that lights up with a release; a click applies it.
-
-export function UpdateNotice({ place = "sidebar" }) {
-  if (isMember()) return null;
-  const inSettings = useFlag("updateInSettings");
+// A newer release, its changes and «ری‌استارت و اعمال» (owner 2026-10-18: «خودکار آپدیت رو اعمال کنه
+// منتظر نمونه، فقط یوزرا دکمه ری‌استارت رو بزنن… توی صفحه آپدیتا جزئیات بیشتری ارائه بده»). Its line lives
+// in Settings → سلامت; the bell (Notices.jsx) says a release is ready and leads there. «دکمهٔ آپدیت بالای
+// صفحه» (flag updateTopButton): one icon at the top of the page that lights up with a release; a click
+// applies it.
+export function UpdateNotice({ place = "settings" }) {
   const top = useFlag("updateTopButton");
-  if (place === "sidebar" && (inSettings || top)) return null;
-  if (place === "top" && !top) return null;
+  if (isMember() || (place === "top" && !top)) return null;
   return <UpdateLine place={place} />;
-}
-
-/** Whether an update waits for the owner's «اعمال», for the dot on Settings while the line lives there. */
-export function useUpdateDot() {
-  const inSettings = useFlag("updateInSettings") && !useFlag("updateTopButton");
-  const [waiting, setWaiting] = useState(false);
-  useEffect(() => {
-    if (!inSettings || isMember()) return undefined;
-    let live = true;
-    const ask = () => {
-      if (document.hidden) return;
-      api("/api/update").then((u) => live && setWaiting(["offered", "ready", "failed", "download-failed"].includes(offerState(u))), () => {});
-    };
-    const onVisible = () => { if (!document.hidden) ask(); };
-    ask();
-    document.addEventListener("visibilitychange", onVisible);
-    const every = setInterval(ask, 10 * 60_000);
-    return () => {
-      live = false;
-      document.removeEventListener("visibilitychange", onVisible);
-      clearInterval(every);
-    };
-  }, [inSettings]);
-  return inSettings && waiting;
 }
 
 function UpdateLine({ place }) {
@@ -123,7 +89,7 @@ function UpdateLine({ place }) {
     }
     setGlow(true);
   }, [offered]);
-  const lineClass = place === "settings" ? "g-update mb-4 flex h-9 items-center gap-2 rounded-lg border bg-muted/40 px-3 text-[13px]" : "g-update mx-2 mt-1.5 flex h-8 items-center gap-2 rounded-lg bg-muted/60 px-2.5 text-[13px]";
+  const lineClass = "g-update mb-4 flex h-9 items-center gap-2 rounded-lg border bg-muted/40 px-3 text-[13px]";
   if (!state && stalePage) {
     return (
       <button type="button" onClick={reloadNow} className={`press w-[calc(100%-1rem)] text-start text-muted-foreground hover:text-foreground ${lineClass}`} title={t("بارگذاری دوباره؛ پیش‌نویس پیام‌ها می‌ماند")}>

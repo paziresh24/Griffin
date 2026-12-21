@@ -1,23 +1,12 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useGradual } from "../gradual.js";
-import { PushNudge } from "./PushNudge.jsx";
 import { readProfileCache, writeProfileCache } from "../profile.js";
 import { DropdownMenu, Popover } from "radix-ui";
-import {
-  Archive, ArchiveRestore, ArrowDownAZ, ArrowUpDown, Bot, Check, ChevronDown, ChevronRight,
-  BellRing, CircleHelp, ExternalLink, Filter, FolderInput, FolderPlus, FolderTree, ListFilter, Mail, MailOpen, MoreHorizontal, Pencil, Pin, PinOff, Plus, RotateCcw, Search,
-  Box, ChevronLeft, Inbox, LayoutDashboard, Moon, PanelRightClose, Server, Settings2, Store, Sun, Trash2, Users, X,
-} from "lucide-react";
+import { Archive, ArchiveRestore, ArrowDownAZ, ArrowUpDown, Bot, Check, ChevronDown, ChevronRight, BellRing, CircleHelp, ExternalLink, Filter, FolderInput, FolderPlus, FolderTree, ListFilter, Mail, MailOpen, MoreHorizontal, Pencil, Pin, PinOff, Plus, RotateCcw, Search, Box, ChevronLeft, Inbox, LayoutDashboard, Moon, PanelRightClose, Server, Settings2, Store, Sun, Trash2, Users, X } from "lucide-react";
 import { toast } from "sonner";
-import { api, navigate, readSetup, usePolling } from "../api.js";
+import { api, navigate, usePolling } from "../api.js";
 import { BRAND, agentMeta, iconUrl, readSetting, writeSetting } from "../brand.js";
-import {
-  AnthroIcon, NOVA_SECTION_GLYPHS,
-  NovaChevronDown, NovaChevronLeft, NovaChevronRight, NovaCheckIcon, NovaFilterIcon,
-  NovaFolderPlusIcon, NovaHelpIcon, NovaInfoIcon, NovaLogoutIcon, NovaMoonIcon,
-  NovaMoreIcon, NovaNewIcon, NovaSearchIcon, NovaSettingsIcon, NovaSidebarIcon,
-  NovaSunIcon, NovaUserIcon,
-} from "./NovaIcons.jsx";
+import { AnthroIcon, NOVA_SECTION_GLYPHS, NovaChevronDown, NovaChevronLeft, NovaChevronRight, NovaCheckIcon, NovaFilterIcon, NovaFolderPlusIcon, NovaHelpIcon, NovaInfoIcon, NovaLogoutIcon, NovaMoonIcon, NovaMoreIcon, NovaNewIcon, NovaSearchIcon, NovaSettingsIcon, NovaSidebarIcon, NovaSunIcon, NovaUserIcon } from "./NovaIcons.jsx";
 import { NovaMascot } from "./NovaMascot.jsx";
 import { NovaSheet, useIsMobile } from "./NovaSheet.jsx";
 import { PROFILE_EVENT, ownerView } from "../profile.js";
@@ -37,11 +26,8 @@ import { exactTime } from "../elapsed.js";
 import { inboxRow, shortAgo } from "../shell-parts.js";
 import { OneList, RepoNewChat, SearchSnippet, UserMenu } from "./SidebarOneList.jsx";
 import { focusText } from "../focus.js";
-import { UpdateNotice, useUpdateDot } from "./UpdateNotice.jsx";
-import { HostNotice } from "./HostNotice.jsx";
-import { TwoStepNotice } from "./TwoStepNotice.jsx";
-import { SettingsNudge } from "./SettingsSuggest.jsx";
 import { ListStatus } from "./ListStatus.jsx";
+import { NoticeBell } from "./Notices.jsx";
 import { FeedbackBarButton, PROFILE_ITEMS, profileAction } from "./Feedback.jsx";
 import { useListChoice, useSectionOrder } from "../list-prefs.js";
 import { groupOrder, sectionDrag } from "../drag.js";
@@ -139,6 +125,7 @@ export function Sidebar({ chats, archived, groups = [], looseAt = null, loading 
           ) : null}
           <AgentPicker agent={agent} onChange={(id) => (onAgentChange?.(id), onClose?.())} onAdd={member ? null : () => go("/agents/new")} className="min-w-0 flex-1" />
           {navStyleOf(flags) === "launcher" ? <NavLauncher go={go} activeSection={oneList ? sectionOfPage(page) : section} /> : null}
+          <NoticeBell className="g-nova-icon" />
         </div>
       ) : (
       <div className="flex min-w-0 items-center gap-2 px-2.5 pb-2.5 pt-[max(env(safe-area-inset-top),0.85rem)]">
@@ -158,6 +145,7 @@ export function Sidebar({ chats, archived, groups = [], looseAt = null, loading 
         </a>
         <AgentPicker agent={agent} onChange={(id) => (onAgentChange?.(id), onClose?.())} onAdd={member ? null : () => go("/agents/new")} className="min-w-0 flex-1" />
         {navStyleOf(flags) === "launcher" ? <NavLauncher go={go} activeSection={oneList ? sectionOfPage(page) : section} /> : null}
+        <NoticeBell />
         {onHide ? (
           <button type="button" onClick={onHide} className="hidden size-8 shrink-0 items-center justify-center rounded-lg text-muted-foreground hover:bg-muted hover:text-foreground md:inline-flex" aria-label={t("پنهان کردن فهرست گفتگوها")} title={t("پنهان کردن فهرست گفتگوها (Ctrl+B یا ⌘B)")}>
             <PanelRightClose className="size-4" />
@@ -195,7 +183,6 @@ export function Sidebar({ chats, archived, groups = [], looseAt = null, loading 
         />
       )}
 
-      {member || nova ? null : (<><HostNotice /><PushNudge /><TwoStepNotice /><SettingsNudge /><UpdateNotice /></>)}
       {flags.userMenu ? <UserMenu onNavigate={onClose} /> : <UserBar onNavigate={onClose} nova={nova} theme={theme} onTheme={onTheme} />}
     </aside>
   );
@@ -925,17 +912,6 @@ function MenuPick({ icon: Icon, label, selected, onClick }) {
 // Settings icon and log out; agents, token usage and the rest live in Settings.
 function UserBar({ onNavigate, nova = false, theme = "dark", onTheme = null }) {
   const member = isMember();
-  const updateDot = useUpdateDot(); // «آپدیت فقط در تنظیمات»: a new release waits there
-  // Something to connect (no engine with a working key): marked here, so it is seen without opening Settings.
-  const [setupMissing, setSetupMissing] = useState(false);
-  useEffect(() => {
-    if (member) return undefined;
-    let live = true;
-    readSetup().then((r) => live && setSetupMissing(Boolean(r?.needsEngine)), () => {});
-    return () => {
-      live = false;
-    };
-  }, []);
   // The owner's name and photo (profile.js). The server waits up to 3 s for a Telegram photo on its
   // way, so a first answer with Telegram's name and no photo is asked once more a little later;
   // asked again now and then so a later Telegram connection shows up.
@@ -1007,7 +983,6 @@ function UserBar({ onNavigate, nova = false, theme = "dark", onTheme = null }) {
           <span className="min-w-0 truncate text-sm font-medium" dir="auto">{profile ? owner.name : <span className="inline-block h-3 w-20 animate-pulse rounded bg-muted align-middle" aria-hidden />}</span>
           <NovaChevronDown size={13} className="text-muted-foreground" />
           <span className="flex-1" />
-          {setupMissing || updateDot ? <span className={`size-2 shrink-0 rounded-full ${setupMissing ? "bg-warn" : "bg-primary"}`} aria-hidden /> : null}
         </button>
         <NovaSheet open={menu} onOpenChange={setMenu} title={owner.name}>
           <div className="space-y-1">
@@ -1027,10 +1002,9 @@ function UserBar({ onNavigate, nova = false, theme = "dark", onTheme = null }) {
                 </div>
               </div>
             ) : null}
-            <button type="button" onClick={() => { setMenu(false); openSettings(updateDot ? "health" : undefined); }} className="flex min-h-[48px] w-full items-center gap-3 rounded-xl px-3.5 py-2.5 text-start text-[15px] active:bg-muted">
+            <button type="button" onClick={() => { setMenu(false); openSettings(); }} className="flex min-h-[48px] w-full items-center gap-3 rounded-xl px-3.5 py-2.5 text-start text-[15px] active:bg-muted">
               <NovaSettingsIcon size={18} className="text-muted-foreground" />
               <span className="flex-1">{t("تنظیمات")}</span>
-              {setupMissing ? <span className="size-2 rounded-full bg-warn" aria-hidden /> : updateDot ? <span className="size-2 rounded-full bg-primary" aria-hidden /> : null}
             </button>
             <div className="my-1 border-t border-border/60" />
             {PROFILE_ITEMS.map(({ id, icon: Icon, label, rule }) => {
@@ -1071,9 +1045,6 @@ function UserBar({ onNavigate, nova = false, theme = "dark", onTheme = null }) {
             <span className={`min-w-0 truncate text-sm ${nova ? "font-medium" : "flex-1 font-medium"}`} dir="auto">{profile ? owner.name : <span className="inline-block h-3 w-20 animate-pulse rounded bg-muted align-middle" aria-hidden />}</span>
             {nova ? <NovaChevronDown size={13} className="text-muted-foreground" /> : null}
             {nova ? <span className="flex-1" /> : null}
-            {nova && (setupMissing || updateDot) ? (
-              <span className={`size-2 shrink-0 rounded-full ${setupMissing ? "bg-warn" : "bg-primary"}`} aria-hidden />
-            ) : null}
           </button>
         </Popover.Trigger>
         <Popover.Portal>
@@ -1099,13 +1070,12 @@ function UserBar({ onNavigate, nova = false, theme = "dark", onTheme = null }) {
                 ) : null}
                 <button
                   type="button"
-                  onClick={() => { setMenu(false); openSettings(updateDot ? "health" : undefined); }}
+                  onClick={() => { setMenu(false); openSettings(); }}
                   className="press flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-start hover:bg-muted"
                 >
                   <NovaSettingsIcon size={16} className="text-muted-foreground" />
                   <span className="flex-1">{t("تنظیمات")}</span>
-                  {setupMissing ? <span className="size-2 rounded-full bg-warn" aria-hidden /> : updateDot ? <span className="size-2 rounded-full bg-primary" aria-hidden /> : null}
-                </button>
+                    </button>
                 <div className="my-1 border-t" />
               </>
             ) : null}
@@ -1126,10 +1096,8 @@ function UserBar({ onNavigate, nova = false, theme = "dark", onTheme = null }) {
         </Popover.Portal>
       </Popover.Root>
       {nova ? null : (
-      <button type="button" onClick={() => openSettings(updateDot ? "health" : undefined)} className={button} title={updateDot ? t("تنظیمات · نسخهٔ تازه آماده است") : t("تنظیمات")} aria-label={t("تنظیمات")}>
+      <button type="button" onClick={() => openSettings()} className={button} title={t("تنظیمات")} aria-label={t("تنظیمات")}>
         <Settings2 className="size-4" />
-        {updateDot && !setupMissing ? <span className="absolute end-2 top-2 size-2 rounded-full bg-primary" role="img" aria-label={t("نسخهٔ تازه آماده است")} /> : null}
-        {setupMissing ? <span className="absolute end-2 top-2 size-2 rounded-full bg-warn" role="img" aria-label={t("اتصالی ناقص است")} title={t("اتصالی ناقص است")} /> : null}
       </button>
       )}
       {member || nova ? null : <FeedbackBarButton className={button} />}

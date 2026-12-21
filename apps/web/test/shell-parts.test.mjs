@@ -62,18 +62,14 @@ test("connectionRows: the «وضعیت اتصال‌ها» checklist from fast r
   assert.deepEqual(missing.map((r) => [r.id, r.level, r.action?.href]), [["engine", "warn", "#/setup/engine"]]);
 });
 
-test("home board off: the new chat page is the centred blurb, setup card and composer, nothing under it", async () => {
+test("home board off: the greeting, the box and the one notice; nothing under them", async () => {
   const { readFileSync } = await import("node:fs");
-  const thread = readFileSync(new URL("../src/components/Thread.jsx", import.meta.url), "utf8");
-  const body = thread.slice(thread.indexOf("function ThreadBody("), thread.indexOf("function WelcomeHero("));
-  assert.match(body, /const docked = showHero && !compact && homeBoard;/, "never docked with the board off");
-  const hero = thread.slice(thread.indexOf("function WelcomeHero("), thread.indexOf("const fadeUp ="));
-  const centred = hero.slice(hero.indexOf("if (!homeBoard) {"), hero.indexOf("// One tree whether"));
-  const order = ["meta.blurb || meta.label", "<SetupCard />", "{composer}"].map((x) => centred.indexOf(x));
-  assert.ok(order.every((i) => i > 0), "blurb, setup card and composer are all there");
-  assert.deepEqual([...order].sort((a, b) => a - b), order, "in that order");
-  assert.doesNotMatch(centred, /FoldedBoard/, "no board on the centred new-chat page");
-  assert.doesNotMatch(centred, /board \? null : <h2/, "the blurb shows even when the board has items");
+  const home = readFileSync(new URL("../src/components/Home.jsx", import.meta.url), "utf8");
+  const tree = home.slice(home.indexOf("export function Home("));
+  assert.match(tree, /const board = useFlag\("homeBoard"\)/);
+  const parts = tree.slice(tree.indexOf("{compact || !board ? null : ("));
+  for (const part of ["<NeedsYou", "<ContinueList", "<TodayJobs", "<HomeNotes />"]) assert.ok(parts.includes(part), `${part} only with the board on`);
+  assert.ok(tree.indexOf("<HomeNotice />") < tree.indexOf("{compact || !board ? null : ("), "the notice shows either way");
 });
 
 test("compact flags wiring: one list stays on screen for a job or peer chat; Settings can open on «وضعیت»", async () => {

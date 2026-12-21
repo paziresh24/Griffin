@@ -1,8 +1,8 @@
-// The home-page task board: the inbox store and which chats the home-page board lists as working or just done.
+// The home page's parts: the inbox store, the chats to pick up again and today's jobs.
 import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
-import { cardHead, createInboxStore, hasBoard, recentDone, sourceTag, stepLine, workingTasks } from "../src/board.js";
+import { cardHead, continueChats, createInboxStore, sourceTag, stepLine, todayJobs, workingTasks } from "../src/board.js";
 
 const tick = () => new Promise((r) => setImmediate(r));
 const NOW = Date.parse("2026-10-12T12:00:00.000Z");
@@ -76,28 +76,38 @@ test("workingTasks: running chats, parents of running subtasks and plan-limit wa
   assert.equal(workingTasks(many)[0].chat.id, "r0");
 });
 
-test("recentDone: the owner's and colleagues' tasks of the last day, unread first, capped", () => {
+test("continueChats: the owner's own chats, at work first, then the latest; capped at five", () => {
   const list = [
-    chat("read-new", { updatedAt: iso(1) }),
-    chat("unread-old", { updatedAt: iso(120), runStatus: "error" }),
-    chat("peer", { source: "peer", runStatus: "cancelled", updatedAt: iso(2) }),
-    chat("tg", { source: "telegram" }),
-    chat("job", { source: "job" }),
-    chat("mother", { mother: true }),
-    chat("global", { global: true }),
-    chat("stale", { updatedAt: iso(25 * 60) }),
-    chat("running", { runStatus: "running" }),
-    chat("child-runs", { children: [{ id: "k", runStatus: "running" }] }),
-    chat("never-ran", { runStatus: null }),
+    chat("old", { updatedAt: iso(300) }),
+    chat("new", { updatedAt: iso(5) }),
+    chat("busy", { runStatus: "running", updatedAt: iso(600) }),
+    chat("tg", { source: "telegram", updatedAt: iso(1) }),
+    chat("mother", { mother: true, updatedAt: iso(1) }),
+    chat("sub", { parentChatId: "new", updatedAt: iso(1) }),
   ];
-  const ids = recentDone(list, { isUnread: (c) => c.id === "unread-old", now: NOW }).map((c) => c.id);
-  assert.deepEqual(ids, ["unread-old", "read-new", "peer"]);
-  const many = Array.from({ length: 10 }, (_, i) => chat(`d${i}`, { updatedAt: iso(i) }));
-  assert.equal(recentDone(many, { now: NOW }).length, 6);
+  const rows = continueChats(list, { busy: { done: 1, total: 2 } });
+  assert.deepEqual(rows.map((r) => r.chat.id), ["busy", "new", "old"]);
+  assert.equal(rows[0].working, true);
+  assert.equal(stepLine(rows[0]), "۱/۲");
+  assert.equal(rows[1].working, false);
+  assert.equal(continueChats(Array.from({ length: 9 }, (_, i) => chat(`c${i}`))).length, 5);
 });
 
-test("a resolved error stays under «تازه تمام شد»; the kept card resolves or closes the chat", () => {
-  assert.deepEqual(recentDone([chat("fixed", { runStatus: "resolved", updatedAt: iso(30) })], { now: NOW }).map((c) => c.id), ["fixed"]);
+test("todayJobs: enabled jobs that run before the day ends, soonest first", () => {
+  const now = new Date(2026, 11, 21, 9, 0);
+  const at = (h, m = 0, d = 21) => new Date(2026, 11, d, h, m).toISOString();
+  const jobs = [
+    { id: "late", enabled: true, nextAt: at(18) },
+    { id: "soon", enabled: true, nextAt: at(10) },
+    { id: "off", enabled: false, nextAt: at(11) },
+    { id: "tomorrow", enabled: true, nextAt: at(8, 0, 22) },
+    { id: "none", enabled: true, nextAt: null },
+  ];
+  assert.deepEqual(todayJobs(jobs, now).map((j) => j.id), ["soon", "late"]);
+  assert.deepEqual(todayJobs(null, now), []);
+});
+
+test("the kept card resolves or closes the chat", () => {
   const kept = between(src("components/Board.jsx"), 'item.kind === "kept" ? (', 'item.kind === "note" ? (');
   assert.match(kept, /\/retry`/);
   assert.match(kept, /\/resolve`/);
@@ -106,7 +116,7 @@ test("a resolved error stays under «تازه تمام شد»; the kept card res
   assert.doesNotMatch(kept, /\/kept\//, "«حذف» gave way to «حل شد»");
 });
 
-test("stepLine, sourceTag and hasBoard", () => {
+test("stepLine and sourceTag", () => {
   assert.equal(stepLine({ todo: { done: 2, total: 5, current: "بررسی دیسک" } }), "۲/۵ — بررسی دیسک");
   assert.equal(stepLine({ todo: { done: 5, total: 5, current: null } }), "۵/۵");
   assert.match(stepLine({ resumeAt: NOW }), /^ساعت [۰-۹]{2}:[۰-۹]{2} خودش ادامه می‌دهد$/);
@@ -114,11 +124,6 @@ test("stepLine, sourceTag and hasBoard", () => {
   assert.equal(sourceTag({ source: "peer" }), "همکار");
   assert.equal(sourceTag({ source: "manual", mother: true }), "تلگرام");
   assert.equal(sourceTag({ source: "manual" }), null);
-  assert.equal(hasBoard({ count: 0 }, []), false);
-  assert.equal(hasBoard(null, null), false);
-  assert.equal(hasBoard({ count: 1 }, []), true);
-  assert.equal(hasBoard({ count: 0 }, [chat("r", { runStatus: "running" })]), true);
-  assert.equal(hasBoard({ count: 0 }, [], 2), true, "open suggestions wait for him too");
 });
 
 test("cardHead: the title, and the chain it came from on its own line — chores included", () => {
@@ -127,9 +132,9 @@ test("cardHead: the title, and the chain it came from on its own line — chores
   assert.deepEqual(cardHead({ kind: "kept", chatTitle: "گزارش" }), { title: "گزارش", who: null });
 });
 
-test("Board.jsx: who off the header row, suggestions without inbox items, stop on subtasks", () => {
+test("Board.jsx: who off the header row, suggestions without inbox items", () => {
   const board = src("components/Board.jsx");
-  const card = between(board, "function InboxCard(", "function TaskLists(");
+  const card = board.slice(board.indexOf("function InboxCard("));
   const header = between(card, '<div className="flex min-w-0 flex-wrap', "</div>");
   // At 375px a nowrap «از گفتگو با «…»» beside the title squeezed it to a few characters.
   assert.doesNotMatch(header, /\bwho\b/, "who is on its own line, not in the header row");
@@ -137,26 +142,21 @@ test("Board.jsx: who off the header row, suggestions without inbox items, stop o
   const needs = between(board, "export function NeedsYou(", "function InboxCard(");
   assert.match(needs, /if \(!inbox\.items\.length && \(!suggestions \|\| onePlace\)\) return null;/);
   assert.match(needs, /<SidebarSuggestions \/>/, "the sidebar's copy refreshes the store; no second fetch per chat-list change");
-  const row = between(board, "function WorkingRow(", "\n}\n");
-  assert.match(row, /\{row\.stoppable \? \(/);
 });
 
-test("new chat page: the box is docked at the bottom and the board fills the page above it", () => {
+test("home page: the greeting and the box first, then the notice and what is worth doing; the blocking step alone", () => {
   const thread = src("components/Thread.jsx");
-  const body = between(thread, "function ThreadBody(", "function WelcomeHero(");
-  // Docked in the footer like a chat's box: it never moves or remounts (a dictation in progress
-  // would be thrown away) when the first board item arrives.
-  assert.match(body, /const docked = showHero && !compact/);
-  assert.match(body, /readOnly \|\| \(showHero && !docked\) \? null/);
-  assert.match(body, /variant=\{showHero \? "hero" : "dock"\}/);
-  const hero = between(thread, "function WelcomeHero(", "const fadeUp =");
-  assert.match(hero, /const composer = docked \? null/, "the hero leaves its composer slot empty when docked");
-  assert.doesNotMatch(hero, /if \(board\)/);
-  const tree = hero.slice(hero.lastIndexOf("return ("));
-  const slots = ["welcome-glow", "<SetupCard />", "{board.top}", "{bottom}", "suggestions.map"];
+  const body = between(thread, "function ThreadBody(", "// Nova (owner 2026-12-07)");
+  assert.match(body, /<Home agent=\{agent\}[^\n]*composer=\{<Composer \{\.\.\.composerProps\} variant="hero" \/>\}/);
+  assert.match(body, /readOnly \|\| showHero \? null/, "no docked box under the home page");
+  const home = src("components/Home.jsx");
+  const tree = home.slice(home.indexOf("export function Home("));
+  assert.match(tree, /if \(blocking\) return <ConnectModel/, "no engine: the connect step and nothing else");
+  const slots = ["{greeting()}", "{composer}", "<HomeNotice />", "starters.map", "<NeedsYou", "<ContinueList", "<TodayJobs", "<HomeNotes />"];
   const at = slots.map((slot) => tree.indexOf(slot));
-  assert.ok(at.every((i) => i > 0), "every slot is in the one tree");
-  assert.deepEqual([...at].sort((a, b) => a - b), at, "tasks on top: «منتظر شما», then the task lists");
+  assert.ok(at.every((i) => i > 0), `every part is there: ${slots.filter((_, i) => at[i] < 0)}`);
+  assert.deepEqual([...at].sort((a, b) => a - b), at, "in that order");
+  assert.match(tree, /fresh \? pickSuggestions/, "starters only on a new install");
 });
 
 // 2026-10-20: a chat whose turn ended on a watcher (a background task it waits on) read «تمام شد»;
@@ -168,11 +168,11 @@ test("a chat waiting on its own background task is at work, not done", () => {
   assert.equal(row.chat.id, "c1");
   assert.equal(row.background, 1);
   assert.match(stepLine(row), /کار پس‌زمینه/);
-  assert.deepEqual(recentDone([chat], { now }), []);
-  assert.deepEqual(recentDone([{ ...chat, backgroundTasks: 0 }], { now }).map((c) => c.id), ["c1"]);
+  assert.equal(continueChats([chat])[0].working, true);
+  assert.equal(continueChats([{ ...chat, backgroundTasks: 0 }], {}, { now })[0].working, false);
 });
 
-test("«هر چیز فقط یک جا»: asks are a linked line, Telegram one line, no task lists or suggestions on the board", () => {
+test("«هر چیز فقط یک جا»: asks are a linked line, Telegram one line, no suggestions on the board", () => {
   const board = src("components/Board.jsx");
   const needs = between(board, "export function NeedsYou(", "function AskLine(");
   assert.match(needs, /const onePlace = useFlag\("onePlace"\)/);
@@ -180,6 +180,4 @@ test("«هر چیز فقط یک جا»: asks are a linked line, Telegram one lin
   assert.match(needs, /href="#\/telegram"/);
   const line = between(board, "function AskLine(", "function InboxCard(");
   assert.doesNotMatch(line, /AskCard/, "the buttons live in the chat that asked");
-  assert.match(between(board, "export function TaskLists(", "function WorkingRow("), /if \(onePlace \|\| /);
-  assert.match(src("App.jsx"), /onePlace \? inbox\.count > 0 : hasBoard\(/);
 });

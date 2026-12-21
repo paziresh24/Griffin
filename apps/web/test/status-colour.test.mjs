@@ -22,7 +22,7 @@ test("the unread dots and badges use the signal colour, not the palette's primar
   assert.doesNotMatch(dot, /primary/);
   assert.match(src("compact.css"), /\.kc-unread \{[^}]*var\(--signal\)/);
   assert.doesNotMatch(src("compact.css"), /\.kc-unread \{[^}]*var\(--kc-accent\)/);
-  assert.match(src("components/Board.jsx"), /\? "bg-signal"/);
+  assert.match(src("components/Home.jsx"), /unread \? "bg-signal"/);
 });
 
 test("running, count and usage states read the signal/ok colours, never the palette", () => {
@@ -54,16 +54,13 @@ test("the agent logos beside a chat are a flag, on in both presets", () => {
   assert.ok(line, "agentLogos flag");
   assert.match(line, /griffin: true \}/);
   assert.match(src("components/Sidebar.jsx"), /logos \? <ChatAgentGlyphs/);
-  assert.match(src("components/Board.jsx"), /logos \? <AgentGlyph/);
+  assert.match(src("components/Home.jsx"), /logos \? <AgentGlyph/);
 });
 
-test("the update notice in the sidebar is neutral grey, not a status or palette colour", () => {
-  // One slim line (owner 2026-10-24: «مثل کلاد کد»), the sidebar's and the one in Settings.
-  const lines = src("components/UpdateNotice.jsx").split("\n").filter((l) => l.includes("g-update mx-2") || l.includes("g-update mb-4"));
-  assert.ok(lines.length >= 1, "the notice");
-  assert.match(lines.join("\n"), /h-8/, "one line high in the sidebar");
-  for (const line of lines) {
-    assert.match(line, /bg-muted/);
-    assert.doesNotMatch(line, /signal|(?:text|bg|border)-primary/);
-  }
+test("the update line in Settings is neutral grey, not a status or palette colour", () => {
+  // One slim line (owner 2026-10-24: «مثل کلاد کد»); the bell says a release is ready and leads there.
+  const line = src("components/UpdateNotice.jsx").split("\n").find((l) => l.includes('const lineClass = "g-update'));
+  assert.ok(line, "the line");
+  assert.match(line, /bg-muted/);
+  assert.doesNotMatch(line, /signal|(?:text|bg|border)-primary/);
 });
