@@ -3,7 +3,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
-import { FILTERS, GROUPS, SORTS, ago, chatState, filterChats, groupChats, reminderLabel, sortChats } from "../src/chat-list.js";
+import { FILTERS, GROUPS, SORTS, ago, chatState, filterChats, groupChats, moreSteps, reminderLabel, sortChats } from "../src/chat-list.js";
 import { clampSidebarWidth, isPlainClick, isSidebarToggle, loadSidebarHidden, loadSidebarWidth, SIDEBAR_WIDTH } from "../src/sidebar-width.js";
 import { copyText } from "../src/copy.js";
 
@@ -297,4 +297,26 @@ test("descriptive search: the model's order, its reason kept even when the title
   assert.deepEqual(out.map((c) => c.id), ["b", "a", "z"]);
   assert.equal(out[1].searchWhy, "عنوانش QuestDB است");
   assert.equal(out[2].title, "بایگانی");
+});
+
+test("moreSteps: «بیشتر» opens today's chats, else the last five days, else ten; then ten at a time", () => {
+  const at = (days, i) => chat(`${days}-${i}`, { updatedAt: new Date(NOW.getTime() - days * 86_400_000 - i * 60_000).toISOString() });
+  const opts = { limit: 5, now: NOW, timeZone: "UTC" };
+  const kinds = (plan) => plan.steps.map((s) => [s.kind, s.chats.length]);
+  // 8 today, 30 older: first click the 3 of today past the first five, then tens.
+  const mixed = [...Array.from({ length: 8 }, (_, i) => at(0, i)), ...Array.from({ length: 30 }, (_, i) => at(20, i))];
+  assert.deepEqual(kinds(moreSteps(mixed, opts)), [["today", 3], ["next", 10], ["next", 10], ["next", 10]]);
+  // Nothing more today: the last five days (day 4 counts, day 5 does not).
+  const week = [...Array.from({ length: 5 }, (_, i) => at(0, i)), at(1, 0), at(4, 0), at(5, 0), ...Array.from({ length: 12 }, (_, i) => at(30, i))];
+  assert.deepEqual(kinds(moreSteps(week, opts)), [["days", 2], ["next", 10], ["next", 3]]);
+  // All old: ten, then the rest.
+  const old = Array.from({ length: 17 }, (_, i) => at(40, i));
+  assert.deepEqual(kinds(moreSteps(old, opts)), [["next", 10], ["next", 2]]);
+  // The open chat stays in sight and is not offered again; the order is the list's own.
+  const plan = moreSteps(old, { ...opts, activeId: "40-12" });
+  assert.deepEqual(plan.head.map((c) => c.id), ["40-0", "40-1", "40-2", "40-3", "40-4", "40-12"]);
+  assert.ok(plan.steps.every((s) => !s.chats.some((c) => c.id === "40-12")));
+  assert.deepEqual(plan.steps[0].chats.map((c) => c.id), ["40-5", "40-6", "40-7", "40-8", "40-9", "40-10", "40-11", "40-13", "40-14", "40-15"]);
+  // Short enough: nothing to open.
+  assert.deepEqual(moreSteps(old.slice(0, 5), opts).steps, []);
 });

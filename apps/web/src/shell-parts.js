@@ -1,4 +1,4 @@
-import { locale, t } from "./i18n.js";
+import { badgeText, locale, t } from "./i18n.js";
 // Shell parts for the compact layout flags, as pure functions (relative time, inbox row, connection
 // status). The default sidebar keeps chat-list.js / elapsed.js.
 
@@ -38,7 +38,7 @@ export function agoPhrase(stamp, now = Date.now()) {
 export function inboxRow(status) {
   if (status?.mode !== "inbox" || !status.chatId) return null;
   const pending = Number(status.pending) || 0;
-  return { chatId: status.chatId, title: "Telegram inbox", badge: pending > 99 ? "99+" : pending > 0 ? fa(pending) : null };
+  return { chatId: status.chatId, title: "Telegram inbox", badge: badgeText(pending, 99) || null };
 }
 
 const KIND_LABEL = { telegram_bot: t("ربات تلگرام"), bale_bot: t("ربات بله"), telegram_account: t("اکانت تلگرام") };

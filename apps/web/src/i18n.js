@@ -74,6 +74,14 @@ export function num(value, options) {
   return Number(value).toLocaleString(locale, options);
 }
 
+/** A badge's count (the bell, a section, the inbox): nothing for zero, the UI's digits, capped «۹+». Every
+ *  badge goes through here, so none shows Latin digits on the Persian page (test/badge-digits). */
+export function badgeText(count, max = 9) {
+  const n = Number(count) || 0;
+  if (n < 1) return "";
+  return n > max ? `${num(max)}+` : num(n);
+}
+
 export function setLang(next) {
   try {
     localStorage.setItem(STORAGE_KEY, next);

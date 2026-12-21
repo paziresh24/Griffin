@@ -10,6 +10,7 @@ import { api, navigate } from "../api.js";
 import { isPlainClick } from "../sidebar-width.js";
 import { exactTime } from "../elapsed.js";
 import { locale, num, t } from "../i18n.js";
+import { textDir } from "../dir.js";
 import { focusChore } from "../focus.js";
 import { useFlag, useLook } from "../ui-prefs.js";
 
@@ -218,7 +219,7 @@ function WaitingGroup({ group, items, nova, onePlace }) {
       <div className={`${nova ? "g-nova-board-row" : ""} flex min-w-0 items-center gap-2 px-3 py-2 text-sm`}>
         <button type="button" onClick={() => setOpen(!open)} aria-expanded={open} className="flex min-w-0 flex-1 items-center gap-2 text-start pointer-coarse:min-h-11">
           <ChevronDown className={`size-4 shrink-0 text-muted-foreground transition ${open ? "" : "-rotate-90 rtl:rotate-90"}`} aria-hidden />
-          <span className="min-w-0 flex-1 truncate font-medium" dir="auto">{groupTitle(group)}</span>
+          <span className="min-w-0 flex-1 truncate font-medium" dir={textDir(groupTitle(group))}>{groupTitle(group)}</span>
           <span className={`${tag} g-nova-board-count`}>{fa(items.length)}</span>
         </button>
         {canGo ? (

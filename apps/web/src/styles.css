@@ -163,6 +163,19 @@ body {
   unicode-bidi: isolate;
 }
 
+/* A one-line title or label (a chat in the sidebar, the chat header, a waiting row, a search hit) starts
+   where the UI starts, whatever its script (owner 2026-12-21: «فورس راست‌چین نبودنه»: English titles sat on
+   the left of the Persian list, ragged). Its own dir (dir="auto" / textDir) still orders the letters and
+   puts the ellipsis; only the line's side follows <html dir>. Code stays left; paragraphs and messages
+   keep aligning with their own language (.sd-block, .chat-text below). */
+:root[dir="rtl"] :is(.truncate, .g-nova-title)[dir]:not(.font-mono) {
+  text-align: right;
+}
+
+:root[dir="ltr"] :is(.truncate, .g-nova-title)[dir]:not(.font-mono) {
+  text-align: left;
+}
+
 /* Markdown sheets: every block's dir comes from textDir (dir.js; DirBlock.jsx) — not Streamdown's
    dir="auto", which picks by letter majority and flips Persian paragraphs full of pod names and English
    terms to LTR. Every block aligns to its dir; plain right/left (not `start`), so Streamdown's
