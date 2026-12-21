@@ -26,9 +26,9 @@ test("when the run is not the pinned model, the chip and the menu say which mode
   assert.match(picker, /route = null \}\) \{/, "route is optional: other callers keep working");
   assert.match(picker, /const pin = pinnedOf\(model\);/, "the pin is read from the chat's own model");
   assert.match(picker, /const otherModel = moved && !keptModel;/, "the same model on a sibling account is not a downgrade");
-  assert.match(picker, /t\("اجرا: \{model\}", \{ model: route\.run\.model \}\)/, "the menu names the model that runs");
+  assert.match(picker, /t\("فعلاً با"\)\}<\/span>\s*<b[^>]*>\{route\.run\.model\}<\/b>/, "the menu names the model that runs");
   assert.match(picker, /\{route\.why \? <span[^>]*>\{route\.why\}<\/span> : null\}/, "…and the server's reason (the plan limit, the refused login)");
-  assert.match(picker, /bg-amber-500\/10/, "as a warning, not a footnote");
+  assert.match(picker, /same \? t\("هم‌رده"\) : t\("مدل دیگر"\)/, "a short tag says whether it is the same tier or a different model");
   assert.match(picker, /otherModel \? <span[^>]*bg-amber-500/, "the chip carries a dot only for a real downgrade");
   assert.match(picker, /const chipName = actualName && actualName !== name \? `\$\{name\} → \$\{actualName\}` : name;/, "the chip itself names the actual running/routed model when it differs from the pin");
 });
@@ -106,5 +106,5 @@ test("model picker uses OrbitGlyph, groups «همه» by capability with heavy m
   assert.match(controls, /family: "__all__"/, "«همه» tab on the rail");
   assert.match(controls, /aria-label=\{t\("نحوهٔ نمایش"\)\}/, "steady 2-icon segmented toggle inside provider tabs");
   assert.match(controls, /bg-card p-2\.5 text-xs text-card-foreground shadow-xl/, "hover card uses theme-native dark/light surface");
-  assert.match(controls, /EFFORT_SHORT_EN = isRtl \? \{ low: t\("کم"\)[^\n]*: \{ low: "Low", medium: "Medium", high: "High", xhigh: "Xhigh", max: "Max" \}/, "effort chips: Claude's English words, Persian words in the Persian UI");
+  assert.match(controls, /EFFORT_SHORT_EN = \{ low: "Low", medium: "Medium", high: "High", xhigh: "Xhigh", max: "Max" \}/, "effort chips: Claude's English words in both languages (owner 2026-12-21)");
 });

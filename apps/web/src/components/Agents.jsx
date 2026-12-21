@@ -260,11 +260,11 @@ export function AgentsPage({ onBack, embedded = false }) {
                 onChange={(e) => patchAgent({ effort: e.target.value })}
               >
                 <option value="">{t("خودکار (پیش‌فرض موتور)")}</option>
-                <option value="low">{t("کم — سریع و ارزان")}</option>
-                <option value="medium">{t("متوسط")}</option>
-                <option value="high">{t("زیاد")}</option>
-                <option value="xhigh">{t("خیلی زیاد (فقط Claude)")}</option>
-                <option value="max">{t("حداکثر (فقط Claude)")}</option>
+                <option value="low">Low — {t("سریع و ارزان")}</option>
+                <option value="medium">Medium</option>
+                <option value="high">High</option>
+                <option value="xhigh">Extra high ({t("فقط Claude")})</option>
+                <option value="max">Max ({t("فقط Claude")})</option>
               </select>
             </label>
           </section>

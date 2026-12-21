@@ -6,7 +6,7 @@ import { createPortal, flushSync } from "react-dom";
 import { Popover } from "radix-ui";
 import { Command } from "cmdk";
 import { AnimatePresence, animate, motion, useMotionValue, useReducedMotion } from "motion/react";
-import { Check, ChevronDown, Search, ChevronLeft, ChevronRight, ChevronsUpDown, CircleHelp, FilePen, Hand, Infinity as InfinityIcon, Layers, List, ListTree, Moon, Plus, Sparkles, Sun, Bot } from "lucide-react";
+import { ArrowRightLeft, Check, ChevronDown, Search, ChevronLeft, ChevronRight, ChevronsUpDown, CircleHelp, FilePen, Hand, Infinity as InfinityIcon, Layers, List, ListTree, Moon, Plus, Sparkles, Sun, Bot } from "lucide-react";
 import { toast } from "sonner";
 import { api, peekPolled, refreshPolled, usePolling } from "../api.js";
 import { useFlag, useLook } from "../ui-prefs.js";
@@ -433,7 +433,7 @@ function FamilyMark({ logo, account, label }) {
 }
 
 // Claude's own words under the box in English; the Persian UI says them in Persian.
-const EFFORT_SHORT_EN = isRtl ? { low: t("کم"), medium: t("متوسط"), high: t("زیاد"), xhigh: t("بسیار زیاد"), max: t("بیشینه") } : { low: "Low", medium: "Medium", high: "High", xhigh: "Xhigh", max: "Max" };
+const EFFORT_SHORT_EN = { low: "Low", medium: "Medium", high: "High", xhigh: "Xhigh", max: "Max" };
 const EFFORT_ORDER = ["low", "medium", "high", "xhigh", "max"];
 const isDeepByName = (id) => isHeavyModel(id) || /gpt-?6\.\d+-astra|gpt-?5(?:\.\d+)?-pro|\bo[134]-pro\b|ultra|heavy/i.test(String(id || ""));
 
@@ -925,23 +925,32 @@ export function ModelPicker({ model, onChange, agent = "griffin", compact = fals
   ));
   const menuBody = (
     <div ref={menuRef} className="flex min-h-0 flex-1 flex-col">
-      {moved ? (
-        <p className={`m-1 rounded-lg px-2.5 py-2 text-xs ${otherModel ? "bg-amber-500/10 text-amber-700 dark:text-amber-400" : "bg-muted text-muted-foreground"}`} role="status">
-          <span className="block">
-            {t("اجرا: {model}", { model: route.run.model })}
-            {scoreFor(route.run.provider, route.run.model) !== null ? <b className="mx-1 tabular-nums">({Number(scoreFor(route.run.provider, route.run.model)).toLocaleString(locale)})</b> : null}
-            <span className={muted}> {t("روی {account}", { account: accountName(route.run.provider, accounts, models) })}</span>
-          </span>
-          {pinScore !== null && scoreFor(route.run.provider, route.run.model) !== null ? (
-            <span className="block font-medium">
-              {sameRank(scoreFor(route.run.provider, route.run.model))
-                ? t("هم‌امتیاز با {model} ({n}) — جایگزین هم‌رده", { model: pin.model, n: Number(pinScore).toLocaleString(locale) })
-                : t("امتیاز {model}: {n} — مدل متفاوت است", { model: pin.model, n: Number(pinScore).toLocaleString(locale) })}
+      {moved ? (() => {
+        // One line: what runs now and whether it is the same tier; account, scores and the reason in the tooltip (owner 2026-12-21: «خیلی متنیه»).
+        const runScore = scoreFor(route.run.provider, route.run.model);
+        const same = pinScore !== null && runScore !== null ? sameRank(runScore) : !otherModel;
+        const fmt = (n) => Number(n).toLocaleString(locale);
+        const detail = [
+          t("روی {account}", { account: accountName(route.run.provider, accounts, models) }),
+          pinScore !== null && runScore !== null ? `${route.run.model} ${fmt(runScore)} · ${pin.model} ${fmt(pinScore)}` : "",
+          route.why || "",
+        ].filter(Boolean).join(" · ");
+        return (
+          <div className="m-1 flex items-center gap-2 rounded-lg bg-muted/70 px-2.5 py-1.5 text-xs" role="status" title={detail}>
+            <ArrowRightLeft className="size-3.5 shrink-0 text-muted-foreground" aria-hidden />
+            <span className="min-w-0 flex-1">
+              <span className="flex min-w-0 items-center gap-1">
+                <span className="shrink-0 text-muted-foreground">{t("فعلاً با")}</span>
+                <b className="ltr min-w-0 truncate font-medium text-foreground">{route.run.model}</b>
+              </span>
+              {route.why ? <span className="block truncate text-[11px] text-muted-foreground">{route.why}</span> : null}
             </span>
-          ) : null}
-          {route.why ? <span className="block opacity-80">{route.why}</span> : null}
-        </p>
-      ) : null}
+            <span className={`shrink-0 rounded-full px-1.5 py-0.5 text-[10.5px] font-medium ${same ? "bg-emerald-500/15 text-emerald-700 dark:text-emerald-400" : "bg-amber-500/15 text-amber-700 dark:text-amber-400"}`}>
+              {same ? t("هم‌رده") : t("مدل دیگر")}
+            </span>
+          </div>
+        );
+      })() : null}
       <div className="shrink-0 px-2 pb-1 pt-2">
         <div className="flex items-center gap-2 rounded-lg border bg-background px-2.5">
           <Search className="size-4 shrink-0 text-muted-foreground" aria-hidden />
@@ -1094,8 +1103,8 @@ export function ModelPicker({ model, onChange, agent = "griffin", compact = fals
 // «سریع‌تر» to «باهوش‌تر». Only the word under the box is English, as Claude writes it (owner,
 // 2026-10-12). Claude takes all five levels; OpenAI-style endpoints (GLM) get low/medium/high; Cursor
 // ignores it. The tick «پیشنهادی» is the model's default; picking what would run anyway stores no override.
-const EFFORT_LABELS = isRtl ? { low: t("کم"), medium: t("متوسط"), high: t("زیاد"), xhigh: t("بسیار زیاد"), max: t("بیشینه") } : { low: "Low", medium: "Medium", high: "High", xhigh: "Extra high", max: "Max" };
-const EFFORT_FA = { low: t("کم"), medium: t("متوسط"), high: t("زیاد"), xhigh: t("بسیار زیاد"), max: t("بیشینه") };
+const EFFORT_LABELS = { low: "Low", medium: "Medium", high: "High", xhigh: "Extra high", max: "Max" };
+const EFFORT_FA = EFFORT_LABELS; // effort levels are product terms: English in both languages
 const SPRING = { type: "spring", stiffness: 520, damping: 40, mass: 0.9 };
 
 // A label that slides to its new text (the choices under the box, the effort panel's title).
