@@ -32,7 +32,7 @@ import {
 import { toast } from "sonner";
 import { api, peekPolled, refreshPolled } from "../api.js";
 import { ProbeResult } from "./Setup.jsx";
-import { CustomEndpointCard, ZaiQuota } from "./PlanLimits.jsx";
+import { ZaiQuota } from "./PlanLimits.jsx";
 import { EngineLogo, engineLogoId, engineIconSrc } from "./EngineLogo.jsx";
 import { DEFAULT_ENGINE_EVENT } from "../engine-events.js";
 import { AddEngineDrawer } from "./AddEngineDrawer.jsx";
@@ -148,7 +148,7 @@ function formatUsageLabel(row) {
   if (!row) return "";
   const id = String(row.id || "");
   if (id === "five_hour") return t("پنجرهٔ ۵ ساعته");
-  if (id === "seven_day") return t("سهمیهٔ هفتگی");
+  if (id === "seven_day" || id === "weekly") return t("سهمیهٔ هفتگی");
   if (id === "seven_day_sonnet") return t("هفتگی Sonnet");
   if (id === "seven_day_opus") return t("هفتگی Opus");
   return tWindow(row.label || id);
@@ -269,6 +269,7 @@ export function ProvidersSection() {
   const providers = data.providers || [];
   const on = providers.filter((p) => p.enabled);
   const off = providers.filter((p) => !p.enabled);
+  const zaiCard = on.find((p) => p.hasKey && isZai(p))?.id; // the key the server reads the Z.ai quota with
   const activeCount = on.filter((p) => p.hasKey && p.state === "ok").length;
   const defaultItem = providers.find((p) => p.isDefault);
   const openWizard = () => setAddingOpen(true);
@@ -362,6 +363,7 @@ export function ProvidersSection() {
               groupSiblings={providers.filter((other) => sameEngineGroup(p, other)).length}
               presets={data.presets || []}
               claudeEndpoints={data.claudeEndpoints || []}
+              zaiQuota={p.id === zaiCard}
               editing={editing === p.id}
               onEdit={() => setEditing(editing === p.id ? null : p.id)}
               onClose={() => setEditing(null)}
@@ -410,13 +412,6 @@ export function ProvidersSection() {
             ) : null}
           </AnimatePresence>
         </div>
-      ) : null}
-
-      <CustomEndpointCard current={providers.find((p) => p.endpoint === "custom")} onSaved={() => load(true)} />
-      {providers.some((p) => p.endpoint === "zai" || /\bz\.ai\b/.test(p.baseUrl || "")) ? (
-        <section className="rounded-2xl border bg-card p-4 text-xs">
-          <ZaiQuota title={<h3 className="mb-2 text-sm font-semibold">{t("حساب Z.ai")}</h3>} />
-        </section>
       ) : null}
 
       <AddEngineDrawer
@@ -469,13 +464,16 @@ function UsageBar({ row }) {
   );
 }
 
+// A Z.ai engine: Claude Code on its Anthropic-compatible endpoint, or the OpenAI-compatible preset.
+const isZai = (p) => p.endpoint === "zai" || /\bz\.ai\b/.test(p.baseUrl || "");
+
 function sameEngineGroup(a, b) {
   if (!a || !b || a.id === b.id || a.removed || b.removed) return false;
   if (a.plan || b.plan) return Boolean(a.plan && a.plan === b.plan);
   return a.kind === b.kind && (a.baseUrl || "") === (b.baseUrl || "") && (a.endpoint || "") === (b.endpoint || "");
 }
 
-function EngineCard({ p, groupSiblings = 0, presets, claudeEndpoints, editing, onEdit, onClose, reload }) {
+function EngineCard({ p, groupSiblings = 0, presets, claudeEndpoints, editing, onEdit, onClose, reload, zaiQuota = false }) {
   const shouldProbeOnMount = Boolean(p.enabled && p.hasKey);
   const [busy, setBusy] = useState(false);
   const [checking, setChecking] = useState(shouldProbeOnMount);
@@ -838,6 +836,13 @@ function EngineCard({ p, groupSiblings = 0, presets, claudeEndpoints, editing, o
               )}
             </div>
           ) : null}
+        </div>
+      ) : null}
+
+      {/* Z.ai coding-plan usage, its reset cards and the one-time Z.ai sign-in (the same bars as Claude's) */}
+      {zaiQuota ? (
+        <div className="mx-4 mb-3 rounded-xl border border-border/60 bg-muted/25 p-3">
+          <ZaiQuota UsageRow={UsageBar} />
         </div>
       ) : null}
 
