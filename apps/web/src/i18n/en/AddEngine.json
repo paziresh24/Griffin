@@ -380,5 +380,7 @@
   "یکی را انتخاب کن؛ جزئیات در قدم بعد می‌آید.": "Pick one; the details come on the next step.",
   "جستجوی موتور یا سرویس…": "Search engines or services…",
   "پیشرفته ({n})": "Advanced ({n})",
-  "این روش پروتکل داخلی سرویس را مستقیم اجرا می‌کند و برخی فروشندگان آن را خلاف شرایط استفاده می‌دانند؛ پیش از ورود یک «پروکسی اختصاصی ثابت» تنظیم کن.": "This method speaks the vendor's internal protocol directly, which some vendors consider against their terms; set a fixed dedicated proxy before you sign in."
+  "این روش پروتکل داخلی سرویس را مستقیم اجرا می‌کند و برخی فروشندگان آن را خلاف شرایط استفاده می‌دانند؛ پیش از ورود یک «پروکسی اختصاصی ثابت» تنظیم کن.": "This method speaks the vendor's internal protocol directly, which some vendors consider against their terms; set a fixed dedicated proxy before you sign in.",
+  "این سرور به {host} نمی‌رسد؛ اول یک پراکسی بگذارید.": "This server can't reach {host}. Set a proxy first.",
+  "تنظیم پراکسی": "Set a proxy"
 }

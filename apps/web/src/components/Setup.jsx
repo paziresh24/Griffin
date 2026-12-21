@@ -1,31 +1,28 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
-import { ArrowLeft, ArrowRight, Bot, Building2, Check, CircleAlert, Copy, Cpu, Globe, History, Loader2, Palette, Plug, RefreshCw, Send, Shuffle, SkipForward, Sparkles, Stethoscope, Trash2, User, Users, Wand2, X } from "lucide-react";
+import { ArrowLeft, ArrowRight, Bot, Building2, Check, CircleAlert, Copy, Globe, History, Loader2, Palette, Plug, RefreshCw, Send, Shuffle, SkipForward, Trash2, User, Users, Wand2, X } from "lucide-react";
 import { toast } from "sonner";
 import { api } from "../api.js";
 import { clockLabel, exactTime } from "../elapsed.js";
 import { useFlag } from "../ui-prefs.js";
 import { AGENT_META, BRAND } from "../brand.js";
 import { BrandPicker } from "./BrandPicker.jsx";
-import { ClaudeSignin, PlanSignin } from "./Providers.jsx";
-import { EngineLogo } from "./EngineLogo.jsx";
 import { AccountLogin } from "./Settings.jsx";
-import { locale, num, t } from "../i18n.js";
+import { locale, t } from "../i18n.js";
 import { fill } from "../fill.js";
 import { askConfirm } from "../dialog.jsx";
 import { Switch as UiSwitch } from "./Switch.jsx";
-import { runAction, useAction } from "../action.js";
 import { copyText as copyToClipboard } from "../copy.js";
-import { SetupAwakening, QrCodeSvg } from "./SetupAwakening.jsx";
+import { encodeQrMatrix } from "../lib/qr-svg.js";
+import { SetupWizard } from "./SetupWizard.jsx";
 
-// Setup wizards: first run (engine → name → look → messenger), and each piece on its own from
-// Settings or from a doctor finding. #/setup/<flow>. Every step tests what it saved for real before
-// moving on; every step can be skipped, and the summary at the end says what is still missing.
+// #/setup/<flow>: the first run is SetupWizard.jsx; «engine» is that wizard's first step until setup is
+// done, then the Add-engine drawer. The other flows are one piece each, opened from Settings → Health.
 
 export const FLOWS = {
-  first: { title: t("راه‌اندازی"), steps: ["agent", "welcome", "mode", "proxy", "engine", "name", "import", "appearance", "telegram", "done"] },
+  first: { title: t("راه‌اندازی") },
   mode: { title: t("حالت نصب"), steps: ["mode", "done"] },
-  engine: { title: t("افزودن موتور"), steps: ["engine", "done"] },
+  engine: { title: t("افزودن موتور") },
   proxy: { title: t("پراکسی خروجی"), steps: ["proxy", "done"] },
   name: { title: t("نام دستیار"), steps: ["name", "done"] },
   appearance: { title: t("لوگو و رنگ"), steps: ["appearance", "done"] },
@@ -36,11 +33,8 @@ export const FLOWS = {
 
 // One line per step: what it is for, shown on the welcome page and above the step itself.
 const STEPS = {
-  agent: { label: t("با ایجنت خودت") },
-  welcome: { label: t("خوش‌آمد") },
   mode: { label: t("حالت نصب"), why: t("این گریفین فقط مال خودت است، یا قرار است چند نفر هر کدام دستیار خودشان را روی همین یکی داشته باشند؟ بعداً هم از تنظیمات عوض می‌شود.") },
   proxy: { label: t("پراکسی"), optional: true, why: t("اول خودش امتحان می‌کند این سرور به سرویس‌های هوش مصنوعی می‌رسد یا نه. اگر رسید، پراکسی لازم نیست و رد می‌شوی؛ اگر نه (معمولاً سرور در ایران)، این‌جا یک پراکسی HTTP می‌دهی.") },
-  engine: { label: t("موتور هوش مصنوعی"), why: t("مغز دستیار: یک اشتراک یا کلید API (Claude، OpenAI، OpenRouter، Ollama، …). بدون آن دستیار جواب نمی‌دهد. کلید رمزنگاری‌شده روی همین سرور می‌ماند.") },
   name: { label: t("نام دستیار"), why: t("اسمی که همکاران با آن صدایش می‌زنند و زیر پیام‌هایش می‌آید. بعداً هم عوض می‌شود.") },
   import: { label: t("انتقال از ابزار قبلی"), optional: true, why: t("اگر قبلاً با Claude Code یا Claude دسکتاپ کار کرده‌ای، گفتگوهایت را بیاور تا همین‌جا با همان حافظه ادامه بدهی.") },
   appearance: { label: t("لوگو و رنگ"), optional: true, why: t("ظاهر همین نصب: یک لوگو و یک پالت رنگ (روشن و تیره) انتخاب کن یا لوگوی خودت را بگذار. پیش‌فرض، ظاهر گریفین است.") },
@@ -53,234 +47,6 @@ export function setupFlowFromHash(hash = window.location.hash) {
   const m = /^#\/setup(?:\/(\w+))?$/.exec(hash);
   return m ? (FLOWS[m[1]] ? m[1] : "first") : null;
 }
-
-// Each engine in plain words: what it is, what it costs, where its key comes from, what the key looks
-// like (checked before sending), and whether a server in Iran needs the proxy for it.
-// Agents of the official ACP registry (acp-agents.mjs): installed on first use, signed in with the agent's own login,
-// run in the isolated profile. Each one's terms of use are its vendor's.
-const acpEngine = (id, label, link, linkLabel, logo) => ({
-  id: `acp-${id}`, provider: "openai", plan: "acp", acpAgent: id, label, logo,
-  blurb: t("برنامهٔ رسمی از رجیستری ACP؛ در حالت ایزوله"),
-  what: t("برنامهٔ رسمی {label} خودکار نصب می‌شود و با حساب خودت وارد می‌شوی؛ ابزارهای گریفین فقط در پروفایل ایزوله به آن می‌رسد.", { label }),
-  cost: t("طبق پلن خود سرویس؛ شرایط استفادهٔ آن سرویس با خود توست."),
-  link, linkLabel, proxy: true,
-});
-const ACP_ENGINES = [
-  acpEngine("kimi-code", "Kimi Code", "https://www.kimi.com/code", "kimi.com/code", "kimi"),
-  acpEngine("kiro", "Kiro", "https://kiro.dev", "kiro.dev", "kiro"),
-  acpEngine("qwen-code", "Qwen Code", "https://github.com/QwenLM/qwen-code", "github.com/QwenLM/qwen-code", "qwen"),
-  acpEngine("gemini", "Gemini CLI", "https://github.com/google-gemini/gemini-cli", "github.com/google-gemini/gemini-cli", "geminicli"),
-];
-
-export const ENGINES = [
-  { id: "codex-sub", provider: "openai", plan: "codex", logo: "codex", label: t("اشتراک ChatGPT (Codex)"), blurb: t("اگر اشتراک ChatGPT (Plus/Pro/Business) داری"), what: t("با همان حساب ChatGPT وارد می‌شوی و مدل‌های Codex/GPT را با سقف اشتراکت به کار می‌گیری؛ کلید API لازم نیست."), cost: t("هزینهٔ جدا ندارد، همان اشتراک ChatGPT است؛ ولی سقف استفادهٔ چندساعته و هفتگی دارد."), link: "https://chatgpt.com/#pricing", linkLabel: "chatgpt.com", proxy: true },
-  {
-    id: "mimo-sub",
-    provider: "openai",
-    plan: "mimo",
-    logo: "mimo",
-    label: t("حساب Xiaomi (MiMo رایگان و ایزوله)"),
-    blurb: t("مدل‌های رایگان MiMo Pro و Flash با ورود QR یا حساب شیائومی"),
-    what: t("با حساب رایگان شیائومی وارد می‌شوید و مدل‌های MiMo (کانتکست ۱ میلیون) را در پروفایل ایزوله و بدون دسترسی به اسرار پروژه اجرا می‌کنید."),
-    cost: t("رایگان با حساب Xiaomi (بدون نیاز به کلید API)."),
-    model: "mimo-pro",
-    proxy: true,
-  },
-  { id: "antigravity-sub", provider: "openai", plan: "antigravity", logo: "antigravity", label: t("اشتراک Google Antigravity"), blurb: t("اگر Google AI Pro/Ultra داری"), what: t("با حساب Google وارد می‌شوی و مدل‌های Gemini را با سهمیهٔ Antigravity به کار می‌گیری؛ کلید API لازم نیست."), cost: t("هزینهٔ جدا ندارد، همان اشتراک Google است؛ سهمیه دارد."), link: "https://antigravity.google", linkLabel: "antigravity.google", proxy: true },
-  { id: "google-ultra-sub", provider: "openai", plan: "google-ultra", logo: "gemini", label: t("اشتراک Google AI Ultra"), blurb: t("Gemini 4 بدون Antigravity، با برنامهٔ رسمی OpenCode"), what: t("با حسابی که پلن Google AI Ultra دارد وارد می‌شوی و Gemini 4 (Hydrogen، Neon، Carbon) را از سهمیهٔ ماهانهٔ پلن به کار می‌گیری؛ کلید API لازم نیست. گوگل درخواست‌های این مسیر را نگه می‌دارد و ممکن است افراد آن‌ها را بخوانند."), cost: t("هزینهٔ جدا ندارد، همان پلن Google AI Ultra است؛ سهمیهٔ ماهانه دارد."), link: "https://ai.dev/connect", linkLabel: "ai.dev/connect", proxy: true },
-  ...ACP_ENGINES,
-  { id: "claude-sub", provider: "claude", logo: "claude", label: t("اشتراک Claude (Pro/Max)"), blurb: t("اگر اشتراک ماهانهٔ Claude داری"), what: t("با همان اکانت Claude وارد می‌شوی؛ کلید API لازم نیست. گریفین یک توکن بلندمدت می‌گیرد و رمزنگاری‌شده نگه می‌دارد."), cost: t("هزینهٔ جدا ندارد، همان اشتراک ماهانه است؛ ولی سقف استفادهٔ چندساعته و هفتگی دارد."), link: "https://claude.ai/upgrade", linkLabel: t("خرید اشتراک در claude.ai"), placeholder: "sk-ant-oat01-…", keyRe: /^sk-ant-oat/, keyHint: t("توکن اشتراک با sk-ant-oat شروع می‌شود"), proxy: true },
-  { id: "claude-api", provider: "claude", logo: "claude", label: t("کلید API Claude"), blurb: t("پرداخت به ازای مصرف"), what: t("کلید رسمی Anthropic برای کسی که اشتراک ندارد یا مصرف زیاد دارد."), cost: t("به ازای مصرف؛ برای کار شخصی معمولاً چند تا چند ده دلار در ماه. پرداخت با کارت بین‌المللی."), link: "https://platform.claude.com/settings/keys", linkLabel: "platform.claude.com → API Keys", placeholder: "sk-ant-…", keyRe: /^sk-ant-(?!oat)/, keyHint: t("کلید API با sk-ant- شروع می‌شود (sk-ant-oat یعنی اشتراک؛ گزینهٔ اول را بزن)"), proxy: true },
-  { id: "zai", provider: "openai", preset: "zai", logo: "zai", label: "Z.ai (GLM)", blurb: t("ارزان، معمولاً بدون پراکسی"), what: t("مدل‌های GLM با پلن کدنویسی Z.ai. از ایران معمولاً بدون پراکسی جواب می‌دهد."), cost: t("پلن ماهانه از چند دلار."), link: "https://z.ai/manage-apikey/apikey-list", linkLabel: "z.ai → API Keys", placeholder: t("کلید Z.ai"), model: "glm-5.3", proxy: false },
-  { id: "opencode-go", provider: "openai", preset: "opencode-go", logo: "opencode", label: "OpenCode Go", blurb: t("اشتراک ماهانهٔ مدل‌های متن‌باز با کلید API"), what: t("اشتراک OpenCode Go (Kimi، GLM، Qwen، DeepSeek و …) از راه API رسمی خودش؛ برنامهٔ OpenCode لازم نیست."), cost: t("ماهانه ۱۰ دلار (Go) یا ۴۰ دلار (Go Plus)؛ با سقف ۵ ساعته، هفتگی و ماهانه."), link: "https://opencode.ai/go", linkLabel: "opencode.ai/go → API key", placeholder: "sk-…", model: "kimi-k3.1-pro", proxy: false },
-  { id: "openai", provider: "openai", preset: "openai", logo: "openai", label: "OpenAI (GPT)", blurb: t("کلید API اوپن‌ای‌آی"), what: t("مدل‌های GPT با کلید API رسمی OpenAI."), cost: t("به ازای مصرف، با کارت بین‌المللی."), link: "https://platform.openai.com/api-keys", linkLabel: "platform.openai.com/api-keys", placeholder: "sk-…", keyRe: /^sk-/, keyHint: t("کلید OpenAI با sk- شروع می‌شود"), model: "gpt-4o-mini", proxy: true },
-  { id: "synthetic", provider: "claude", endpoint: "synthetic", label: "Synthetic", blurb: t("مدل‌های متن‌باز با سقف هفتگی (API انتروپیکی)"), what: t("Kimi، GLM، DeepSeek و Qwen با اشتراک Synthetic، از راه API انتروپیکی؛ همهٔ امکانات Claude Code (ابزارها، سشن، ساب‌ایجنت) می‌ماند. سقفش فقط هفتگی است و هر ۲۰۲ دقیقه ۲٪ برمی‌گردد."), cost: t("پلن ماهانه از ۹ دلار."), link: "https://synthetic.new/billing", linkLabel: "synthetic.new → API Key", placeholder: t("کلید Synthetic"), model: "syn:large:vision", proxy: true },
-  { id: "openrouter", provider: "openai", preset: "openrouter", logo: "openrouter", label: "OpenRouter", blurb: t("صدها مدل با یک کلید"), what: t("یک کلید برای صدها مدل (Claude، GPT، Gemini، …). مدل را به شکل provider/model می‌نویسی."), cost: t("پیش‌پرداخت اعتبار؛ هر مدل قیمت خودش را دارد. چند مدل رایگان هم دارد."), link: "https://openrouter.ai/keys", linkLabel: "openrouter.ai/keys", placeholder: "sk-or-v1-…", keyRe: /^sk-or-/, keyHint: t("کلید OpenRouter با sk-or- شروع می‌شود"), model: "openai/gpt-4o-mini", proxy: true },
-  { id: "ollama", provider: "openai", preset: "ollama", logo: "ollama", label: t("Ollama (مدل محلی)"), blurb: t("روی همین سرور، بدون کلید"), what: t("مدلی که روی همین ماشین با Ollama اجرا می‌شود؛ نه کلید می‌خواهد نه اینترنت. به سخت‌افزار قوی (ترجیحاً GPU) نیاز دارد."), cost: t("رایگان."), link: "https://ollama.com/download", linkLabel: "ollama.com", noKey: true, model: "llama3.1", proxy: false, extra: t("اگر گریفین در Docker است، کانتینر را با ‎--add-host=host.docker.internal:host-gateway‎ اجرا کن تا به Ollama روی خود سرور برسد.") },
-  { id: "custom", provider: "openai", label: t("سرویس سازگار با OpenAI"), blurb: t("vLLM، LM Studio، هر /chat/completions"), what: t("هر سرویسی که API آن مثل OpenAI است (آدرسی که به /v1 ختم می‌شود)."), cost: t("بسته به سرویس."), placeholder: t("کلید"), model: "", custom: true },
-  { id: "qoder", provider: "qoder", logo: "qoder", label: t("اشتراک Qoder"), blurb: t("با توکن شخصی حساب Qoder"), what: t("با اشتراک Qoder وارد می‌شوی؛ یک توکن دسترسی شخصی می‌سازی و مدل‌های Qoder (Auto، Ultimate، Performance، Efficient، Lite) در اختیارند."), cost: t("همان اشتراک ماهانهٔ Qoder است؛ برحسب پلن سقف اعتبار دارد."), link: "https://qoder.com/account/integrations", linkLabel: "qoder.com → Integrations → Personal access tokens", placeholder: t("توکن Qoder"), model: "auto", proxy: true },
-  { id: "cursor", provider: "cursor", logo: "cursor", label: "Cursor", blurb: t("کلید API کرسر"), what: t("ایجنت‌های Cursor با کلید API حساب Cursor."), cost: t("طبق پلن Cursor (سقف مصرف ماهانه)."), link: "https://cursor.com/settings", linkLabel: "cursor.com → Settings → API keys", placeholder: "key_…", keyRe: /^(key_|crsr_)/, keyHint: t("کلید Cursor معمولاً با key_ شروع می‌شود"), proxy: true },
-    {
-    id: "opencode",
-    provider: "opencode",
-    logo: "opencode",
-    label: t("OpenCode (رایگان و ایزوله)"),
-    blurb: t("مدل‌های رایگان OpenCode در پروفایل ایزوله"),
-    what: t("مدل‌های رایگان مثل big-pickle، glm-5.3-flash-free و deepseek-v4.1-flash-free را بدون دسترسی به اسرار پروژه اجرا می‌کند."),
-    cost: t("رایگان (حالت CLI بدون کلید، یا با کلید اختیاری OpenCode Zen)."),
-    link: "https://opencode.ai/auth",
-    linkLabel: "opencode.ai/auth",
-    noKey: true,
-    optionalKey: true,
-    placeholder: "sk-… (optional)",
-    model: "big-pickle",
-    proxy: false,
-    extra: t("در حالت بدون کلید از OpenCode CLI ایزوله و با کلید Zen از HTTP/SSE مستقیم استفاده می‌کند."),
-  },
-  {
-    id: "gemini-aistudio",
-    provider: "openai",
-    preset: "gemini-aistudio",
-    logo: "antigravity",
-    label: t("Google AI Studio (ایزوله و چندکلیدی)"),
-    blurb: t("gemini-4-hydrogen و gemini-3.8-flash رایگان با چرخش چند کلید"),
-    what: t("کلیدهای رایگان پروژه‌های مختلف Google AI Studio را می‌گیرد و هنگام خطای ۴۲۹ خودکار روی کلید بعدی می‌چرخد."),
-    cost: t("رایگان روی Free Tier گوگل AI Studio (بدون کارت)."),
-    link: "https://aistudio.google.com/apikey",
-    linkLabel: "aistudio.google.com/apikey",
-    placeholder: t("AIzaSy… (یک کلید در هر خط)"),
-    model: "gemini-4-hydrogen",
-    multiKey: true,
-    proxy: false,
-    extra: t("در پروفایل ایزوله اجرا می‌شود (بدون دسترسی به اسرار پروژه و با سانسور خروجی پیش از مدل)."),
-  },
-  {
-    id: "gemini-web",
-    provider: "openai",
-    preset: "gemini-web",
-    logo: "antigravity",
-    label: t("Gemini Web (با کوکی حساب گوگل)"),
-    blurb: t("چت، کانواس، ساخت تصویر، ویدیو و موسیقی با خود Gemini وب"),
-    what: t("با کوکی نشستِ gemini.google.com که خودتان وارد شده‌اید کار می‌کند؛ بدون کلید API. روی همین سرور یک نسخهٔ کوچک از gemini-web-to-api برای هر حساب بالا می‌آید."),
-    cost: t("طبق سهمیهٔ حساب گوگل خودتان (رایگان یا Gemini Advanced)."),
-    link: "https://gemini.google.com/app",
-    linkLabel: "gemini.google.com",
-    placeholder: t("کل هدر Cookie را بچسبانید (F12 ← Network ← درخواست batchexecute)"),
-    model: "gemini-auto",
-    proxy: true,
-    extra: t("کوکی باید __Secure-1PSID و __Secure-1PSIDTS داشته باشد و فقط روی همین سرور می‌ماند. ممکن است گوگل شرایط استفاده را نقض‌شده بداند؛ ریسک حساب با خودتان است."),
-  },
-  {
-    id: "gemini-web2api",
-    provider: "openai",
-    preset: "gemini-web2api",
-    logo: "antigravity",
-    label: t("Gemini Web 2 (بدون کوکی)"),
-    blurb: t("چت و فراخوانی ابزار با Gemini وب، حتی بدون حساب گوگل"),
-    what: t("روی همین سرور برنامهٔ کوچک gemini-web2api بالا می‌آید و بدون ورود و بدون کوکی با gemini.google.com حرف می‌زند. اگر کوکی بدهید مدل‌های حساب خودتان (مثل Pro) هم در دسترس است."),
-    cost: t("رایگان؛ گوگل ممکن است درخواست‌های زیاد را کند یا مسدود کند."),
-    link: "https://github.com/Sophomoresty/gemini-web2api",
-    linkLabel: "gemini-web2api",
-    optionalKey: true,
-    placeholder: t("کل هدر Cookie (اختیاری؛ برای مدل‌های حساب)"),
-    model: "gemini-3.6-flash",
-    proxy: true,
-    extra: t("ساخت تصویر و ویدیو ندارد (فقط چت، ابزار و دیدن تصویر). با کوکی، ریسک حساب با خودتان است."),
-  },
-  {
-    id: "kilo-free",
-    provider: "openai",
-    preset: "kilo-free",
-    logo: "openai",
-    label: t("Kilo Gateway (رایگان، حتی بدون کلید)"),
-    blurb: t("مدل kilo-auto/free با ۲۵۶K کانتکست و فراخوانی ابزار"),
-    what: t("حتی بدون ثبت‌نام و کلید API مستقیم به درگاه رایگان Kilo وصل می‌شود و بهترین مدل رایگان زنده را روت می‌کند."),
-    cost: t("رایگان (حتی بدون کلید یا اکانت)."),
-    link: "https://kilo.ai",
-    linkLabel: "kilo.ai",
-    optionalKey: true,
-    placeholder: t("kilo-… (اختیاری)"),
-    model: "kilo-auto/free",
-    proxy: false,
-  },
-  {
-    id: "nvidia-nim",
-    provider: "openai",
-    preset: "nvidia-nim",
-    logo: "openai",
-    label: t("NVIDIA NIM (رایگان و ایزوله)"),
-    blurb: t("مدل‌های GLM-5.3-Flash، Kimi و Nemotron با ۱M کانتکست"),
-    what: t("کلید رایگان NVIDIA Build را می‌گیرد و مدل‌های کانتکست بلند را در پروفایل ایزوله اجرا می‌کند."),
-    cost: t("رایگان با ثبت‌نام در build.nvidia.com (بدون کارت)."),
-    link: "https://build.nvidia.com",
-    linkLabel: "build.nvidia.com",
-    placeholder: "nvapi-…",
-    model: "z-ai/glm-5.3-flash",
-    multiKey: true,
-    proxy: false,
-  },
-  {
-    id: "groq",
-    provider: "openai",
-    preset: "groq",
-    logo: "openai",
-    label: t("Groq (سریع و رایگان)"),
-    blurb: t("openai/gpt-oss-120b و qwen/qwen3.8-27b با سرعت بالا"),
-    what: t("اجرای پرسرعت مدل‌های رایگان روی زیرساخت Groq در پروفایل ایزوله."),
-    cost: t("رایگان (۳۰ درخواست در دقیقه / ۲۰۰K توکن روزانه؛ معمولاً نیازمند پراکسی)."),
-    link: "https://console.groq.com/keys",
-    linkLabel: "console.groq.com/keys",
-    placeholder: "gsk_…",
-    model: "openai/gpt-oss-120b",
-    multiKey: true,
-    proxy: true,
-  },
-  {
-    id: "openrouter-free",
-    provider: "openai",
-    preset: "openrouter-free",
-    logo: "openrouter",
-    label: t("OpenRouter Free (ایزوله)"),
-    blurb: t("فقط مدل‌های رایگان ‎:free‎ با یک کلید"),
-    what: t("مدل‌های رایگان OpenRouter را در پروفایل ایزوله و فیلترشده روی پلن رایگان اجرا می‌کند."),
-    cost: t("رایگان (۵۰ درخواست در روز، با ۱۰ دلار شارژ ۱۰۰۰ درخواست)."),
-    link: "https://openrouter.ai/keys",
-    linkLabel: "openrouter.ai/keys",
-    placeholder: "sk-or-v1-…",
-    model: "openrouter/free",
-    multiKey: true,
-    proxy: false,
-  },
-  {
-    id: "mistral-free",
-    provider: "openai",
-    preset: "mistral-free",
-    logo: "openai",
-    label: t("Mistral Free (ایزوله)"),
-    blurb: t("مدل‌های کدنویسی Devstral و Codestral رایگان"),
-    what: t("مدل‌های کدنویسی Mistral را در پروفایل ایزوله اجرا می‌کند تا رمزهای پروژه به پلن رایگان نرود."),
-    cost: t("رایگان با ثبت‌نام در console.mistral.ai (بدون کارت)."),
-    link: "https://console.mistral.ai/api-keys",
-    linkLabel: "console.mistral.ai",
-    placeholder: "…",
-    model: "devstral-small-latest",
-    multiKey: true,
-    proxy: false,
-  },
-  {
-    id: "github-models",
-    provider: "openai",
-    preset: "github-models",
-    logo: "openai",
-    label: t("GitHub Models (رایگان و ایزوله)"),
-    blurb: t("مدل‌های GPT / DeepSeek با GitHub PAT رایگان"),
-    what: t("با یک Personal Access Token ساده گیت‌هاب، مدل‌های رایگان GitHub Models را در پروفایل ایزوله اجرا می‌کند."),
-    cost: t("رایگان با GitHub PAT (سقف روزانه محدود ولی پایدار)."),
-    link: "https://github.com/settings/tokens",
-    linkLabel: "github.com/settings/tokens",
-    placeholder: "github_pat_…",
-    model: "openai/gpt-4.1",
-    multiKey: true,
-    proxy: false,
-  },
-  {
-    id: "free-openai-pool",
-    provider: "openai",
-    preset: "free-openai-pool",
-    logo: "openai",
-    label: t("استخر رایگان OpenAI-Compatible (ایزوله)"),
-    blurb: t("چند کلید + چند سرویس Fallback یا OmniRoute با جابه‌جایی خودکار"),
-    what: t("یک آدرس اصلی و فهرستی از اندپوینت‌های Fallback می‌گیرد و هنگام ۴۲۹ یا خطای ۵xx خودکار به بعدی می‌پرد."),
-    cost: t("رایگان (Kilo پیش‌فرض بدون کلید، یا آدرس/کلیدهای دلخواه)."),
-    optionalKey: true,
-    multiKey: true,
-    custom: true,
-    poolMode: true,
-    placeholder: t("کلید(های) اصلی — هر خط یک کلید (اختیاری برای Kilo)"),
-    model: "kilo-auto/free",
-    proxy: false,
-  },
-];
 
 // What to do next for each reason the doctor gives (doctor.mjs classifyEngineError).
 const CAUSE = {
@@ -301,10 +67,9 @@ const CAUSE = {
 const field = "g-input w-full rounded-lg border bg-background px-3 py-2 text-sm";
 const primary = "g-btn g-btn-primary press inline-flex items-center gap-1.5 rounded-lg bg-primary px-4 py-2 text-sm font-medium text-primary-foreground disabled:opacity-60";
 
-export function SetupPage({ flow = "first", onClose, theme, onTheme }) {
-  if (flow === "first") {
-    return <SetupAwakening onClose={onClose} theme={theme} onTheme={onTheme} />;
-  }
+export function SetupPage({ flow = "first", onClose }) {
+  if (flow === "first") return <SetupWizard onClose={onClose} />;
+  if (flow === "engine") return <EngineRoute onClose={onClose} />;
   const steps = FLOWS[flow].steps;
   const [index, setIndex] = useState(0);
   const [dir, setDir] = useState(1);
@@ -317,32 +82,10 @@ export function SetupPage({ flow = "first", onClose, theme, onTheme }) {
     setIndex(clamped);
   };
   const next = () => moveTo(index + 1);
-  const goto = (id) => {
-    const at = steps.indexOf(id);
-    if (at >= 0) moveTo(at);
-    else window.location.hash = `/setup/${id}`;
+  const finish = () => {
+    window.location.hash = "/settings";
   };
-  const finish = async () => {
-    if (flow === "first") {
-      const marked = await runAction(() => api("/api/setup/done", { method: "POST" }), [], { failText: t("پایان راه‌اندازی ثبت نشد") });
-      if (!marked.ok) return;
-    }
-    if (flow !== "first") window.location.hash = "/settings";
-    else onClose();
-  };
-  // The header's ×: on the first run it leaves without marking the setup done while no engine works
-  // yet (audit 12-17: × recorded «done», and the assistant then answered nothing); it comes back next visit.
-  const [leave, leaving] = useAction(async () => {
-    if (flow !== "first") return finish();
-    const state = await api("/api/setup").catch(() => null);
-    if (state?.needsEngine) {
-      if (!(await askConfirm(t("هنوز هیچ موتوری وصل نیست و بدون آن دستیار جواب نمی‌دهد. راه‌اندازی را نیمه‌کاره ببندید؟ دفعهٔ بعد دوباره باز می‌شود."), { yes: t("فعلاً ببند") }))) return;
-      onClose();
-      return;
-    }
-    await finish();
-  });
-  const real = steps.filter((s) => s !== "agent" && s !== "welcome" && s !== "done");
+  const real = steps.filter((s) => s !== "done");
   const flat = useFlag("setupFlat");
   const pct = ((index + 1) / steps.length) * 100;
 
@@ -358,7 +101,7 @@ export function SetupPage({ flow = "first", onClose, theme, onTheme }) {
         <span className="rounded-full bg-muted px-2.5 py-0.5 text-[11px] font-medium tabular-nums text-muted-foreground">
           {index + 1} / {steps.length}
         </span>
-        <button type="button" onClick={leave} disabled={leaving} className="press ms-auto inline-flex size-8 items-center justify-center rounded-lg text-muted-foreground hover:bg-muted hover:text-foreground disabled:opacity-60" aria-label={t("بستن")} title={t("بستن")}>
+        <button type="button" onClick={finish} className="press ms-auto inline-flex size-8 items-center justify-center rounded-lg text-muted-foreground hover:bg-muted hover:text-foreground disabled:opacity-60" aria-label={t("بستن")} title={t("بستن")}>
           <X className="size-4" />
         </button>
       </header>
@@ -401,22 +144,19 @@ export function SetupPage({ flow = "first", onClose, theme, onTheme }) {
             exit={reduced ? { opacity: 0 } : { opacity: 0, x: dir * 16 }}
             transition={{ duration: reduced ? 0.1 : 0.22, ease: [0.22, 1, 0.36, 1] }}
           >
-            {meta?.why && step !== "agent" && step !== "welcome" && step !== "done" ? <p className="mb-4 rounded-xl border border-border/60 bg-muted/40 px-3.5 py-2.5 text-xs leading-6 text-muted-foreground">{meta.why}</p> : null}
+            {meta?.why && step !== "done" ? <p className="mb-4 rounded-xl border border-border/60 bg-muted/40 px-3.5 py-2.5 text-xs leading-6 text-muted-foreground">{meta.why}</p> : null}
             {AGENT_SECTIONS.includes(step) ? <AskMyAgent section={step} key={step} /> : null}
-            {step === "agent" ? <AgentStep onNext={next} /> : null}
-            {step === "welcome" ? <Welcome onNext={next} steps={real} onPick={(s) => moveTo(steps.indexOf(s))} /> : null}
             {step === "mode" ? <ModeStep onNext={next} /> : null}
-            {step === "engine" ? <EngineStep onNext={next} moveDefault={flow === "first"} goto={goto} /> : null}
             {step === "proxy" ? <ProxyStep onSaved={next} /> : null}
             {step === "name" ? <NameStep onNext={next} /> : null}
             {step === "import" ? <ImportStep onNext={next} /> : null}
             {step === "appearance" ? <AppearanceStep onNext={next} /> : null}
-            {step === "telegram" ? <TelegramStep onNext={next} optional={flow === "first"} /> : null}
+            {step === "telegram" ? <TelegramStep onNext={next} /> : null}
             {step === "mcp" ? <McpStep onNext={next} /> : null}
-            {step === "done" ? <Done onClose={finish} goto={goto} first={flow === "first"} /> : null}
+            {step === "done" ? <Done onClose={finish} /> : null}
           </motion.div>
         </AnimatePresence>
-        {step !== "agent" && step !== "welcome" && step !== "done" ? (
+        {step !== "done" ? (
           <div className="mt-8 flex items-center gap-3 border-t pt-4 text-sm">
             {index > 0 ? (
               <button type="button" onClick={() => moveTo(index - 1)} className="press inline-flex h-9 items-center gap-1 rounded-lg px-2.5 text-muted-foreground hover:bg-muted hover:text-foreground">
@@ -433,10 +173,6 @@ export function SetupPage({ flow = "first", onClose, theme, onTheme }) {
   );
 }
 
-// First page: hand the setup to the agent the owner already works with (owner 2026-10-17: «آدم‌ها
-// ایجنتِ ایجنت‌ها نیستند»). The owner first answers what only he can decide (name, account, proxy,
-// secrets, what to bring over); the prompt then holds only those steps. It carries no secret: the agent
-// reads the owner token on the server itself.
 const AGENT_CHOICES = [
   { id: "claude", label: "Claude Code" },
   { id: "cursor", label: "Cursor" },
@@ -444,24 +180,6 @@ const AGENT_CHOICES = [
   { id: "zcode", label: "ZCode" },
   { id: "other", label: t("ایجنت دیگر") },
 ];
-const PROXY_CHOICES = [
-  { id: "auto", label: t("خودش بسنجد"), blurb: t("اگر سرور مستقیم به سرویس می‌رسد پراکسی لازم نیست؛ اگر نه، از من می‌پرسد") },
-  { id: "move", label: t("همان پراکسی فعلی‌ام"), blurb: t("پراکسی‌ای که الان با آن به Claude/ChatGPT وصل می‌شوم را روی سرور هم راه بیندازد") },
-  { id: "link", label: t("لینک v2ray می‌دهم"), blurb: t("vless/vmess/trojan؛ Xray را روی سرور نصب و وصل می‌کند") },
-  { id: "none", label: t("پراکسی نمی‌خواهم"), blurb: t("اگر سرویس بدون پراکسی جواب نداد، فقط به من بگوید") },
-];
-const SECRET_CHOICES = [
-  { id: "ask", label: t("هر کلیدی را از من بپرسد"), blurb: t("ایجنت خودش دنبال کلید و رمز نمی‌گردد") },
-  { id: "move", label: t("کلیدهایی که دارد را منتقل کند"), blurb: t("کلیدهای لازم را که خودش دارد، رمزنگاری‌شده در گریفین می‌گذارد؛ هیچ‌جا چاپشان نمی‌کند") },
-];
-const TRANSFER_CHOICES = [
-  { id: "chats", label: t("گفتگوهای قبلی Claude"), blurb: t("تاریخچهٔ Claude Code / Claude دسکتاپ؛ هر ایجنتی می‌تواند منتقلش کند و با همان حافظه ادامه پیدا می‌کند") },
-  { id: "memory", label: t("دستورها و حافظه"), blurb: t("CLAUDE.md، قواعد و یادداشت‌های حافظه؛ بدون رمز") },
-  { id: "skills", label: t("مهارت‌ها (skills)"), blurb: t("پوشه‌های ~/.claude/skills"), only: ["claude"] },
-  { id: "mcp", label: t("سرورهای MCP"), blurb: t("آن‌هایی که از سرور هم کار می‌کنند") },
-  { id: "git", label: t("دسترسی گیت"), blurb: t("GitLab/GitHub برای کلون و push ریپوها") },
-];
-
 function Choice({ on, onClick, label, blurb, multi }) {
   return (
     <button type="button" onClick={onClick} aria-pressed={on} className={`press flex w-full items-start gap-2 g-card rounded-xl border p-3 text-start ${on ? "border-primary bg-primary/5 g-choice-on" : "hover:bg-muted/50"}`}>
@@ -474,140 +192,9 @@ function Choice({ on, onClick, label, blurb, multi }) {
   );
 }
 
-function Question({ n, title, children }) {
-  return (
-    <section className="space-y-2">
-      <h3 className="text-sm font-semibold"><span className="tabular-nums text-primary">{n}.</span> {title}</h3>
-      {children}
-    </section>
-  );
-}
-
-export function AgentStep({ onNext }) {
-  const [agent, setAgent] = useState("claude");
-  const [name, setName] = useState("");
-  const [latin, setLatin] = useState("");
-  const [engine, setEngine] = useState("");
-  const [proxy, setProxy] = useState("auto");
-  const [secrets, setSecrets] = useState("ask");
-  const [transfer, setTransfer] = useState(["chats", "memory"]);
-  const [telegram, setTelegram] = useState(false);
-  const [prompt, setPrompt] = useState("");
-  const [busy, setBusy] = useState(false);
-  useEffect(() => {
-    api("/api/setup").then((r) => { setName(r.persona?.name || ""); setLatin(r.persona?.latin || ""); }).catch(() => {});
-  }, []);
-  // Any change after the prompt was built means the shown prompt is stale.
-  useEffect(() => setPrompt(""), [agent, name, latin, engine, proxy, secrets, transfer, telegram]);
-  const shuffle = () => api(`/api/setup/random-name?not=${encodeURIComponent(name)}`).then((r) => { setName(r.name); setLatin(r.latin); }).catch((e) => toast.error(e.message));
-  const toggle = (id) => setTransfer((t) => (t.includes(id) ? t.filter((x) => x !== id) : [...t, id]));
-  const usable = TRANSFER_CHOICES.filter((t) => !t.only || t.only.includes(agent));
-  const build = async () => {
-    setBusy(true);
-    try {
-      if (name.trim()) {
-        await api("/api/setup/persona", { method: "POST", body: { name, latin } });
-        BRAND.name = AGENT_META.griffin.label = AGENT_META.griffin.short = name.trim();
-        if (latin.trim()) BRAND.nameEn = latin.trim();
-      }
-      const chosen = transfer.filter((id) => usable.some((t) => t.id === id));
-      const r = await api("/api/setup/agent-prompt", { method: "POST", body: { agent, engine, proxy, secrets, transfer: chosen, telegram } });
-      setPrompt(r.prompt || "");
-    } catch (e) {
-      toast.error(e.message);
-    } finally {
-      setBusy(false);
-    }
-  };
-  const copy = async () => {
-    if (await copyToClipboard(prompt)) toast.success(t("کپی شد؛ در ایجنت خودت بچسبان"));
-    else toast.error(t("کپی نشد؛ متن را انتخاب و کپی کن"));
-  };
-  return (
-    <div className="space-y-6">
-      <div className="space-y-3">
-        <Bot className="g-deco size-8 text-primary" />
-        <h2 className="text-xl font-semibold">{t("راه‌اندازی را به ایجنت خودت بسپار")}</h2>
-        <p className="text-sm leading-7 text-muted-foreground">
-          {t("اگر این صفحه را می‌بینی، بخشی از راه‌اندازی هنوز کامل نشده. چند سؤال کوتاه را جواب بده تا یک متن آماده برای ایجنتی که با آن کار می‌کنی ساخته شود. ایجنت بقیه را خودش انجام و تست می‌کند و فقط چیزی را می‌پرسد که فقط تو داری. ایجنت باید به ترمینال همین سرور دسترسی داشته باشد. هیچ رمزی داخل متن نیست.")}
-        </p>
-      </div>
-
-      <Question n={num(1)} title={t("با کدام ایجنت کار می‌کنی؟")}>
-        <div className="flex flex-wrap gap-2">
-          {AGENT_CHOICES.map((a) => (
-            <button key={a.id} type="button" onClick={() => setAgent(a.id)} aria-pressed={agent === a.id} className={`g-choice press rounded-full border px-3 py-1.5 text-sm ${agent === a.id ? "border-primary bg-primary/10 g-choice-on" : ""}`}>{a.label}</button>
-          ))}
-        </div>
-      </Question>
-
-      <Question n={num(2)} title={t("اسم دستیارت")}>
-        <div className="flex gap-2">
-          <input className={field} value={name} onChange={(e) => setName(e.target.value)} placeholder={t("مثلاً آوا")} />
-          <button type="button" onClick={shuffle} className="press inline-flex shrink-0 items-center gap-1.5 rounded-lg border px-3 py-2 text-sm"><Shuffle className="size-4" /> {t("یک اسم دیگر")}</button>
-        </div>
-        <input className={field} dir="ltr" value={latin} onChange={(e) => setLatin(e.target.value)} placeholder="Latin, e.g. Ava" />
-      </Question>
-
-      <Question n={num(3)} title={t("از کدام حساب هوش مصنوعی استفاده می‌کنی؟")}>
-        <div className="grid gap-2 sm:grid-cols-2">
-          {ENGINES.map((e) => <Choice key={e.id} on={engine === e.id} onClick={() => setEngine(e.id)} label={e.label} blurb={e.blurb} />)}
-          <Choice on={engine === ""} onClick={() => setEngine("")} label={t("هنوز نمی‌دانم")} blurb={t("ایجنت گزینه‌ها را توضیح می‌دهد و می‌پرسد")} />
-        </div>
-      </Question>
-
-      <Question n={num(4)} title={t("پراکسی")}>
-        <div className="grid gap-2">
-          {PROXY_CHOICES.map((p) => <Choice key={p.id} on={proxy === p.id} onClick={() => setProxy(p.id)} label={p.label} blurb={p.blurb} />)}
-        </div>
-      </Question>
-
-      <Question n={num(5)} title={t("کلیدها و رمزها")}>
-        <div className="grid gap-2">
-          {SECRET_CHOICES.map((p) => <Choice key={p.id} on={secrets === p.id} onClick={() => setSecrets(p.id)} label={p.label} blurb={p.blurb} />)}
-        </div>
-      </Question>
-
-      <Question n={num(6)} title={t("از ایجنت فعلی چه چیزهایی منتقل شود؟")}>
-        <div className="grid gap-2 sm:grid-cols-2">
-          {usable.map((t) => <Choice key={t.id} multi on={transfer.includes(t.id)} onClick={() => toggle(t.id)} label={t.label} blurb={t.blurb} />)}
-        </div>
-        {agent !== "claude" ? <p className="text-xs text-muted-foreground">{t("مهارت‌ها فقط از Claude Code منتقل می‌شوند؛ تاریخچهٔ خود {label} منتقل نمی‌شود.", { label: AGENT_CHOICES.find((a) => a.id === agent)?.label })}</p> : null}
-      </Question>
-
-      <Question n={num(7)} title={t("پیام‌رسان")}>
-        <Choice multi on={telegram} onClick={() => setTelegram((t) => !t)} label={t("ربات تلگرام/بله یا اکانت تلگرامم را هم وصل کند")} blurb={t("قدم‌به‌قدم می‌گوید چه بکنی؛ کد ورود و رمز را فقط از خودت می‌پرسد")} />
-      </Question>
-
-      {prompt ? (
-        <div className="space-y-3">
-          <div className="relative">
-            <pre dir="ltr" className="max-h-80 overflow-auto whitespace-pre-wrap g-card rounded-xl border bg-muted/50 p-3 pt-10 text-start font-mono text-xs leading-5">{prompt}</pre>
-            <button type="button" onClick={copy} className="press absolute end-2 top-2 inline-flex items-center gap-1 rounded-md border bg-background px-2 py-1 text-xs">
-              <Copy className="size-3.5" /> {t("کپی")}
-            </button>
-          </div>
-          <p className="text-xs leading-6 text-muted-foreground">{t("این متن را در {label} بچسبان. وقتی کارش تمام شد، این صفحه را تازه کن.", { label: AGENT_CHOICES.find((a) => a.id === agent)?.label })}</p>
-        </div>
-      ) : null}
-
-      <div className="flex flex-wrap items-center gap-3">
-        {prompt ? (
-          <button type="button" onClick={copy} className={primary}><Copy className="size-4" /> {t("کپی متن برای ایجنت")}</button>
-        ) : (
-          <button type="button" onClick={build} disabled={busy} className={primary}>{busy ? <Loader2 className="size-4 animate-spin" /> : <Wand2 className="size-4" />} {t("ساختن متن برای ایجنت")}</button>
-        )}
-        <button type="button" onClick={onNext} className="press inline-flex items-center gap-1 text-sm text-muted-foreground">
-          {t("ایجنت ندارم، خودم قدم‌به‌قدم")} <ArrowLeft className="size-4 ltr:rotate-180" />
-        </button>
-      </div>
-    </div>
-  );
-}
-
 // Every step can be handed to the owner's own agent on its own (owner 2026-10-17: Claude ran out and
 // they wanted ZCode to bring their chats over). Same server prompt, limited to this one section.
-const AGENT_SECTIONS = ["proxy", "engine", "name", "import", "telegram"];
+const AGENT_SECTIONS = ["proxy", "name", "import", "telegram"];
 
 function AskMyAgent({ section }) {
   const [open, setOpen] = useState(false);
@@ -663,359 +250,11 @@ function AskMyAgent({ section }) {
   );
 }
 
-function Welcome({ onNext, steps, onPick }) {
-  const reduced = useReducedMotion();
-  return (
-    <div className="space-y-5">
-      <div className="relative overflow-hidden rounded-2xl border bg-gradient-to-br from-primary/10 via-card to-card p-5">
-        <motion.div
-          initial={reduced ? false : { scale: 0.88, opacity: 0 }}
-          animate={{ scale: 1, opacity: 1 }}
-          transition={{ type: "spring", stiffness: 280, damping: 24 }}
-          className="mb-3 inline-flex size-12 items-center justify-center rounded-2xl bg-primary/15 text-primary shadow-sm"
-        >
-          <Sparkles className="g-deco size-6" />
-        </motion.div>
-        <h2 className="text-xl font-semibold tracking-tight">{t("خوش آمدی")}</h2>
-        <p className="mt-1.5 text-sm leading-7 text-muted-foreground">
-          {t("چند قدم کوتاه تا دستیارت آماده شود. هر قدم همان لحظه واقعی تست می‌شود، هر کدام را می‌شود رد کرد و بعداً از تنظیمات → سلامت دوباره باز کرد. آخر کار یک خلاصه می‌بینی که چه چیزی تنظیم شد و چه چیزی مانده.")}
-        </p>
-        <div className="mt-4 flex flex-wrap items-center gap-2">
-          <button type="button" onClick={onNext} className={primary}>
-            {t("شروع")} <ArrowLeft className="size-4 ltr:rotate-180" />
-          </button>
-        </div>
-      </div>
-      <ol className="space-y-2">
-        {steps.map((s, i) => (
-          <motion.li
-            key={s}
-            initial={reduced ? false : { opacity: 0, y: 8 }}
-            animate={{ opacity: 1, y: 0 }}
-            transition={{ delay: reduced ? 0 : i * 0.04, duration: 0.2, ease: [0.22, 1, 0.36, 1] }}
-          >
-            <button type="button" onClick={() => onPick(s)} className="press flex w-full gap-3 g-card rounded-xl border bg-card p-3.5 text-start transition-colors hover:border-primary/60 hover:bg-muted/30">
-              <span className="flex size-6 shrink-0 items-center justify-center rounded-full bg-primary/12 text-xs font-semibold tabular-nums text-primary">{i + 1}</span>
-              <span className="min-w-0">
-                <span className="block text-sm font-medium">{STEPS[s].label}{STEPS[s].optional ? <span className="ms-1 text-xs font-normal text-muted-foreground">{t("(اختیاری)")}</span> : null}</span>
-                <span className="block text-xs leading-6 text-muted-foreground">{STEPS[s].why}</span>
-              </span>
-            </button>
-          </motion.li>
-        ))}
-      </ol>
-    </div>
-  );
-}
-
 function AppearanceStep({ onNext }) {
   return (
     <div className="space-y-4">
       <h2 className="flex items-center gap-2 text-lg font-semibold"><Palette className="size-5" /> {t("لوگو و رنگ")}</h2>
       <BrandPicker onSaved={onNext} saveLabel={t("ذخیره و بعدی")} />
-    </div>
-  );
-}
-
-// Adding an engine, one plain question at a time (owner 2026-10-19: colleagues could not follow the old
-// form — «فقط … رو در موتورها دارم، چطور بقیه رو اضافه کنم؟»):
-//   ۱) با چه چیزی وصل می‌شوید؟ (اشتراک Claude / کلید API / مدل محلی یا سرویس دیگر)
-//   ۲) وصل شدن: برای اشتراک سه قدم شمارهٔ‌دار (باز کردن صفحه ← وارد شدن ← گذاشتن کد)، برای کلید فقط
-//      «کلید را از کجا بگیرم» و جای کلید
-//   ۳) وصل شد: یک اسم، و این‌که ایجنت اصلی هم از آن استفاده کند.
-// The account is made only when the connection starts, and the base account of a kind is used while it
-// has no key; otherwise a new account is made, so a second Claude never overwrites the one that works.
-const ROUTES = [
-  { id: "sub", title: t("اشتراک (Claude، ChatGPT، Google یا Qoder)"), blurb: t("اگر اشتراک Claude (Pro/Max)، ChatGPT (برای Codex)، Google Antigravity یا Qoder دارید یا کسی اشتراکش را در اختیارتان می‌گذارد. برای Claude/ChatGPT/Google فقط وارد حساب می‌شوید؛ برای Qoder یک توکن از حسابش می‌گیرید و این‌جا می‌گذارید."), tag: t("ساده‌ترین راه"), services: ["claude-sub", "codex-sub", "antigravity-sub", "qoder", "mimo-sub", "acp-kimi-code", "acp-kiro", "acp-qwen-code", "acp-gemini"], logos: ["claude", "codex", "antigravity", "qoder", "mimo"] },
-  { id: "key", title: t("کلید API"), blurb: t("از Claude، OpenAI، Z.ai، Synthetic، OpenRouter یا Cursor یک کلید می‌گیرید و این‌جا می‌گذارید."), services: ["claude-api", "zai", "opencode-go", "openai", "synthetic", "openrouter", "cursor"], logos: ["claude", "openai", "zai", "synthetic", "openrouter", "cursor"] },
-  { id: "other", title: t("مدل رایگان / سرور خودم یا سرویس دیگر"), blurb: t("Google AI Studio، Kilo، NVIDIA NIM، OpenCode، MiMo، Groq، OpenRouter Free، Mistral، GitHub Models یا استخر چندکلیدی."), services: ["gemini-aistudio", "gemini-web", "gemini-web2api", "kilo-free", "nvidia-nim", "groq", "openrouter-free", "mistral-free", "github-models", "free-openai-pool", "opencode", "mimo-sub", "ollama", "custom"] },
-];
-
-export function EngineStep({ onNext, moveDefault, goto, onConnected = null }) {
-  const [stage, setStage] = useState("route"); // route → service → connect → done
-  const [route, setRoute] = useState(null);
-  const [choice, setChoice] = useState(null);
-  const [name, setName] = useState("");
-  const [key, setKey] = useState("");
-  const [baseUrl, setBaseUrl] = useState("");
-  const [poolText, setPoolText] = useState("");
-  const [model, setModel] = useState("");
-  const [models, setModels] = useState([]);
-  const [useForMain, setUseForMain] = useState(moveDefault);
-  const [account, setAccount] = useState(null); // { id, kind } once made or picked
-  const [busy, setBusy] = useState(false);
-  const [result, setResult] = useState(null);
-  const engine = ENGINES.find((e) => e.id === choice);
-  // Checked in the browser before anything is sent: a subscription token pasted as an API key once
-  // made every run of a colleague's install finish empty. A warning, not a block.
-  const keyWarning = engine && key.trim() && engine.keyRe && !engine.keyRe.test(key.trim()) ? t("این شبیه کلید {label} نیست: {keyHint}.", { label: engine.label, keyHint: engine.keyHint }) : null;
-
-  const pick = (e) => {
-    setChoice(e.id);
-    setModel(e.model ?? "");
-    setBaseUrl(e.poolMode ? "https://api.kilo.ai/api/gateway" : "");
-    setPoolText("");
-    setModels([]);
-    setResult(null);
-    setKey("");
-    if (account && account.kind !== e.provider) setAccount(null);
-    setStage("connect");
-  };
-  const chooseRoute = (r) => {
-    setRoute(r);
-    if (r.engine) pick(ENGINES.find((e) => e.id === r.engine));
-    else setStage("service");
-  };
-  const back = () => {
-    setResult(null);
-    if (stage === "connect") setStage(route?.engine ? "route" : "service");
-    else setStage("route");
-  };
-  const again = () => {
-    setStage("route");
-    setRoute(null);
-    setChoice(null);
-    setAccount(null);
-    setName("");
-    setKey("");
-    setResult(null);
-    setModels([]);
-  };
-
-  const resolveAccount = async () => {
-    if (account) return account.id;
-    const { providers } = await api("/api/providers");
-    const base = providers.find((p) => p.id === engine.provider);
-    let id;
-    if (engine.plan) {
-      // A subscription account of that plan not signed in yet is reused; otherwise a new one is made.
-      const idle = providers.find((p) => (engine.acpAgent ? p.acpAgent === engine.acpAgent : p.plan === engine.plan) && !p.hasKey);
-      ({ id } = idle || (await api("/api/providers", { method: "POST", body: engine.acpAgent ? { kind: "openai", acpAgent: engine.acpAgent } : { kind: "openai", plan: engine.plan } })));
-      // Antigravity always uses agy. Codex still lets the owner pick the transport.
-      if (engine.plan === "codex") await api(`/api/providers/${id}`, { method: "PATCH", body: { transport: "cli" } });
-    } else if (engine.endpoint) {
-      // A Claude Code account on another vendor's Anthropic-compatible API: a new claude-* account, then its endpoint.
-      ({ id } = await api("/api/providers", { method: "POST", body: { kind: "claude", label: engine.label, slug: engine.endpoint } }));
-      await api(`/api/providers/${id}`, { method: "PATCH", body: { endpoint: engine.endpoint } });
-    } else if (base && !base.hasKey) {
-      id = base.id;
-      await api(`/api/providers/${id}`, { method: "PATCH", body: { enabled: true } });
-    } else {
-      // A second Claude has no name yet: the list then shows «Claude · email» or «Claude · 2», and the
-      // name asked at the end replaces it. A service keeps its own name.
-      ({ id } = await api("/api/providers", { method: "POST", body: { kind: engine.provider, label: engine.provider === "claude" ? "" : engine.label, preset: engine.preset || "" } }));
-    }
-    setAccount({ id, kind: engine.provider });
-    return id;
-  };
-
-  const test = async () => {
-    setBusy(true);
-    setResult(null);
-    try {
-      const id = await resolveAccount();
-      const body = {};
-      const apiKey = key.trim() || (engine.noKey && !engine.optionalKey && engine.provider !== "opencode" ? "ollama" : "");
-      if (apiKey) body.apiKey = apiKey;
-      if (engine.preset) body.preset = engine.preset;
-      if (engine.custom && baseUrl.trim()) body.baseUrl = baseUrl.trim();
-      if (model.trim()) body.model = model.trim();
-      if (engine.poolMode && poolText.trim()) {
-        body.fallbackEndpoints = poolText
-          .split(/\r?\n/)
-          .map((line) => line.trim())
-          .filter(Boolean)
-          .map((line) => {
-            const [u = "", m = "", k = ""] = line.split("|").map((s) => s.trim());
-            return { baseUrl: u, model: m, apiKey: k };
-          })
-          .filter((ep) => ep.baseUrl);
-      }
-      if (engine.provider === "opencode" && !key.trim()) body.opencodeMode = "cli";
-      await api(`/api/providers/${id}`, { method: "PATCH", body });
-      await verify(id);
-    } catch (e) {
-      setResult({ ok: false, cause: "other", detail: e.message });
-    }
-    setBusy(false);
-  };
-
-  // After a key or a browser sign-in: test it for real; on success list its models and go to the last page.
-  const verify = async (id) => {
-    const r = await api(`/api/doctor/engine/${id}`);
-    setResult(r);
-    if (!r.ok) return;
-    // Best effort: the doctor's repair after a new engine; the engine itself already answered.
-    await api("/api/doctor/heal", { method: "POST" }).catch((e) => console.warn("[setup] heal", e));
-    const list = await api(`/api/models?provider=${encodeURIComponent(id)}`).then((d) => d.models || []).catch(() => []);
-    setModels(list);
-    setStage("done");
-    onConnected?.(engine);
-  };
-
-  const saveModel = async (value) => {
-    setModel(value);
-    if (account && value) await api(`/api/providers/${account.id}`, { method: "PATCH", body: { model: value } }).catch((e) => toast.error(e.message));
-  };
-
-  // The last page's buttons: the name (saved alone, nothing to test) and the main agent's engine.
-  const finish = async (then) => {
-    setBusy(true);
-    try {
-      if (account && name.trim()) await api(`/api/providers/${account.id}`, { method: "PATCH", body: { label: name.trim() } });
-      // The engine is added either way; that the main agent did not move to it is said (it was silent).
-      if (account && useForMain) await api("/api/agents/griffin", { method: "PATCH", body: { provider: account.id } }).catch((e) => toast.error(t("موتور اضافه شد، ولی ایجنت اصلی روی آن نرفت: {message}", { message: e.message })));
-      then();
-    } catch (e) {
-      toast.error(e.message);
-    }
-    setBusy(false);
-  };
-
-  const services = route?.services ? route.services.map((id) => ENGINES.find((e) => e.id === id)).filter(Boolean) : [];
-  const backButton = stage === "route" || stage === "done" ? null : (
-    <button type="button" onClick={back} className="press -mb-1 inline-flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground">
-      <ArrowRight className="size-3.5 rtl:rotate-0 ltr:rotate-180" /> {t("برگشت")}
-    </button>
-  );
-
-  return (
-    <div className="space-y-4">
-      {backButton}
-      {stage === "route" ? (
-        <>
-          <h2 className="flex items-center gap-2 text-lg font-semibold"><Cpu className="size-5" /> {t("با چه چیزی وصل شویم؟")}</h2>
-          <p className="text-sm leading-7 text-muted-foreground">{t("موتور همان چیزی است که دستیار با آن فکر می‌کند و جواب می‌دهد. یکی را انتخاب کنید؛ هر وقت خواستید می‌توانید موتور دیگری هم اضافه کنید.")}</p>
-          <div className="space-y-2">
-            {ROUTES.map((r) => (
-              <button key={r.id} type="button" onClick={() => chooseRoute(r)} className="press g-card flex w-full items-start gap-3 rounded-xl border p-4 text-start hover:border-primary/60 hover:bg-muted/40">
-                <span className="min-w-0 flex-1">
-                  <span className="flex items-center gap-2 text-sm font-semibold">{r.title}{r.tag ? <span className="rounded-full bg-primary/10 px-2 py-0.5 text-[11px] font-normal text-primary">{r.tag}</span> : null}</span>
-                  <span className="mt-1 block text-xs leading-6 text-muted-foreground">{r.blurb}</span>
-                  {r.logos ? <span className="mt-2 flex gap-1.5">{r.logos.map((l) => <EngineLogo key={l} id={l} className="size-6 rounded-md" />)}</span> : null}
-                </span>
-                <ArrowLeft className="mt-1 size-4 shrink-0 text-muted-foreground ltr:rotate-180" />
-              </button>
-            ))}
-          </div>
-        </>
-      ) : null}
-
-      {stage === "service" ? (
-        <>
-          <h2 className="text-lg font-semibold">{route?.id === "key" ? t("کلید کدام سرویس را دارید؟") : route?.id === "sub" ? t("اشتراک کدام سرویس را دارید؟") : t("کدام یک؟")}</h2>
-          <div className="space-y-2">
-            {services.map((e) => (
-              <button key={e.id} type="button" onClick={() => pick(e)} className="press g-card flex w-full items-start gap-3 rounded-xl border p-3 text-start hover:border-primary/60 hover:bg-muted/40">
-                <EngineLogo id={e.logo} className="size-9" />
-                <span className="min-w-0 flex-1">
-                  <span className="block text-sm font-medium">{e.label}</span>
-                  <span className="mt-0.5 block text-xs leading-6 text-muted-foreground">{e.blurb}</span>
-                </span>
-                <ArrowLeft className="mt-1 size-4 shrink-0 text-muted-foreground ltr:rotate-180" />
-              </button>
-            ))}
-          </div>
-        </>
-      ) : null}
-
-      {stage === "connect" && engine ? (
-        <>
-          <h2 className="flex items-center gap-2 text-lg font-semibold">{engine.logo ? <EngineLogo id={engine.logo} className="size-7" /> : null}{engine.id === "claude-sub" ? t("ورود با اشتراک Claude") : engine.plan ? t("ورود با {label}", { label: engine.label }) : t("اتصال {label}", { label: engine.label })}</h2>
-          {engine.id === "claude-sub" ? (
-            <ClaudeSignin id={() => resolveAccount()} onDone={(id) => verify(id).catch((e) => setResult({ ok: false, cause: "other", detail: e.message }))} />
-          ) : engine.plan ? (
-            <PlanSignin id={() => resolveAccount()} plan={engine.plan} onDone={(id) => verify(id).catch((e) => setResult({ ok: false, cause: "other", detail: e.message }))} />
-          ) : (
-            <div className="space-y-3">
-              {engine.link ? (
-                <p className="text-sm leading-7">
-                  {engine.noKey && !engine.optionalKey ? t("اول Ollama را نصب کنید: ") : engine.optionalKey ? t("در صورت نیاز به کلید Zen (اختیاری): ") : t("کلید را از این صفحه بگیرید: ")}
-                  <a href={engine.link} target="_blank" rel="noreferrer" className="text-primary underline" dir="ltr">{engine.linkLabel}</a>
-                </p>
-              ) : null}
-              <p className="text-xs leading-6 text-muted-foreground">{engine.cost}</p>
-              {engine.custom ? <input className={field} dir="ltr" value={baseUrl} onChange={(e) => setBaseUrl(e.target.value)} placeholder={t("آدرس سرویس، مثلاً https://api.example.com/v1")} aria-label={t("آدرس سرویس")} /> : null}
-              {engine.noKey && !engine.optionalKey ? null : (
-                <label className="block space-y-1">
-                  <span className="text-sm font-medium">
-                    {engine.provider === "opencode" && engine.optionalKey
-                      ? t("کلید OpenCode Zen (اختیاری)")
-                      : engine.multiKey
-                        ? t("کلید(های) API — برای چرخش خودکار هر خط یک کلید بگذارید")
-                        : engine.optionalKey
-                          ? t("کلید API (اختیاری)")
-                          : t("کلید را این‌جا بگذارید")}
-                  </span>
-                  {engine.multiKey ? (
-                    <textarea className={field} rows={3} dir="ltr" autoComplete="off" value={key} onChange={(e) => setKey(e.target.value)} placeholder={engine.placeholder} />
-                  ) : (
-                    <input className={field} dir="ltr" type="password" autoComplete="off" value={key} onChange={(e) => setKey(e.target.value)} placeholder={engine.placeholder} />
-                  )}
-                </label>
-              )}
-              {engine.poolMode ? (
-                <label className="block space-y-1">
-                  <span className="text-sm font-medium">{t("مسیرهای Fallback استخر (اختیاری — هر خط: URL | model | apiKey)")}</span>
-                  <textarea
-                    className={field}
-                    rows={3}
-                    dir="ltr"
-                    autoComplete="off"
-                    value={poolText}
-                    onChange={(e) => setPoolText(e.target.value)}
-                    placeholder={"https://integrate.api.nvidia.com/v1 | z-ai/glm-5.3-flash | nvapi-...\nhttps://openrouter.ai/api/v1 | openrouter/free | sk-or-..."}
-                  />
-                </label>
-              ) : null}
-              {keyWarning ? <p className="text-xs text-amber-600">{keyWarning}</p> : null}
-              {engine.extra ? <p className="text-xs leading-6 text-muted-foreground">{engine.extra}</p> : null}
-              {engine.provider === "openai" ? (
-                <details className="text-xs">
-                  <summary className="cursor-pointer text-muted-foreground">{t("تنظیم پیشرفته (مدل)")}</summary>
-                  <label className="mt-2 block">
-                    <span className="mb-1 block text-muted-foreground">{t("اسم مدل؛ خالی بگذارید تا پیش‌فرض بیاید. بعد از وصل شدن فهرست مدل‌ها را می‌بینید.")}</span>
-                    <input className={field} dir="ltr" value={model} onChange={(e) => setModel(e.target.value)} placeholder="model" />
-                  </label>
-                </details>
-              ) : null}
-              <button type="button" onClick={test} disabled={busy || (!engine.noKey && !engine.optionalKey && !key.trim()) || (engine.custom && !baseUrl.trim())} className={primary}>
-                {busy ? <Loader2 className="size-4 animate-spin" /> : <Stethoscope className="size-4" />} {t("وصل کن و امتحان کن")}
-              </button>
-            </div>
-          )}
-          {result && !result.ok ? <ProbeResult result={result} engine={engine} onProxy={goto ? () => goto("proxy") : null} /> : null}
-          {result && !result.ok && (result.cause === "region" || result.cause === "network") ? <ProxyStep onSaved={test} inline /> : null}
-        </>
-      ) : null}
-
-      {stage === "done" && engine ? (
-        <div className="space-y-4">
-          <p className="flex items-center gap-2 rounded-xl bg-ok/10 px-3 py-3 text-sm font-medium text-ok"><Check className="size-5" /> {t("وصل شد و جواب داد.")}</p>
-          <label className="block space-y-1">
-            <span className="text-sm font-medium">{t("این حساب را چه بنامیم؟")} <span className="text-xs font-normal text-muted-foreground">{t("(اختیاری)")}</span></span>
-            <input className={field} value={name} onChange={(e) => setName(e.target.value)} maxLength={40} placeholder={engine.provider === "claude" ? t("مثلاً: Claude آیدا") : t("مثلاً: {label} شخصی", { label: engine.label })} />
-            <span className="block text-xs leading-6 text-muted-foreground">{t("این اسم را در فهرست موتورها، انتخاب مدل و بخش مصرف می‌بینید. خالی بگذارید تا خودکار نام‌گذاری شود. بعداً هم با مداد کنار اسم عوض می‌شود.")}</span>
-          </label>
-          {models.length > 1 ? (
-            <label className="block space-y-1">
-              <span className="text-sm font-medium">{t("مدل پیش‌فرض این موتور")}</span>
-              <select className={field} dir="ltr" value={model} onChange={(e) => saveModel(e.target.value)}>
-                <option value="">{t("پیش‌فرض سرویس")}</option>
-                {models.map((m) => <option key={m.id} value={m.id}>{m.name || m.id}</option>)}
-              </select>
-            </label>
-          ) : null}
-          <label className="flex items-center gap-2 text-sm">
-            <input type="checkbox" checked={useForMain} onChange={(e) => setUseForMain(e.target.checked)} className="size-4 accent-[var(--color-primary)]" />
-            {t("ایجنت اصلی با این موتور کار کند")}
-          </label>
-          <div className="flex flex-wrap gap-2">
-            <button type="button" onClick={() => finish(onNext)} disabled={busy} className={primary}>{busy ? <Loader2 className="size-4 animate-spin" /> : null} {t("بعدی")} <ArrowLeft className="size-4 ltr:rotate-180" /></button>
-            <button type="button" onClick={() => finish(again)} disabled={busy} className="press rounded-lg border px-3 py-2 text-sm">{t("یک موتور دیگر هم اضافه می‌کنم")}</button>
-          </div>
-        </div>
-      ) : null}
     </div>
   );
 }
@@ -1661,7 +900,7 @@ const MESSENGERS = [
 ];
 const BOT_TOKEN = /^\d{5,}:[\w-]{30,}$/;
 
-export function TelegramStep({ onNext, optional, onPaired = null }) {
+export function TelegramStep({ onNext = null, onPaired = null, heading = true }) {
   const [kind, setKind] = useState(null);
   const [token, setToken] = useState("");
   const [busy, setBusy] = useState(false);
@@ -1698,7 +937,7 @@ export function TelegramStep({ onNext, optional, onPaired = null }) {
   const tokenBad = token.trim() && !BOT_TOKEN.test(token.trim());
   return (
     <div className="space-y-4">
-      <h2 className="flex items-center gap-2 text-lg font-semibold"><Send className="size-5" /> {t("پیام‌رسان")}</h2>
+      {heading ? <h2 className="flex items-center gap-2 text-lg font-semibold"><Send className="size-5" /> {t("پیام‌رسان")}</h2> : null}
       {!kind ? (
         <div className="grid gap-2">
           {MESSENGERS.map((m) => <Choice key={m.id} on={false} onClick={() => setKind(m.id)} label={m.label} blurb={m.blurb} />)}
@@ -1742,7 +981,7 @@ export function TelegramStep({ onNext, optional, onPaired = null }) {
           )}
         </div>
       )}
-      {onNext ? <button type="button" onClick={onNext} className="press rounded-lg border px-4 py-2 text-sm">{done ? t("بعدی") : optional ? t("فعلاً نه") : t("رد شدن")}</button> : null}
+      {onNext ? <button type="button" onClick={onNext} className="press rounded-lg border px-4 py-2 text-sm">{done ? t("بعدی") : t("رد شدن")}</button> : null}
     </div>
   );
 }
@@ -1785,61 +1024,59 @@ function McpStep({ onNext }) {
   );
 }
 
-// The last page: what is set, what is still missing (each with a way back to it), and the doctor's
-// own check of the install.
-function Done({ onClose, goto, first }) {
+// The last page: the doctor's own check of the install.
+function Done({ onClose }) {
   const [report, setReport] = useState(null);
-  const [state, setState] = useState(null);
   useEffect(() => {
     api("/api/doctor").then(setReport).catch(() => {});
-    if (!first) return;
-    Promise.all([
-      api("/api/setup").catch(() => ({})),
-      api("/api/setup/proxy").catch(() => ({})),
-      api("/api/setup/brand").catch(() => ({})),
-      api("/api/integrations").catch(() => ({})),
-    ]).then(([setup, proxy, brand, integrations]) => setState({ setup, proxy, brand, integrations: integrations.integrations || [] }));
-  }, [first]);
+  }, []);
   const bad = report?.checks?.filter((c) => c.level !== "ok") || [];
-  const messenger = state?.integrations.find((i) => /telegram|bale/.test(i.kind || ""));
-  const rows = state
-    ? [
-        { step: "mode", ok: true, value: MODES.find((m) => m.id === (state.setup.mode || "personal"))?.title },
-        { step: "engine", ok: !state.setup.needsEngine, value: state.setup.needsEngine ? t("هنوز هیچ موتوری وصل نیست — بدون آن دستیار جواب نمی‌دهد") : t("وصل است") },
-        { step: "proxy", ok: Boolean(state.proxy.url || state.proxy.fromEnv), optional: true, value: state.proxy.fromEnv ? t("از متغیر محیطی") : state.proxy.url || t("تنظیم نشده (اگر موتور جواب داد لازم نیست)") },
-        { step: "name", ok: Boolean(state.setup.persona?.name), value: state.setup.persona?.name || "—" },
-        { step: "appearance", ok: true, value: state.brand.custom ? t("لوگو و رنگ خودت") : t("ظاهر پیش‌فرض گریفین") },
-        { step: "telegram", ok: Boolean(messenger), optional: true, value: messenger ? `${messenger.name || messenger.kind}${messenger.username ? ` (@${messenger.username})` : ""}` : t("وصل نیست") },
-      ]
-    : [];
   return (
     <div className="space-y-5">
       <Check className="size-8 text-ok" />
-      <h2 className="text-xl font-semibold">{first ? t("خلاصهٔ راه‌اندازی") : t("آماده است")}</h2>
-      {first ? (
-        !state ? <p className="flex items-center gap-2 text-sm text-muted-foreground"><Loader2 className="size-4 animate-spin" /> {t("در حال خواندن…")}</p> : (
-          <ul className="divide-y rounded-2xl border bg-card">
-            {rows.map((r) => (
-              <li key={r.step} className="flex items-center gap-3 px-3 py-2.5">
-                {r.ok ? <Check className="size-4 shrink-0 text-ok" /> : <CircleAlert className={`size-4 shrink-0 ${r.optional ? "text-muted-foreground" : "text-bad"}`} />}
-                <span className="min-w-0 flex-1">
-                  <span className="block text-sm font-medium">{STEPS[r.step].label}{r.optional ? <span className="ms-1 text-xs font-normal text-muted-foreground">{t("(اختیاری)")}</span> : null}</span>
-                  <span className="block truncate text-xs text-muted-foreground" dir="auto">{r.value}</span>
-                </span>
-                <button type="button" onClick={() => goto(r.step)} className="press shrink-0 rounded-lg border px-3 py-1 text-xs">{r.ok ? t("تغییر") : t("تنظیم")}</button>
-              </li>
-            ))}
-          </ul>
-        )
-      ) : null}
+      <h2 className="text-xl font-semibold">{t("آماده است")}</h2>
       {!report ? <p className="flex items-center gap-2 text-sm text-muted-foreground"><Loader2 className="size-4 animate-spin" /> {t("چک نهایی…")}</p> : bad.length ? (
         <div className="space-y-1 text-sm">
           <p className="text-muted-foreground">{t("چک نهایی چند مورد پیدا کرد (تنظیمات → سلامت):")}</p>
           {bad.map((c) => <p key={c.id} className={c.level === "error" ? "text-bad" : "text-amber-600"}>• {fill(c.title, c.vars)}</p>)}
         </div>
       ) : <p className="text-sm text-ok">{t("چک نهایی: همه‌چیز سالم است.")}</p>}
-      {first ? <p className="text-xs leading-6 text-muted-foreground">{t("هر کدام را بعداً هم می‌شود عوض کرد: تنظیمات → سلامت (ویزاردها) و تنظیمات → ظاهر.")}</p> : null}
-      <button type="button" onClick={onClose} className={primary}>{first ? t("شروع گفتگو") : t("تمام")}</button>
+      <button type="button" onClick={onClose} className={primary}>{t("تمام")}</button>
+    </div>
+  );
+}
+
+// #/setup/engine: the first run's model step until setup is done, then the Add-engine drawer on the
+// engines page (the home's «وصل کردن مدل», the doctor's «ورود دوباره»).
+function EngineRoute({ onClose }) {
+  const [done, setDone] = useState(null);
+  useEffect(() => {
+    api("/api/setup").then((s) => setDone(Boolean(s.done)), () => setDone(false));
+  }, []);
+  useEffect(() => {
+    if (done) window.location.replace("#/settings/providers/add");
+  }, [done]);
+  return done === false ? <SetupWizard onClose={onClose} start={0} /> : null;
+}
+
+/** A vector QR code for the messenger pairing link. */
+export function QrCodeSvg({ value, size = 148 }) {
+  const qr = useMemo(() => encodeQrMatrix(value), [value]);
+  if (!qr) return null;
+  const pad = 2;
+  const total = qr.size + pad * 2;
+  const cells = [];
+  for (let r = 0; r < qr.size; r += 1) {
+    for (let c = 0; c < qr.size; c += 1) {
+      if (qr.grid[r][c]) cells.push(<rect key={`${r}-${c}`} x={c + pad} y={r + pad} width={1} height={1} rx={0.18} />);
+    }
+  }
+  return (
+    <div className="relative inline-flex items-center justify-center rounded-2xl border border-black/10 bg-white p-2.5 shadow-md dark:border-white/15">
+      <svg viewBox={`0 0 ${total} ${total}`} width={size} height={size} fill="#111827" shapeRendering="geometricPrecision" aria-label={t("کد QR اتصال موبایل")}>
+        <rect width={total} height={total} fill="#ffffff" rx={1.5} />
+        {cells}
+      </svg>
     </div>
   );
 }

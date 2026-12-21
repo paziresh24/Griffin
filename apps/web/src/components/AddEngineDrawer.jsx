@@ -22,7 +22,7 @@ import { api } from "../api.js";
 import { isRtl, locale, t } from "../i18n.js";
 import { Dialog } from "radix-ui";
 import { ACP_LOGO, EngineLogo } from "./EngineLogo.jsx";
-import { ProbeResult } from "./Setup.jsx";
+import { ProbeResult, ProxyStep } from "./Setup.jsx";
 import { ClaudeSignin, OAuthMintSignin, PlanSignin } from "./Providers.jsx";
 
 const OAUTH_SAFE_ITEMS = [
@@ -727,7 +727,48 @@ const ACP_COMMON_ENV_KEYS = [
   "XAI_API_KEY",
 ];
 
-export function AddEngineDrawer({ open, onClose, data, onAdded }) {
+// Where each catalog item talks to, for the ones the setup egress probe checks (egress-probe.mjs ENGINE_HOSTS).
+const HOST_OF = {
+  "oauth-claude": "api.anthropic.com", "key-claude": "api.anthropic.com",
+  "oauth-codex-cli": "api.openai.com", "oauth-codex-direct": "api.openai.com", "key-openai": "api.openai.com",
+  "key-cursor": "api2.cursor.sh",
+  "oauth-openrouter": "openrouter.ai", "key-openrouter": "openrouter.ai", "free-openrouter": "openrouter.ai",
+  "oauth-zcode-zai": "api.z.ai", "key-zai-claude": "api.z.ai", "key-zai-openai": "api.z.ai",
+};
+let egressAsk = null; // one probe per page: it takes a few seconds and the answer rarely changes
+
+// Shown only when the probe says this server cannot reach the picked engine (directly nor through the
+// proxy in use): one line and a way to set a proxy right here, instead of a proxy step for everyone.
+function ReachHint({ host }) {
+  const [row, setRow] = useState(null);
+  const [open, setOpen] = useState(false);
+  useEffect(() => {
+    let alive = true;
+    egressAsk ||= api("/api/setup/egress").catch(() => null);
+    egressAsk.then((probe) => {
+      if (!alive || !probe) return;
+      const direct = probe.direct?.find((r) => r.host === host);
+      const via = probe.viaProxy?.find((r) => r.host === host);
+      setRow(direct && direct.result !== "ok" && via?.result !== "ok" ? direct : null);
+    });
+    return () => { alive = false; };
+  }, [host]);
+  if (!row) return null;
+  return (
+    <div className="space-y-3 rounded-2xl border border-warn/35 bg-warn/10 p-3.5 text-sm">
+      <div className="flex flex-wrap items-center gap-2">
+        <ShieldAlert className="size-4 shrink-0 text-warn" />
+        <span className="min-w-0 flex-1">{t("این سرور به {host} نمی‌رسد؛ اول یک پراکسی بگذارید.", { host: row.label || host })}</span>
+        <button type="button" onClick={() => setOpen((v) => !v)} aria-expanded={open} className="press rounded-lg border bg-background px-3 py-1.5 text-xs font-medium">{t("تنظیم پراکسی")}</button>
+      </div>
+      {open ? <ProxyStep heading={false} onSaved={() => { egressAsk = null; setOpen(false); setRow(null); }} /> : null}
+    </div>
+  );
+}
+
+/** The engine list and the connect step of the picked one: the Add-engine drawer and the first-run setup
+ *  both draw this one component. `heading` off = no title row on the list (the page has its own). */
+export function EnginePicker({ data, onAdded, onClose = null, heading = true, Title = "h2" }) {
   const [browseAcp, setBrowseAcp] = useState(false); // the ACP registry list, opened from «پیشرفته»
   const [showAdvanced, setShowAdvanced] = useState(false);
   const [search, setSearch] = useState("");
@@ -773,9 +814,8 @@ export function AddEngineDrawer({ open, onClose, data, onAdded }) {
   }, []);
 
   useEffect(() => {
-    if (!open) return;
     if (!acpLoadedRef.current) loadAcp(false);
-  }, [open, loadAcp]);
+  }, [loadAcp]);
 
   const selectItem = (item) => {
     if (item?.flowType === "browse-acp") return setBrowseAcp(true);
@@ -1110,70 +1150,46 @@ export function AddEngineDrawer({ open, onClose, data, onAdded }) {
     </div>
   );
 
-  // On <body> in the page's direction (audit 12-17: rendered inside Settings it fell under the
-  // settings' own stacking layers, and its dir was fixed to rtl for English too). A Radix dialog:
-  // focus stays inside, Esc and a click outside close it (not while saving), scroll is locked.
   return (
-    <Dialog.Root open={open} onOpenChange={(next) => !next && resetAndClose()}>
-    <AnimatePresence>
-      {open ? (
-        <Dialog.Portal forceMount>
-        <div className="fixed inset-0 z-[60] flex justify-end" dir={isRtl ? "rtl" : "ltr"}>
-          <Dialog.Overlay asChild forceMount>
-          <motion.div
-            key="backdrop"
-            initial={{ opacity: 0 }}
-            animate={{ opacity: 1 }}
-            exit={{ opacity: 0 }}
-            transition={{ duration: 0.18 }}
-            className="fixed inset-0 bg-black/50 backdrop-blur-[2px]"
-          />
-          </Dialog.Overlay>
-
-          <Dialog.Content asChild forceMount aria-describedby={undefined} aria-label={t("افزودن موتور هوش مصنوعی")}>
-          <motion.div
-            key="drawer"
-            initial={{ x: "-100%", opacity: 0.6 }}
-            animate={{ x: 0, opacity: 1 }}
-            exit={{ x: "-100%", opacity: 0.6 }}
-            transition={{ type: "spring", damping: 30, stiffness: 320 }}
-            className="relative z-10 flex h-full w-full max-w-2xl flex-col border-s bg-background shadow-2xl"
-          >
-            {/* Sticky Header */}
-            <div className="flex items-center justify-between gap-3 border-b bg-card/80 px-5 py-4 backdrop-blur-md">
-              <div className="flex min-w-0 items-center gap-2.5">
-                {selected || browseAcp ? (
-                  <button
-                    type="button"
-                    onClick={() => (selected ? setSelected(null) : setBrowseAcp(false))}
-                    disabled={saving}
-                    className="press inline-flex items-center gap-1 rounded-xl border bg-background px-2.5 py-1.5 text-xs font-medium hover:bg-muted"
-                  >
-                    <ArrowRight className="size-3.5 ltr:rotate-180" /> {t("بازگشت")}
-                  </button>
-                ) : null}
-                <div className="min-w-0">
-                  <Dialog.Title className="truncate text-base font-semibold">
-                    {selected ? selected.title : browseAcp ? t("رجیستری ACP") : t("افزودن موتور")}
-                  </Dialog.Title>
-                  <p className="truncate text-xs text-muted-foreground">
-                    {selected
-                      ? t("پیکربندی خروجی شبکه، امنیت و اتصال حساب")
-                      : browseAcp
-                        ? t("ایجنت‌های رجیستری رسمی ACP")
-                        : t("یکی را انتخاب کن؛ جزئیات در قدم بعد می‌آید.")}
-                  </p>
-                </div>
-              </div>
+    <div className="flex min-h-0 flex-1 flex-col">
+      {heading || selected || browseAcp ? (
+        <div className="flex items-center justify-between gap-3 border-b bg-card/80 px-5 py-4 backdrop-blur-md">
+          <div className="flex min-w-0 items-center gap-2.5">
+            {selected || browseAcp ? (
               <button
                 type="button"
-                onClick={resetAndClose}
-                className="press rounded-xl border p-2 text-muted-foreground hover:bg-muted hover:text-foreground"
-                aria-label={t("بستن")}
+                onClick={() => (selected ? setSelected(null) : setBrowseAcp(false))}
+                disabled={saving}
+                className="press inline-flex items-center gap-1 rounded-xl border bg-background px-2.5 py-1.5 text-xs font-medium hover:bg-muted"
               >
-                <X className="size-4" />
+                <ArrowRight className="size-3.5 ltr:rotate-180" /> {t("بازگشت")}
               </button>
+            ) : null}
+            <div className="min-w-0">
+              <Title className="truncate text-base font-semibold">
+                {selected ? selected.title : browseAcp ? t("رجیستری ACP") : t("افزودن موتور")}
+              </Title>
+              <p className="truncate text-xs text-muted-foreground">
+                {selected
+                  ? t("پیکربندی خروجی شبکه، امنیت و اتصال حساب")
+                  : browseAcp
+                    ? t("ایجنت‌های رجیستری رسمی ACP")
+                    : t("یکی را انتخاب کن؛ جزئیات در قدم بعد می‌آید.")}
+              </p>
             </div>
+          </div>
+          {onClose ? (
+            <button
+              type="button"
+              onClick={resetAndClose}
+              className="press rounded-xl border p-2 text-muted-foreground hover:bg-muted hover:text-foreground"
+              aria-label={t("بستن")}
+            >
+              <X className="size-4" />
+            </button>
+          ) : null}
+        </div>
+      ) : null}
 
             {!selected ? (
               <>
@@ -1291,6 +1307,8 @@ export function AddEngineDrawer({ open, onClose, data, onAdded }) {
                     <p className="mt-0.5 text-xs leading-5 text-muted-foreground">{selected.subtitle}</p>
                   </div>
                 </div>
+
+                {HOST_OF[selected.id] ? <ReachHint host={HOST_OF[selected.id]} /> : null}
 
                 {/* Explicit Risk Warning Banner for Unofficial / Direct OAuth */}
                 {selected.riskNote ? (
@@ -1698,6 +1716,40 @@ export function AddEngineDrawer({ open, onClose, data, onAdded }) {
                 ) : null}
               </div>
             )}
+    </div>
+  );
+}
+
+// On <body> in the page's direction (audit 12-17: rendered inside Settings it fell under the
+// settings' own stacking layers, and its dir was fixed to rtl for English too). A Radix dialog:
+// focus stays inside, Esc and a click outside close it, scroll is locked.
+export function AddEngineDrawer({ open, onClose, data, onAdded }) {
+  return (
+    <Dialog.Root open={open} onOpenChange={(next) => !next && onClose?.()}>
+    <AnimatePresence>
+      {open ? (
+        <Dialog.Portal forceMount>
+        <div className="fixed inset-0 z-[60] flex justify-end" dir={isRtl ? "rtl" : "ltr"}>
+          <Dialog.Overlay asChild forceMount>
+          <motion.div
+            key="backdrop"
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            transition={{ duration: 0.18 }}
+            className="fixed inset-0 bg-black/50 backdrop-blur-[2px]"
+          />
+          </Dialog.Overlay>
+          <Dialog.Content asChild forceMount aria-describedby={undefined} aria-label={t("افزودن موتور هوش مصنوعی")}>
+          <motion.div
+            key="drawer"
+            initial={{ x: "-100%", opacity: 0.6 }}
+            animate={{ x: 0, opacity: 1 }}
+            exit={{ x: "-100%", opacity: 0.6 }}
+            transition={{ type: "spring", damping: 30, stiffness: 320 }}
+            className="relative z-10 flex h-full w-full max-w-2xl flex-col border-s bg-background shadow-2xl"
+          >
+            <EnginePicker data={data} onAdded={onAdded} onClose={onClose} Title={Dialog.Title} />
           </motion.div>
           </Dialog.Content>
         </div>

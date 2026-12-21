@@ -236,7 +236,12 @@ export function ProvidersSection() {
   const [failed, setFailed] = useState(null);
   const [editing, setEditing] = useState(null);
   const [showOff, setShowOff] = useState(false);
-  const [addingOpen, setAddingOpen] = useState(false);
+  // "#/settings/providers/add" (the home's «Connect a model» once setup is done) opens the drawer at once.
+  const [addingOpen, setAddingOpen] = useState(() => {
+    if (!/^#\/settings\/providers\/add$/.test(window.location.hash)) return false;
+    window.history.replaceState(null, "", "#/settings/providers");
+    return true;
+  });
 
   const [reloading, setReloading] = useState(false);
   const load = useCallback((silent = false) => {

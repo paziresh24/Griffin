@@ -33,7 +33,7 @@ const LIGHT = ":root,:root[data-look]:not([data-agent])";
 const DARK = ".dark,:root.dark[data-look]:not([data-agent])";
 const VARS = { brand: "--brand", primary: "--primary", primaryForeground: "--primary-foreground", accent: "--accent" };
 const block = (selector, set) => `${selector}{${Object.entries(VARS).filter(([k]) => set?.[k]).map(([k, v]) => `${v}:${set[k]}`).join(";")}}`;
-function showLive(palette) {
+export function showLive(palette) {
   let el = document.getElementById(LIVE_ID);
   if (!palette) return el?.remove();
   if (!el) {
@@ -44,7 +44,7 @@ function showLive(palette) {
   document.body.appendChild(el); // last: after /brand.css
 }
 
-function Preview({ mode, palette, logoSrc, name }) {
+export function Preview({ mode, palette, logoSrc, name }) {
   const page = PAGE[mode];
   const c = palette[mode];
   return (
