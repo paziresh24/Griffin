@@ -65,14 +65,14 @@ export function relativizeSharedLinks({ dir, main = mainConfigDir() }) {
 }
 
 /**
- * Links the shared entries of `main` into `dir`. A file or folder the account already has of its own
- * is left alone; `projects` is created in `main` first so a link never dangles where Claude writes.
+ * Links the shared entries of `main` into `dir` (or only `names` of them). A file or folder the account
+ * already has of its own is left alone; `projects` is created in `main` first so a link never dangles where Claude writes.
  */
-export function linkSharedEntries({ dir, main = mainConfigDir() }) {
+export function linkSharedEntries({ dir, main = mainConfigDir(), names = SHARED_ENTRIES }) {
   const linked = [];
   if (!dir || path.resolve(dir) === path.resolve(main)) return linked;
   fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
-  for (const name of SHARED_ENTRIES) {
+  for (const name of names.filter((n) => SHARED_ENTRIES.includes(n))) {
     if (NEVER.has(name)) continue;
     const source = path.join(main, name);
     const target = path.join(dir, name);

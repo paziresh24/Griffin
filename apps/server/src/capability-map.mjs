@@ -38,6 +38,9 @@ const FAMILIES = [
   { names: ["web_search", "web_fetch"], line: "web_search · web_fetch (readable text of a public page; JS-heavy or logged-in pages → browser_*/chrome_*)." },
   { names: ["show_media", "visualize"], line: "show_media (put an image/PDF/video in the chat) · visualize (a chart from Prometheus or rows)." },
   { names: ["preview_start", "preview_restart", "preview_logs", "preview_list", "preview_stop"], line: "preview_* — run an app/folder in the sandbox and show it live in the chat." },
+  // design
+  { names: ["design_check", "design_critique"], line: "design_check (render a page you built at desktop/tablet/phone in light+dark and measure it: overflow, clipped text, covered controls, tap targets, contrast, off-token values, RTL; plus a lint of changed files) · design_critique (a reviewer on another model scores the screenshots against the owner's task). After any UI change: check → fix every FAIL → critique → fix → check again." },
+  { names: ["skill"], line: "skill — written procedures for a kind of work (design process, QA gates, banners, 3D…): {} lists them, {name} reads one; read the matching one before you start." },
   // time
   { names: ["later"], line: "later — wake THIS chat at a time (survives restarts): the way to keep a promise or check back; action list shows this chat's pending reminders and action cancel removes one by id; not ScheduleWakeup/sleep loops." },
   { names: ["jobs_create", "jobs_list", "jobs_update", "jobs_delete", "jobs_run"], line: "jobs_* — recurring scheduled jobs (every/cron) run by an agent." },

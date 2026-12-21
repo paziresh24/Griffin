@@ -55,5 +55,7 @@
   "{hours} ساعت منتظر جواب سؤال ماند — اجرا بسته شد؛ سؤال را می‌شود دوباره پرسید": "Waited {hours} hours for an answer to a question — the run was closed; the question can be asked again",
   "{minutes} دقیقه سکوت — قبل از لغو، تذکر ادامه تزریق شد": "{minutes} minutes of silence — a nudge to continue was sent before cancelling",
   "{minutes} دقیقه بدون رویداد — گیرکرده فرض و لغو شد": "{minutes} minutes without events — assumed stuck and cancelled",
-  "اجرای بعدی همین جاب انجام شد؛ این یکی دوباره فرستاده نمی‌شود.": "A later run of this job went through; this one is not sent again."
+  "اجرای بعدی همین جاب انجام شد؛ این یکی دوباره فرستاده نمی‌شود.": "A later run of this job went through; this one is not sent again.",
+  "بررسی طراحی بعد از {n} دور هنوز پاس نشده؛ از ایجنت خواستم مشکلات باز را صادقانه گزارش کند.": "The design check still has not passed after {n} rounds; the agent was asked to report the open issues honestly.",
+  "فایل‌های رابط کاربری عوض شد ولی بررسی طراحی پاس نشده بود؛ خودکار برای design_check و design_critique برگرداندمش (دور {round} از {n}).": "UI files changed but the design check had not passed; sent it back automatically for design_check and design_critique (round {round} of {n})."
 }

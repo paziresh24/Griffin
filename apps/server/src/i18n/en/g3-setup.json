@@ -255,5 +255,6 @@
   "Antigravity، Orchestrator: سطح تلاش Planner (خالی = پیش‌فرض agy)": "Antigravity, Orchestrator: planner effort (empty = agy's default)",
   "Antigravity، مدل «Orchestrator»: مدل اجراکننده (Executor)، مثلاً gemini-helium (خالی = پیش‌فرض خود agy)": "Antigravity, \"Orchestrator\" model: the executor model, e.g. gemini-helium (empty = agy's own default)",
   "Antigravity، Orchestrator: سطح تلاش Executor (خالی = پیش‌فرض agy)": "Antigravity, Orchestrator: executor effort (empty = agy's default)",
-  "Claude و GPT": "Claude and GPT"
+  "Claude و GPT": "Claude and GPT",
+  "دروازهٔ طراحی: نوبتی که فایل رابط کاربری (jsx/tsx/vue/svelte/css/html) را عوض کرد تمام نمی‌شود تا design_check بدون FAIL و بعد design_critique (بازبین مستقل) اجرا شود؛ حداکثر سه دور در هر پیام شما و بعد گزارش صادقانهٔ مشکلات باز (پیش‌فرض روشن)": "Design gate: a turn that changed UI files (jsx/tsx/vue/svelte/css/html) is not finished until design_check passes with no FAIL and design_critique (an independent reviewer) has run; at most three rounds per message of yours, then an honest report of what is still open (on by default)"
 }

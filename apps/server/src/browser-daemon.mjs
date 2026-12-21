@@ -399,7 +399,77 @@ const ACTIONS = {
   },
 };
 
+// design_check (design-check.mjs) renders a page here, in fresh contexts of its own, one per viewport × theme,
+// in two steps: design-open loads the page and runs the measuring function the app sends; design-shoot
+// outlines the elements the app's rules flagged and takes the screenshots, then everything closes. A run
+// left open (the app died between the steps) closes after two minutes. No service workers (they would
+// bypass routing); file:// only inside fileRoot (the target's own repo folder).
+const designRuns = new Map(); // run id -> { contexts, pages, at }
+async function designClose({ run }) {
+  const entry = designRuns.get(String(run));
+  designRuns.delete(String(run));
+  for (const context of entry?.contexts || []) await context.close().catch(() => {});
+  return { closed: Boolean(entry) };
+}
+async function designOpen({ run, url, html, fileRoot, combos = [], collect, args = {} }) {
+  if (!NAME_RE.test(String(run || ""))) throw new Error("bad run");
+  if (typeof collect !== "string" || !collect.startsWith("function")) throw new Error("bad collect");
+  if (html == null && !/^(https?|file):\/\//i.test(String(url || ""))) throw new Error("url must be http(s) or file");
+  await designClose({ run });
+  const b = await getBrowser();
+  const entry = { contexts: [], pages: [], at: Date.now() };
+  designRuns.set(String(run), entry);
+  const root = fileRoot ? `${String(fileRoot).replace(/\/+$/, "")}/` : null;
+  const snaps = [];
+  for (const c of combos.slice(0, 8)) {
+    const context = await b.newContext({ viewport: { width: Number(c.width), height: Number(c.height) }, colorScheme: c.theme === "dark" ? "dark" : "light", deviceScaleFactor: 1, serviceWorkers: "block", locale: "fa-IR", ignoreHTTPSErrors: true });
+    entry.contexts.push(context);
+    const blocked = [];
+    await context.route("**/*", (route) => {
+      const u = new URL(route.request().url());
+      if (u.protocol === "file:" && !(root && decodeURIComponent(u.pathname).startsWith(root))) {
+        blocked.push(u.href);
+        return route.abort("blockedbyclient");
+      }
+      return route.continue();
+    });
+    const page = await context.newPage();
+    entry.pages.push(page);
+    const consoleErrors = [];
+    const pageErrors = [];
+    page.on("console", (m) => { if (m.type() === "error" && !/ERR_BLOCKED_BY_CLIENT/.test(m.text())) consoleErrors.push(m.text().slice(0, 300)); });
+    page.on("pageerror", (e) => pageErrors.push(String(e?.message || e).slice(0, 300)));
+    if (html != null) await page.setContent(String(html), { waitUntil: "load", timeout: 30_000 });
+    else await page.goto(String(url), { waitUntil: "load", timeout: 30_000 });
+    await page.waitForTimeout(400);
+    const snap = await page.evaluate(`(${collect})(${JSON.stringify(args)})`);
+    snaps.push({ ...snap, console: consoleErrors, pageErrors, blocked: blocked.slice(0, 10) });
+  }
+  return { snaps };
+}
+async function designShoot({ run, outline, marks = [], quality = 80, maxHeight = 8000, maxWidth = 4000 }) {
+  const entry = designRuns.get(String(run));
+  if (!entry) throw new Error("no such design run (it expired); run design_check again");
+  if (typeof outline !== "string" || !outline.startsWith("function")) throw new Error("bad outline");
+  try {
+    const shots = [];
+    for (const [i, page] of entry.pages.entries()) {
+      await page.evaluate(`(${outline})(${JSON.stringify(marks[i] || [])})`);
+      const { w, h } = await page.evaluate(() => ({ w: document.documentElement.scrollWidth, h: document.documentElement.scrollHeight }));
+      const big = h > maxHeight || w > maxWidth;
+      const png = await page.screenshot({ type: "jpeg", quality: Number(quality) || 80, fullPage: true, ...(big ? { clip: { x: 0, y: 0, width: Math.min(w, maxWidth), height: Math.min(h, maxHeight) } } : {}) });
+      shots.push(png.toString("base64"));
+    }
+    return { shots };
+  } finally {
+    await designClose({ run });
+  }
+}
+
 async function act(body) {
+  if (body.action === "design-open") return designOpen(body);
+  if (body.action === "design-shoot") return designShoot(body);
+  if (body.action === "design-close") return designClose(body);
   const id = String(body.session || "");
   if (!NAME_RE.test(id)) throw new Error("bad session");
   const scope = NAME_RE.test(String(body.scope || "")) ? String(body.scope) : "default";
@@ -587,7 +657,8 @@ async function stream(socket, { id, scope }) {
 // watching is not idle.
 setInterval(async () => {
   for (const [id, s] of sessions) if (!s.viewers && Date.now() - s.lastUsed > IDLE_MS) await closeSession(id);
-  if (!sessions.size && browser) { const b = browser; browser = null; await b.close().catch(() => {}); }
+  for (const [run, entry] of designRuns) if (Date.now() - entry.at > 120_000) await designClose({ run });
+  if (!sessions.size && !designRuns.size && browser) { const b = browser; browser = null; await b.close().catch(() => {}); }
 }, 60_000).unref();
 
 const server = http.createServer(async (req, res) => {

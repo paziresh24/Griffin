@@ -79,7 +79,8 @@ export function createToolBuilder({ store, runner, confirm, isYes, createBuildCh
       if (event.type !== "run.finished") return;
       const status = event.data?.status || "error";
       const cut = status === "cancelled" && /ری‌استارت|restart/i.test(String(event.data?.error || "")); // the runner's restart note, Persian or English
-      if (cut) return;
+      // Another run of the same turn follows (follow-through, the design gate, a fallback): its end reports.
+      if (cut || event.data?.continues || event.data?.retrying) return;
       if (status !== "finished") {
         const current = list().find((r) => r.chat === row.chat);
         if (current?.errorSaid) return;
