@@ -68,7 +68,7 @@ function LanguagePick() {
   return (
     <div className="inline-flex rounded-full border bg-muted/50 p-0.5" role="group" aria-label="Language · زبان">{/* i18n-ignore */}
       {[["fa", "فارسی"], ["en", "English"]].map(([id, label]) => ( // i18n-ignore
-        <button key={id} type="button" onClick={() => pick(id)} aria-pressed={lang === id} className={`press rounded-full px-2.5 py-1 text-xs font-medium sm:px-3 transition ${lang === id ? "bg-background text-foreground shadow-2xs" : "text-muted-foreground hover:text-foreground"}`}>
+        <button key={id} type="button" onClick={() => pick(id)} aria-pressed={lang === id} className={`press rounded-full px-2.5 py-2 text-xs font-medium sm:px-3 sm:py-1 transition ${lang === id ? "bg-background text-foreground shadow-2xs" : "text-muted-foreground hover:text-foreground"}`}>
           {label}
         </button>
       ))}
@@ -162,7 +162,7 @@ export function SetupWizard({ onClose, start = null }) {
             ))}
           </ol>
           <LanguagePick />
-          <button type="button" onClick={leave} disabled={leaving} aria-label={t("بستن")} title={t("بستن")} className="press inline-flex size-8 shrink-0 items-center justify-center rounded-lg text-muted-foreground hover:bg-muted hover:text-foreground disabled:opacity-50">
+          <button type="button" onClick={leave} disabled={leaving} aria-label={t("بستن")} title={t("بستن")} className="press inline-flex size-10 shrink-0 items-center justify-center rounded-lg text-muted-foreground hover:bg-muted hover:text-foreground disabled:opacity-50">
             <X className="size-4" />
           </button>
         </div>
@@ -238,9 +238,11 @@ function YoursStep({ saveRef }) {
   useEffect(() => {
     api("/api/setup").then((s) => {
       if (typed.current || !s.persona?.name) return;
-      setName(s.persona.name);
+      // An English page shows the name's Latin form (the install's random name is picked in both).
+      const shown = lang === "en" && s.persona.latin ? s.persona.latin : s.persona.name;
+      setName(shown);
       setLatin(s.persona.latin || "");
-      setSaved((v) => ({ ...v, name: s.persona.name }));
+      setSaved((v) => ({ ...v, name: shown }));
     }, () => {});
     api("/api/setup/brand").then((b) => {
       const pal = findPalette(b.palette?.preset)?.id;
@@ -345,7 +347,7 @@ function TeamStep() {
           <span className="block text-sm font-medium">{title}</span>
           <span className="block text-xs text-muted-foreground">{line}</span>
         </span>
-        <button type="button" onClick={() => setOpen(open === id ? null : id)} aria-expanded={open === id} className="press shrink-0 rounded-lg border px-3 py-1.5 text-xs font-medium">
+        <button type="button" onClick={() => setOpen(open === id ? null : id)} aria-expanded={open === id} className="press min-h-10 shrink-0 rounded-lg border px-3 text-xs font-medium">
           {open === id ? t("بستن") : t("تنظیم")}
         </button>
       </div>

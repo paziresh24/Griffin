@@ -136,7 +136,6 @@
   "انتخاب و اتصال": "Select and connect",
   "افزودن موتور هوش مصنوعی": "Add AI engine",
   "افزودن موتور یا پروایدر جدید": "Add a new engine or provider",
-  "پیکربندی خروجی شبکه، امنیت و اتصال حساب": "Configure network egress, security and account connection",
   "ورود مستقیم با اکانت (OAuth)، کلید API، رجیستری رسمی ACP یا موتورهای رایگان": "Direct account sign-in (OAuth), API key, official ACP registry, or free engines",
   "جستجوی موتور، سرویس یا ایجنت ACP (مثلاً Claude، Copilot، Kimi، Trae، StepCode، Goose)…": "Search for an engine, service or ACP agent (e.g. Claude, Copilot, Kimi, Trae, StepCode, Goose)…",
   "پروایدرها و سرویس‌ها": "Providers and services",
@@ -158,7 +157,6 @@
   "اتصال مستقیم REST با امکان انتخاب حالت ایزوله": "Direct REST connection with an option for isolated mode",
   "منطقهٔ حساب StepCode": "StepCode account region",
   "نام نمایشی (اختیاری)": "Display name (optional)",
-  "مثلاً حساب شخصی یا نام همکار": "e.g. personal account or a colleague's name",
   "سطح دسترسی پیش‌فرض": "Default access level",
   "معتمد — دسترسی کامل به ترمینال و ابزارها": "Trusted — full access to terminal and tools",
   "ایزوله — بدون شل و با سانسور اسرار": "Isolated — no shell, with secrets redacted",
@@ -382,5 +380,6 @@
   "پیشرفته ({n})": "Advanced ({n})",
   "این روش پروتکل داخلی سرویس را مستقیم اجرا می‌کند و برخی فروشندگان آن را خلاف شرایط استفاده می‌دانند؛ پیش از ورود یک «پروکسی اختصاصی ثابت» تنظیم کن.": "This method speaks the vendor's internal protocol directly, which some vendors consider against their terms; set a fixed dedicated proxy before you sign in.",
   "این سرور به {host} نمی‌رسد؛ اول یک پراکسی بگذارید.": "This server can't reach {host}. Set a proxy first.",
-  "تنظیم پراکسی": "Set a proxy"
+  "تنظیم پراکسی": "Set a proxy",
+  "مثلاً حساب شخصی": "e.g. personal account"
 }

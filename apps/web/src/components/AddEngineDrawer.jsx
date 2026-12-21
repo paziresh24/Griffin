@@ -1054,7 +1054,7 @@ export function EnginePicker({ data, onAdded, onClose = null, heading = true, Ti
         </span>
         <span className="min-w-0 flex-1">
           <span className="block truncate text-sm font-medium text-foreground group-hover:text-primary">{item.name}</span>
-          <span className="block truncate text-xs text-muted-foreground">{item.line}</span>
+          <span className="line-clamp-2 block text-xs text-muted-foreground">{item.line}</span>
         </span>
         {item.riskNote || item.group === "direct" ? (
           <span role="img" title={t("نیازمند احتیاط")} aria-label={t("نیازمند احتیاط")} className="shrink-0 text-warn">
@@ -1167,11 +1167,11 @@ export function EnginePicker({ data, onAdded, onClose = null, heading = true, Ti
             ) : null}
             <div className="min-w-0">
               <Title className="truncate text-base font-semibold">
-                {selected ? selected.title : browseAcp ? t("رجیستری ACP") : t("افزودن موتور")}
+                {browseAcp && !selected ? t("رجیستری ACP") : t("افزودن موتور")}
               </Title>
               <p className="truncate text-xs text-muted-foreground">
                 {selected
-                  ? t("پیکربندی خروجی شبکه، امنیت و اتصال حساب")
+                  ? selected.title
                   : browseAcp
                     ? t("ایجنت‌های رجیستری رسمی ACP")
                     : t("یکی را انتخاب کن؛ جزئیات در قدم بعد می‌آید.")}
@@ -1382,7 +1382,7 @@ export function EnginePicker({ data, onAdded, onClose = null, heading = true, Ti
                         className={field}
                         value={label}
                         onChange={(e) => setLabel(e.target.value)}
-                        placeholder={t("مثلاً حساب شخصی یا نام همکار")}
+                        placeholder={t("مثلاً حساب شخصی")}
                       />
                     </label>
 
@@ -1405,7 +1405,7 @@ export function EnginePicker({ data, onAdded, onClose = null, heading = true, Ti
                   </div>
 
                   {/* Pre-Auth Proxy & Timezone — open automatically when riskNote is present! */}
-                  <details open={Boolean(selected.riskNote || selected.flowType === "claude" || selected.preset === "gemini-web")} className="rounded-xl border bg-background px-3 py-2.5">
+                  <details open={Boolean(selected.riskNote)} className="rounded-xl border bg-background px-3 py-2.5">
                     <summary className="cursor-pointer text-xs font-medium text-foreground/90">
                       {t("پروکسی اختصاصی و منطقهٔ زمانی (پیش از اولین اتصال / ورود)")}
                     </summary>
