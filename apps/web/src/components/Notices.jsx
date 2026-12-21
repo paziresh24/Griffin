@@ -1,82 +1,83 @@
-// The one notice system (notices.js): a store fed once for the whole page by the endpoints that already
-// existed, the bell in the sidebar that lists every notice, and the one line the home page shows.
-// Nothing else in the app draws a banner of its own.
+// The one notice system, drawn: the bell in the sidebar that lists every notice and the one line the
+// home page shows. The list itself is the server's (notices.mjs): fetched once for the whole page, again
+// when /api/stream says it changed (another tab or device closed one, a limit came or went), when
+// another tab of this browser changed it (BroadcastChannel, at once) and when the page comes back.
+// Nothing else in the app draws a banner of its own; a new release has its own line (UpdateNotice.jsx).
 import { useEffect, useState, useSyncExternalStore } from "react";
 import { Popover } from "radix-ui";
-import { Bell, Download, Link2Off, Loader2, Megaphone, Plug, Server, ShieldCheck, Sparkles, X } from "lucide-react";
+import { Bell, Link2Off, Loader2, Megaphone, Plug, Server, ShieldCheck, Sparkles, X } from "lucide-react";
 import { toast } from "sonner";
-import { api, refreshPolled } from "../api.js";
-import { isMember } from "../auth-me.js";
+import { api } from "../api.js";
 import { enablePush, pushSupportIssue } from "../push.js";
-import { CPU_SUSTAIN } from "../host-health.js";
-import { TWO_STEP_EVENT, buildNotices, closeEntry, transientChanges, visibleNotices } from "../notices.js";
-import { uiFlag, useFlag } from "../ui-prefs.js";
+import { LEGACY_ANNOUNCEMENT_KEY, NOTICES_EVENT, TWO_STEP_EVENT, noticeText } from "../notices.js";
 import { badgeText, isRtl, num, t } from "../i18n.js";
 
-// --- The store: one fetch per source for the whole page, whoever draws it. ---
-const state = { s: {}, dismissed: null, cpuStreak: 0, view: null };
+// --- The store: the server's answer, shared by whoever draws it. ---
+let state = { ready: false, list: [], update: null };
 const listeners = new Set();
 let started = false;
-const changed = () => {
-  state.view = null;
-  for (const fn of listeners) fn();
-};
-const put = (key, value) => {
-  state.s = { ...state.s, [key]: value };
-  changed();
-};
-const get = (key, path) => api(path).then((v) => put(key, v), () => {});
+let devicePush = false; // this browser could take push and has none (only the browser knows)
+const tab = Math.random().toString(36).slice(2, 10);
+const channel = typeof BroadcastChannel === "function" ? new BroadcastChannel("griffin-notices") : null;
 
-function every60() {
-  if (typeof document !== "undefined" && document.hidden) return;
-  refreshPolled("/api/setup").then((v) => put("setup", v), () => {});
-  if (isMember()) return;
-  get("engines", "/api/engines/alerts");
-  api("/api/announcement").then((d) => put("announcement", d?.announcement || null), () => {});
-  api("/api/integrations").then((d) => put("integrations", d?.integrations || []), () => {});
-  api("/api/host").then((host) => {
-    // A short CPU spike is not worth a line: only CPU_SUSTAIN readings in a row at 90٪ or more.
-    state.cpuStreak = Number(host?.cpu?.percent) >= 90 ? state.cpuStreak + 1 : 0;
-    put("host", host);
-  }, () => {});
+function apply(d) {
+  if (!d || !Array.isArray(d.items)) return;
+  state = { ready: true, list: d.items, update: d.update || null };
+  for (const fn of listeners) fn();
+  carryLegacy(d.items);
 }
-function everyTen() {
-  if (isMember() || (typeof document !== "undefined" && document.hidden)) return;
-  get("update", "/api/update");
+
+// The old announcement bar's ✕ lived in this browser: said to the server once.
+function carryLegacy(items) {
+  try {
+    const closed = localStorage.getItem(LEGACY_ANNOUNCEMENT_KEY);
+    if (!closed) return;
+    localStorage.removeItem(LEGACY_ANNOUNCEMENT_KEY);
+    const a = items.find((n) => n.id === "announcement" && n.v === closed);
+    if (a) closeNotice(a);
+  } catch {
+    /* private mode: nothing kept here */
+  }
+}
+
+let soon = null;
+function load() {
+  clearTimeout(soon);
+  soon = setTimeout(() => api(`/api/notices${devicePush ? "?push=1" : ""}`).then(apply, () => {}), 150);
+}
+
+function presence() {
+  api("/api/notices/presence", { method: "POST", body: { tab, visible: !document.hidden } }).catch(() => {});
+}
+
+async function readDevicePush() {
+  if (pushSupportIssue() || window.Notification.permission === "denied") return false;
+  try {
+    const reg = await navigator.serviceWorker.ready;
+    return !(await reg.pushManager.getSubscription());
+  } catch {
+    return false;
+  }
 }
 
 function start() {
   if (started || typeof window === "undefined") return;
   started = true;
-  api("/api/notices").then((d) => {
-    state.dismissed = d?.dismissed || {};
-    changed();
-  }, () => {
-    state.dismissed = {};
-    changed();
+  load();
+  readDevicePush().then((v) => {
+    devicePush = v;
+    if (v) load();
   });
-  every60();
-  everyTen();
-  setInterval(every60, 60_000);
-  setInterval(everyTen, 10 * 60_000);
-  document.addEventListener("visibilitychange", () => !document.hidden && every60());
-  if (!isMember()) api("/api/settings/nudge").then((d) => put("nudge", d?.nudge || null), () => {});
-  // No sign-in on this install (AUTH=off) answers 404: nothing to offer.
-  api("/api/auth/2fa").then((v) => put("twoStep", v), () => {});
-  window.addEventListener(TWO_STEP_EVENT, (e) => put("twoStep", e.detail || null));
-  // Push: only where it can work, this device is not subscribed and the browser did not refuse.
-  if (!pushSupportIssue() && window.Notification.permission !== "denied") {
-    navigator.serviceWorker.ready
-      .then((r) => r.pushManager.getSubscription())
-      .then((sub) => put("push", !sub), () => {});
-  }
-}
-
-function view() {
-  if (state.view) return state.view;
-  const all = buildNotices({ ...state.s, member: isMember(), cpuStreak: state.cpuStreak >= CPU_SUSTAIN ? state.cpuStreak : 0, update: uiFlag("updateTopButton") || uiFlag("updateInSettings") ? null : state.s.update });
-  state.view = { ready: state.dismissed !== null, all, list: state.dismissed ? visibleNotices(all, state.dismissed) : all.filter((n) => n.severity === "blocking") };
-  return state.view;
+  window.addEventListener(NOTICES_EVENT, load); // /api/stream «notices» (api.js)
+  window.addEventListener(TWO_STEP_EVENT, load); // Settings → حساب turned 2FA on or off
+  if (channel) channel.onmessage = load;
+  window.addEventListener("focus", load);
+  document.addEventListener("visibilitychange", () => {
+    presence();
+    if (!document.hidden) load();
+  });
+  presence();
+  setInterval(() => !document.hidden && presence(), 5 * 60_000);
 }
 
 function subscribe(fn) {
@@ -84,58 +85,46 @@ function subscribe(fn) {
   listeners.add(fn);
   return () => listeners.delete(fn);
 }
+const view = () => state;
 
-function store(id, entry) {
-  state.dismissed = { ...state.dismissed };
-  if (entry.forget) delete state.dismissed[id];
-  else state.dismissed[id] = entry;
-  changed();
-  return api("/api/notices", { method: "PUT", body: { id, ...entry } }).catch(() => {});
+/** Tell the server; this tab shows it at once, the others hear it (here at once, elsewhere by the stream). */
+function act(n, how) {
+  state = { ...state, list: state.list.filter((x) => x.id !== n.id), update: n.id === "update" ? null : state.update };
+  for (const fn of listeners) fn();
+  return api(`/api/notices/${encodeURIComponent(n.id)}/${how}`, { method: "POST" })
+    .then(apply, () => load())
+    .finally(() => channel?.postMessage("changed"));
 }
 
 /** ✕: closed for this version (a transient one: while its condition lasts). */
-export function closeNotice(n) {
-  if (n.tipRule) api("/api/settings/nudge/close", { method: "POST", body: { rule: n.tipRule, outcome: "later" } }).catch(() => {});
-  return store(n.id, closeEntry(n));
-}
+export const closeNotice = (n) => act(n, "dismiss");
 /** «بعداً»: put off for the notice's own time. */
-export const laterNotice = (n) => store(n.id, { until: Date.now() + n.later });
+export const laterNotice = (n) => act(n, "later");
 
+/** { ready, list, update }: the visible notices, and the release waiting (null: none, or put off). */
 export function useNotices() {
-  const v = useSyncExternalStore(subscribe, view, view);
-  // «خبر نسخهٔ تازه کجا بیاید» changed: the update notice joins or leaves the list.
-  const top = useFlag("updateTopButton");
-  const inSettings = useFlag("updateInSettings");
-  useEffect(() => {
-    if (state.view) changed();
-  }, [top, inSettings]);
-  // A transient notice closed earlier and now over is forgotten, so its next occurrence shows.
-  useEffect(() => {
-    const sources = state.s;
-    if (!v.ready || isMember() || !("engines" in sources && "host" in sources && "integrations" in sources)) return;
-    for (const change of transientChanges(v.all, state.dismissed)) store(change.id, change);
-  }, [v]);
-  return v;
+  return useSyncExternalStore(subscribe, view, view);
 }
 
 // --- Drawing. ---
-const ICONS = { engine: Plug, host: Server, link: Link2Off, megaphone: Megaphone, update: Download, tip: Sparkles, shield: ShieldCheck, bell: Bell };
+const ICONS = { engine: Plug, host: Server, link: Link2Off, megaphone: Megaphone, tip: Sparkles, shield: ShieldCheck, bell: Bell };
 // Trouble is tinted (red / orange); news stays neutral, so a limit never looks like a tip.
 const TONE = { danger: "bg-bad/10 text-bad", warn: "bg-warn/12 text-warn", info: "bg-muted text-muted-foreground" };
 const toneOf = (n) => (n.severity === "info" ? TONE.info : TONE[n.tone] || TONE.warn);
 
-function NoticeAction({ n, onDone }) {
+function NoticeAction({ n, label, onDone }) {
   const [busy, setBusy] = useState(false);
   const cls = "g-notice-act press inline-flex h-8 shrink-0 items-center gap-1 rounded-lg border px-3 text-xs font-medium hover:bg-muted pointer-coarse:h-10";
-  if (!n.action) return null;
-  if (n.action.href) return <a href={n.action.href} onClick={onDone} className={cls}>{n.action.label}</a>;
+  if (!label || !(n.href || n.run)) return null;
+  if (n.href) return <a href={n.href} onClick={onDone} className={cls}>{label}</a>;
   const run = async () => {
-    if (n.action.run !== "push") return;
+    if (n.run !== "push") return;
     setBusy(true);
     try {
       if ((await enablePush({ api })) === "granted") {
         toast.success(t("اعلان‌ها روشن شد"));
-        put("push", false);
+        devicePush = false;
+        load();
       } else {
         toast.error(t("اجازهٔ اعلان داده نشد"));
         closeNotice(n);
@@ -150,7 +139,7 @@ function NoticeAction({ n, onDone }) {
   return (
     <button type="button" onClick={run} disabled={busy} className={cls}>
       {busy ? <Loader2 className="size-3.5 animate-spin" /> : null}
-      {n.action.label}
+      {label}
     </button>
   );
 }
@@ -159,9 +148,11 @@ function NoticeAction({ n, onDone }) {
  *  bell's list the action sits under the text, so a title never gets squeezed. */
 export function NoticeRow({ n, inList = false, onDone = null }) {
   const Icon = ICONS[n.icon] || Bell;
+  const words = noticeText(n);
+  if (!words) return null;
   const actions = (
     <>
-      <NoticeAction n={n} onDone={onDone} />
+      <NoticeAction n={n} label={words.label} onDone={onDone} />
       {n.later && n.severity !== "blocking" ? (
         <button type="button" onClick={() => laterNotice(n)} className={`press h-8 shrink-0 items-center rounded-lg px-2 text-xs text-muted-foreground hover:bg-muted hover:text-foreground ${inList ? "inline-flex" : "hidden sm:inline-flex"}`} title={t("بعداً دوباره یادآوری می‌شود")}>
           {t("بعداً")}
@@ -175,9 +166,9 @@ export function NoticeRow({ n, inList = false, onDone = null }) {
         <Icon className="size-4" />
       </span>
       <div className="min-w-0 flex-1">
-        <p className={`text-sm font-medium ${inList ? "" : "line-clamp-2 sm:truncate"}`} dir="auto">{n.title}</p>
-        {n.body ? <p className={`text-xs text-muted-foreground ${inList ? "mt-0.5 line-clamp-2" : "hidden truncate sm:block"}`} dir="auto" title={n.body}>{n.body}</p> : null}
-        {inList && (n.action || n.later) ? <div className="mt-2 flex items-center gap-1.5">{actions}</div> : null}
+        <p className={`text-sm font-medium ${inList ? "" : "line-clamp-2 sm:truncate"}`} dir="auto">{words.title}</p>
+        {words.body ? <p className={`text-xs text-muted-foreground ${inList ? "mt-0.5 line-clamp-2" : "hidden truncate sm:block"}`} dir="auto" title={words.body}>{words.body}</p> : null}
+        {inList && ((words.label && (n.href || n.run)) || n.later) ? <div className="mt-2 flex items-center gap-1.5">{actions}</div> : null}
       </div>
       {inList ? null : actions}
       {n.severity === "blocking" ? null : (

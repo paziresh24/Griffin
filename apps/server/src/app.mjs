@@ -1785,6 +1785,7 @@ export function createApp({ store, runner, heldToDefaults = () => false, modelUn
       let dirtyChats = false;
       let dirtyInbox = false;
       let dirtyPrefs = null;
+      let dirtyNotices = false;
       const authUser = c.get?.("authUser") || null;
       const onChats = (evt) => {
         if (authUser) {
@@ -1798,11 +1799,18 @@ export function createApp({ store, runner, heldToDefaults = () => false, modelUn
         dirtyInbox = true;
         wake?.();
       };
+      // notices.mjs: one person's list ({ user }: their id, null = the owner) or everyone's ({}).
+      const onNotices = (evt) => {
+        if (evt && "user" in evt && evt.user !== (authUser?.id ?? null)) return;
+        dirtyNotices = true;
+        wake?.();
+      };
       const onPrefs = (payload) => {
         dirtyPrefs = payload?.kind || "all";
         wake?.();
       };
       store.bus.on("chats", onChats);
+      store.bus.on("notices", onNotices);
       if (!authUser) {
         store.bus.on("inbox", onInbox);
         store.bus.on("prefs", onPrefs);
@@ -1813,7 +1821,7 @@ export function createApp({ store, runner, heldToDefaults = () => false, modelUn
           await waitFor(Math.min(15_000, sessionRecheckMs), (resolve) => (wake = resolve));
           wake = null;
           if (stream.aborted || !live()) break;
-          if (!dirtyChats && !dirtyInbox && !dirtyPrefs) {
+          if (!dirtyChats && !dirtyInbox && !dirtyPrefs && !dirtyNotices) {
             await stream.writeSSE({ event: "ping", data: "" });
             continue;
           }
@@ -1825,6 +1833,10 @@ export function createApp({ store, runner, heldToDefaults = () => false, modelUn
             dirtyInbox = false;
             await stream.writeSSE({ event: "inbox", data: "changed" });
           }
+          if (dirtyNotices) {
+            dirtyNotices = false;
+            await stream.writeSSE({ event: "notices", data: "changed" });
+          }
           if (dirtyPrefs) {
             const kind = dirtyPrefs;
             dirtyPrefs = null;
@@ -1833,6 +1845,7 @@ export function createApp({ store, runner, heldToDefaults = () => false, modelUn
         }
       } finally {
         store.bus.off("chats", onChats);
+        store.bus.off("notices", onNotices);
         store.bus.off("inbox", onInbox);
         store.bus.off("prefs", onPrefs);
       }

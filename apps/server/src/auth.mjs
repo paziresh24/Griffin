@@ -312,6 +312,8 @@ export function createAuth({
   return {
     carryCode,
     /** For the users page: whether a member has their second step on, and how many passkeys. */
+    /** Whether this person (null: the owner) has two-step sign-in or a passkey on (the 2FA notice, notices.mjs). */
+    twoStepOn: (id) => (id ? Boolean(memberTwoStep(id)) || memberPasskeyCount(id) > 0 : Boolean(twoStep())),
     memberSecurity: (id) => ({ twoStep: Boolean(memberTwoStep(id)), passkeys: memberPasskeyCount(id), setupRequired: memberSetupRequired(id) }),
     resetMemberTwoStep,
     routes(app) {

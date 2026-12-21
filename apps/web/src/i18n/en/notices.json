@@ -1,6 +1,5 @@
 {
   "وضعیت گفتگو": "Chat status",
-  "در اعلان‌ها": "In notifications",
   "ادامه بدهید": "Pick up where you left off",
   "بعداً دوباره یادآوری می‌شود": "You'll be reminded later",
   "بستن این اعلان": "Dismiss this notice",
@@ -20,8 +19,6 @@
   "{n} تغییر": "{n} changes",
   "ببینید": "View",
   "وقتی کار تمام شد خبرتان کنیم؟": "Get notified when work finishes?",
-  "خبر نسخهٔ تازه در اعلان‌ها نمی‌آید؛ آپدیت از تنظیمات ← چک و تعمیر اعمال می‌شود.": "New versions are not announced in notifications; apply updates from Settings → Check & repair.",
-  "به‌جای خبر در اعلان‌ها، یک آیکون کنار عنوان گفتگو که با آمدن نسخهٔ تازه روشن می‌شود؛ زدنش ری‌استارت و اعمال را ثبت می‌کند.": "Instead of a notification, an icon beside the chat title lights up when a new version arrives; clicking it restarts and applies it.",
   "زیر کادر صفحهٔ اول: «منتظر شما»، گفتگوهایی برای ادامه، جاب‌های امروز و یادآورها. خاموش: فقط سلام و کادر.": "Under the home page box: waiting for you, chats to pick up, today's jobs and reminders. Off: just the greeting and the box.",
   "گفتگوها تا آماده شدن یکی منتظر می‌مانند": "Chats wait until one is ready",
   "{name} · ساعت {clock} دوباره کار می‌کند": "{name} · back at {clock}"

@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { CPU_SUSTAIN, hostAlerts, loadLevel } from "../src/host-health.js";
+import { hostText, loadLevel } from "../src/host-health.js";
 
 test("gauges take status colours by load, not the palette", () => {
   assert.equal(loadLevel(30), "ok");
@@ -8,12 +8,9 @@ test("gauges take status colours by load, not the palette", () => {
   assert.equal(loadLevel(85), "danger");
 });
 
-test("the sidebar speaks of a busy server, a short CPU spike only once it lasts", () => {
-  const busy = { cpu: { percent: 95 }, memory: { percent: 40 }, disk: { percent: 50 } };
-  assert.deepEqual(hostAlerts(busy, { cpuStreak: 1 }), []);
-  assert.equal(hostAlerts(busy, { cpuStreak: CPU_SUSTAIN })[0].key, "cpu");
-  const full = { cpu: { percent: 10 }, memory: { percent: 96 }, disk: { percent: 91 } };
-  assert.deepEqual(hostAlerts(full).map((a) => [a.key, a.level]), [["memory", "warn"], ["disk", "warn"]]);
-  assert.equal(hostAlerts({ available: false })[0].key, "down");
-  assert.deepEqual(hostAlerts({ cpu: { percent: 20 }, memory: { percent: 50 } }), []);
+// Which reading is worth a notice is the server's (apps/server/test/notices.test.mjs); the page says it.
+test("a host notice is said plainly: the disk by name, CPU and memory as load", () => {
+  assert.match(hostText({ key: "disk", percent: 91.4 }).detail, /۹۱٪/);
+  assert.equal(hostText({ key: "cpu", percent: 95 }).text, hostText({ key: "memory", percent: 96 }).text);
+  assert.ok(hostText({ key: "down" }).text);
 });

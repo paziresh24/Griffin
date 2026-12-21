@@ -28,6 +28,7 @@ import { OneList, RepoNewChat, SearchSnippet, UserMenu } from "./SidebarOneList.
 import { focusText } from "../focus.js";
 import { ListStatus } from "./ListStatus.jsx";
 import { NoticeBell } from "./Notices.jsx";
+import { UpdateNotice } from "./UpdateNotice.jsx";
 import { FeedbackBarButton, PROFILE_ITEMS, profileAction } from "./Feedback.jsx";
 import { useListChoice, useSectionOrder } from "../list-prefs.js";
 import { groupOrder, sectionDrag } from "../drag.js";
@@ -184,6 +185,7 @@ export function Sidebar({ chats, archived, groups = [], looseAt = null, loading 
         />
       )}
 
+      {member ? null : <UpdateNotice />}
       {flags.userMenu ? <UserMenu onNavigate={onClose} /> : <UserBar onNavigate={onClose} nova={nova} theme={theme} onTheme={onTheme} />}
     </aside>
   );

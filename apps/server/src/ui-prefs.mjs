@@ -8,8 +8,6 @@ import { LOOK_IDS as LOOKS } from "../../web/src/ui-flags.js";
 const KEY = "ui-prefs";
 const FLAG = /^[a-zA-Z][a-zA-Z0-9]{0,40}$/;
 // A sidebar section: a core one (telegram) or a module page (m:<module>:<page>, web ui-prefs.js).
-const NOTICE_ID = /^[\w:.@-]{1,160}$/;
-const NOTICE_MAX = 100;
 const NAV = /^(?:[a-z]{1,30}|m:[a-z0-9-]{2,32}:[a-z0-9-]{1,40})$/;
 
 export function cleanUiPrefs(body) {
@@ -45,28 +43,6 @@ export function uiPrefsRoutes(app, { store }) {
     store.setKv(key, merged);
     if (!c.get?.("authUser")) store.bus?.emit?.("prefs", { kind: "ui" });
     return c.json({ stored: merged });
-  });
-  // The notices a person closed or put off (web notices.js), on every device: { [id]: { v?, until?, t? } }.
-  // v: closed for this version · until: put off until then (ms) · t: closed while the condition lasts,
-  // last seen active then (ms). A body { id, forget: true } drops one. At most NOTICE_MAX are kept.
-  const noticeKey = (c) => `notices:${keyOf(c)}`;
-  app.get("/api/notices", (c) => c.json({ dismissed: store.getKv(noticeKey(c)) || {} }));
-  app.put("/api/notices", async (c) => {
-    const body = await c.req.json().catch(() => null);
-    const id = String(body?.id || "");
-    if (!NOTICE_ID.test(id)) return c.json({ error: tr("شناسهٔ اعلان نامعتبر است.") }, 400);
-    const all = { ...(store.getKv(noticeKey(c)) || {}) };
-    delete all[id];
-    if (!body.forget) {
-      const entry = {};
-      if (typeof body.v === "string" && body.v.length <= 200) entry.v = body.v;
-      for (const k of ["until", "t"]) if (Number.isFinite(body[k])) entry[k] = body[k];
-      if (!Object.keys(entry).length) return c.json({ error: tr("v، until یا t لازم است.") }, 400);
-      all[id] = entry;
-    }
-    const kept = Object.fromEntries(Object.entries(all).slice(-NOTICE_MAX));
-    store.setKv(noticeKey(c), kept);
-    return c.json({ dismissed: kept });
   });
   app.delete("/api/ui-prefs", (c) => {
     store.setKv(keyOf(c), {});
