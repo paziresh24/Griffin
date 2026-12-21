@@ -1551,7 +1551,92 @@ async function syncAgyPools(id) {
     for (const [family, until] of Object.entries(agyExhausted(usage?.pools))) store.setKv(poolLimitKey(id, family), until);
   } catch {}
 }
-const limitedUntil = (provider, model = null) => Math.max(Number(store.getKv(`limited:${provider}`)) || 0, synLockUntil(provider), poolLimitedUntil(provider, model));
+// ---- Plan usage of the other subscription engines (Codex, Kimi Code, Copilot, Gemini CLI, Z.ai, OpenCode Go, …) ----
+// Antigravity (agy-quota.mjs) and plain Claude (account-load.mjs) keep their own readings. Every other engine whose
+// provider answers usage() is read on Antigravity's 15-minute clock and a little after a turn ends on it, never on a
+// page view (owner 2026-12-21: «کیمی کد و کدکس دارم ولی مصرفشو نمیشه دید»). The last good reading stays in kv
+// planusage:<id> = { at, login, windows: [{ label, percentage, resetAt, pool? }], error? } with the login it was read for.
+const ownPlanUsage = (id) => !plainClaude(id) && planAccount(id)?.id !== "antigravity" && typeof providers?.[id]?.usage === "function";
+const planUsageLogin = (id) => {
+  const who = planAccount(id) ? signin(id).identity?.(id) : null;
+  return String(who?.accountId || who?.email || "");
+};
+// The reading shown for the account: none when it was read for another login than the one the card holds now.
+function planReading(id) {
+  const r = parseStoredKv(store.getKv(`planusage:${id}`));
+  if (!r) return null;
+  const login = planUsageLogin(id);
+  return r.login && login && r.login !== login ? null : r;
+}
+const resetMs = (at) => (typeof at === "number" ? at : at ? Date.parse(at) : NaN);
+// A window of the last reading at 100% closes the account until that window resets; a window with `pool` (one
+// model's own bucket) leaves the account's other models open. No reset time, no mark: nothing to wait for.
+function readingSpentUntil(id, now = Date.now()) {
+  const r = parseStoredKv(store.getKv(`planusage:${id}`));
+  const resets = (r?.windows || []).filter((w) => !w.pool && Number(w.percentage) >= 100).map((w) => resetMs(w.resetAt)).filter((t) => t > now);
+  return resets.length ? Math.max(...resets) : 0;
+}
+async function readPlanUsage(id) {
+  if (!ownPlanUsage(id)) return null;
+  let got;
+  try {
+    got = await withinTime(providers[id].usage(), 30_000, () => ({ error: "timeout" }));
+  } catch (error) {
+    got = { error: String(error?.message || error) };
+  }
+  if (!got) return null; // an engine with nothing to read (a plain API key)
+  const windows = (got.windows || []).filter((w) => w && Number.isFinite(Number(w.percentage)));
+  const login = planUsageLogin(id);
+  const prev = planReading(id);
+  if (windows.length) store.setKv(`planusage:${id}`, { at: Date.now(), login, windows });
+  else if (got.error) store.setKv(`planusage:${id}`, { at: prev?.at || 0, login, windows: prev?.windows || [], error: String(got.error).slice(0, 200) });
+  // A spent window's own reset beats the hour a limit error without one was given (onPlanLimit).
+  const until = readingSpentUntil(id);
+  if (until && windows.length) {
+    store.setKv(`limitseen:${id}`, { at: Date.now(), until });
+    if (Number(store.getKv(`limited:${id}`)) > Date.now()) store.setKv(`limited:${id}`, until);
+  }
+  return planReading(id);
+}
+// After a turn: the windows moved (and Kimi's 15-minute token is fresh now). At most one read per account in flight.
+const planReadTimers = new Map();
+function schedulePlanRead(id, ms = 15_000, { force = false } = {}) {
+  if (genv("DEMO") === "1" || planReadTimers.has(id) || !ownPlanUsage(id)) return;
+  if (!force && Date.now() - (planReading(id)?.at || 0) < 2 * 60_000) return;
+  planReadTimers.set(id, setTimeout(() => {
+    planReadTimers.delete(id);
+    readPlanUsage(id).catch(() => {});
+  }, ms).unref?.());
+}
+// The Engines card's shape (Providers.jsx UsageBar rows), from the reading only.
+function planUsageCard(id) {
+  const r = planReading(id);
+  if (!r) return null;
+  const rows = (r.windows || []).map((w, i) => ({ id: `${w.pool || "plan"}.${i}`, label: w.label, percent: Number(w.percentage), resetsAt: Number.isFinite(resetMs(w.resetAt)) ? new Date(resetMs(w.resetAt)).toISOString() : null, ...(w.pool ? { pool: w.pool } : {}) }));
+  return { rows, updatedAt: r.at ? new Date(r.at).toISOString() : null, ...(r.error ? { error: r.error } : {}) };
+}
+// No plan reader, or none that answered yet (Cursor, Qoder, Trae, Google AI Ultra, an ACP agent without one, …): what this
+// install itself sent through the account in the last 5 hours and 7 days and its last limit with the reset it named. The
+// card says it is an estimate from this install: other devices on the same plan are not in it.
+let usageCounts = { at: 0, h5: {}, d7: {} };
+function estimatedUsage(id, lastLimit = null, error = null) {
+  if (!planAccount(id) && !cliSignin(id) && kindOf(id) !== PROVIDER_CURSOR && kindOf(id) !== PROVIDER_QODER) return null;
+  if (Date.now() - usageCounts.at > 5 * 60_000) {
+    const ago = (ms) => new Date(Date.now() - ms).toISOString();
+    usageCounts = { at: Date.now(), h5: store.usageByProviderSince(ago(5 * 3600_000)), d7: store.usageByProviderSince(ago(7 * 86_400_000)) };
+  }
+  const none = { requests: 0, tokens: 0 };
+  const readable = ownPlanUsage(id);
+  // Nothing counted, no limit seen: no estimate to show (a reader still offers «خواندن سهمیه»).
+  if (!usageCounts.d7[id] && !lastLimit?.at && !error) return readable ? { rows: [], readable: true } : null;
+  return { estimated: true, rows: [], ...(readable ? { readable: true } : {}), last5h: usageCounts.h5[id] || none, last7d: usageCounts.d7[id] || none, ...(lastLimit?.at ? { lastLimit } : {}), ...(error ? { error } : {}) };
+}
+// For a report (the usage page, the accounting hub): the reading when there is one, else asked now as before.
+async function usageForReport(id) {
+  const r = ownPlanUsage(id) ? planReading(id) : null;
+  return r?.windows?.length ? { windows: r.windows, seenAt: new Date(r.at).toISOString() } : providers[id]?.usage?.();
+}
+const limitedUntil = (provider, model = null) => Math.max(Number(store.getKv(`limited:${provider}`)) || 0, synLockUntil(provider), poolLimitedUntil(provider, model), readingSpentUntil(provider));
 const isLimited = (provider, model = null) => limitedUntil(provider, model) > Date.now();
 // Out of credit (engine-state.mjs): kv credit:<id> = when it was seen; cleared by a new key, a
 // sign-in, «دوباره امتحان کن» or a passing test.
@@ -1587,6 +1672,8 @@ const clearEngineMarks = (id, { keepLock = false } = {}) => {
   clearAuthMarks(id);
   store.deleteKv(`limited:${id}`);
   for (const family of AGY_FAMILIES) store.deleteKv(poolLimitKey(id, family));
+  // A sign-in, «دوباره امتحان کن» or a removal: the old reading (maybe another login's, maybe a spent window) goes too.
+  store.deleteKv(`planusage:${id}`);
   if (!keepLock) store.deleteKv(`synlock:${id}`);
 };
 // Candidates in order; the first USABLE one runs (enabled, has a key, not at its plan limit):
@@ -1885,10 +1972,12 @@ if (genv("DEMO") !== "1" && genv("ACCOUNT_BALANCE", "on") !== "off" && claudeSaf
 // one enabled account at a time, so the usage panel is fresh without a page view and a spent pool closes before a run hits it
 // (owner 2026-12-20: «هر یک ربع یکبار»). A failed read keeps the last good one and shows agy's own line on the panel.
 const AGY_USAGE_POLL_MS = 15 * 60_000;
+// The other subscription engines ride the same clock (readPlanUsage); an engine with nothing to read costs no wait.
 async function pollAgyUsage() {
   for (const a of accounts()) {
-    if (a.removed || !a.enabled || planAccount(a.id)?.id !== "antigravity" || !keyedAccount(a.id) || !providers[a.id]) continue;
-    await syncAgyPools(a.id);
+    if (a.removed || !a.enabled || !keyedAccount(a.id) || !providers[a.id]) continue;
+    if (planAccount(a.id)?.id === "antigravity") await syncAgyPools(a.id);
+    else if (!(await readPlanUsage(a.id))) continue;
     await new Promise((resolve) => setTimeout(resolve, 2_000));
   }
 }
@@ -2333,11 +2422,13 @@ async function buildProvidersPayload({ includeModels = true } = {}) {
         limit = null;
       }
       // Antigravity: the last `agy -p "/usage"` reading (15-minute poll, «تازه‌سازی»), never a fresh call from here.
+      // Every other engine: its last plan reading (readPlanUsage), else for a subscription what this install itself counted.
+      const card = plainClaude(id) || planAccount(id)?.id === "antigravity" ? null : planUsageCard(id);
       const usage = plainClaude(id)
         ? accountLoads.usageOf(id)
-        : planAccount(id)?.id === "antigravity" && account.enabled && p?.usage
-          ? await p.usage({ peek: true }).then((u) => (u?.rows?.length ? u : null), () => null)
-          : null;
+        : planAccount(id)?.id === "antigravity"
+          ? account.enabled && p?.usage ? await p.usage({ peek: true }).then((u) => (u?.rows?.length ? u : null), () => null) : null
+          : card?.rows?.length ? card : estimatedUsage(id, limit, card?.error) || card;
       return {
         id,
         kind,
@@ -2733,6 +2824,7 @@ function removeEngineAccount(id) {
   store.deleteKv(`provider:${id}`);
   store.deleteKv(`account-info:${id}`);
   store.deleteKv(`account-email:${id}`);
+  store.deleteKv(`planusage:${id}`); // its plan reading: a card made again under this id starts without it
   if (store.getKv("engine-default") === id) store.deleteKv("engine-default");
   if (kindOf(id) === PROVIDER_QODER) stopQoderDaemon(id);
   reconfigureProviders();
@@ -2913,6 +3005,8 @@ const runner = createRunner({
     try {
       markAgyVerified(id);
       if (Number(store.getKv(`limited:${id}`)) || 0) store.deleteKv(`limited:${id}`);
+      // A turn served on an account its last reading called spent: the reading is stale, read again soon whatever its age.
+      schedulePlanRead(id, 15_000, { force: readingSpentUntil(id) > 0 });
       // A turn on a Claude model says nothing about the Gemini pool: only the pool that answered is cleared.
       const family = agyPoolOf(id, model);
       if (family && Number(store.getKv(poolLimitKey(id, family))) || 0) store.deleteKv(poolLimitKey(id, family));
@@ -2942,7 +3036,10 @@ const runner = createRunner({
       store.setKv(poolLimitKey(limited, pool), until);
       store.setKv(`limitseen:${limited}`, { at: Date.now(), until, pool });
       syncAgyPools(limited);
-    } else store.setKv(`limited:${limited}`, until);
+    } else {
+      store.setKv(`limited:${limited}`, until);
+      schedulePlanRead(limited, 2_000, { force: true }); // the plan's own reset time, when its reader knows it
+    }
     // Per-account usage for the engines page: when it last hit its limit and until when.
     if (!pool) store.setKv(`limitseen:${limited}`, { at: Date.now(), until });
     // A plan repeatedly pushed to its ceiling is one of the shapes that preceded a ban (riskOf).
@@ -4280,7 +4377,7 @@ async function usage() {
         } : {}),
       };
       try {
-        const q = await providers[id].usage?.();
+        const q = await usageForReport(id);
         if (q) return { ...base, ...q };
         return base.hasKey ? { ...base, windows: [] } : null;
       } catch (error) {
@@ -4622,7 +4719,7 @@ const accounting = createAccounting({
         const claude = a.kind === PROVIDER_CLAUDE && !claudeEndpoint(a.id);
         const meta = engineMeta(a.id);
         let [quota, who] = await Promise.all([
-          a.enabled && p?.usage ? withinTime(p.usage(), 8_000, () => null).catch(() => null) : null,
+          a.enabled && p?.usage ? withinTime(usageForReport(a.id), 8_000, () => null).catch(() => null) : null,
           claude && typeof p?.account === "function" ? withinTime(p.account(), 8_000, () => null).catch(() => null) : null,
         ]);
         // The plan's exact windows (the data behind /usage, read every 15 min by account-load.mjs) beat the ones a run last
@@ -5207,6 +5304,12 @@ const app = createApp({
       // «تازه‌سازی» answers for it too — it used to reply null and the panel could never refresh it
       // (owner 2026-12-03: no usage at all for Antigravity).
       if (!plainClaude(id)) {
+        // Every other engine with a plan reader: read now, answer the card's shape (an error says why there are no bars).
+        if (accounts().some((a) => a.id === id && !a.removed) && ownPlanUsage(id)) {
+          const read = await readPlanUsage(id);
+          const card = planUsageCard(id);
+          return c.json({ usage: card?.rows?.length ? card : null, ...(read === null ? { error: "no usage source" } : card?.error ? { error: card.error } : {}) });
+        }
         if (accounts().some((a) => a.id === id && !a.removed) && typeof providers[id]?.usage === "function") {
           try {
             const usage = await providers[id].usage();

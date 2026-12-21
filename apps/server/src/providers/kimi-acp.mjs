@@ -2,6 +2,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { promptUsage } from "./acp-core.mjs";
+import { kimiWindows } from "./plan-transports.mjs";
 
 // Kimi Code (kimi acp) answers a failed turn with `end_turn` and no error; its main agent's wire.jsonl records
 // the real outcome as a `turn.ended` line. This is T3 Code's makeKimiPromptOutcomeWatch (provider-acp-registry
@@ -110,9 +111,44 @@ export function kimiUsage(u) {
   };
 }
 
+// Only Kimi's own hosts get the account's token, whatever the agent's config says.
+const KIMI_USAGE_BASE = /^https:\/\/api\.kimi\.(?:com|ai)\/coding\/v1\/?$/;
+/**
+ * Kimi Code's plan windows for the account whose HOME is `home`: its own sign-in (.kimi-code/credentials/kimi-code.json)
+ * asks <base>/usages, as `kimi`'s /usage does. Its ACP /usage shows only the session's tokens, so this is the one way in.
+ * The access token lives 15 minutes and only Kimi refreshes it (a refresh here would rotate the grant under the running
+ * agent), so an expired one is said as such: the reading after the account's next turn fills in.
+ */
+export async function readKimiUsage({ home, fetchImpl = globalThis.fetch, now = Date.now() } = {}) {
+  const dir = path.join(String(home || ""), ".kimi-code");
+  let cred = null;
+  try {
+    cred = JSON.parse(fs.readFileSync(path.join(dir, "credentials", "kimi-code.json"), "utf8"));
+  } catch {
+    /* not signed in */
+  }
+  if (!cred?.access_token) return { error: "not signed in" };
+  if (Number(cred.expires_at) * 1000 < now + 30_000) return { error: "token_expired" };
+  let base = "https://api.kimi.com/coding/v1";
+  try {
+    const set = /\[providers\."managed:kimi-code"\][^[]*?base_url\s*=\s*"([^"]+)"/.exec(fs.readFileSync(path.join(dir, "config.toml"), "utf8"))?.[1];
+    if (set && KIMI_USAGE_BASE.test(set)) base = set;
+  } catch {
+    /* the default host */
+  }
+  try {
+    const res = await fetchImpl(`${base.replace(/\/+$/, "")}/usages`, { headers: { Authorization: `Bearer ${cred.access_token}`, Accept: "application/json" }, signal: AbortSignal.timeout(10_000) });
+    if (!res.ok) return { error: `http ${res.status}` };
+    return { windows: kimiWindows(await res.json()) };
+  } catch (error) {
+    return { error: String(error?.message || error).slice(0, 200) };
+  }
+}
+
 /** What Kimi does differently from a plain ACP agent. */
 export const KIMI_QUIRKS = {
   watchPromptOutcome: kimiPromptOutcomeWatch,
+  readUsage: readKimiUsage,
   usage: kimiUsage,
   // Kimi's MCP client ends a tool call after 60 s: ask_owner is answered before that (mcp-bridge.mjs).
   mcpCallTimeoutMs: 60_000,

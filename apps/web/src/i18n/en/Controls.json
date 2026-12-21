@@ -142,5 +142,6 @@
   "هم‌رده": "Same tier",
   "مدل دیگر": "Different model",
   "سقف {pool} پر تا {time}": "{pool} quota full until {time}",
-  "Claude و GPT": "Claude and GPT"
+  "Claude و GPT": "Claude and GPT",
+  "مصرف سهمیه (پرترین پنجره)": "Quota used (fullest window)"
 }

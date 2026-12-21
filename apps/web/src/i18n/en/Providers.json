@@ -300,5 +300,14 @@
   "معتمد: ترمینال و فایل‌های سرور را مثل کدکس دارد.": "Trusted: has the terminal and server files, like Codex.",
   "سقف مدل‌های {pool} پر است (تا {time}).": "The {pool} models' quota is used up (until {time}).",
   "Claude و GPT": "Claude and GPT",
-  "مدل‌های بقیهٔ خانواده‌ها همچنان کار می‌کنند.": "Models in the other pools keep working."
+  "مدل‌های بقیهٔ خانواده‌ها همچنان کار می‌کنند.": "Models in the other pools keep working.",
+  "توکن ورود Kimi پانزده دقیقه عمر دارد و فقط خود Kimi تازه‌اش می‌کند؛ بعد از نوبت بعدی این حساب خوانده می‌شود.": "Kimi's sign-in token lives fifteen minutes and only Kimi renews it; the quota is read after this account's next turn.",
+  "این سرویس سهمیه‌اش را اعلام نمی‌کند.": "This service does not report its quota.",
+  "{n} درخواست": "{n} requests",
+  "مصرف از همین نصب": "Usage from this install",
+  "این سرویس سهمیه‌اش را اعلام نمی‌کند؛ اعداد فقط کار همین نصب روی این حساب است.": "This service does not report its quota; the numbers are only this install's work on this account.",
+  "برآورد": "Estimate",
+  "آخرین سقف {at}": "Last limit {at}",
+  "باز می‌شود {time}": "opens {time}",
+  "ماهانه": "Monthly"
 }
