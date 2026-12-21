@@ -12,6 +12,7 @@ import { fileURLToPath } from "node:url";
 import { openStore } from "../src/db.mjs";
 import { createSecretStore } from "../src/secrets.mjs";
 import { KINDS } from "../src/providers/ids.mjs";
+import { freePort } from "./host-update-rig.mjs";
 
 const SRC = new URL("../src/index.mjs", import.meta.url).pathname;
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -33,7 +34,8 @@ function seed(dir) {
 }
 
 async function startServer(dir, extraEnv = {}) {
-  const port = 3200 + Math.floor(Math.random() * 2000);
+  // A port the OS just handed out, not a random guess in a fixed range another process may hold.
+  const port = await freePort();
   // Everything the server would create outside its data dir (the agents' workspace, the broker
   // socket) goes into the temp dir too: CI runs this as the unprivileged `node` user, where the
   // default /workspace is not writable (pipeline 63966: EACCES mkdir '/workspace').
@@ -56,21 +58,42 @@ async function startServer(dir, extraEnv = {}) {
   const log = fs.openSync(path.join(dir, "server.log"), "w");
   const child = spawn(process.execPath, [SRC], { env, stdio: ["ignore", log, log] });
   const base = `http://127.0.0.1:${port}`;
-  let up = false;
-  for (let i = 0; i < 250; i += 1) {
-    if (child.exitCode !== null) throw new Error(`server exited ${child.exitCode}: ${fs.readFileSync(path.join(dir, "server.log"), "utf8").slice(-1200)}`);
+  const stop = async () => {
+    if (child.exitCode === null && child.signalCode === null) {
+      const exited = new Promise((r) => child.once("exit", r));
+      child.kill("SIGTERM");
+      // A server that ignores SIGTERM must not keep the test process (and the CI job) alive.
+      const hard = setTimeout(() => child.kill("SIGKILL"), 3000);
+      await exited;
+      clearTimeout(hard);
+    }
+    fs.closeSync(log);
+  };
+  // Up to 25 s for /api/health. On failure the child is killed (the test gets no stop() to call, and
+  // a live child kept the whole CI job hanging until it was cancelled) and its log tail is reported.
+  const started = Date.now();
+  let why = "";
+  while (Date.now() - started < 25_000) {
+    if (child.exitCode !== null || child.signalCode !== null) {
+      why = `server exited ${child.exitCode ?? child.signalCode}`;
+      break;
+    }
     try {
-      if ((await fetch(`${base}/api/health`)).ok) {
-        up = true;
-        break;
-      }
-    } catch {
-      /* not up yet */
+      const r = await fetch(`${base}/api/health`, { signal: AbortSignal.timeout(5000) });
+      if (r.ok) return { api: makeApi(base), stop, port };
+      why = `/api/health answered ${r.status}`;
+    } catch (error) {
+      why = `/api/health: ${error.cause?.code || error.name}`;
     }
     await sleep(100);
   }
-  if (!up) throw new Error(`server did not come up: ${fs.readFileSync(path.join(dir, "server.log"), "utf8").slice(-1200)}`);
-  const api = async (method, url, body) => {
+  const waited = Date.now() - started;
+  await stop();
+  throw new Error(`server on :${port} did not come up in ${waited} ms (${why}); server.log tail:\n${fs.readFileSync(path.join(dir, "server.log"), "utf8").slice(-2000)}`);
+}
+
+function makeApi(base) {
+  return async (method, url, body) => {
     const r = await fetch(base + url, { method, headers: { "content-type": "application/json" }, body: body === undefined ? undefined : JSON.stringify(body) });
     const text = await r.text();
     let json = null;
@@ -81,12 +104,6 @@ async function startServer(dir, extraEnv = {}) {
     }
     return { status: r.status, json, text };
   };
-  const stop = async () => {
-    child.kill("SIGTERM");
-    await new Promise((r) => child.once("exit", r));
-    fs.closeSync(log);
-  };
-  return { api, stop, port };
 }
 
 test("a pinned model survives a plan limit on its account; a switched-off model is neither run nor offered", async (t) => {

@@ -4,6 +4,7 @@ import { spawn } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { freePort } from "./host-update-rig.mjs";
 
 // The daemon itself, against a played Playwright: each context's options are written to a log, so the test
 // sees exactly what the daemon asked Chromium for.
@@ -41,16 +42,20 @@ async function daemon(t) {
   const home = fs.mkdtempSync(path.join(os.tmpdir(), "browser-daemon-"));
   fs.writeFileSync(path.join(home, "pw.mjs"), FAKE_PW);
   const log = path.join(home, "log.jsonl");
-  const port = 41000 + Math.floor(Math.random() * 2000);
+  const port = await freePort();
   const child = spawn(process.execPath, [new URL("../src/browser-daemon.mjs", import.meta.url).pathname], {
     env: { ...process.env, PORT: String(port), TOKEN: "t", BROWSER_HOME: home, PW_MODULE: path.join(home, "pw.mjs"), FAKE_LOG: log },
     stdio: ["ignore", "pipe", "pipe"],
   });
+  // Killed even when it never starts: a live child would keep the test process (and CI) hanging.
+  t.after(() => { child.kill("SIGKILL"); fs.rmSync(home, { recursive: true, force: true }); });
+  let out = "";
   await new Promise((resolve, reject) => {
-    child.stdout.on("data", (d) => /browser daemon/.test(d) && resolve());
-    child.on("exit", (code) => reject(new Error(`daemon exited ${code}`)));
+    const timer = setTimeout(() => reject(new Error(`daemon did not start in 15 s:\n${out.slice(-2000)}`)), 15_000);
+    child.stderr.on("data", (d) => { out += d; });
+    child.stdout.on("data", (d) => { out += d; if (/browser daemon/.test(d)) { clearTimeout(timer); resolve(); } });
+    child.on("exit", (code) => { clearTimeout(timer); reject(new Error(`daemon exited ${code}:\n${out.slice(-2000)}`)); });
   });
-  t.after(() => { child.kill(); fs.rmSync(home, { recursive: true, force: true }); });
   const act = async (body) => {
     const res = await fetch(`http://127.0.0.1:${port}/act`, { method: "POST", headers: { authorization: "Bearer t" }, body: JSON.stringify(body) });
     return res.json();
