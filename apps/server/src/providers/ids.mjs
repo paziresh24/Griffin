@@ -61,8 +61,7 @@ export const kindOf = (id) => {
 
 export function securityProfileOf({ id = "", kind = "", preset = "", config = null } = {}) {
   const k = kind || kindOf(id) || "";
-  // allowAnonymous means keyless on a public gateway: never trusted, whatever the id or preset
-  // (a "custom" engine on api.kilo.ai had no securityProfile and ran with the trusted toolset).
+  // Default account classification outside interactive owner sessions.
   if (config?.securityProfile === SECURITY_ISOLATED || config?.plan === "mimo" || config?.allowAnonymous) return SECURITY_ISOLATED;
   if (config?.securityProfile === SECURITY_TRUSTED) return SECURITY_TRUSTED;
   if (k === PROVIDER_OPENCODE || preset === PROVIDER_OPENCODE || String(id || "").startsWith(PROVIDER_OPENCODE)) {
@@ -115,4 +114,13 @@ export function normalizeProvider(value) {
     return value;
   }
   return PROVIDER_CURSOR;
+}
+
+// An isolated account is lifted only in the owner's own attended chat on «بدون پرسیدن» (owner
+// 2026-12-07: the modes are the access), and only when it is the account he pinned: a reroute after a
+// limit never lifts one he did not pick. A keyless public gateway, MiMo or an account with a fallback
+// pool ships the run's context to endpoints nobody vetted, so it stays isolated everywhere.
+export function interactiveProfile(base, { rootCaller, held, unattended, mode = "agent", picked = true, shared = false }) {
+  if (base !== SECURITY_ISOLATED) return base;
+  return rootCaller === "owner" && !held && !unattended && (mode || "agent") === "agent" && picked && !shared ? SECURITY_TRUSTED : base;
 }

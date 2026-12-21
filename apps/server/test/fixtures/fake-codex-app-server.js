@@ -21,6 +21,8 @@ readline.createInterface({ input: process.stdin }).on("line", (line) => {
       return setTimeout(() => { signedIn = true; out({ method: "account/login/completed", params: { loginId: "L1", success: true, error: null } }); }, 30);
     case "model/list": return ok({ data: [{ id: "gpt-x", displayName: "GPT X", hidden: false }] });
     case "thread/start": case "thread/resume":
+      if (process.env.FAKE_GUARDED && (m.params.sandbox !== "read-only" || m.params.config?.["features.shell_tool"] !== false || !m.params.config?.mcp_servers?.griffin))
+        return out({ id: m.id, error: { code: -32602, message: "missing guarded MCP access" } });
       if (process.env.FAKE_WEDGE === "1") return; // never answers: a wedged app-server
       if (m.method === "thread/resume" && m.params.threadId === "gone") return out({ id: m.id, error: { code: -32600, message: "thread not found: gone" } });
       if (m.method === "thread/resume" && m.params.threadId === "busy") return out({ id: m.id, error: { code: -32600, message: "thread busy: this thread already has an active writer" } });

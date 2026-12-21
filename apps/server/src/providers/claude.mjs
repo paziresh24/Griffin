@@ -1480,7 +1480,8 @@ export function makeAgent(sessionId, options, { apiKey, defaultModel, lastLimits
       }
       if (full && options.onHost && !host) console.error("[claude] CLAUDE_HOST is set but GRIFFIN_CLAUDE_HOST_TARGET/_KEY are not: running in the container");
       const keep = full && Boolean(options.backgroundTasks);
-      const builtins = full ? null : drv?.noToolSearch ? (scope ? BUILTIN_TOOLS : NO_FILE_TOOLS) : withToolSearch(scope ? BUILTIN_TOOLS : NO_FILE_TOOLS);
+      const available = scope && !options.griffinToolsOnly ? BUILTIN_TOOLS : NO_FILE_TOOLS;
+      const builtins = full ? null : drv?.noToolSearch ? available : withToolSearch(available);
       // options.stateGuard (index.mjs, config STATE_GUARD, on by default): { protect, except } — with full Claude
       // Code, Bash and every other tool also may not write the knowledge store or the data folder
       // (state-guard.mjs). STATE_GUARD=off: as before.

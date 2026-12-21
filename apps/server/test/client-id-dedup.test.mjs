@@ -72,13 +72,10 @@ test("a message to an archived chat brings it back (the worktree sweep would sto
   assert.equal(store.getChat(chat.id).archived, 0);
 });
 
-test("a chat says where its Claude Code runs: host, container or back to the section default", async () => {
+test("the legacy runsOn field cannot change access outside the composer", async () => {
   const { store, app } = setup();
   const chat = store.createChat({ title: "t" });
   const patch = (body) => app.request(`/api/chats/${chat.id}`, { method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
-  assert.equal((await patch({ runsOn: "host" })).status, 200);
-  assert.equal(store.getChat(chat.id).runs_on, "host");
-  assert.equal((await patch({ runsOn: "moon" })).status, 400);
-  assert.equal((await patch({ runsOn: null })).status, 200);
+  for (const runsOn of ["host", "container", null]) assert.equal((await patch({ runsOn })).status, 400);
   assert.equal(store.getChat(chat.id).runs_on, null);
 });
