@@ -140,5 +140,7 @@
   "«{name}» در ۳۰ دقیقهٔ اخیر {n} پیام از {assistant} گرفت — چت مادرش را ببینید": "\"{name}\" got {n} messages from {assistant} in the last 30 minutes — check their main chat",
   "کار «{name}» از {time} بی‌خبر مانده («{state}») و چیزی در جریان نیست": "\"{name}\" has had no news since {time} (\"{state}\") and nothing is running",
   "{n} پیش‌نویس بیش از ۲۰ دقیقه منتظر شماست: {names}": "{n} drafts have been waiting for you for over 20 minutes: {names}",
-  "«{a}» و «{b}» احتمالاً یک مسئله را گفته‌اند: «{textA}» / «{textB}» — اگر یکی است، در پنل رشته‌های یکی «همان مسئلهٔ…» را بزنید": "\"{a}\" and \"{b}\" probably reported the same issue: \"{textA}\" / \"{textB}\" — if so, press \"Same issue as…\" on one of them in the threads panel"
+  "«{a}» و «{b}» احتمالاً یک مسئله را گفته‌اند: «{textA}» / «{textB}» — اگر یکی است، در پنل رشته‌های یکی «همان مسئلهٔ…» را بزنید": "\"{a}\" and \"{b}\" probably reported the same issue: \"{textA}\" / \"{textB}\" — if so, press \"Same issue as…\" on one of them in the threads panel",
+  "سقف مصرف موتور پر بود؛ بعد از باز شدنش خودکار جواب می‌دهد": "The engine hit its usage limit; it answers by itself once the limit resets",
+  "خودتان جواب داده بودید؛ پیش‌نویسش کنار رفت": "You had answered yourself; its draft was dropped"
 }

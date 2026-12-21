@@ -13,7 +13,7 @@ export const refreshInbox = () => store.refresh();
 
 if (typeof window !== "undefined") window.addEventListener(INBOX_EVENT, refreshInbox);
 
-const EMPTY_INBOX = { loaded: true, items: [], count: 0 };
+const EMPTY_INBOX = { loaded: true, items: [], groups: [], limit: null, archived: [], count: 0 };
 export function useInbox() {
   const member = isMember();
   const state = useSyncExternalStore(store.subscribe, store.get, store.get);

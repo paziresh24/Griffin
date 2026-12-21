@@ -107,12 +107,11 @@ test("todayJobs: enabled jobs that run before the day ends, soonest first", () =
   assert.deepEqual(todayJobs(null, now), []);
 });
 
-test("the kept card resolves or closes the chat", () => {
-  const kept = between(src("components/Board.jsx"), 'item.kind === "kept" ? (', 'item.kind === "note" ? (');
+test("a kept row is sent again or resolved («بستن» gave way: «حل شد» settles it)", () => {
+  const kept = between(src("components/Board.jsx"), 'if (item.kind === "kept") {', 'if (item.kind === "note") {');
   assert.match(kept, /\/retry`/);
   assert.match(kept, /\/resolve`/);
   assert.match(kept, /حل شد/);
-  assert.match(kept, /archived: true[^]*بستن/);
   assert.doesNotMatch(kept, /\/kept\//, "«حذف» gave way to «حل شد»");
 });
 
@@ -132,16 +131,24 @@ test("cardHead: the title, and the chain it came from on its own line — chores
   assert.deepEqual(cardHead({ kind: "kept", chatTitle: "گزارش" }), { title: "گزارش", who: null });
 });
 
-test("Board.jsx: who off the header row, suggestions without inbox items", () => {
+test("Board.jsx: one row per kind of decision, settled one by one or all at once; raw errors behind «جزئیات»", () => {
   const board = src("components/Board.jsx");
-  const card = board.slice(board.indexOf("function InboxCard("));
-  const header = between(card, '<div className="flex min-w-0 flex-wrap', "</div>");
-  // At 375px a nowrap «از گفتگو با «…»» beside the title squeezed it to a few characters.
-  assert.doesNotMatch(header, /\bwho\b/, "who is on its own line, not in the header row");
-  assert.match(card, /\{who \? <p /);
-  const needs = between(board, "export function NeedsYou(", "function InboxCard(");
-  assert.match(needs, /if \(!inbox\.items\.length && \(!suggestions \|\| onePlace\)\) return null;/);
-  assert.match(needs, /<SidebarSuggestions \/>/, "the sidebar's copy refreshes the store; no second fetch per chat-list change");
+  const needs = between(board, "export function NeedsYou(", "\n}\n");
+  assert.match(needs, /if \(!inbox\.items\.length && !inbox\.limit && !archived\.length && \(!suggestions \|\| onePlace\)\) return null;/);
+  assert.match(needs, /groups\.map\(\(group\) => <WaitingGroup/);
+  assert.match(needs, /inbox\.items\.filter\(\(item\) => item\.group === group\.key\)/);
+  assert.match(needs, /<Heading count=\{inbox\.count\}>/, "the badge is the server's count of groups");
+  assert.match(needs, /inbox\.limit \? <LimitLine/, "an engine's limit is one line, not a card per chat");
+  assert.match(needs, /archived\.length \? <WaitingGroup key="older"/);
+  assert.match(needs, /onePlace \? null : <SidebarSuggestions \/>/, "the sidebar's copy refreshes the store; no second fetch per chat-list change");
+  const group = between(board, "function WaitingGroup(", "\n}\n");
+  assert.match(group, /openState \?\? items\.length <= 3/, "a long group starts folded");
+  assert.match(group, /items\.slice\(0, ROWS_SHOWN\)/);
+  assert.match(board, /const ROWS_SHOWN = 20;/);
+  const row = between(board, "function WaitingRow(", "\n}\n");
+  assert.match(row, /<details[^>]*>\s*<summary[^>]*>\{t\("جزئیات"\)\}/);
+  // A held draft goes out one by one, never with «همه دوباره».
+  assert.match(board, /bulk: item\.waitingKind !== "draft"/);
 });
 
 test("home page: the greeting and the box first, then the notice and what is worth doing; the blocking step alone", () => {
@@ -172,12 +179,15 @@ test("a chat waiting on its own background task is at work, not done", () => {
   assert.equal(continueChats([{ ...chat, backgroundTasks: 0 }], {}, { now })[0].working, false);
 });
 
-test("«هر چیز فقط یک جا»: asks are a linked line, Telegram one line, no suggestions on the board", () => {
+test("«هر چیز فقط یک جا»: an ask is a linked line answered in its chat; without it the card is in place", () => {
   const board = src("components/Board.jsx");
-  const needs = between(board, "export function NeedsYou(", "function AskLine(");
-  assert.match(needs, /const onePlace = useFlag\("onePlace"\)/);
-  assert.match(needs, /item\.kind === "approval" \|\| item\.kind === "question" \? <AskLine/);
-  assert.match(needs, /href="#\/telegram"/);
-  const line = between(board, "function AskLine(", "function InboxCard(");
-  assert.doesNotMatch(line, /AskCard/, "the buttons live in the chat that asked");
+  const row = between(board, "function WaitingRow(", "\n}\n");
+  assert.match(row, /ask && !onePlace \? \(\s*<AskCard/);
+  assert.match(row, /href=\{open \? `#\/c\/\$\{open\}` : undefined\}/);
+});
+
+test("the inbox store keeps the server's groups, the limit line and what aged out", async () => {
+  const store = createInboxStore(async () => ({ items: [{ id: "a", group: "kept" }], groups: [{ key: "kept", count: 1 }], limit: { count: 3 }, archived: [{ id: "o" }], count: 1 }));
+  await store.refresh();
+  assert.deepEqual([store.get().groups[0].key, store.get().limit.count, store.get().archived[0].id, store.get().count], ["kept", 3, "o", 1]);
 });

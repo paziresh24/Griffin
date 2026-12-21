@@ -1,24 +1,24 @@
 import { useState } from "react";
-import { Archive, Check, ExternalLink, RotateCcw, Send, Trash2, X } from "lucide-react";
+import { Check, ChevronDown, Clock, RotateCcw, Send, Trash2, X } from "lucide-react";
 import { toast } from "sonner";
 import { AskCard } from "./Ask.jsx";
 import { SidebarSuggestions, useSuggestions } from "./ChatTools.jsx";
 import { refreshInbox } from "../inbox.js";
-import { cardHead } from "../board.js";
 import { ago } from "../chat-list.js";
-import { waitingKind, waitingSend } from "../telegram.js";
+import { waitingSend } from "../telegram.js";
 import { api, navigate } from "../api.js";
 import { isPlainClick } from "../sidebar-width.js";
 import { exactTime } from "../elapsed.js";
-import { num, t } from "../i18n.js";
+import { locale, num, t } from "../i18n.js";
 import { focusChore } from "../focus.js";
 import { useFlag, useLook } from "../ui-prefs.js";
 
-// The assistant's work on the home page: what waits for the owner (answered or acted on in place) above
-// the composer, what runs and what just ended under it. The data is board.js / inbox.js.
+// «منتظر شما» on the home page: what waits for the owner, one row per kind of decision (inbox.mjs
+// groups), each opened to its rows and settled in place or all at once. Owner 2026-12-21: «یه سری کار
+// منتظر من که من هیچکدومشون رو نمیفهمم… ۲۰۰ ۳۰۰ تا» — an engine's limit is one line of the system's,
+// raw errors sit behind «جزئیات», and rows older than three days file under «قدیمی‌تر».
 
 const fa = (n) => num(Number(n || 0));
-const TAGS = { approval: t("تأیید"), question: t("سؤال"), telegram: t("تلگرام"), kept: t("پیام نرسید"), note: t("بعداً اجرا نشد"), chore: t("کار شما") };
 const tag = "g-tag shrink-0 rounded bg-muted px-1.5 text-[11px] text-muted-foreground";
 const btn = "g-btn press inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1 text-xs hover:bg-muted disabled:opacity-50 pointer-coarse:min-h-11";
 const primaryBtn = "g-btn g-btn-primary press inline-flex items-center gap-1.5 rounded-md bg-primary px-2.5 py-1 text-xs text-primary-foreground disabled:opacity-50 pointer-coarse:min-h-11";
@@ -39,138 +39,133 @@ const Heading = ({ count = 0, children }) => (
   </h3>
 );
 
-// Open suggested chats wait for him too, with or without inbox items. The sidebar's copy keeps the
-// suggestion store fresh on every chat-list change; this one only reads it (one fetch when it mounts).
-// «هر چیز فقط یک جا» (flag onePlace; a colleague 2026-10-24: «وقتی از یه موضوع چند جا پیام میاد… حس
-// شلوغ‌پلوغی»): a question or an approval is answered in its own chat and is one linked line here, Telegram's
-// waiting messages are one line to Telegram, suggestions stay in the sidebar only.
-export function NeedsYou({ inbox }) {
-  const onePlace = useFlag("onePlace");
-  const nova = useLook() === "nova";
-  const suggestions = useSuggestions().open.length;
-  if (!inbox.items.length && (!suggestions || onePlace)) return null;
-  if (nova) return <NovaNeedsYou items={inbox.items} />;
-  if (onePlace) {
-    const telegram = inbox.items.filter((item) => item.kind === "telegram");
-    const rest = inbox.items.filter((item) => item.kind !== "telegram");
-    return (
-      <section className="g-board w-full space-y-1" aria-label={t("منتظر شما")}>
-        <Heading count={inbox.count}>{t("منتظر شما")}</Heading>
-        <ul>
-          {rest.map((item) => (item.kind === "approval" || item.kind === "question" ? <AskLine key={item.id} item={item} /> : <li key={item.id}><InboxCard item={item} /></li>))}
-          {telegram.length ? (
-            <li>
-              <a href="#/telegram" className="g-list-row flex w-full min-w-0 items-center gap-2 rounded-lg px-2.5 py-2 text-start text-sm hover:bg-muted pointer-coarse:min-h-11">
-                <span className={tag}>{TAGS.telegram}</span>
-                <span className="min-w-0 flex-1 truncate">{t("{fa} پیام منتظر شما در تلگرام", { fa: fa(telegram.length) })}</span>
-                <ExternalLink className="size-3.5 shrink-0 text-muted-foreground" />
-              </a>
-            </li>
-          ) : null}
-        </ul>
-      </section>
-    );
-  }
+// The group's line, short and plain («Replies that didn't send», «Disk watch: runs didn't finish»).
+export function groupTitle(group) {
+  const key = group?.key || "";
+  if (key.startsWith("job:")) return t("{job}: اجرا تمام نشد", { job: group.jobName || t("جاب") });
   return (
-    <section className="g-board w-full space-y-2" aria-label={t("منتظر شما")}>
-      <Heading count={inbox.count}>{t("منتظر شما")}</Heading>
-      {inbox.items.map((item) => <InboxCard key={item.id} item={item} />)}
-      <SidebarSuggestions />
-    </section>
+    {
+      approval: t("تأییدها"),
+      question: t("سؤال‌ها"),
+      "telegram:failed": t("جواب‌هایی که نرفت"),
+      "telegram:draft": t("پیش‌نویس‌های نگه‌داشته"),
+      "telegram:brake": t("پیام‌های عقب‌افتاده"),
+      access: t("دسترسی‌های خواسته‌شده"),
+      chore: t("کارهای شما"),
+      kept: t("پیام‌هایی که نرسید"),
+      note: t("یادآورهایی که اجرا نشد"),
+      older: t("قدیمی‌تر از سه روز"),
+    }[key] || key
   );
 }
 
-// «نوا»: what waits for him as one quiet list of one-line rows, like the task lists under it. A full card
-// with its text and three buttons per item pushed the composer off a phone's screen (owner 2026-12-03);
-// the same job's runs fold into one row, three rows show and the rest open on a tap. The row opens its
-// chat, where the whole card is; only «ارسال دوباره» stays here as a small icon.
-const NOVA_ROWS = 3;
-export function novaRows(items) {
-  const rows = [];
-  const byKey = new Map();
-  for (const item of items) {
-    const { title } = cardHead(item);
-    const label = title || item.question || item.title || item.text || "";
-    const key = item.kind === "kept" || item.kind === "note" ? `${item.kind}:${label}` : item.id;
-    const row = byKey.get(key);
-    if (row) {
-      row.count += 1;
-      if ((item.at || 0) > (row.at || 0)) row.at = item.at;
-      continue;
-    }
-    const next = { key, item, label, count: 1, at: item.at };
-    byKey.set(key, next);
-    rows.push(next);
+// One row: its line, and what is behind «جزئیات» (the text, a raw provider error).
+export function rowText(item) {
+  if (item.kind === "telegram") return { line: item.name || "", detail: item.text || "" };
+  if (item.kind === "kept") return { line: item.title || t("گفتگوی جدید"), detail: item.text || "" };
+  if (item.kind === "note") return { line: item.text || "", detail: item.error || "" };
+  if (item.kind === "chore") return { line: item.title || "", detail: item.detail || "" };
+  return { line: item.title ? `${item.title} — ${item.question || ""}` : item.question || "", detail: item.detail || "" };
+}
+
+const post = (path, body) => api(path, { method: "POST", ...(body ? { body } : {}) });
+// What settles a row: go (send again, run again, done) and let go (dismiss, resolved, delete).
+// A question or an approval is answered in its own chat; a held draft goes only one by one.
+export function rowActions(item) {
+  if (item.kind === "telegram") {
+    const send = waitingSend(item.waitingKind, item.op);
+    return {
+      go: send ? { label: send.label, Icon: Send, run: () => post(`/api/telegram/waiting/${item.waitingId}`, { action: "send" }), bulk: item.waitingKind !== "draft" } : null,
+      drop: { label: t("ولش کن"), Icon: X, run: () => post(`/api/telegram/waiting/${item.waitingId}`, { action: "dismiss" }) },
+    };
   }
-  return rows;
-}
-function NovaNeedsYou({ items }) {
-  const [all, setAll] = useState(false);
-  const telegram = items.filter((item) => item.kind === "telegram");
-  const rows = novaRows(items.filter((item) => item.kind !== "telegram"));
-  const shown = all ? rows : rows.slice(0, NOVA_ROWS);
-  const more = rows.length - shown.length;
-  return (
-    <section className="g-board g-nova-board w-full space-y-2" aria-label={t("منتظر شما")}>
-      <Heading count={items.length}>{t("منتظر شما")}</Heading>
-      <ul className="g-nova-board-card divide-y overflow-hidden rounded-2xl border">
-        {shown.map((row) => <NovaNeedRow key={row.key} row={row} />)}
-        {telegram.length ? (
-          <li>
-            <a href="#/telegram" className="g-nova-board-row flex min-w-0 items-center gap-2.5 px-3.5 py-2.5 text-[13px]">
-              <span className={tag}>{TAGS.telegram}</span>
-              <span className="min-w-0 flex-1 truncate">{t("{fa} پیام منتظر شما در تلگرام", { fa: fa(telegram.length) })}</span>
-            </a>
-          </li>
-        ) : null}
-        {more > 0 ? (
-          <li>
-            <button type="button" onClick={() => setAll(true)} className="g-nova-board-row w-full px-3.5 py-2 text-start text-[12.5px] text-muted-foreground hover:text-foreground">
-              {t("{fa} مورد دیگر", { fa: fa(more) })}
-            </button>
-          </li>
-        ) : null}
-      </ul>
-    </section>
-  );
-}
-// What a row can be settled with from the home page: the buttons its full card had, as small icons
-// (2026-12-09: the access card of the new theme had no way to close it). A question or an
-// approval is answered in its own chat, where the row opens.
-function novaActions(item) {
-  const post = (path, body) => () => api(path, { method: "POST", body });
   if (item.kind === "kept") {
-    return [
-      { key: "retry", label: t("ارسال دوباره"), Icon: RotateCcw, run: post(`/api/chats/${item.chatId}/retry`) },
-      { key: "resolve", label: t("حل شد"), Icon: Check, run: post(`/api/chats/${item.chatId}/resolve`), done: t("حل شد") },
-      { key: "close", label: t("بستن"), Icon: Archive, run: () => api(`/api/chats/${item.chatId}`, { method: "PATCH", body: { archived: true } }) },
-    ];
+    return {
+      go: { label: t("ارسال دوباره"), Icon: RotateCcw, run: () => post(`/api/chats/${item.chatId}/retry`), bulk: true },
+      // «حل شد» drops what was kept and stops counting the chat as failed.
+      drop: { label: t("حل شد"), Icon: Check, run: () => post(`/api/chats/${item.chatId}/resolve`) },
+    };
   }
   if (item.kind === "note") {
-    return [
-      { key: "run", label: t("دوباره اجرا"), Icon: RotateCcw, run: post(`/api/notes/${item.noteId}/run`) },
-      { key: "delete", label: t("حذف"), Icon: Trash2, run: () => api(`/api/notes/${item.noteId}`, { method: "DELETE" }) },
-    ];
+    return {
+      go: { label: t("دوباره اجرا"), Icon: RotateCcw, run: () => post(`/api/notes/${item.noteId}/run`), bulk: true },
+      drop: { label: t("حذف"), Icon: Trash2, run: () => api(`/api/notes/${item.noteId}`, { method: "DELETE" }) },
+    };
   }
   if (item.kind === "chore") {
-    return [
-      { key: "done", label: item.access ? t("دادم") : t("انجام شد"), Icon: Check, run: post(`/api/inbox/chores/${item.choreId}`, { action: "done" }) },
-      { key: "dismiss", label: t("ولش کن"), Icon: X, run: post(`/api/inbox/chores/${item.choreId}`, { action: "dismiss" }) },
-    ];
+    return {
+      go: { label: item.access ? t("دادم") : t("انجام شد"), Icon: Check, run: () => post(`/api/inbox/chores/${item.choreId}`, { action: "done" }) },
+      drop: { label: t("ولش کن"), Icon: X, run: () => post(`/api/inbox/chores/${item.choreId}`, { action: "dismiss" }) },
+    };
   }
-  return [];
+  return { go: null, drop: null };
 }
-function NovaNeedRow({ row }) {
+
+// Every row of a group, one after the other; a failed one stays (and is counted).
+async function runAll(items, pick) {
+  let failed = 0;
+  for (const item of items) {
+    const action = rowActions(item)[pick];
+    if (!action) continue;
+    try {
+      await action.run();
+    } catch {
+      failed += 1;
+    }
+  }
+  refreshInbox();
+  if (failed) toast.error(t("{n} مورد انجام نشد", { n: fa(failed) }));
+  else toast.success(t("انجام شد"));
+}
+
+const ROWS_SHOWN = 20;
+
+// The engine's limit as the system's own line, never one card per chat: «Claude: 12 go on at 09:00»,
+// and «use another model now» when one of them has another usable engine.
+function LimitLine({ limit, nova }) {
   const [busy, setBusy] = useState(false);
-  const { item } = row;
+  const at = new Date(limit.at);
+  const clock = at.toLocaleTimeString(locale, { hour: "2-digit", minute: "2-digit", hour12: false });
+  // A weekly reset is days away: its weekday, not a bare hour.
+  const when = at.getTime() - Date.now() > 20 * 3_600_000 ? t("{day} ساعت {clock}", { day: at.toLocaleDateString(locale, { weekday: "long" }), clock }) : t("ساعت {clock}", { clock });
+  const switchNow = async () => {
+    setBusy(true);
+    try {
+      const { moved } = await post("/api/inbox/limit/switch");
+      toast.success(t("{n} کار با مدل دیگر ادامه می‌دهد", { n: fa(moved) }));
+    } catch (caught) {
+      toast.error(caught.message || t("انجام نشد"));
+    } finally {
+      setBusy(false);
+      refreshInbox();
+    }
+  };
+  return (
+    <div className={`${nova ? "g-nova-board-card rounded-2xl" : "rounded-xl bg-card"} flex min-w-0 items-center gap-3 border px-3 py-2.5 text-sm`}>
+      <Clock className="size-4 shrink-0 text-muted-foreground" aria-hidden />
+      <div className="min-w-0 flex-1">
+        <p className="truncate font-medium">{limit.engines?.length ? t("{engine}: سقف مصرف پر شد", { engine: limit.engines.join(t("، ")) }) : t("سقف مصرف پر شد")}</p>
+        <p className="text-xs text-muted-foreground">{t("{n} کار {when} خودش ادامه می‌دهد", { n: fa(limit.count), when })}</p>
+      </div>
+      {limit.canSwitch ? (
+        <button type="button" disabled={busy} onClick={switchNow} className={btn}>
+          {t("الان با مدل دیگر")}
+        </button>
+      ) : null}
+    </div>
+  );
+}
+
+function WaitingRow({ item, nova, onePlace }) {
+  const [busy, setBusy] = useState(false);
+  const { line, detail } = rowText(item);
+  const { go, drop } = rowActions(item);
   const open = item.sourceChatId || item.chatId;
-  const actions = row.count === 1 ? novaActions(item) : [];
-  const act = async (event, action) => {
-    event.preventDefault();
+  const ask = item.kind === "approval" || item.kind === "question";
+  const act = async (action) => {
     setBusy(true);
     try {
       await action.run();
-      if (action.done) toast.success(action.done);
     } catch (caught) {
       toast.error(item.kind === "kept" && caught.status === 409 ? t("هنوز در حال کار است") : caught.message || t("انجام نشد"));
     } finally {
@@ -179,132 +174,102 @@ function NovaNeedRow({ row }) {
     }
   };
   return (
-    <li className="g-nova-board-row flex min-w-0 items-center gap-2.5 px-3.5 py-2.5 text-[13px]">
-      <a href={open ? `#/c/${open}` : undefined} onClick={item.kind === "chore" ? () => focusChore(item) : undefined} className="flex min-w-0 flex-1 items-center gap-2.5">
-        <span className={tag}>{item.access ? t("دسترسی") : TAGS[item.kind] || item.kind}</span>
-        <span className="min-w-0 flex-1 truncate text-foreground" dir="auto">{row.label}</span>
-        {row.count > 1 ? <span className="g-nova-board-count shrink-0">{fa(row.count)}</span> : null}
-        <span className="shrink-0 text-[12px] tabular-nums text-muted-foreground" title={exactTime(row.at)}>{ago(row.at)}</span>
-      </a>
-      {actions.map((action) => (
-        <button key={action.key} type="button" disabled={busy} onClick={(event) => act(event, action)} aria-label={action.label} title={action.label} className="g-nova-board-stop flex size-7 shrink-0 items-center justify-center rounded-lg border text-muted-foreground transition hover:text-foreground disabled:opacity-50 pointer-coarse:size-9">
-          <action.Icon className="size-3.5" />
-        </button>
-      ))}
+    <li className={`${nova ? "g-nova-board-row" : ""} px-3 py-2 text-sm`}>
+      <div className="flex min-w-0 items-center gap-2">
+        <a href={open ? `#/c/${open}` : undefined} onClick={(event) => (item.kind === "chore" ? focusChore(item) : open && openChat(event, open))} className="flex min-w-0 flex-1 items-center gap-2 pointer-coarse:min-h-11">
+          <span className="min-w-0 flex-1 truncate" dir="auto">{line}</span>
+          <span className="shrink-0 text-xs tabular-nums text-muted-foreground" title={exactTime(item.at)}>{ago(item.at)}</span>
+        </a>
+        {[go, drop].filter(Boolean).map((action) => (
+          <button key={action.label} type="button" disabled={busy} onClick={() => act(action)} aria-label={action.label} title={action.label} className="flex size-7 shrink-0 items-center justify-center rounded-lg border text-muted-foreground transition hover:text-foreground disabled:opacity-50 pointer-coarse:size-9">
+            <action.Icon className={`size-3.5 ${action.Icon === Send ? "rtl:-scale-x-100" : ""}`} />
+          </button>
+        ))}
+      </div>
+      {ask && !onePlace ? (
+        <AskCard args={{ question: item.question, options: item.options, multiSelect: item.multiSelect, detail: item.detail, via: item.via }} chatId={item.chatId} askId={item.askId} onDone={refreshInbox} />
+      ) : detail ? (
+        <details className="mt-0.5 text-xs text-muted-foreground">
+          <summary className="cursor-pointer select-none">{t("جزئیات")}</summary>
+          <p className="mt-1 line-clamp-6 whitespace-pre-wrap" dir="auto">{detail}</p>
+        </details>
+      ) : null}
     </li>
   );
 }
 
-// A question or an approval as one line: the card with its buttons is in the chat that asked.
-function AskLine({ item }) {
-  const { title } = cardHead(item);
-  const open = item.sourceChatId || item.chatId;
-  return (
-    <li>
-      <a href={`#/c/${open}`} className="g-list-row flex w-full min-w-0 items-center gap-2 rounded-lg px-2.5 py-2 text-start text-sm hover:bg-muted pointer-coarse:min-h-11">
-        <span className={tag}>{TAGS[item.kind]}</span>
-        <span className="min-w-0 flex-1 truncate" dir="auto">{title || item.question}</span>
-        <span className="shrink-0 text-xs text-muted-foreground" title={exactTime(item.at)}>{ago(item.at)}</span>
-      </a>
-    </li>
-  );
-}
-
-function InboxCard({ item }) {
+function WaitingGroup({ group, items, nova, onePlace }) {
+  const [openState, setOpen] = useState(null);
+  const [all, setAll] = useState(false);
   const [busy, setBusy] = useState(false);
-  // One request per card; the card leaves with the refreshed inbox (or stays, e.g. a failed resend).
-  async function act(request, done = null) {
+  const open = openState ?? items.length <= 3;
+  const shown = all ? items : items.slice(0, ROWS_SHOWN);
+  const canGo = items.some((item) => rowActions(item).go?.bulk);
+  const canDrop = items.some((item) => rowActions(item).drop);
+  const goLabel = items.length > 1 ? t("همه دوباره") : t("دوباره");
+  const dropLabel = items.length > 1 ? t("کنار گذاشتن همه") : t("ولش کن");
+  const bulk = async (pick) => {
     setBusy(true);
-    try {
-      await request();
-      if (done) toast.success(done);
-    } catch (caught) {
-      toast.error(item.kind === "kept" && caught.status === 409 ? t("هنوز در حال کار است") : caught.message || t("انجام نشد"));
-    } finally {
-      setBusy(false);
-      refreshInbox();
-    }
-  }
-  const { title, who } = cardHead(item);
-  const open = item.sourceChatId || item.chatId;
-  const send = item.kind === "telegram" ? waitingSend(item.waitingKind, item.op) : null;
-
+    await runAll(items, pick);
+    setBusy(false);
+  };
   return (
-    <article className="g-box w-full rounded-xl border bg-card px-3 py-2.5 text-sm">
-      <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">
-        <span className={tag}>{item.access ? t("دسترسی") : TAGS[item.kind] || item.kind}</span>
-        {title ? <span className="min-w-0 flex-1 truncate font-medium text-foreground" dir="auto">{title}</span> : <span className="flex-1" />}
-        <span className="shrink-0" title={exactTime(item.at)}>{ago(item.at)}</span>
-        {open ? (
-          <a href={`#/c/${open}`} onClick={item.kind === "chore" ? () => focusChore(item) : undefined} className="flex shrink-0 items-center gap-1 hover:text-foreground pointer-coarse:min-h-11">
-            <ExternalLink className="size-3.5" /> {t("باز کردن")}
-          </a>
+    <li className={nova ? "" : "bg-card"}>
+      <div className={`${nova ? "g-nova-board-row" : ""} flex min-w-0 items-center gap-2 px-3 py-2 text-sm`}>
+        <button type="button" onClick={() => setOpen(!open)} aria-expanded={open} className="flex min-w-0 flex-1 items-center gap-2 text-start pointer-coarse:min-h-11">
+          <ChevronDown className={`size-4 shrink-0 text-muted-foreground transition ${open ? "" : "-rotate-90 rtl:rotate-90"}`} aria-hidden />
+          <span className="min-w-0 flex-1 truncate font-medium" dir="auto">{groupTitle(group)}</span>
+          <span className={`${tag} g-nova-board-count`}>{fa(items.length)}</span>
+        </button>
+        {canGo ? (
+          <button type="button" disabled={busy} onClick={() => bulk("go")} className={primaryBtn} aria-label={goLabel} title={goLabel}>
+            <RotateCcw className="size-3.5" /> <span className="hidden sm:inline">{goLabel}</span>
+          </button>
+        ) : null}
+        {canDrop ? (
+          <button type="button" disabled={busy} onClick={() => bulk("drop")} className={btn} aria-label={dropLabel} title={dropLabel}>
+            <X className="size-3.5" /> <span className="hidden sm:inline">{dropLabel}</span>
+          </button>
         ) : null}
       </div>
-      {who ? <p className="mt-0.5 truncate text-xs text-muted-foreground" dir="auto">{who}</p> : null}
+      {open ? (
+        <ul className="divide-y border-t">
+          {shown.map((item) => <WaitingRow key={item.id} item={item} nova={nova} onePlace={onePlace} />)}
+          {items.length > shown.length ? (
+            <li>
+              <button type="button" onClick={() => setAll(true)} className="w-full px-3 py-2 text-start text-xs text-muted-foreground hover:text-foreground">
+                {t("نمایش همه ({fa})", { fa: fa(items.length) })}
+              </button>
+            </li>
+          ) : null}
+        </ul>
+      ) : null}
+    </li>
+  );
+}
 
-      {item.kind === "approval" || item.kind === "question" ? (
-        <AskCard args={{ question: item.question, options: item.options, multiSelect: item.multiSelect, detail: item.detail, via: item.via }} chatId={item.chatId} askId={item.askId} onDone={refreshInbox} />
-      ) : (
-        <div className="mt-1.5 space-y-2">
-          {item.kind === "telegram" ? (
-            <p className="text-xs text-muted-foreground">{waitingKind(item.waitingKind, item.reason, item.op)}</p>
-          ) : null}
-          {item.kind === "chore" ? <p className="font-medium" dir="auto">{item.title}</p> : null}
-          {item.text || item.detail ? (
-            <p className="line-clamp-4 whitespace-pre-wrap" dir="auto">
-              {item.text || item.detail}
-              {item.kind === "kept" && item.count > 1 ? <span className="text-muted-foreground">{t(" ({n} پیام)", { n: fa(item.count) })}</span> : null}
-            </p>
-          ) : null}
-          {item.kind === "note" && item.error ? <p className="text-xs text-bad" dir="auto">{item.error}</p> : null}
-          <div className="flex flex-wrap gap-2">
-            {item.kind === "telegram" ? (
-              <>
-                {send ? (
-                  <button type="button" disabled={busy} className={primaryBtn} onClick={() => act(() => api(`/api/telegram/waiting/${item.waitingId}`, { method: "POST", body: { action: "send" } }), send.done)}>
-                    <Send className="size-3.5 rtl:-scale-x-100" /> {send.label}
-                  </button>
-                ) : null}
-                <button type="button" disabled={busy} className={btn} onClick={() => act(() => api(`/api/telegram/waiting/${item.waitingId}`, { method: "POST", body: { action: "dismiss" } }))}>
-                  <X className="size-3.5" /> {t("ولش کن")}
-                </button>
-              </>
-            ) : item.kind === "kept" ? (
-              <>
-                <button type="button" disabled={busy} className={primaryBtn} onClick={() => act(() => api(`/api/chats/${item.chatId}/retry`, { method: "POST" }))}>
-                  <RotateCcw className="size-3.5" /> {t("ارسال دوباره")}
-                </button>
-                {/* "Resolved" drops what was kept and stops counting the chat as failed; "Close" archives it. */}
-                <button type="button" disabled={busy} className={btn} onClick={() => act(() => api(`/api/chats/${item.chatId}/resolve`, { method: "POST" }), t("حل شد"))}>
-                  <Check className="size-3.5" /> {t("حل شد")}
-                </button>
-                <button type="button" disabled={busy} className={btn} onClick={() => act(() => api(`/api/chats/${item.chatId}`, { method: "PATCH", body: { archived: true } }))}>
-                  <Archive className="size-3.5" /> {t("بستن")}
-                </button>
-              </>
-            ) : item.kind === "note" ? (
-              <>
-                <button type="button" disabled={busy} className={primaryBtn} onClick={() => act(() => api(`/api/notes/${item.noteId}/run`, { method: "POST" }))}>
-                  <RotateCcw className="size-3.5" /> {t("دوباره اجرا")}
-                </button>
-                <button type="button" disabled={busy} className={btn} onClick={() => act(() => api(`/api/notes/${item.noteId}`, { method: "DELETE" }))}>
-                  <Trash2 className="size-3.5" /> {t("حذف")}
-                </button>
-              </>
-            ) : item.kind === "chore" ? (
-              <>
-                <button type="button" disabled={busy} className={primaryBtn} onClick={() => act(() => api(`/api/inbox/chores/${item.choreId}`, { method: "POST", body: { action: "done" } }))}>
-                  <Check className="size-3.5" /> {item.access ? t("دادم") : t("انجام شد")}
-                </button>
-                <button type="button" disabled={busy} className={btn} onClick={() => act(() => api(`/api/inbox/chores/${item.choreId}`, { method: "POST", body: { action: "dismiss" } }))}>
-                  <X className="size-3.5" /> {t("ولش کن")}
-                </button>
-              </>
-            ) : null}
-          </div>
-        </div>
-      )}
-    </article>
+// Open suggested chats wait for him too (the sidebar's copy keeps that store fresh; this one only reads it).
+// «هر چیز فقط یک جا» (flag onePlace): a question or an approval is a linked line, answered in its chat,
+// and suggestions stay in the sidebar.
+export function NeedsYou({ inbox }) {
+  const onePlace = useFlag("onePlace");
+  const nova = useLook() === "nova";
+  const suggestions = useSuggestions().open.length;
+  const groups = inbox.groups || [];
+  const archived = inbox.archived || [];
+  if (!inbox.items.length && !inbox.limit && !archived.length && (!suggestions || onePlace)) return null;
+  const listClass = nova ? "g-nova-board-card divide-y overflow-hidden rounded-2xl border" : "divide-y overflow-hidden rounded-xl border";
+  return (
+    <section className={`g-board w-full space-y-2 ${nova ? "g-nova-board" : ""}`} aria-label={t("منتظر شما")}>
+      <Heading count={inbox.count}>{t("منتظر شما")}</Heading>
+      {inbox.limit ? <LimitLine limit={inbox.limit} nova={nova} /> : null}
+      {groups.length || archived.length ? (
+        <ul className={listClass}>
+          {groups.map((group) => <WaitingGroup key={group.key} group={group} items={inbox.items.filter((item) => item.group === group.key)} nova={nova} onePlace={onePlace} />)}
+          {archived.length ? <WaitingGroup key="older" group={{ key: "older" }} items={archived} nova={nova} onePlace /> : null}
+        </ul>
+      ) : null}
+      {onePlace ? null : <SidebarSuggestions />}
+    </section>
   );
 }

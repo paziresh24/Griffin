@@ -40,7 +40,8 @@ test("buildInbox: every kind, in order, without what is not the owner's to act o
     { id: "w2", kind: "failed", personId: "p2", name: "خانم احمدی", chatId: failedTg.id, text: "x", at: "2026-10-12T10:01:00.000Z" },
   ]);
   store.setKv(`kept:${talk.id}`, [{ id: "k1", message: { text: "نرسید" }, fails: 0 }, { id: "k2", message: { text: "دوم" }, fails: 0 }]);
-  store.setKv(`kept:${failedTg.id}`, [{ id: "k3", message: { text: "تکراری" }, fails: 0 }]);
+  // Given up on (the runner sent it again three times): his now.
+  store.setKv(`kept:${failedTg.id}`, [{ id: "k3", message: { text: "تکراری" }, fails: 3 }]);
   store.setKv(`kept:${gone.id}`, [{ id: "k4", message: { text: "یتیم" }, fails: 0 }]);
   store.deleteChat(gone.id);
   const note = store.createNote({ text: "بعداً بپرس", chatId: talk.id });
@@ -49,9 +50,10 @@ test("buildInbox: every kind, in order, without what is not the owner's to act o
   const chore = addOwnerTask(store, { title: "توکن Cursor را عوض کن", detail: "در لاگ Z.ai دیده شد", chatId: root.id, agent: "griffin" });
   store.setKv(`todo:${root.id}`, { todos: [{ content: "الف", status: "completed" }, { content: "ب", status: "in_progress" }, { content: "ج", status: "pending" }], at: "x" });
 
-  const inbox = buildInbox({ store, asks });
+  const inbox = buildInbox({ store, asks, now: Date.parse("2026-10-12T12:00:00.000Z") });
   assert.deepEqual(inbox.items.map((i) => i.kind), ["approval", "question", "telegram", "telegram", "kept", "note", "chore"]);
-  assert.equal(inbox.count, 7);
+  assert.deepEqual(inbox.groups.map((g) => g.key), ["approval", "question", "telegram:failed", "telegram:draft", "chore", "kept", "note"]);
+  assert.equal(inbox.count, 7, "one decision per group");
   const [a, q, tg, , kept, n, c] = inbox.items;
   assert.equal(a.chatId, root.id, "an approval from a sub-agent lands on its root");
   assert.equal(a.sourceChatId, child.id);
@@ -95,7 +97,7 @@ test("GET /api/inbox, chores cleared from the board, and an answer for a questio
   const chore = addOwnerTask(store, { title: "با آقای رضایی صحبت کن", chatId: chat.id });
 
   const inbox = await (await app.request("/api/inbox")).json();
-  assert.deepEqual(Object.keys(inbox).sort(), ["count", "items", "todos"]);
+  assert.deepEqual(Object.keys(inbox).sort(), ["archived", "count", "groups", "items", "limit", "todos"]);
   assert.equal(inbox.count, 2);
   const askId = inbox.items[0].askId;
 

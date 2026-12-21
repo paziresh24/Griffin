@@ -106,7 +106,7 @@ import { TELEGRAM_BOT_API_CONFIG } from "./integrations/bots.mjs";
 import { PLAN_TOOL, chatPlanRoutes, chatPlanTool, offersPlan, planLine } from "./chat-plan.mjs";
 import { chatChanges, chatFileDiff, chatTerminalRun } from "./chat-changes.mjs";
 import { OWNER_TASK_TOOL, TODO_TOOL, offersOwnerTask, openChoresLine, ownerTaskTool, todoWriteTool, watchTodos } from "./todos.mjs";
-import { inboxTool } from "./inbox.mjs";
+import { inboxTool, migrateInbox } from "./inbox.mjs";
 import { claudeOneShot, claudeCodeLoginKey, resolveModel, runsFree } from "./providers/claude.mjs";
 import { UPGRADE_TOOL, createUpgrades, upgradeTool } from "./model-upgrade.mjs";
 import { equivalentModel, equivalentTwins, scoreOf, setModelLabeler, setScoreTable } from "./model-tier.mjs";
@@ -457,6 +457,13 @@ const ownerExecTrust = createOwnerExecTrust({ store, ownerRooted: (id) => chatTr
 // asking him, «محدود» on the scheduler's quota. The Telegram-origin check plugs in as
 // writerVerdict when it is ported. Jobs stored before modes keep how they ran (OWNER_JOBS_FULL_TOOLS).
 migrateJobModes(store, { fullToolsFlag: genv(OWNER_JOBS_FLAG) === "1" });
+// The board's backlog from before 2026-12-21 (inbox.mjs): drafts he answered himself go, limit failures wait for the reset.
+try {
+  const cleaned = migrateInbox(store);
+  if (cleaned) console.log(`[inbox] cleaned the board: ${cleaned.dropped} answered drafts dropped, ${cleaned.queued} replies wait for their limit to reset`);
+} catch (error) {
+  console.error(`[inbox] clean-up: ${error.message}`);
+}
 const ownerJobs = createOwnerJobs({ store, ownerRooted: (id) => chatTrust.ownerRooted(id) });
 const knowledgeGate = createKnowledgeTouchGate({
   store,
@@ -4917,6 +4924,14 @@ setInterval(() => peerTasks.checkpoint().catch((error) => console.error(`[peer] 
 // A run stuck on an opaque tool call (e.g. the native `task` subagent) never emits another event
 // and would otherwise block that chat — and activeRuns-gated deploys — forever.
 setInterval(() => runner.sweepLimitResumes().catch((error) => console.error(`[runner] sweepLimitResumes: ${error.message}`)), 15_000).unref();
+// «پیام نرسید» where nobody types (a job's run, a colleague's chat): sent again by itself (runner.mjs KEPT_BACKOFF_MS).
+setInterval(() => {
+  try {
+    runner.sweepKept();
+  } catch (error) {
+    console.error(`[runner] sweepKept: ${error.message}`);
+  }
+}, 30_000).unref();
 setInterval(() => runner.sweepStale().catch((error) => console.error(`[runner] sweepStale: ${error.message}`)), 2 * 60_000).unref();
 const mcp = createMcpHandler({
   tasks: peerTasks,
@@ -4967,6 +4982,7 @@ if (AUTH_OFF) {
   }
 }
 const app = createApp({
+  engineName: (id) => engineLabel(id),
   // Advisory suggestion only when > 5 chats are simultaneously active on Claude (never an automatic switch).
   concurrentAdvice: (chat) => {
     const run = routeModel(chat);

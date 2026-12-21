@@ -427,7 +427,7 @@ test("the hub answers each member with its own coverage; the member keeps it for
   assert.equal(checks[0].fix.id, "wizard");
   assert.match(checks[0].detail, /one@x\.com: وارد نشده/);
   assert.equal(checks[1].id, "company-accounts:unknown");
-  assert.equal(names["claude-4"], "اکانتش معلوم نیست");
+  assert.equal(names["claude-4"], undefined, "an unknown account names nothing (no «(اکانتش معلوم نیست)» on the engine)");
   // A stale answer (two days old) shows nothing rather than an old picture.
   assert.equal(companyChecks({ ...company, at: ago(60) }, NOW.getTime()).checks.length, 0);
   // The owner pins and drops on the hub.

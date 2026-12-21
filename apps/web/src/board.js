@@ -19,7 +19,7 @@ const background = (chat) => Number(chat?.backgroundTasks) || 0;
  * of events costs two fetches. A failed fetch keeps the last list on screen.
  */
 export function createInboxStore(fetcher) {
-  let state = { items: [], count: 0, todos: {}, loaded: false };
+  let state = { items: [], groups: [], limit: null, archived: [], count: 0, todos: {}, loaded: false };
   const listeners = new Set();
   let inflight = null;
   let again = false;
@@ -30,7 +30,16 @@ export function createInboxStore(fetcher) {
         // .then: a fetcher that throws at once still yields first, so `inflight` is set before the loop ends.
         const data = await Promise.resolve().then(fetcher);
         const items = Array.isArray(data?.items) ? data.items : [];
-        state = { items, count: Number(data?.count ?? items.length) || 0, todos: data?.todos || {}, loaded: true };
+        state = {
+          items,
+          // inbox.mjs: one group per kind of decision, the engine-limit line, and what aged out.
+          groups: Array.isArray(data?.groups) ? data.groups : [],
+          limit: data?.limit || null,
+          archived: Array.isArray(data?.archived) ? data.archived : [],
+          count: Number(data?.count ?? items.length) || 0,
+          todos: data?.todos || {},
+          loaded: true,
+        };
         for (const fn of listeners) fn();
       } catch {
         if (!state.loaded) state = { ...state, loaded: true };

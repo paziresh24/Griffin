@@ -123,7 +123,7 @@ let live = null;
 let bootCommit;
 const runningCommit = () => (bootCommit === undefined ? (bootCommit = readBuildCommit()) : bootCommit);
 
-export function createApp({ store, runner, heldToDefaults = () => false, modelUnavailable = () => false, concurrentAdvice = () => null, describeSearch = null, timelines = createTimelineCache({ store }), isValidRepo = () => false, defaultRepo = () => null, folderSwitch = null, asks, models = async () => [], usage = async () => ({ providers: [] }), contextWindowOf = () => null, extraRoutes, auth, version = "dev", uploadsDir = join(tmpdir(), `griffin-uploads-${process.pid}`), movedHosts = [], publicUrl = "", onNoteRun = null, sideChat = () => true, privateShare = () => false, guestTelegram = null, onGuestActivity = null, nextStepReturns = () => false, enterKey = () => "enter", searchMessages = () => false, iconVersion = () => "", buildCommit = runningCommit(), sessionRecheckMs = 60_000, updates = null, previews = null, mentionNote = () => "", repoDirOf = null, memberSpaces = null, onModeChosen = () => {}, onClientError = () => {} }) {
+export function createApp({ store, runner, heldToDefaults = () => false, modelUnavailable = () => false, concurrentAdvice = () => null, describeSearch = null, timelines = createTimelineCache({ store }), isValidRepo = () => false, defaultRepo = () => null, folderSwitch = null, asks, models = async () => [], usage = async () => ({ providers: [] }), contextWindowOf = () => null, extraRoutes, auth, version = "dev", uploadsDir = join(tmpdir(), `griffin-uploads-${process.pid}`), movedHosts = [], publicUrl = "", onNoteRun = null, sideChat = () => true, privateShare = () => false, guestTelegram = null, onGuestActivity = null, nextStepReturns = () => false, enterKey = () => "enter", searchMessages = () => false, iconVersion = () => "", buildCommit = runningCommit(), sessionRecheckMs = 60_000, updates = null, previews = null, mentionNote = () => "", repoDirOf = null, memberSpaces = null, onModeChosen = () => {}, onClientError = () => {}, engineName = (id) => id }) {
   const app = new Hono();
   const sendingByClientId = new Map(); // "<chatId>:<clientId>" -> the send still in flight
   const uploads = createUploads(uploadsDir);
@@ -476,7 +476,13 @@ export function createApp({ store, runner, heldToDefaults = () => false, modelUn
   });
 
   // Everything waiting for the owner, from every chain, for the main page (inbox.mjs).
-  app.get("/api/inbox", (c) => c.json(buildInbox({ store, asks, isActive: (chatId) => runner.isActive(chatId) })));
+  app.get("/api/inbox", (c) => c.json(buildInbox({ store, asks, isActive: (chatId) => runner.isActive(chatId), nameOf: engineName, canSwitch: (chatId) => Boolean(runner.fallbackOf?.(chatId)) })));
+  // The board's limit line: «use another model now» moves every chat waiting for a reset that has
+  // another usable engine onto it and starts them (runner.useFallbackNow); the rest keep waiting.
+  app.post("/api/inbox/limit/switch", async (c) => {
+    const moved = (await runner.useFallbackNow?.()) || [];
+    return c.json({ ok: true, moved: moved.length });
+  });
 
   // A chore the assistant left him: done or let go, it leaves the board either way. Access he granted wakes
   // the conversation that asked, so the agent carries on with the work itself.

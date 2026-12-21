@@ -73,12 +73,21 @@ const RESUME_GAP_MS = 15_000;
 export const MAX_LIMIT_RESUMES = 3;
 export const MAX_LIMIT_HOPS = 64;
 const LIMIT_RESUME_SLACK_MS = 60_000;
-// A reset further away than this (a weekly limit) is not waited for: days later is a surprise.
-const LIMIT_RESUME_MAX_WAIT_MS = 6 * 60 * 60_000;
+// A weekly limit is waited for too (owner 2026-12-21: a run the limit stopped is the system's job,
+// not a card per chat on his board); a reset further than this is a wrong date, not a wait.
+const LIMIT_RESUME_MAX_WAIT_MS = 8 * 24 * 60 * 60_000;
 const LIMIT_RESUME_KEY = "limit-resume";
 export const WAKE_REFUSED_TEXT = "(خودکار) نوبتی که بعد از تمام شدن یک کار پس‌زمینه خودت شروع کردی بی‌جواب ماند. ببین کارهای پس‌زمینه کجا مانده‌اند؛ هر کدام با سقف حساب یا خطا ایستاده از همان‌جا ادامه بده و نتیجه را بگو."; // i18n-ignore: prompt for the model
 export const LIMIT_RESUME_TEXT = "(خودکار) سقف مصرف باز شد. از همان‌جا که کار ماند ادامه بده."; // i18n-ignore: prompt for the model
 const clock = (ms) => new Intl.DateTimeFormat(currentLang() === "fa" ? "fa-IR" : "en-US", { hour: "2-digit", minute: "2-digit", hour12: false }).format(new Date(ms));
+// A reset more than a day away is said with its weekday («Monday 09:00»), not as a bare hour.
+const when = (ms) => (ms - Date.now() > 20 * 60 * 60_000 ? new Intl.DateTimeFormat(currentLang() === "fa" ? "fa-IR" : "en-US", { weekday: "long", hour: "2-digit", minute: "2-digit", hour12: false }).format(new Date(ms)) : clock(ms));
+// Kept messages of a chat nobody types in (a job's run, a colleague's mother chat, a turn the
+// assistant started itself) are sent again by themselves after these pauses, one per failure;
+// after the last one the chat shows on the owner's board (owner 2026-12-21: «200–300 of these»).
+export const KEPT_BACKOFF_MS = [2 * 60_000, 15 * 60_000, 60 * 60_000];
+// An older kept message is not retried any more: the board files it under «older» (inbox.mjs).
+export const KEPT_RETRY_MAX_AGE_MS = 3 * 24 * 60 * 60_000;
 
 // The composer's «/» list (Claude Code's commands and skills): name, description, argument hint.
 export const COMMANDS_KEY = "slash-commands";
@@ -396,7 +405,7 @@ export function createRunner({
     if (result?.error?.code !== "plan_limit" || !moves) return false;
     const moved = onPlanLimit(chat, result.error, entry.provider, entry.model);
     if (moved && (!askFallback(chat) || accountHop(chat))) return true;
-    planLimitResume(chatId, result.error, emit);
+    planLimitResume(chatId, result.error, emit, entry.provider);
     return false;
   }
 
@@ -511,8 +520,9 @@ export function createRunner({
     save: (chatId, list) => (list.length ? store.setKv(keptKey(chatId), list) : store.deleteKv(keptKey(chatId))),
     // ids: the «در صف» events this message carries, so their labels follow it.
     // raw: the message without a system lead note, when it has one.
+    // at: when it last failed (KEPT_BACKOFF_MS counts from it).
     push: (chatId, message, ids = [], raw = null) =>
-      kept.save(chatId, [...kept.list(chatId), { id: `k${randomUUID().replace(/-/g, "").slice(0, 12)}`, message, fails: 0, ...(ids.length ? { ids } : {}), ...(raw != null ? { raw } : {}) }]),
+      kept.save(chatId, [...kept.list(chatId), { id: `k${randomUUID().replace(/-/g, "").slice(0, 12)}`, message, fails: 0, at: Date.now(), ...(ids.length ? { ids } : {}), ...(raw != null ? { raw } : {}) }]),
     // The oldest kept message still retried on its own, or -1.
     next: (chatId) => kept.list(chatId).findIndex((k) => k.fails < MAX_KEPT_RETRIES),
     update: (chatId, id, fn) => kept.save(chatId, kept.list(chatId).flatMap((k) => (k.id === id ? fn(k) : [k]))),
@@ -666,12 +676,18 @@ export function createRunner({
     live(chatId);
   }
 
+  // Which chats wait for a reset and go on by themselves: the owner's, a colleague's mother chat or
+  // thread, a job's run (owner 2026-12-21: «نمیدونم چرا باید برای هر چت در مورد مدلا نظر بدم») — not
+  // a delegated subtask or a side chat, whose parent decides, nor a rehearsal.
+  const resumable = (chat) => Boolean(chat && !chat.archived && !chat.parent_chat_id && !chat.side_of && !chat.sim && chat.caller !== "review");
+
   // A run ended on the plan limit and no other engine took it over: wait for the reset, if known.
-  function planLimitResume(chatId, error, emit) {
+  // provider: the engine that hit it, so the board can name it («Claude: 12 wait for 09:00»).
+  function planLimitResume(chatId, error, emit, provider = null) {
     const tries = limitTries.get(chatId) || 0;
     limitTries.delete(chatId);
     const chat = store.getChat(chatId);
-    if (!ownerTyped(store, chat) || chat.archived || !autoContinue()) return;
+    if (!resumable(chat) || !autoContinue()) return;
     const rawResetAt = Number(limitResetAt(chat, error)) || 0;
     const resetsAt = Math.max(rawResetAt, Date.now());
     if (!rawResetAt || resetsAt - Date.now() > LIMIT_RESUME_MAX_WAIT_MS) return;
@@ -680,24 +696,28 @@ export function createRunner({
       return;
     }
     const at = resetsAt + LIMIT_RESUME_SLACK_MS;
-    store.setKv(LIMIT_RESUME_KEY, { ...limitResumes(), [chatId]: { at, tries } });
-    emit("note", { text: tr("سقف مصرف پر شد. حدود ساعت {time} خودکار ادامه می‌دهد؛ برای لغو، هر پیامی بفرستید.", { time: clock(at) }) });
+    const engine = provider || runLabel(chat)?.provider || null;
+    store.setKv(LIMIT_RESUME_KEY, { ...limitResumes(), [chatId]: { at, tries, ...(engine ? { engine } : {}) } });
+    emit("note", { text: tr("سقف مصرف پر شد. حدود ساعت {time} خودکار ادامه می‌دهد؛ برای لغو، هر پیامی بفرستید.", { time: when(at) }) });
     live(chatId);
   }
 
-  async function sweepLimitResumes(now = Date.now()) {
+  // max: chats started per sweep, so a dozen replies waiting for one reset do not hit the engine at once.
+  async function sweepLimitResumes(now = Date.now(), { max = 4 } = {}) {
     const resumed = [];
-    for (const [chatId, item] of Object.entries(limitResumes())) {
+    for (const [chatId, item] of Object.entries(limitResumes()).sort(([, a], [, b]) => Number(a?.at) - Number(b?.at))) {
+      if (resumed.length >= max) break;
       if (!(Number(item?.at) <= now) || active.has(chatId)) continue;
       clearLimitResume(chatId);
       const chat = store.getChat(chatId);
-      if (!ownerTyped(store, chat) || chat.archived || !autoContinue()) continue;
+      if (!resumable(chat) || !autoContinue()) continue;
       limitTries.set(chatId, (Number(item.tries) || 0) + 1);
       autoSending.add(chatId);
       try {
-        // A message that never reached the agent goes again as itself; otherwise «continue».
+        // A message that never reached the agent goes again as itself; otherwise «continue» — in
+        // brackets where nobody types (desk.mjs reads a bracketed line as the system's, not the owner's).
         if (kept.next(chatId) >= 0) startKept(chatId, kept.next(chatId));
-        else await api.send(chatId, { text: LIMIT_RESUME_TEXT });
+        else await api.send(chatId, { text: ownerTyped(store, chat) ? LIMIT_RESUME_TEXT : `[${LIMIT_RESUME_TEXT}]` });
         resumed.push(chatId);
         log.info?.(`[runner] chat ${chatId}: continued after the plan limit reset`);
       } catch (error) {
@@ -708,6 +728,37 @@ export function createRunner({
       }
     }
     return resumed;
+  }
+
+  // A kept message where nobody types («پیام نرسید» of a job's run, a colleague's mother chat, a
+  // turn the assistant started itself): sent again after KEPT_BACKOFF_MS, `max` chats per sweep so a
+  // backlog does not hit the engines at once. A job's run that a later run of the same job got past
+  // is let go instead. The owner's own chats wait for his «ارسال دوباره», as before.
+  const fromSomeoneElse = (message) => Boolean(message && typeof message === "object" && message.from && message.from.kind !== "owner_web");
+  function sweepKept(now = Date.now(), { max = 2 } = {}) {
+    const started = [];
+    const waiting = limitResumes();
+    for (const [key, list] of store.kvWithPrefix?.("kept:") || []) {
+      if (started.length >= max) break;
+      const chatId = key.slice(5);
+      const index = Array.isArray(list) ? list.findIndex((k) => k.fails < MAX_KEPT_RETRIES) : -1;
+      if (index < 0 || active.has(chatId) || chatId in waiting) continue;
+      const chat = store.getChat(chatId);
+      const item = list[index];
+      if (!chat || chat.archived || chat.sim || chat.parent_chat_id || chat.side_of) continue;
+      if (ownerTyped(store, chat) && !fromSomeoneElse(item.message)) continue;
+      const at = Number(item.at) || Date.parse(chat.updated_at) || 0;
+      if (now - at > KEPT_RETRY_MAX_AGE_MS) continue;
+      if (chat.job_id && store.listJobRuns?.(chat.job_id, 5).some((r) => r.chatId !== chatId && r.status === "finished" && Date.parse(r.startedAt) > at)) {
+        for (const k of list) api.dropKept(chatId, k.id);
+        store.appendEvent(chatId, null, "note", { text: tr("اجرای بعدی همین جاب انجام شد؛ این یکی دوباره فرستاده نمی‌شود.") });
+        continue;
+      }
+      if (now < at + KEPT_BACKOFF_MS[Math.min(item.fails, KEPT_BACKOFF_MS.length - 1)]) continue;
+      startKept(chatId, index);
+      started.push(chatId);
+    }
+    return started;
   }
 
   // Kept in memory only (never in the timeline): a guess about the owner, not something anyone said.
@@ -1230,7 +1281,7 @@ export function createRunner({
         if (keep && entry.leadNote && !store.getKv(NOTE_KEY(chatId))) store.setKv(NOTE_KEY(chatId), entry.leadNote);
         if (keep && entry.offerFallback) entry.offerFallback.keptId = entry.keptId || kept.list(chatId).at(-1)?.id || null;
         if (keep && entry.keptId) {
-          kept.update(chatId, entry.keptId, (k) => [{ ...k, fails: k.fails + 1 }]);
+          kept.update(chatId, entry.keptId, (k) => [{ ...k, fails: k.fails + 1, at: Date.now() }]);
           if (kept.list(chatId).find((k) => k.id === entry.keptId)?.fails === MAX_KEPT_RETRIES) {
             entry.keptGaveUp = true;
             emit("note", { text: tr("این پیام {n} بار بی‌جواب ماند؛ دیگر خودکار فرستاده نمی‌شود و پیام‌های تازه‌تر منتظرش نمی‌مانند. «دوباره» یا «حل شد» (یا «بستن») را بزنید.", { n: MAX_KEPT_RETRIES }) });
@@ -1249,7 +1300,7 @@ export function createRunner({
             markQueued(chatId, item.ids, "dropped");
           }
         }
-        if (entry.limitError) planLimitResume(chatId, entry.limitError, emit);
+        if (entry.limitError) planLimitResume(chatId, entry.limitError, emit, entry.provider);
         else if (!entry.retryOnFallback) limitTries.delete(chatId);
         // The chat got through: nothing is left to continue.
         if (status === "finished") clearLimitResume(chatId);
@@ -1789,6 +1840,35 @@ export function createRunner({
       limitTries.delete(chatId);
     },
     sweepLimitResumes,
+    sweepKept,
+    // The engine a chat waiting for a reset could go on with now, or null (the board's «use another model»).
+    fallbackOf(chatId) {
+      const chat = store.getChat(chatId);
+      const to = chat ? fallbackFor(chat) : null;
+      return to?.provider && to.provider !== runLabel(chat)?.provider ? to : null;
+    },
+    // «Use another model now»: every chat waiting for a reset that has another usable engine moves
+    // to it — as a yes on its plan-limit card would — and goes on now. The others keep waiting.
+    useFallbackNow() {
+      const all = limitResumes();
+      const moved = [];
+      for (const chatId of Object.keys(all)) {
+        const to = active.has(chatId) ? null : api.fallbackOf(chatId);
+        if (!to) continue;
+        const chat = store.getChat(chatId);
+        const from = runLabel(chat)?.provider || null;
+        const prior = store.getKv(FALLBACK_KEY(chatId));
+        const first = prior || { from: to.fromName || from, fromProvider: from, fromModel: chat.model ?? null, fromAgentId: chat.agent_id || null };
+        store.setKv(FALLBACK_KEY(chatId), { ...first, provider: to.provider, model: to.model });
+        store.updateChat(chatId, { model: `${to.provider}:${to.model}`, provider: to.provider });
+        store.setAgentId(chatId, null);
+        store.setKv(NOTE_KEY(chatId), { note: fallbackNote(to), provider: to.provider });
+        all[chatId].at = 0;
+        moved.push(chatId);
+      }
+      if (moved.length) store.setKv(LIMIT_RESUME_KEY, all);
+      return moved.length ? sweepLimitResumes() : Promise.resolve([]);
+    },
     // A plan limit reset was spent (claude-resets.mjs): every chat waiting for the reset goes now.
     resumeLimitedNow() {
       const all = limitResumes();

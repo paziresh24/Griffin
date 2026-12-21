@@ -54,5 +54,6 @@
   "لغو درخواست شد ولی SDK جواب نداد — محلی بسته شد": "Cancel was requested but the SDK didn't respond — closed locally",
   "{hours} ساعت منتظر جواب سؤال ماند — اجرا بسته شد؛ سؤال را می‌شود دوباره پرسید": "Waited {hours} hours for an answer to a question — the run was closed; the question can be asked again",
   "{minutes} دقیقه سکوت — قبل از لغو، تذکر ادامه تزریق شد": "{minutes} minutes of silence — a nudge to continue was sent before cancelling",
-  "{minutes} دقیقه بدون رویداد — گیرکرده فرض و لغو شد": "{minutes} minutes without events — assumed stuck and cancelled"
+  "{minutes} دقیقه بدون رویداد — گیرکرده فرض و لغو شد": "{minutes} minutes without events — assumed stuck and cancelled",
+  "اجرای بعدی همین جاب انجام شد؛ این یکی دوباره فرستاده نمی‌شود.": "A later run of this job went through; this one is not sent again."
 }

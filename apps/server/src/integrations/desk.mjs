@@ -675,6 +675,10 @@ export function createDesk({ store, runner, channelOf, accountChannel = () => nu
     if (markdownToPlain(body).length > MAX_TEXT) return { error: `too long (max ${MAX_TEXT} chars)` };
     if (!remove && body === entry.text) return { edited: true, id: Number(entry.id), unchanged: true };
     const reason = holdReason(chatId, mother);
+    if (reason === "owner_replied") {
+      turnOf(chatId).ownerAnswered = true;
+      return { held: true, reason, dropped: true };
+    }
     if (reason) {
       // Like a held send: the change waits for the owner as a draft he can apply.
       turnOf(chatId).held = true;
@@ -806,6 +810,12 @@ export function createDesk({ store, runner, channelOf, accountChannel = () => nu
     }
     const turn = turnOf(chatId);
     const reason = holdReason(chatId, mother);
+    // He answered them himself meanwhile: the draft is not a decision left to him (owner 2026-12-21);
+    // it stays in this chat's history (the tool call) and goes nowhere.
+    if (reason === "owner_replied") {
+      turn.ownerAnswered = true;
+      return { held: true, reason, dropped: true };
+    }
     if (reason) {
       turn.held = true;
       const item = addWaiting({ kind: "draft", reason, personId: mother.personId, name: mother.name, chatId, text: body, ...(replyTo ? { replyTo } : {}), integrationId: mother.integrationId, key: mother.key });
@@ -848,12 +858,20 @@ export function createDesk({ store, runner, channelOf, accountChannel = () => nu
       // What went out went out, even if the turn broke after it: no retry to send it twice.
       state = "sent";
       line = `${tr("فرستاد: «{text}»", { text: turn.sent.at(-1).slice(0, 80) })}${turn.sent.length > 1 ? ` ${tr("({n} پیام)", { n: num(turn.sent.length) })}` : ""}${turn.changed.length || turn.reacted?.length ? tr("؛ {changes}", { changes: [...turn.changed, ...(turn.reacted || [])].join(sep()) }) : ""}${status === "error" ? ` ${tr("— بعدش خطا: {error}", { error: String(error || "").slice(0, 120) })}` : ""}`;
+    } else if (status === "error" && store.getKv("limit-resume")?.[chatId]) {
+      // The engine's plan limit: the runner sends it again once the limit resets (runner.mjs
+      // planLimitResume) — the system's wait, not a card on the owner's board.
+      state = "waiting";
+      line = tr("سقف مصرف موتور پر بود؛ بعد از باز شدنش خودکار جواب می‌دهد");
+      dropFailed(chatId);
     } else if (status === "error") {
       state = "failed";
       line = `${tr("خطا: {error}", { error: String(error || tr("کار ناتمام ماند")).slice(0, 200) })}${turn.changed.length ? ` ${tr("(قبلش: {changes})", { changes: turn.changed.join(sep()) })}` : ""}`;
       // One failed item per chat: an engine that stays down does not pile them up.
       dropFailed(chatId);
       addWaiting({ kind: "failed", ...who, text: line, prompt, ...(from ? { from } : {}), integrationId: mother.integrationId, key: mother.key });
+    } else if (turn.ownerAnswered && !turn.held) {
+      line = tr("خودتان جواب داده بودید؛ پیش‌نویسش کنار رفت");
     } else if (turn.held) {
       state = "waiting";
       line = `${tr("پیش‌نویسی منتظر شماست")}${turn.changed.length ? ` (${turn.changed.join(sep())})` : ""}`;
