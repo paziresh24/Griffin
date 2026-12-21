@@ -208,5 +208,7 @@
   "Antigravity: سطح تلاش Executor": "Antigravity: Executor effort",
   "میزان تلاش مدل اجراکننده در Orchestrator. خالی یعنی پیش‌فرض agy.": "How much effort the Executor model puts in under the Orchestrator. Empty means agy's default.",
   "زبان پیش‌فرض نصب": "Install's default language",
-  "پیام‌های سرور و تلگرام، و صفحهٔ کسی که خودش زبانی انتخاب نکرده، به این زبان است. هر کس از منوی کاربر زبان خودش را عوض می‌کند. اولین راه‌اندازی از منطقهٔ زمانی سرور و زبان مرورگر تعیینش می‌کند.": "Server and Telegram messages, and the pages of anyone who hasn't picked a language, use this one. Everyone can switch their own from the user menu. First setup picks it from the server's time zone and the browser's language."
+  "پیام‌های سرور و تلگرام، و صفحهٔ کسی که خودش زبانی انتخاب نکرده، به این زبان است. هر کس از منوی کاربر زبان خودش را عوض می‌کند. اولین راه‌اندازی از منطقهٔ زمانی سرور و زبان مرورگر تعیینش می‌کند.": "Server and Telegram messages, and the pages of anyone who hasn't picked a language, use this one. Everyone can switch their own from the user menu. First setup picks it from the server's time zone and the browser's language.",
+  "دروازهٔ طراحی": "Design gate",
+  "وقتی ایجنت فایل‌های رابط کاربری را عوض می‌کند، کارش تمام نمی‌شود تا صفحه را در موبایل، تبلت و دسکتاپ با design_check بسنجد، FAILها را درست کند و یک بازبین مستقل (ترجیحاً مدلی از شرکت دیگر) آن را نقد کند. حداکثر سه دور در هر پیام؛ بعد مشکلات باز را صادقانه گزارش می‌کند.": "When the agent changes UI files, its work is not done until it measures the page on phone, tablet and desktop with design_check, fixes every FAIL, and an independent reviewer (preferably a model from another vendor) critiques it. At most three rounds per message; then it reports what is still open, honestly."
 }

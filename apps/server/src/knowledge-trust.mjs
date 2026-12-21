@@ -37,6 +37,9 @@ export const SAFE_TOOLS = Object.freeze([
   "jobs_delete", "jobs_run", "agent_tools_list", "agent_tools_enable",
   "agent_tools_disable", "agent_settings_get", "agent_settings_set", "list_agents",
   "repo_edit", "repo_write",
+  // The app's own and the owner's skills (skills.mjs); a reviewer model's verdict on screenshots. Not
+  // design_check: it runs a page, and the page's text is anyone's.
+  "skill", "design_critique",
   // Diagnostic reads of system state (audit 2026-12: they tainted every chat, and 0 of 606 notes were
   // auto-trusted). Their results are states, numbers, records and names the systems produce — not
   // someone's prose: cluster/pod/node state, metrics and dashboards' numbers, DNS/TLS answers, CDN and

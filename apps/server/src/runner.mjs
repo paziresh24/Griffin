@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { genv } from "./env.mjs";
 import { eventsFromUpdate } from "./updates.mjs";
 import { WAKE_TOOLS, followThroughNudge, leavesWorkOpen } from "./follow-through.mjs";
+import { DESIGN_GATE_ROUNDS, designGateNudge, mergeDesign, newDesignState, nextDesignRound, observeDesign } from "./design-gate.mjs";
 import { inertText, maskText } from "./redact.mjs";
 import { fileMeta, forEngine, isInline, keepOnDisk, mergeMessages, toSdkMessage } from "./attachments.mjs";
 import { expandSlash } from "./slash-commands.mjs";
@@ -220,6 +221,9 @@ export function createRunner({
   // once (follow-through.mjs); pendingWork(chatId) -> its delegated subtasks still owing a report.
   followThrough = () => false,
   pendingWork = () => 0,
+  // designGate(chat) -> true where a turn that edited UI files is sent on until design_check passes and
+  // design_critique ran after the last edit (design-gate.mjs; config DESIGN_GATE).
+  designGate = () => false,
   // ownerClaimCheck(chat, tail) -> { nudge, note } when the answer a colleague is about to get says
   // the owner was told or decides, and nothing reached him (owner-reach.mjs); null = deliver it.
   ownerClaimCheck = () => null,
@@ -345,6 +349,7 @@ export function createRunner({
 
   // The text after the turn's last tool call: what it closed on.
   function trackTail(entry, event) {
+    if (event.type === "tool.done") observeDesign((entry.design ||= newDesignState()), event, (designSeq += 1));
     if (event.type === "tool.started") {
       entry.tail = "";
       if (event.data?.name) (entry.turnTools ||= new Set()).add(String(event.data.name).replace(/^mcp:/, ""));
@@ -357,6 +362,11 @@ export function createRunner({
   // «جی پی تی خیلی متوقف میشه و کار رو تموم نمیکنه»).
   const nudged = new Set();
   const wakeRetried = new Set();
+  // The design gate's view of each chat since the owner's last message (design-gate.mjs), and how many
+  // times it already sent the chat on. designSeq orders tool calls across the runs of one message.
+  const designStates = new Map();
+  const designRounds = new Map();
+  let designSeq = 0;
   const runAccount = new Map(); // chatId -> the account its latest run started its process on
   // Decided BEFORE the turn's run.finished is written: a turn that goes on says so on that event
   // (continues: true), so messenger and push readers send one answer — the last turn's — instead of
@@ -379,6 +389,29 @@ export function createRunner({
     } catch {
       return false;
     }
+  }
+  // Like shouldFollowUp, decided before run.finished and never on a turn follow-through already sends on.
+  // The turn's tool calls join the chat's state first, whatever happens next (a retried or cut run's edits count).
+  function shouldDesignGate(chatId, entry, status, follow) {
+    const state = mergeDesign(designStates.get(chatId), entry.design);
+    designStates.set(chatId, state);
+    entry.design = null;
+    if (follow || status !== "finished" || entry.cancelRequested || stopping) return null;
+    if (entry.queue.length || kept.next(chatId) >= 0 || isBlocked(chatId)) return null;
+    const chat = store.getChat(chatId);
+    if (!chat || chat.archived || !designGate(chat)) return null;
+    return nextDesignRound(state, designRounds.get(chatId) || 0);
+  }
+  function designFollowUp(chatId, step) {
+    if (!step || stopping) return false;
+    designRounds.set(chatId, step.round);
+    store.appendEvent(chatId, null, "note", {
+      text: step.last
+        ? tr("بررسی طراحی بعد از {n} دور هنوز پاس نشده؛ از ایجنت خواستم مشکلات باز را صادقانه گزارش کند.", { n: num(DESIGN_GATE_ROUNDS) })
+        : tr("فایل‌های رابط کاربری عوض شد ولی بررسی طراحی پاس نشده بود؛ خودکار برای design_check و design_critique برگرداندمش (دور {round} از {n}).", { round: num(step.round), n: num(DESIGN_GATE_ROUNDS) }),
+    });
+    startRun(chatId, designGateNudge({ ...step, files: designStates.get(chatId)?.files || [] }));
+    return true;
   }
   function followUp(chatId, follow) {
     if (!follow || stopping || nudged.has(chatId)) return false;
@@ -418,18 +451,20 @@ export function createRunner({
     const cont = Boolean(entry.cut) && status === "cancelled";
     runq.save(chatId, cont ? entry.turn : null, entry.queue);
     const follow = shouldFollowUp(chatId, entry, status);
-    emit("run.finished", { status, ...(error ? { error } : cont ? { error: tr("به‌خاطر ری‌استارت سرور قطع شد — بعد از بالا آمدن ادامه می‌دهد") } : {}), ...(follow ? { continues: true } : {}) });
+    const design = shouldDesignGate(chatId, entry, status, follow);
+    emit("run.finished", { status, ...(error ? { error } : cont ? { error: tr("به‌خاطر ری‌استارت سرور قطع شد — بعد از بالا آمدن ادامه می‌دهد") } : {}), ...(follow || design ? { continues: true } : {}) });
     store.finishRun(chatId, entry.runId, status, error);
     active.delete(chatId);
     if (stopping) {
       if (cont || entry.queue.length) pending.add(chatId, cont);
       return;
     }
-    if (status === "finished" && !follow) Promise.resolve().then(() => onFinished(chatId)).catch(() => {});
+    if (status === "finished" && !follow && !design) Promise.resolve().then(() => onFinished(chatId)).catch(() => {});
     // The account that just served a whole turn is alive: its stale «limited» mark goes (2026-12-03 —
     // Antigravity accounts stayed marked limited until a reset hours away while answering fine).
     if (status === "finished") try { onTurnServed(entry.provider, entry.model); } catch {}
     if (followUp(chatId, follow)) return;
+    if (designFollowUp(chatId, design)) return;
     const refused = wakeRefused(chatId, entry, result, status, emit);
     if (refused && !entry.queue.length && kept.next(chatId) < 0) {
       emit("note", { text: tr("نوبت خودکار این چت بی‌جواب ماند؛ دوباره راهش انداختم تا کار متوقف نماند.") });
@@ -1305,13 +1340,14 @@ export function createRunner({
         if (status === "finished") clearLimitResume(chatId);
         const retrying = Boolean(entry.retryOnFallback && !stopping);
         entry.follow = !retrying && shouldFollowUp(chatId, entry, status);
+        entry.designStep = shouldDesignGate(chatId, entry, status, entry.follow || retrying);
         // retrying / continues: another run of the same turn starts right after this one (a fallback/hop/fresh
         // session, or a follow-through turn). Readers that act on a turn's end wait for the final run.finished.
         emit("run.finished", {
           status,
           ...(error ? { error } : {}),
           ...(keep ? { undelivered: true } : {}),
-          ...(entry.follow ? { continues: true } : {}),
+          ...(entry.follow || entry.designStep ? { continues: true } : {}),
           ...(retrying ? { retrying: true } : {}),
         });
         store.finishRun(chatId, runId, status, error);
@@ -1358,7 +1394,7 @@ export function createRunner({
       }
       return;
     }
-    if (status === "finished" && !entry.follow) {
+    if (status === "finished" && !entry.follow && !entry.designStep) {
       Promise.resolve().then(() => onFinished(chatId)).catch(() => {});
       // Plain Anthropic Claude emits its own prompt_suggestion frame right after the result; every other
       // engine (OpenAI, Codex, Antigravity/Gemini, OpenCode, GLM, custom endpoints, Qoder, Cursor, ACP)
@@ -1384,6 +1420,7 @@ export function createRunner({
     // Antigravity accounts stayed marked limited until a reset hours away while answering fine).
     if (status === "finished") try { onTurnServed(entry.provider, entry.model); } catch {}
     if (followUp(chatId, entry.follow)) return;
+    if (designFollowUp(chatId, entry.designStep)) return;
     // Everything that queued up during the run goes in as ONE turn: separate turns answered each
     // stale message on its own (a colleague got three replies in a minute, 2026-09-25).
     const queued = entry.queue.splice(0);
@@ -1494,6 +1531,8 @@ export function createRunner({
     async send(chatId, { text, images = [], files = [], intent = "send", clientId = null, from = null, ownerText = false, note = "" }) {
       nudged.delete(chatId);
       wakeRetried.delete(chatId);
+      designStates.delete(chatId);
+      designRounds.delete(chatId);
       const current = active.get(chatId);
       let effective = intent;
       if (current && effective === "send" && isSoftBusy(chatId)) effective = "queue";

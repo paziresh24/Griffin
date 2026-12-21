@@ -95,6 +95,7 @@ export const CONFIG_SCHEMA = [
   { key: "PREVIEW_RUNNER", label: "پیش‌نمایش‌ها کجا اجرا شوند: auto = سندباکس، مگر نصب روی هاست باشد و سندباکس نداشته باشد (آن‌وقت روی خود ماشین با همان کاربر نصب)؛ sandbox = همیشه سندباکس؛ local = همیشه روی خود ماشین. بعد از ری‌استارت اعمال می‌شود", options: ["auto", "sandbox", "local"], live: false },
   { key: "PREVIEW_IDLE_HOURS", label: "پیش‌نمایش بعد از چند ساعت بی‌بازدید خاموش شود (پیش‌فرض ۲۴). بعد از ری‌استارت اعمال می‌شود", live: false },
   { key: "BROWSER", label: "مرورگر واقعی برای ایجنت‌ها: Chromium با Playwright در سندباکس، برای تست سایت‌ها و کار با پنل‌هایی که API ندارند (ابزارهای browser_*؛ پیش‌فرض روشن)", options: ["on", "off"], live: true },
+  { key: "DESIGN_GATE", label: "دروازهٔ طراحی: نوبتی که فایل رابط کاربری (jsx/tsx/vue/svelte/css/html) را عوض کرد تمام نمی‌شود تا design_check بدون FAIL و بعد design_critique (بازبین مستقل) اجرا شود؛ حداکثر سه دور در هر پیام شما و بعد گزارش صادقانهٔ مشکلات باز (پیش‌فرض روشن)", options: ["on", "off"], live: true },
   { key: "LIVE_BROWSER", label: "مرورگر زندهٔ سرور: چت‌های خود شما به‌جای مرورگر بی‌صفحه یک Chrome مشترک با صفحه‌نمایش در سندباکس دارند که از «مرورگر سرور» زنده می‌بینید و با آن کار می‌کنید؛ لاگین‌هایش می‌ماند. چت همکاران جدا می‌ماند (پیش‌فرض خاموش)", options: ["off", "on"], live: true },
   { key: "LIVE_BROWSER_PROXY", label: "پراکسی مرورگر زنده برای سایت‌های فیلترشده، مثل http://host:port یا socks5://host:port (خالی = مستقیم با IP سرور)", live: true },
   { key: "LIVE_BROWSER_SIZE", label: "اندازهٔ صفحهٔ مرورگر زنده، مثل 1440x900", live: true },

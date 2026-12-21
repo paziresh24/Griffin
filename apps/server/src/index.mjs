@@ -24,6 +24,10 @@ import { DEFAULT_TZ } from "./jobs/cron.mjs";
 import { brokerPaths, claudeCodeOptions, createOwnerJobs, jobWriterOf, migrateJobModes, OWNER_JOBS_FLAG, freeShell, runAccess } from "./jobs/owner-jobs.mjs";
 import { createVisualizer, VISUALIZE_TOOL } from "./charts.mjs";
 import { createShowMedia, SHOW_MEDIA_TOOL } from "./media.mjs";
+import { SKILL_TOOL, installBundledSkills, listSkills, skillTool, skillsPromptBlock } from "./skills.mjs";
+import { DESIGN_CHECK_TOOL, designCheckTool } from "./design-check.mjs";
+import { DESIGN_CRITIQUE_TOOL, designCritiqueTool } from "./design-critique.mjs";
+import { loadPlaywright } from "./gemini-browser.mjs";
 import { createEngineIcon } from "./engine-icon.mjs";
 import { createGeminiWebSidecars, findBinary as findGeminiWebBinary, portOfBaseUrl as geminiWebPort, nextPort as geminiWebNextPort, geminiWebBaseUrl, cookieProblem as geminiWebCookieProblem, authUserOf as geminiWebAuthUser, GEMINI_WEB_PRESET, GEMINI_WEB2API_PRESET, GEMINI_WEB3_PRESET, isGeminiWebPreset, findWeb2apiDir, findChromium } from "./gemini-web.mjs";
 import { createPreviews, localExec, previewIdleMs, previewRunsLocal } from "./previews.mjs";
@@ -385,6 +389,19 @@ const toolSource = createToolSource({
 const mcpServers = createMcpServers();
 const REPOS_ROOT = path.resolve(genv("REPOS_ROOT", path.join(WORKSPACE, "repos")));
 let hasBookingRepoAccess = false;
+// The app's own skills (apps/server/skills) where Claude Code reads skills, a person's own of the same name
+// winning (skills.mjs); every Claude account folder links that skills folder (an older login made before it
+// existed gets the link now).
+const USER_SKILLS_DIR = path.join(mainConfigDir(), "skills");
+try {
+  installBundledSkills({ userDir: USER_SKILLS_DIR });
+  for (const id of fs.existsSync(path.join(DATA, "claude-accounts")) ? fs.readdirSync(path.join(DATA, "claude-accounts")) : []) {
+    const dir = accountLoginDir(DATA, id);
+    if (dir) linkSharedEntries({ dir, main: mainConfigDir(), names: ["skills"] });
+  }
+} catch (error) {
+  console.error("bundled skills:", error?.message || error);
+}
 
 // touching the core: agents, tools, pages. Which ones are on is the MODULES config key; empty = none.
 const modules = await createModuleHost({
@@ -580,13 +597,14 @@ const visualizer = createVisualizer({
 
 // The OpenAI-compatible half of an engine: a plain chat completion. The error body is kept — Z.ai's
 // plan/credit/auth codes live in it, and the marks below read them.
-async function chatCompletion({ baseUrl, key, model, prompt, effort = null, timeoutMs = 30_000 }) {
+// images: [{ data: base64, mimeType }] go in as image_url parts (design_critique); without them the content stays a string.
+async function chatCompletion({ baseUrl, key, model, prompt, effort = null, timeoutMs = 30_000, images = [] }) {
   const res = await fetch(`${String(baseUrl || "").replace(/\/+$/, "")}/chat/completions`, {
     method: "POST",
     headers: { "content-type": "application/json", authorization: `Bearer ${key}` },
     body: JSON.stringify({
       ...(model ? { model } : {}),
-      messages: [{ role: "user", content: prompt }],
+      messages: [{ role: "user", content: images.length ? [...images.map((i) => ({ type: "image_url", image_url: { url: `data:${i.mimeType || "image/png"};base64,${i.data}` } })), { type: "text", text: prompt }] : prompt }],
       ...(effort ? { reasoning_effort: effort } : {}),
     }),
     signal: AbortSignal.timeout(timeoutMs),
@@ -612,7 +630,7 @@ function helperEngineOf(id) {
       family: "claude",
       label: "Claude",
       directHttp: false,
-      call: (prompt, model, effort = "low", timeoutMs) => claudeOneShot({ apiKey: key, model: model || "sonnet", prompt, effort, egress, timeoutMs }),
+      call: (prompt, model, effort = "low", timeoutMs, images = []) => claudeOneShot({ apiKey: key, model: model || "sonnet", prompt, effort, egress, timeoutMs, images }),
     };
   }
   const endpoint = claudeEndpoint(id);
@@ -624,7 +642,7 @@ function helperEngineOf(id) {
       family: endpoint.id,
       label: endpoint.label,
       directHttp: true,
-      call: (prompt, model, wanted, timeoutMs) => chatCompletion({ baseUrl, key, model, prompt, effort: ZAI_EFFORT[wanted] ?? null, timeoutMs }),
+      call: (prompt, model, wanted, timeoutMs, images = []) => chatCompletion({ baseUrl, key, model, prompt, effort: ZAI_EFFORT[wanted] ?? null, timeoutMs, images }),
     };
   }
   if (kindOf(id) !== PROVIDER_OPENAI || planAccount(id)) return null;
@@ -639,7 +657,7 @@ function helperEngineOf(id) {
     family: HELPER_MODELS[preset?.id] ? preset.id : "openai",
     label: preset?.label || id,
     directHttp: true,
-    call: (prompt, m, wanted, timeoutMs) => chatCompletion({ baseUrl, key, model: m || model, prompt, effort: effort ? wanted || "low" : null, timeoutMs }),
+    call: (prompt, m, wanted, timeoutMs, images = []) => chatCompletion({ baseUrl, key, model: m || model, prompt, effort: effort ? wanted || "low" : null, timeoutMs, images }),
   };
 }
 
@@ -836,6 +854,26 @@ async function suggestNextPrompt({ userText, assistantText }) {
   ].join("\n");
   const raw = await helperText(prompt, { task: "suggest", timeoutMs: 16_000 });
   return cleanSuggestedPrompt(raw);
+}
+
+// design_critique's reviewer (design-critique.mjs): an account of another vendor than the chat's own engine
+// first — the critic should not share the builder's habits — then the same vendor, in a fresh context. Only
+// accounts that answer a one-shot question (helperEngineList) and take images; null when none answers.
+async function critiqueAsk(chat, prompt, images) {
+  const route = runModel(chat).provider;
+  const own = helperEngineOf(route)?.family || kindOf(route);
+  const engines = helperEngineList();
+  const until = Date.now() + 180_000;
+  for (const e of [...engines.filter((x) => x.family !== own), ...engines.filter((x) => x.family === own)]) {
+    if (Date.now() > until - 5_000) break;
+    try {
+      const text = String((await e.call(prompt, null, "medium", Math.min(120_000, until - Date.now()), images)) || "").trim();
+      if (text) return { text, reviewer: `${e.label} (${e.id})`, sameVendor: e.family === own };
+    } catch (error) {
+      markHelperFailure(e.id, error);
+    }
+  }
+  return null;
 }
 
 // The two change reviewers (review.mjs): two vendors when two can answer, two models of one family
@@ -2977,6 +3015,10 @@ const runner = createRunner({
   // subtask or a colleague's request (their answer is taken at the first run's end), nor Telegram
   // mothers, jobs or the ops room.
   followThrough: (chat) => !chat.side_of && !chat.job_id && !chat.parent_chat_id && chat.caller === "owner",
+  // A turn that changed UI files goes on until design_check passes and design_critique ran (design-gate.mjs):
+  // the owner's chains and a member's own, sub-chats included; not jobs (nobody reads them live), not a consult
+  // (it never edits). Config DESIGN_GATE=off turns it off.
+  designGate: (chat) => genv("DESIGN_GATE", "on") !== "off" && !chat.job_id && !consultOf(store, chat.id) && /^(owner$|user:)/.test(rootCallerOf(store, chat)),
   // The answer a colleague's agent (or a colleague's thread) receives may not say the owner was told,
   // or leave a decision with him, unless this conversation reached him (owner-reach.mjs). A mother
   // chat's text is a report to him, never sent: its send_to_person is checked instead (desk.mjs), and
@@ -3539,6 +3581,17 @@ const runner = createRunner({
     // The chat's plan (chat-plan.mjs): only where he is there to approve it.
     if (offersPlan(chat, { rootCaller, unattended })) filtered[PLAN_TOOL] = chatPlanTool({ store, chatId: chat.id });
     filtered.later = laterTool({ store, chatId: chat.id });
+    // Skills for every engine (skills.mjs): the owner's own Claude skills only in his chains, the bundled ones everywhere.
+    filtered[SKILL_TOOL] = skillTool({ userDir: access.asOwner ? USER_SKILLS_DIR : null });
+    // The design process (design-check.mjs, design-critique.mjs): where someone builds UI — the owner's chains,
+    // and a member's own chat, which opens only files of the member's folder.
+    const designMember = userIdFromCaller(rootCaller);
+    if (access.asOwner || designMember) {
+      const designRoots = designMember ? [path.join(WORKSPACE, "users", designMember)] : [WORKSPACE, REPOS_ROOT];
+      const outRoot = path.join(DATA, "design-check");
+      filtered[DESIGN_CHECK_TOOL] = designCheckTool({ store, chatId: chat.id, roots: designRoots, outRoot, loadChromium: loadPlaywright, chromiumPath: findChromium() });
+      filtered[DESIGN_CRITIQUE_TOOL] = designCritiqueTool({ store, chatId: chat.id, roots: designRoots, outRoot, ask: (prompt, images) => critiqueAsk(chat, prompt, images) });
+    }
     if (offersOwnerTask(ownerJob ? { rootCaller: "owner", unattended: false } : { rootCaller, unattended })) filtered[OWNER_TASK_TOOL] = ownerTaskTool({ store, chatId: rootChatId, askedIn: chat.id, agent });
 
 
@@ -3843,6 +3896,8 @@ const runner = createRunner({
     const rules =
       buildRules({ ...ruleOptions, knowledgeRoot: null }) +
       sharedContext +
+      // Claude Code lists its skills by itself; every other engine reads them through `skill`.
+      (!usingClaudeCode && SKILL_TOOL in filtered ? skillsPromptBlock(listSkills({ userDir: access.asOwner ? USER_SKILLS_DIR : null })) : "") +
       (mother ? motherContext(mother.name) : desk ? globalContext() : "") +
       (inboxChat ? INBOX_PROMPT : "") +
       (RUN_WORKERS_TOOL in filtered ? ORCHESTRATOR_NOTE : "") +

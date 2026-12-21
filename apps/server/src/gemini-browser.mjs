@@ -196,7 +196,7 @@ export function startRelay(proxy) {
 }
 
 // ── the browser session ───────────────────────────────────────────────────────────────────────────────────────────
-async function loadPlaywright(env = process.env) {
+export async function loadPlaywright(env = process.env) {
   const candidates = [env.PLAYWRIGHT_CORE_PATH, "playwright-core", "/root/.griffin/browser/node_modules/playwright-core"].filter(Boolean);
   let last;
   for (const c of candidates) {

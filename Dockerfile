@@ -152,6 +152,8 @@ COPY apps/server/package.json apps/server/BUILD_COMMI[T] apps/server/CHANGELOG.j
 COPY packages/timeline/src packages/timeline/src
 COPY apps/server/src apps/server/src
 COPY apps/server/assets apps/server/assets
+# The app's own skills (skills.mjs): copied into the Claude config's skills/ at start, read by every engine's `skill` tool.
+COPY apps/server/skills apps/server/skills
 # Scenario evals: docker exec griffin-app-1 node apps/server/scripts/eval.mjs
 COPY apps/server/scripts apps/server/scripts
 # Modules (modules/<id>/, docs/modules.md): loaded from /app/modules by the module host.
