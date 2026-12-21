@@ -29,3 +29,17 @@ export function planModeRefusal(toolName, input = {}, mcpPrefix) {
   // Bash, Write, Edit, NotebookEdit, KillShell, and the owner's own MCP servers (what they do is unknown).
   return why;
 }
+
+// Enforce plan permission before a tool leaves Griffin, including on CLI/MCP adapters.
+export function guardPlanTools(tools) {
+  return Object.fromEntries(Object.entries(tools).map(([name, def]) => {
+    if (typeof def?.execute !== "function") return [name, def];
+    // The owner's own MCP servers (mcp__<server>__<tool>) are unknown, as on Claude: refused.
+    const local = ["Bash", "Write", "Edit", "Read", "Glob", "Grep"].includes(name) || name.startsWith("mcp__");
+    return [name, { ...def, async execute(args, ctx) {
+      const reason = local ? planModeRefusal(name, args) : planModeRefusal("griffin:" + name, args, "griffin:");
+      if (reason) return { isError: true, content: [{ type: "text", text: reason }] };
+      return def.execute(args, ctx);
+    } }];
+  }));
+}

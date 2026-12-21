@@ -50,7 +50,6 @@ import { promptSha, publicSuggestion, setSideAllowEdits, settleSuggestion, sideA
 import { fitPdfBudget, MAX_FILES, notePdfs, parseFiles, pdfKey, unnotePdfs } from "./attachments.mjs";
 import { noteOwnerOrder, ownerLabel } from "./guard.mjs";
 import { isReminder, reminderMessage } from "./later.mjs";
-import { runsFree } from "./providers/claude.mjs";
 import { buildPrompt, parseAnswer, wordFallback, DIGEST_CHATS, MAX_PICKS } from "./describe-search.mjs";
 
 // A chat's mode: «agent» and «plan», and for Claude the permission modes of providers/claude.mjs.
@@ -1019,10 +1018,7 @@ export function createApp({ store, runner, heldToDefaults = () => false, modelUn
       if (ok.model || ok.effort) store.setKv(heavyKey(chat.id), ok);
       else store.deleteKv(heavyKey(chat.id));
     }
-    if ("runsOn" in body && !c.get?.("authUser")) {
-      if (body.runsOn !== null && !RUNS_ON.includes(body.runsOn)) return c.json({ error: "runsOn: host, container or null" }, 400);
-      patch.runsOn = body.runsOn;
-    }
+    if ("runsOn" in body) return c.json({ error: "Use the chat mode to select access" }, 400);
     // Fast mode (Claude, Opus only, billed from extra usage): the chat's switch, from its next run.
     if (typeof body.fast === "boolean" && ownerTyped(store, chat)) {
       setFastWanted(store, chat.id, body.fast);
@@ -2033,8 +2029,6 @@ function runStatusOf(store, chat) {
   return typeof at === "string" && at > (chat.run_started_at || "") ? "resolved" : status;
 }
 
-const RUNS_ON = ["host", "container"];
-const placeable = (chat) => genv("CLAUDE_CODE", "on") === "on" && Boolean(genv("CLAUDE_HOST_TARGET", "")) && (chat.caller || "owner") === "owner" && !chat.parent_chat_id && !chat.job_id && !chat.side_of && !chat.sim;
 function publicChat(store, chat, children = null) {
   if (!chat) return null;
   const agentId = chat.agent || DEFAULT_AGENT;
@@ -2048,8 +2042,6 @@ function publicChat(store, chat, children = null) {
     title: chat.title,
     model: shown.model,
     effort: shown.effort,
-    // Where its full Claude Code runs (config CLAUDE_HOST): only the owner's own chats have a terminal to place.
-    ...(placeable(chat) ? { runsOn: { chosen: chat.runs_on || null, default: genv("CLAUDE_HOST", "off") === "off" ? "container" : "host", ...(runsFree(chat.mode) ? { bypass: true } : {}) } } : {}),
     mode: chat.mode,
     agent: agentId,
     provider,

@@ -845,7 +845,7 @@ export function createRunner({
   const grantLive = (chat) => fullAccessLive(store, chat.parent_chat_id ? store.rootChatId?.(chat.id) || chat.id : chat.id);
   // The mode itself, not «agent or auto»: «خودکار» (auto) runs without asking (ownerBypass in index.mjs), so
   // an agent made under «agent» kept asking after the switch, and one made under «auto» kept not asking.
-  const placement = (chat) => `${chat.runs_on || ""}|${genv("CLAUDE_HOST", "off")}|${chat.mode || "agent"}|${chat.repo || ""}|${Boolean(shellHeld(chat))}|${grantLive(chat)}`;
+  const placement = (chat) => `${store.getChat(store.rootChatId?.(chat.id) || chat.id)?.mode || "agent"}|${genv("CLAUDE_HOST", "off")}|${chat.mode || "agent"}|${chat.repo || ""}|${Boolean(shellHeld(chat))}|${grantLive(chat)}`;
   // The account that made a session: a session id must never be resumed under another account or engine
   // (e.g. handing Claude's session UUID to Antigravity ACP or vice versa threw «No conversation found with session ID»).
   const SESSION_OWNER = (chatId) => `session-owner:${chatId}`;
@@ -910,8 +910,7 @@ export function createRunner({
     usedAt.set(chat.id, Date.now());
     if (forceFresh) return createFresh(chat);
     const cached = chat.agent_id ? agents.get(agentKey(chat, chat.agent_id)) : null;
-    // An agent keeps the options it was made with: one made for the other side (host / container,
-    // the chat's menu or config CLAUDE_HOST) is replaced, the session resumes on the new side.
+    // Rebuild cached permissions when the chat or its root changes mode.
     const currentProvider = sdkFor(chat);
     // A resumed MCP bridge must get this turn's grants and tool handlers, even when placement is unchanged.
     if (cached && !currentProvider?.refreshToolsPerTurn && madeBy.get(cached) === currentProvider && placedAs.get(cached) === placement(chat) && sessionOwnerOk(chat)) return cached;

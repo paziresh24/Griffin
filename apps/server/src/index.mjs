@@ -127,7 +127,8 @@ import { brokerRequest, createToolSource } from "./tools.mjs";
 import { DEFAULT_AGENT } from "./agents/registry.mjs";
 import { seedPackAgents } from "./agents/import.mjs";
 import { griffinStatePaths } from "./providers/state-guard.mjs";
-import { hostTarget, runsOnHost } from "./providers/host-spawn.mjs";
+import { guardPlanTools } from "./providers/plan-mode-guard.mjs";
+import { hostTarget, ownerHost, runsOnHost } from "./providers/host-spawn.mjs";
 import { instructionPathsFor } from "./chat-origin.mjs";
 import { createModuleHost } from "./modules/host.mjs";
 import { filterToolsByProfile, publicProfile, rootCallerOf, rootChatOf, APP_TOOL_NAMES, CALLER_LABELS, SELF_MGMT_TOOLS, unique as uniqueTools } from "./agents/profiles.mjs";
@@ -158,7 +159,7 @@ import {
   setAccounts,
 } from "./providers/index.mjs";
 import { QODER_MODELS, stopQoderDaemon, stopAllQoderDaemons } from "./providers/qoder.mjs";
-import { effortOf, splitModel, ACCOUNT_ID, KINDS } from "./providers/ids.mjs";
+import { interactiveProfile, effortOf, splitModel, ACCOUNT_ID, KINDS } from "./providers/ids.mjs";
 import { OPENCODE_CLI_MARKER } from "./providers/opencode.mjs";
 import { createGoogleUltraAuth, GOOGLE_ULTRA_PLAN } from "./providers/opencode-google.mjs";
 import { clientHeadersFor } from "./provider-headers.mjs";
@@ -1324,9 +1325,8 @@ function buildProviders() {
       const plan = planAccount(id);
       const preset = kind === PROVIDER_OPENAI ? openaiPresetOf(id, config) : null;
       const securityProfile = securityProfileOf({ id, kind, config });
-      // A fallback pool is a list of *other* gateways the same messages and tool output go to, so it is
-      // allowed only on an isolated engine: on a trusted one it silently ships its context (and any
-      // secret in it) to a public free endpoint.
+      // Pool eligibility is an account setting. A failover keeps the run's tool permissions
+      // and may forward its messages and tool output to another gateway.
       const fallbackPool = !plan && kind === PROVIDER_OPENAI && securityProfile === SECURITY_ISOLATED ? poolEndpointsFor(id, config) : [];
       const baseUrl = plan ? plan.baseUrl : config.baseUrl ?? (base && kind === PROVIDER_OPENAI ? genv("OPENAI_BASE_URL", "") : preset?.baseUrl || "");
       return {
@@ -2149,18 +2149,21 @@ function chatRoute(chat) {
     ...(activeRun ? { activeRun } : {}),
   };
 }
-// The security profile a chat's run really has. The engine's own profile is its default; the chat's
-// mode is what grants more (owner 2026-12-07: the five modes ARE the access, no separate
-// isolated/trusted switch): «بدون پرسیدن» in the owner's own chat that holds no one else's words
-// lifts an isolated engine to full access. A keyless public gateway (allowAnonymous) and a
-// colleague's or job's chain never get lifted.
-function effectiveProfile(chat, provider, { rootCaller = "owner", held = false } = {}) {
+// Account defaults apply outside attended owner chats, including for anonymous and pooled accounts.
+function effectiveProfile(chat, provider, { rootCaller = "owner", held = false, unattended = false } = {}) {
   const config = providerConfig(provider);
   const base = securityProfileOf({ id: provider, kind: kindOf(provider), config });
-  if (base !== SECURITY_ISOLATED) return base;
-  if (config?.allowAnonymous || config?.plan === "mimo") return base;
-  return rootCaller === "owner" && !held && (chat?.mode || "agent") === "agent" ? SECURITY_TRUSTED : base;
+  const root = store.getChat(store.rootChatId(chat.id)) || chat;
+  return interactiveProfile(base, {
+    rootCaller, held, unattended: unattended || Boolean(chat.job_id || chat.sim || root.job_id || root.sim),
+    mode: root.mode,
+    picked: (splitModel(chat.model)?.provider || chat.provider) === provider,
+    shared: Boolean(config?.allowAnonymous || config?.plan === "mimo" || config?.fallbackEndpoints?.length),
+  });
 }
+const MEMBER_FILE_TOOLS = ["Read", "Write", "Edit", "Glob", "Grep"];
+// The account itself, whatever the chat: a host shell (the owner's credentials) only ever goes to a trusted one.
+const accountIsolated = (provider) => securityProfileOf({ id: provider, kind: kindOf(provider), config: providerConfig(provider) }) === SECURITY_ISOLATED;
 // A chat that holds someone else's words cannot run «بدون پرسیدن»/«خودکار» (ownerBypass), so its
 // mode really moves to «دستی» and the menu says so, with the way back (owner 2026-12-06). It happens
 // once: after the person has set the mode himself (mode-user:) it never moves by itself again.
@@ -2187,16 +2190,14 @@ function chatAccess(chat) {
   const heldNow = chatTrust.heldReason(chat.id);
   const profile = effectiveProfile(chat, provider, { rootCaller: chat.caller || "owner", held: Boolean(heldNow) });
   const isolated = profile === SECURITY_ISOLATED;
-  const claude = kind === PROVIDER_CLAUDE;
   const mode = chat.mode || "agent";
   const held = chatTrust.heldReason(chat.id);
   const notes = [];
   if (route.why) notes.push({ key: "rerouted", level: "warn", text: tr("{why}؛ الان روی {account}{model} کار می‌کند", { why: route.why, account: accountName(provider), model: route.run?.model ? ` · ${route.run.model}` : "" }) });
-  if (isolated) notes.push({ key: "isolated", level: "warn", text: tr("این موتور به‌طور پیش‌فرض ایزوله است (شل، فایل‌های بیرون چت و ابزارهای زیرساخت بسته)؛ با حالت «بدون پرسیدن» دسترسی کامل می‌گیرد") });
+  if (isolated) notes.push({ key: "isolated", level: "warn", text: tr("در این اجرا شل، فایل‌های بیرون گفتگو و ابزارهای زیرساخت در دسترس نیستند.") });
   const auto = store.getKv(`mode-auto:${chat.id}`);
   if (held) notes.push({ key: "shell_held", level: "warn", text: tr("شل بسته است چون {reason}", { reason: held }) });
   if (auto && mode === "ask") notes.push({ key: "mode_auto", level: "warn", text: auto.from === "agent" ? tr("حالت خودکار از «بدون پرسیدن» به «دستی» رفت چون {reason}", { reason: auto.why }) : tr("حالت خودکار از «خودکار» به «دستی» رفت چون {reason}", { reason: auto.why }) });
-  if (!claude && ["ask", "edits"].includes(mode)) notes.push({ key: "asks_claude_only", level: "info", text: tr("حالت‌های پرسشی فقط روی Claude کار می‌کنند؛ روی این موتور مثل «بدون پرسیدن» اجرا می‌شود") });
   return {
     mode,
     engine: { id: provider, label: accountName(provider), model: route.run?.model || null, kind, profile },
@@ -3672,33 +3673,53 @@ const runner = createRunner({
     const workDir = repoContext?.dir || memberWorkspace || cwd;
     // One memory per repo, not per worktree (shared-memory.mjs).
     if (repoContext?.repo) linkSharedMemory({ configDir: mainConfigDir(), workDir, repoDir: path.join(REPOS_ROOT, repoContext.repo) });
-    // Nor in his chat that holds someone else's message (othersHeld) — unless the chat is on «بدون
-    // پرسیدن»: then every attended chat across all engines gets the full shell (owner-jobs.mjs freeShell).
-    const isClaudeProvider = kindOf(runModel(chat).provider) === PROVIDER_CLAUDE;
-    const shellFree = freeShell({ provider: kindOf(runModel(chat).provider), unattended, desk, inboxChat, rootCaller, rootMode: store.getChat(rootChatId)?.mode, fullGrant });
-    const fileAccess = shellFree && !readOnlySide
+    // Resolve the root and run policy before granting native or bridged tools.
+    const runRoute = runModel(chat);
+    const rootChat = store.getChat(rootChatId) || chat;
+    const runSecurityProfile = effectiveProfile(chat, runRoute.provider, {
+      rootCaller, held: othersHeld, unattended: unattended || desk || inboxChat || readOnlySide || rootChat.sim || buildChat,
+    });
+    const isIsolatedRun = runSecurityProfile === SECURITY_ISOLATED;
+    const shellFree = freeShell({ unattended, desk, inboxChat, rootCaller, rootMode: rootChat.mode, fullGrant });
+    const fileAccess = isIsolatedRun || othersHeld ? null : shellFree && !readOnlySide
       ? { read: ["/"], write: ["/"], deny: [], unrestricted: true }
       : access.asOwner && !desk && !inboxChat && !othersHeld
       ? ownerBypass && !readOnlySide
         ? { read: ["/"], write: ["/"], deny: [], unrestricted: true }
         : { read: [WORKSPACE], write: readOnlySide ? [] : [workDir], deny: [KNOWLEDGE_ROOT, path.join(workDir, ".git"), ...[".cursor", ".claude", ".griffin-openai-sessions", "CLAUDE.md"].map((name) => path.join(cwd, name))] }
       : null;
-    // Config CLAUDE_HOST: the owner's full Claude Code runs on the host (providers/host-spawn.mjs). There
-    // the data folder is GRIFFIN_CLAUDE_HOST_DATA (the host path of /data), so the guards protect that.
-    // Non-Claude engines run inside the app container, so their state guard always protects container DATA.
-    const onHost = isClaudeProvider && runsOnHost({ claudeCode: Boolean(fileAccess) && genv("CLAUDE_CODE", "on") === "on", ownerJob, mode: genv("CLAUDE_HOST", "off"), chosen: chat.runs_on, bypass: runsFree(chat.mode) && Boolean(hostTarget()) });
+    const target = hostTarget();
+    const shell = Boolean(fileAccess) && !readOnlySide && !buildChat && genv("CLAUDE_CODE", "on") === "on";
+    const hostGates = {
+      rootCaller, unattended, held: othersHeld, readOnly: readOnlySide,
+      isolated: isIsolatedRun || accountIsolated(runRoute.provider), desk, inbox: inboxChat, simulation: rootChat.sim, shell, target,
+    };
+    const hostShell = ownerHost({ ...hostGates, mode: rootChat.mode }) && runsFree(chat.mode);
+    // Native Claude moves its process to the host. Every other engine keeps Griffin's Bash in the container:
+    // a host Bash transport would plug in here (createLocalTools runShellCommand) once the host's forced
+    // command accepts a Bash request; the gates above already decide who may have it.
+    const nativeClaude = kindOf(runRoute.provider) === PROVIDER_CLAUDE;
+    // Claude as on main: config CLAUDE_HOST (owner | owner+jobs) also places his Claude chats in the asking
+    // modes, but only through the same gates (his own attended, unheld chat on a trusted account) or his job.
+    const onHost = nativeClaude
+      ? runsOnHost({ claudeCode: shell, ownerJob, mode: genv("CLAUDE_HOST", "off"), bypass: hostShell }) &&
+        (Boolean(ownerJob) || ownerHost({ ...hostGates, mode: "agent", target: target || true }))
+      : false;
+    // On the host the data folder is GRIFFIN_CLAUDE_HOST_DATA (the host path of /data), so the guards protect
+    // that; everything else runs in the container and its guards protect container DATA.
     const runData = (onHost && genv("CLAUDE_HOST_DATA", "")) || DATA;
-    const claudeCode = claudeCodeOptions({ fileAccess, claudeCodeOn: !readOnlySide && genv("CLAUDE_CODE", "on") === "on", stateGuardOn: genv("STATE_GUARD", "off") === "on" && !ownerBypass, statePaths: () => griffinStatePaths({ knowledgeRoot: KNOWLEDGE_ROOT, data: runData, home: runData === DATA ? os.homedir() : path.join(runData, "home") }), ownerJob, dataDir: runData, jobClosed: brokerPaths(toolSource.socketPath) });
-    const runRoute = runModel(chat);
-    const runSecurityProfile = effectiveProfile(chat, runRoute.provider, { rootCaller, held: othersHeld });
-    const isIsolatedRun = runSecurityProfile === SECURITY_ISOLATED;
-    const usingClaudeCode = kindOf(runRoute.provider) === PROVIDER_CLAUDE && Boolean(claudeCode.claudeCode);
+    const statePaths = () => griffinStatePaths({ knowledgeRoot: KNOWLEDGE_ROOT, data: runData, home: runData === DATA ? os.homedir() : path.join(runData, "home") });
+    const claudeCode = claudeCodeOptions({ fileAccess, claudeCodeOn: !readOnlySide && genv("CLAUDE_CODE", "on") === "on", stateGuardOn: genv("STATE_GUARD", "off") === "on" && !ownerBypass, statePaths, ownerJob, dataDir: runData, jobClosed: brokerPaths(toolSource.socketPath) });
+    // Claude keeps its own Claude Code in every mode (owner 2026-12-21: Claude must not lose anything); the
+    // other engines run only Griffin's tools, which carry the same mode gates and guards.
+    const sharedTools = !nativeClaude;
+    const usingClaudeCode = !sharedTools && Boolean(claudeCode.claudeCode);
     const gitAuthor = fileAccess && !onHost ? await ownerGitAuthor() : null;
     const approveFn = fileAccess
       ? (question, extra) => confirmWithOwner(store, asks, chat.id, question, extra).then((conf) => (conf?.answered ? isYes(conf) : "unanswered"))
       : null;
     const instructionPaths = claudeCode.claudeCode && genv("TELEGRAM_INSTRUCTION_GUARD", "on") !== "off"
-      ? instructionPathsFor(store, chat, { configDirs: [process.env.CLAUDE_CONFIG_DIR, path.join(os.homedir(), ".claude"), onHost && runData !== DATA ? path.join(runData, "home", ".claude") : null], reposRoot: REPOS_ROOT })
+      ? instructionPathsFor(store, chat, { configDirs: [process.env.CLAUDE_CONFIG_DIR, path.join(os.homedir(), ".claude"), runData !== DATA ? path.join(runData, "home", ".claude") : null], reposRoot: REPOS_ROOT })
       : null;
 
     // Member user workspace file tools: confined strictly to their own WORKSPACE/users/<id> folder
@@ -3712,9 +3733,13 @@ const runner = createRunner({
       for (const [name, def] of Object.entries(wsTools)) {
         if (!(name in filtered)) filtered[name] = def;
       }
+      // A member writes files in their own folder on every engine alike (owner 2026-12-21: no difference by
+      // engine). File tools only, fenced to the folder: no shell, nothing of the owner's or the server's.
+      const memberFiles = createLocalTools({ cwd: memberWorkspace, fileAccess: { read: [memberWorkspace], write: [memberWorkspace], deny: [] }, mode: chat.mode === "plan" ? "plan" : "agent" });
+      for (const name of MEMBER_FILE_TOOLS) if (!(name in filtered)) filtered[name] = memberFiles[name];
     }
 
-    // Non-Claude engines (GLM, Gemini, Codex, OpenAI-compatible) do not spawn Claude Code: give them
+    // Non-Claude engines run only Griffin's tools (griffinToolsOnly below): give them
     // full parity on local shell/file tools (`Bash`, `Read`, `Write`, `Edit`, `Glob`, `Grep`), plus
     // workspace/memory file reading and user-scope MCP servers (~/.claude.json).
     // Not in his chat that holds someone else's words (audit R6): request_shell's one card clears
@@ -3764,6 +3789,7 @@ const runner = createRunner({
     if (isIsolatedRun) {
       filtered = applyIsolatedToolPolicy(filtered);
     }
+    if (chat.mode === "plan" || readOnlySide) filtered = guardPlanTools(filtered);
     // Rules are built from the tools this run really has (after caller filtering and guards).
     approvePendingKnowledge();
     if (memberSpace && memberOwnChain && knowledgeAutoApprove()) {
@@ -3844,6 +3870,7 @@ const runner = createRunner({
         repo: repoContext?.repo || null,
         seeded: seedMessages?.length || 0,
         guards: {
+          hostShell: Boolean(onHost),
           approval: access.guardMode || (caller === COVERAGE_CALLER ? "team" : null),
           ownerJob: Boolean(ownerJob),
           review: genv("DEMO") !== "1",
@@ -3866,6 +3893,10 @@ const runner = createRunner({
       // tool also refuse writes into the knowledge store and the data folder (providers/state-guard.mjs).
       ...claudeCode,
       ...(onHost ? { onHost: true } : {}),
+      // Per-run, never cached on the account. Only tools already filtered by Griffin may run.
+      griffinToolsOnly: sharedTools,
+      claudeCode: usingClaudeCode,
+      runSecurityProfile,
       // Commits from the owner's chats carry his own GitLab identity, whatever a repo's local config
       // or the model says (a colleague 2026-10-21: a clone's user.email was a colleague's and the model copied the
       // last commit's author — his work showed as a colleague's and another author's). On the host his own
@@ -3950,7 +3981,7 @@ toolBuilderHolder.current = createToolBuilder({
     const profile = store.getAgentProfile?.(DEFAULT_AGENT);
     const chat = store.createChat({ title: `🛠 ${title}`, agent: DEFAULT_AGENT, caller: "owner", provider: normalizeProvider(profile?.provider), model: profile?.model || null });
     const repo = listRepos(REPOS_ROOT).includes("griffin-private") ? "griffin-private" : null;
-    store.updateChat(chat.id, { ...(repo ? { repo } : {}), runsOn: "container" });
+    if (repo) store.updateChat(chat.id, { repo });
     await runner.send(chat.id, { text, images: [] });
     return chat;
   },

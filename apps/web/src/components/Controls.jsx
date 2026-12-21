@@ -17,8 +17,7 @@ import { isMember } from "../auth-me.js";
 import { askConfirm } from "../dialog.jsx";
 import { locale, t, isRtl } from "../i18n.js";
 
-// The chat's mode, as Claude Desktop's mode menu (owner 2026-10-17). The three asking modes apply to
-// Claude with full Claude Code in the owner's chats; elsewhere they run like «بدون پرسیدن».
+// Interactive access is selected here for every provider.
 export const MODES = [
   { value: "auto", label: t("خودکار"), icon: Sparkles, hint: t("مثل قبل: همه‌چیز را انجام می‌دهد؛ فقط کارهای حساس (گارد و بازبین) از شما پرسیده می‌شود (پیش‌فرض)") },
   { value: "ask", label: t("دستی"), icon: Hand, hint: t("قبل از هر تغییری از شما اجازه می‌گیرد") },

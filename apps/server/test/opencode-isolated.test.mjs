@@ -525,7 +525,7 @@ describe("securityProfile isolation & OpenCode provider", () => {
     const fakeFetch = async (url, init) => {
       const auth = init?.headers?.authorization || "";
       const body = JSON.parse(init?.body || "{}");
-      calls.push({ url, auth, model: body.model, effort: body.reasoning_effort });
+      calls.push({ url, auth, model: body.model, effort: body.reasoning_effort, tools: body.tools });
       if (auth === "Bearer key-1") {
         return new Response(JSON.stringify({ error: { message: "RESOURCE_EXHAUSTED" } }), { status: 429, headers: { "content-type": "application/json" } });
       }
@@ -553,12 +553,16 @@ describe("securityProfile isolation & OpenCode provider", () => {
       log: { error() {}, warn() {}, log() {} },
     });
 
-    const agent = provider.create();
+    const agent = provider.create({
+      customTools: { Bash: { description: "guarded shell", inputSchema: { type: "object", properties: {} }, execute: async () => "ok" } },
+    });
     const events = [];
     const run = await agent.send("سلام", { onDelta: ({ update }) => events.push(update) });
     const res = await run.wait();
     assert.equal(res.status, "finished");
     assert.equal(calls.length, 3);
+    assert.ok(calls[0].tools.some((tool) => tool.function.name === "Bash"));
+    assert.deepEqual(calls[2].tools, calls[0].tools);
     assert.equal(calls[0].effort, "xhigh");
     assert.equal(calls[2].url, "https://api.kilo.ai/api/gateway/chat/completions");
     assert.equal(calls[2].auth, "");

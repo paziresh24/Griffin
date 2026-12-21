@@ -504,7 +504,7 @@ export function createCodexCliProvider({ id, defaultModel = DEFAULT_CODEX_CLI_MO
             const srv = server();
             const tools = options.customTools || {};
             const home = codexHomeDir(id, { ...env, ...(dataDir ? { GRIFFIN_DATA: dataDir } : {}) });
-            const config = { ...THREAD_CONFIG };
+            const config = { ...THREAD_CONFIG, ...(options.griffinToolsOnly ? { "features.shell_tool": false } : {}) };
             const gitEnv = codexGitEnv(options.gitAuthor);
             if (Object.keys(gitEnv).length) config["shell_environment_policy.set"] = gitEnv;
             const bindTools = async (sessionId) => {
@@ -521,7 +521,7 @@ export function createCodexCliProvider({ id, defaultModel = DEFAULT_CODEX_CLI_MO
               model,
               cwd: options.cwd || process.cwd(),
               approvalPolicy: "never",
-              sandbox: codexSandboxMode(securityProfile, env),
+              sandbox: options.griffinToolsOnly ? "read-only" : codexSandboxMode(securityProfile, env),
               config,
               ...(rules ? { developerInstructions: rules } : {}),
             };
@@ -550,7 +550,7 @@ export function createCodexCliProvider({ id, defaultModel = DEFAULT_CODEX_CLI_MO
             let failure = null;
             const items = new Map();
             // Codex asks to confirm a Griffin tool → whether this turn runs it (see requestHandler).
-            const trusted = securityProfile === SECURITY_TRUSTED;
+            const trusted = (options.runSecurityProfile ?? securityProfile) === SECURITY_TRUSTED;
             const offApprover = typeof srv.setApprover === "function"
               ? srv.setApprover(threadId, ({ itemId, toolName }) => {
                   if (trusted) return true;

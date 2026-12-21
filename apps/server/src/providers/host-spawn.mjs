@@ -46,6 +46,12 @@ export function runsOnHost({ claudeCode, ownerJob = false, mode = "off", chosen 
   return mode === "owner+jobs" || (mode === "owner" && !ownerJob);
 }
 
+// The composer owns placement for interactive chats. Jobs keep their deployment policy.
+export function ownerHost({ mode, rootCaller, unattended, held, readOnly, isolated, desk, inbox, simulation, shell, target }) {
+  return Boolean(target && shell && rootCaller === "owner" && !unattended && !held && !readOnly &&
+    !isolated && !desk && !inbox && !simulation && ["agent", "auto"].includes(mode || "agent"));
+}
+
 export function hostSpawner({ target, key, port = "22", knownHosts = "", configDir = "" }, spawnImpl = spawn) {
   return ({ args, cwd, env, signal }) => {
     const child = spawnImpl(

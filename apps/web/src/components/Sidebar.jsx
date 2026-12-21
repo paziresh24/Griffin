@@ -2,7 +2,7 @@ import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useGradual } from "../gradual.js";
 import { readProfileCache, writeProfileCache } from "../profile.js";
 import { DropdownMenu, Popover } from "radix-ui";
-import { Archive, ArchiveRestore, ArrowDownAZ, ArrowUpDown, Bot, Check, ChevronDown, ChevronRight, BellRing, CircleHelp, ExternalLink, Filter, FolderInput, FolderPlus, FolderTree, ListFilter, Mail, MailOpen, MoreHorizontal, Pencil, Pin, PinOff, Plus, RotateCcw, Search, Box, ChevronLeft, Inbox, LayoutDashboard, Moon, PanelRightClose, Server, Settings2, Store, Sun, Trash2, Users, X } from "lucide-react";
+import { Archive, ArchiveRestore, ArrowDownAZ, ArrowUpDown, Bot, Check, ChevronDown, ChevronRight, BellRing, CircleHelp, ExternalLink, Filter, FolderInput, FolderPlus, FolderTree, ListFilter, Mail, MailOpen, MoreHorizontal, Pencil, Pin, PinOff, Plus, RotateCcw, Search, ChevronLeft, Inbox, LayoutDashboard, Moon, PanelRightClose, Settings2, Store, Sun, Trash2, Users, X } from "lucide-react";
 import { toast } from "sonner";
 import { api, navigate, usePolling } from "../api.js";
 import { BRAND, agentMeta, iconUrl, readSetting, writeSetting } from "../brand.js";
@@ -1610,26 +1610,6 @@ const ChatItem = memo(function ChatItem({ chat, active, onOpen, groups = [], onG
               {t("باز کردن در تب جدید")}
             </ChatMenuItem>
             <ChatMenuItem icon={FolderInput} keepOpen onClick={() => setMoving(true)}>{t("انتقال به گروه")}</ChatMenuItem>
-            {/* Where this chat's full Claude Code runs (config CLAUDE_HOST; owner 2026-10-16: «per chat بشه دسترسی رو مشخص کرد»). */}
-            {chat.runsOn ? (
-              <>
-                <div className="my-1 border-t" />
-                <div className="px-3 pb-1 pt-1.5 text-[11px] text-muted-foreground">{t("ترمینال این گفتگو")}</div>
-                {/* «بدون پرسیدن» always runs as the owner's own user (host-spawn.mjs runsOnHost). */}
-                {chat.runsOn.bypass ? (
-                  <div className="flex items-start gap-2 px-3 py-2 text-xs text-muted-foreground">
-                    <Server className="mt-0.5 size-3.5 shrink-0" />
-                    <span>{t("در حالت «خودکار» و «بدون پرسیدن» با کاربر خود شما روی سرور اجرا می‌شود")}</span>
-                  </div>
-                ) : RUNS_ON.map(([id, label, Icon]) => (
-                  <DropdownMenu.Item key={id} onSelect={() => { closeMenu(); patch({ runsOn: id === chat.runsOn.default ? null : id }); }} className={ROW_ITEM}>
-                    <Icon className="size-3.5 text-muted-foreground" />
-                    <span className="flex-1 text-start">{label}{!chat.runsOn.chosen && id === chat.runsOn.default ? t(" (پیش‌فرض)") : ""}</span>
-                    {(chat.runsOn.chosen || chat.runsOn.default) === id ? <Check className="size-3.5 text-primary" /> : null}
-                  </DropdownMenu.Item>
-                ))}
-              </>
-            ) : null}
           </>
           )}
           </DropdownMenu.Content>
@@ -1641,8 +1621,6 @@ const ChatItem = memo(function ChatItem({ chat, active, onOpen, groups = [], onG
   );
 });
 
-// host = on the server as the owner (his ssh keys, kubectl, git); container = inside Griffin, without them.
-const RUNS_ON = [["host", t("روی سرور، با دسترسی کامل شما"), Server], ["container", t("داخل کانتینر، بدون کلیدهای شما"), Box]];
 // Permanent delete of archived chats (owner 2026-10-20): one chat from its menu, or the whole archive.
 async function deleteForGood(chat) {
   if (!(await askConfirm(t("گفتگوی «{title}» برای همیشه حذف شود؟ برگشتی ندارد.", { title: chat.title }), { danger: true, yes: t("حذف") }))) return;

@@ -175,7 +175,7 @@ export function createOpenCodeProvider({
   function makeAgent(initialSessionId, options = {}) {
     let sessionId = initialSessionId ? String(initialSessionId) : null;
     const fallbackId = sessionId || randomUUID();
-    const isolatedTools = profile === SECURITY_TRUSTED ? options.customTools || {} : applyIsolatedToolPolicy(options.customTools || {}, { mask: maskText });
+    const isolatedTools = (options.runSecurityProfile ?? profile) === SECURITY_TRUSTED ? options.customTools || {} : applyIsolatedToolPolicy(options.customTools || {}, { mask: maskText });
 
     const mcpTool = (name, args) => ({
       type: "mcp",

@@ -108,7 +108,7 @@
   "{account} کلید ندارد": "{account} has no key",
   "{account} الان در دسترس نیست": "{account} isn't available right now",
   "{why}؛ الان روی {account}{model} کار می‌کند": "{why}; running on {account}{model} now",
-  "این موتور به‌طور پیش‌فرض ایزوله است (شل، فایل‌های بیرون چت و ابزارهای زیرساخت بسته)؛ با حالت «بدون پرسیدن» دسترسی کامل می‌گیرد": "This engine is isolated by default (shell, files outside the chat and infrastructure tools are closed); \"Don't ask\" mode gives it full access",
+  "در این اجرا شل، فایل‌های بیرون گفتگو و ابزارهای زیرساخت در دسترس نیستند.": "Shell, files outside the chat and infrastructure tools are unavailable for this run.",
   "شل بسته است چون {reason}": "Shell is closed because {reason}",
   "حالت خودکار از «بدون پرسیدن» به «دستی» رفت چون {reason}": "Mode moved automatically from \"Don't ask\" to \"Manual\" because {reason}",
   "حالت خودکار از «خودکار» به «دستی» رفت چون {reason}": "Mode moved automatically from \"Auto\" to \"Manual\" because {reason}",

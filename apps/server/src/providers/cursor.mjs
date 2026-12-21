@@ -132,7 +132,7 @@ export function toCursorOptions(options = {}, { apiKey, defaultModel, builtinToo
   return {
     apiKey,
     model: { id: cursorModelId(options.model, defaultModel) },
-    tools: builtinTools,
+    tools: options.griffinToolsOnly ? ["mcp"] : builtinTools,
     local: {
       cwd: options.cwd,
       settingSources: options.settingSources || ["project"],

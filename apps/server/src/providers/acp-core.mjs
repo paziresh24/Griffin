@@ -237,6 +237,7 @@ export const nativeAccessSessions = () => sessionNativeAccess.size;
  * passes no fileAccess at all (tests, probes, direct use) keeps the engine's trusted default.
  */
 export function nativeAccessOf(options = {}) {
+  if (options?.griffinToolsOnly) return false;
   if (!options || !Object.prototype.hasOwnProperty.call(options, "fileAccess")) return true;
   const fa = options.fileAccess;
   if (!fa) return false;
@@ -774,7 +775,7 @@ export function createAcpProvider(flavor, { id, defaultModel = flavor.defaultMod
             await c.ensure();
             if (!(await signedIn())) throw authError(flavor);
             // An isolated engine gets the isolated tool set (secrets, other systems and people withheld, results masked).
-            const tools = trusted ? options.customTools || {} : applyIsolatedToolPolicy(options.customTools || {}, { mask: maskText });
+            const tools = (options.runSecurityProfile ?? securityProfile) === SECURITY_TRUSTED ? options.customTools || {} : applyIsolatedToolPolicy(options.customTools || {}, { mask: maskText });
             // Some agents expose a small core plus deferred tool_search / tool_call.
             const proxy = flavor.proxyMinTools != null && Object.keys(tools).length > flavor.proxyMinTools;
             mcp = await openMcpTurn({

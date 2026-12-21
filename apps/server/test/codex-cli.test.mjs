@@ -138,6 +138,14 @@ describe("codex-cli provider", () => {
     assert.equal(unwrapMcpContent({ message: "boom" }), "boom");
   });
 
+  it("uses guarded Griffin MCP tools on fresh and resumed composer turns", async () => {
+    const p = createCodexCliProvider({ id: idOf("openai-guarded"), dataDir, spawnImpl: spawnWith({ FAKE_GUARDED: "1" }), env });
+    const options = { cwd: dataDir, customTools: tools, griffinToolsOnly: true };
+    for (const agent of [p.create(options), p.resume("t1", options)]) {
+      assert.equal((await (await agent.send("hello")).wait()).status, "finished");
+    }
+  });
+
   it("an isolated profile gets a read-only sandbox", async () => {
     const p = createCodexCliProvider({ id: idOf("openai-t4"), dataDir, securityProfile: SECURITY_ISOLATED, spawnImpl, env });
     assert.equal(p.securityProfile, SECURITY_ISOLATED);

@@ -204,7 +204,7 @@ function runShellCommand({ command, cwd, env, timeoutMs, signal }) {
     };
 
     child.on("error", (e) => done(1, e?.message || String(e)));
-    child.on("close", (code) => done(code ?? 0));
+    child.on("close", (code) => done(code ?? 1));
   });
 }
 
