@@ -459,7 +459,7 @@ const ownerExecTrust = createOwnerExecTrust({ store, ownerRooted: (id) => chatTr
 migrateJobModes(store, { fullToolsFlag: genv(OWNER_JOBS_FLAG) === "1" });
 // The board's backlog from before 2026-12-21 (inbox.mjs): drafts he answered himself go, limit failures wait for the reset.
 try {
-  const cleaned = migrateInbox(store);
+  const cleaned = migrateInbox(store, Date.now(), { retry: genv("AUTO_CONTINUE", "on") !== "off" });
   if (cleaned) console.log(`[inbox] cleaned the board: ${cleaned.dropped} answered drafts dropped, ${cleaned.queued} replies wait for their limit to reset`);
 } catch (error) {
   console.error(`[inbox] clean-up: ${error.message}`);
