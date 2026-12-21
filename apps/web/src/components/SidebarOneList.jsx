@@ -16,7 +16,8 @@ import { isPlainClick } from "../sidebar-width.js";
 import { FILTERS, GROUPS, SORTS, chatState, filterChats, isPeerChat, layoutChats, sortChats, splitPeerChats } from "../one-list.js";
 import { PROFILE_EVENT, ownerView } from "../profile.js";
 import { clockLabel, parseStamp } from "../elapsed.js";
-import { describedChats, reminderLabel, searchChats, searchPool, snippetParts } from "../chat-list.js";
+import { MORE_DAYS, describedChats, moreSteps, reminderLabel, searchChats, searchPool, snippetParts, splitSearch } from "../chat-list.js";
+import { Collapse } from "./MotionPrimitives.jsx";
 import { DescribeButton, SearchOffer, useChatSearch } from "./ChatSearch.jsx";
 import { focusText } from "../focus.js";
 import { useFlag } from "../ui-prefs.js";
@@ -130,10 +131,11 @@ export function OneList({ chats, archived, groups = [], looseAt = null, loading 
     if (q) {
       const everything = showArchived ? archived : chats;
       // The model's picks in its order, each with its reason; no filter hides the described chat.
-      if (search.described) return { own: describedChats(everything, search.hits), peers: [] };
+      if (search.described) return { own: describedChats(everything, search.hits), elsewhere: [], peers: [] };
       // A search is ranked (title first, then messages), not sorted or grouped: the best hit is on top.
+      // Job runs and sub chats found by their messages come after the person's own chats (splitSearch).
       const found = searchChats(searchPool(list, everything, search.hits), q, search.hits);
-      return { own: filterChats(found, filter, isUnread, { keepId: activeId }), peers: [] };
+      return { ...splitSearch(filterChats(found, filter, isUnread, { keepId: activeId })), peers: [] };
     }
     const shown = sortChats(filterChats(list, filter, isUnread, { keepId: activeId }), sort, isUnread, { reverse: reverse === "yes" });
     // Chats other agents opened sit, collapsed, under «ایجنت‌های همکاران»; a search still finds them in place.
@@ -145,7 +147,7 @@ export function OneList({ chats, archived, groups = [], looseAt = null, loading 
     // the archive has no groups. An empty group stays visible (a new one must show up to be used),
     // but not while a search or a filter narrows the list.
     const narrowed = Boolean(query.trim()) || filter !== "all" || showArchived;
-    if (query.trim()) return prepared.own.length ? [{ key: "search", title: t("نتیجه‌ها ({n})", { n: prepared.own.length.toLocaleString(locale) }), chats: prepared.own }] : [];
+    if (query.trim()) return searchSections(prepared.own, prepared.elsewhere);
     const all = layoutChats(prepared.own, groupBy, { isUnread, agentLabel: (id) => agentMeta(id).label, groups: showArchived ? [] : groups, looseAt, sectionOrder: sectionOrders[groupBy] });
     return all
       .filter((s) => s.chats.length || (s.groupId && !narrowed))
@@ -161,7 +163,7 @@ export function OneList({ chats, archived, groups = [], looseAt = null, loading 
     navigate(id);
     // Found inside its messages: show where, in the chat itself.
     const q = query.trim();
-    if (q && !search.described && prepared.own.find((c) => c.id === id)?.searchSnippet) focusText(q);
+    if (q && !search.described && [...prepared.own, ...(prepared.elsewhere || [])].find((c) => c.id === id)?.searchSnippet) focusText(q);
     onClose?.();
   }, [onClose, query, prepared, search.described]);
   // A new chat, in a group when it comes from that group's «+».
@@ -250,6 +252,7 @@ export function OneList({ chats, archived, groups = [], looseAt = null, loading 
             dropTarget={showArchived ? null : section.pinned ? { kind: "pinned" } : section.groupId ? { kind: "group", id: section.groupId } : section.loose ? { kind: "loose" } : null}
             drag={dragOf(section)}
             onNewChat={showArchived ? null : startChat}
+            limit={section.limit}
           />
         ))}
         {!showArchived ? (
@@ -258,7 +261,7 @@ export function OneList({ chats, archived, groups = [], looseAt = null, loading 
             {t("گروه جدید")}
           </button>
         ) : null}
-        <ListStatus loading={loading && !chats.length} failed={failed} onRetry={onRetry} empty={!prepared.own.length} compact>
+        <ListStatus loading={loading && !chats.length} failed={failed} onRetry={onRetry} empty={!prepared.own.length && !prepared.elsewhere?.length} compact>
           <p className="px-3 py-6 text-center text-sm text-muted-foreground">{t("گفتگویی نیست.")}</p>
         </ListStatus>
         {showArchived && list.length > 0 ? (
@@ -597,14 +600,18 @@ function useFolded(id) {
   return [folded, toggle];
 }
 
-function Section({ title, group = null, repo = null, chats, groups, activeId, onOpen, onNewChat, dropTarget = null, drag = null }) {
+function Section({ title, group = null, repo = null, chats, groups, activeId, onOpen, onNewChat, dropTarget = null, drag = null, limit = 0 }) {
   const [folded, toggleFolded] = useFolded(group?.id);
   const [menu, setMenu] = useState(false);
   const drop = useSectionDrop({ target: dropTarget, slots: drag?.slots || [] });
   const handle = drag?.handle ? groupDragProps(drag.handle.id, drag.handle.scope) : {};
+  // `limit`: its first rows, the rest behind «بیشتر» (the search's job runs and sub chats).
+  const [more, setMore] = useState(0);
+  const plan = useMemo(() => (limit ? moreSteps(chats, { limit, activeId }) : null), [chats, limit, activeId]);
   if (!chats.length && !group) return null;
+  const opened = plan ? Math.min(more, plan.steps.length) : 0;
   // The chat on screen stays in sight even inside a folded group.
-  const shown = folded ? chats.filter((c) => c.id === activeId) : chats;
+  const shown = folded ? chats.filter((c) => c.id === activeId) : plan ? plan.head : chats;
   const drawn = useGradual(shown, activeId);
   const rename = async () => {
     setMenu(false);
@@ -676,6 +683,56 @@ function Section({ title, group = null, repo = null, chats, groups, activeId, on
           <ChatItem key={chat.id} chat={chat} active={chat.id === activeId} activeId={activeOfRow(chat, activeId)} onOpen={onOpen} groups={groups} />
         ))}
       </ul>
+      {plan && !folded ? plan.steps.map((step, i) => (
+        <Collapse key={i} open={i < opened}>
+          <ul>
+            {step.chats.map((chat) => (
+              <ChatItem key={chat.id} chat={chat} active={chat.id === activeId} activeId={activeOfRow(chat, activeId)} onOpen={onOpen} groups={groups} />
+            ))}
+          </ul>
+        </Collapse>
+      )) : null}
+      {plan && !folded && plan.steps.length ? <MoreButton steps={plan.steps} opened={opened} onMore={setMore} /> : null}
+    </div>
+  );
+}
+
+// While searching: the person's own chats, then the job runs and sub chats found by their messages
+// (chat-list.js splitSearch), those folded after three behind «بیشتر» (owner 2026-12-21: «اینا چین تو سرچ اومدن ؟»).
+// `counted`: the title says how many (Sidebar.jsx's Section adds the count itself).
+export function searchSections(own, elsewhere = [], { counted = true } = {}) {
+  return [
+    ...(own.length ? [{ key: "search", title: counted ? t("نتیجه‌ها ({n})", { n: num(own.length) }) : t("نتیجه‌ها"), chats: own, limit: 0 }] : []),
+    ...(elsewhere.length ? [{ key: "search-elsewhere", title: counted ? t("در اجراهای زمان‌بندی‌شده و زیرگفتگوها ({n})", { n: num(elsewhere.length) }) : t("در اجراهای زمان‌بندی‌شده و زیرگفتگوها"), chats: elsewhere, limit: 3 }] : []),
+  ];
+}
+
+const MORE_ROW = "flex items-center gap-1.5 rounded-md px-3 py-1 text-[11px] text-muted-foreground hover:bg-muted hover:text-foreground";
+
+/** What the next click opens, said on the button: «بیشتر (امروز ۴)», «۵ روز اخیر (۱۲)», «۱۰ تای بعدی»;
+ *  how many are still hidden beside it, muted; all open, «کمتر». */
+export function MoreButton({ steps, opened, onMore }) {
+  const next = steps[opened];
+  const left = steps.slice(opened).reduce((sum, step) => sum + step.chats.length, 0);
+  const n = num(next?.chats.length || 0);
+  const label = !next ? t("کمتر")
+    : next.kind === "today" ? t("بیشتر (امروز {n})", { n })
+      : next.kind === "days" ? t("{days} روز اخیر ({n})", { days: num(MORE_DAYS), n })
+        : t("{n} تای بعدی", { n });
+  return (
+    <div className="flex items-center">
+      <button type="button" onClick={() => onMore(next ? opened + 1 : 0)} aria-expanded={!next} className={`${MORE_ROW} min-w-0 flex-1`}>
+        <ChevronDown className={`size-3 shrink-0 transition-transform duration-200 ${next ? "" : "rotate-180"}`} aria-hidden />
+        <span className="truncate">{label}</span>
+        {next && left > next.chats.length ? <span className="shrink-0">{t("· {n} مانده", { n: num(left) })}</span> : null}
+      </button>
+      {/* «کمتر» from the first click on, drawn like «بیشتر» so it is seen (owner 2026-12-21: «تا همش رو باز نکنی دکمه کمتر نمیاد»). */}
+      {next && opened ? (
+        <button type="button" onClick={() => onMore(0)} className={`${MORE_ROW} shrink-0 border-s border-border/60`}>
+          <ChevronUp className="size-3 shrink-0" aria-hidden />
+          {t("کمتر")}
+        </button>
+      ) : null}
     </div>
   );
 }
@@ -786,7 +843,7 @@ const ChatItem = memo(function ChatItem({ chat, active, activeId, onOpen, groups
           </button>
         </DropdownMenu.Trigger>
       </div>
-      {chat.searchSnippet || chat.searchWhy ? <SearchSnippet chat={chat} onOpen={onOpen} /> : null}
+      {chat.searchSnippet || chat.searchWhy || chat.searchKind ? <SearchSnippet chat={chat} onOpen={onOpen} /> : null}
       {children.length ? (
         <ul className="mb-1 ms-6 border-s ps-2">
           {children.map((child) => {
@@ -919,13 +976,20 @@ export function SearchSnippet({ chat, onOpen }) {
       className="search-snippet -mt-0.5 mb-1 line-clamp-2 block px-2.5 text-xs leading-5 text-muted-foreground"
       dir="auto"
     >
+      {/* A job run (its runs folded into one row) or a sub chat, found by its messages (chat-list.js searchPool). */}
+      {chat.searchKind ? (
+        <span className="me-1 rounded bg-muted px-1 text-[10px]">
+          {chat.searchKind === "job" ? t("اجرای زمان‌بندی") : t("زیرگفتگو")}
+          {chat.searchRuns > 1 ? ` ${t("· {n} اجرا", { n: num(chat.searchRuns) })}` : null}
+        </span>
+      ) : null}
       {/* «جستجوی توصیفی»: the model's reason, marked as such (not words from the chat). */}
       {chat.searchWhy ? (
         <span title={t("دلیل مدل برای این انتخاب")}>✦ {chat.searchWhy}</span>
       ) : (
         snippetParts(chat.searchSnippet).map((part, i) => (part.mark ? <mark key={i}>{part.text}</mark> : <span key={i}>{part.text}</span>))
       )}
-      {chat.searchElsewhere ? <span className="ms-1 rounded bg-muted px-1 text-[10px]">{t("از بخش دیگر")}</span> : null}
+      {chat.searchElsewhere && !chat.searchKind ? <span className="ms-1 rounded bg-muted px-1 text-[10px]">{t("از بخش دیگر")}</span> : null}
     </a>
   );
 }

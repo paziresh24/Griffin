@@ -113,20 +113,48 @@ export function searchChats(list, query, hits = null) {
  * The list a search looks through: this tab's chats, plus the chats the server found by their messages
  * anywhere else (another tab, Telegram, a colleague's, a thread) — a message hit is never dropped
  * because the tab shown is another one. A hit no list holds comes as a small row of its own
- * ({ id, title, searchElsewhere }). `all`: every chat the client holds (same archived state).
+ * ({ id, title, updatedAt, searchElsewhere }). `all`: every chat the client holds (same archived state).
+ * A scheduled job's run or a sub/side chat carries `searchKind` ("job" / "sub", from the server) so the
+ * sidebar lists and labels it apart (splitSearch); the runs of one job are ONE row, its newest run,
+ * with `searchRuns` (owner 2026-12-21: «اینا چین تو سرچ اومدن ؟» — every daily run was a bare row).
  */
 export function searchPool(list, all, hits) {
   if (!Array.isArray(hits) || !hits.length) return list;
   const here = new Set(list.map((c) => c.id));
   const byId = new Map((all || []).map((c) => [c.id, c]));
   const extra = [];
+  const runs = new Map(); // job (or, without one, title) -> its row's index in `extra`
   for (const h of hits) {
     if (!h?.id || here.has(h.id)) continue;
     here.add(h.id);
-    const chat = byId.get(h.id);
-    extra.push(chat ? { ...chat, searchElsewhere: true } : { id: h.id, title: h.title || "", searchElsewhere: true });
+    const chat = byId.get(h.id) || { id: h.id, title: h.title || "", ...(h.updatedAt ? { updatedAt: h.updatedAt } : {}) };
+    const row = { ...chat, searchElsewhere: true, ...(h.kind ? { searchKind: h.kind } : {}), ...(h.jobId ? { searchJob: h.jobId } : {}) };
+    if (h.kind !== "job") {
+      extra.push(row);
+      continue;
+    }
+    const key = h.jobId || `title:${row.title}`;
+    const at = runs.get(key);
+    if (at == null) {
+      runs.set(key, extra.length);
+      extra.push({ ...row, searchRuns: 1 });
+      continue;
+    }
+    const kept = extra[at];
+    extra[at] = { ...(stampOf(row) > stampOf(kept) ? row : kept), searchRuns: kept.searchRuns + 1 };
   }
   return extra.length ? [...list, ...extra] : list;
+}
+
+/** A search's rows in two: the person's own chats, and job runs and sub chats found elsewhere — less
+ *  what the own rows already show: a sub chat drawn under its parent's row (`children`) and the older
+ *  runs of a job whose newest run is in the list (the one list holds it). */
+export function splitSearch(found) {
+  const own = found.filter((c) => !c.searchKind);
+  // A job's run in the list is known by its job id, or (the list sends none) by its source and title.
+  const shown = new Set(own.flatMap((c) => [...(c.children || []).map((child) => child.id), ...(c.jobId ? [`job:${c.jobId}`] : []), ...(c.source === "job" ? [`run:${c.title}`] : [])]));
+  const listed = (c) => shown.has(c.id) || (c.searchKind === "job" && ((c.searchJob && shown.has(`job:${c.searchJob}`)) || shown.has(`run:${c.title}`)));
+  return { own, elsewhere: found.filter((c) => c.searchKind && !listed(c)) };
 }
 
 /**

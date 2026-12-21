@@ -51,5 +51,11 @@
   "پراکسی مرورگر زنده": "Live browser proxy",
   "گفتگو خلاصه می‌شود تا جای پنجرهٔ زمینه باز شود (/compact)": "The chat is summarised to free the context window (/compact)",
   "متن درست نیست؟ دوباره به سرویس فرستاده می‌شود": "Wrong text? It is sent to the service again",
-  "میکروفون کادر پیام و تبدیل پیام‌های صوتی به متن: سرویس، کلید (اختصاصی یا کلید یکی از موتورها)، پراکسی و تست اتصال.": "The composer microphone and voice-message transcription: service, key (its own or an engine's), proxy and a connection test."
+  "میکروفون کادر پیام و تبدیل پیام‌های صوتی به متن: سرویس، کلید (اختصاصی یا کلید یکی از موتورها)، پراکسی و تست اتصال.": "The composer microphone and voice-message transcription: service, key (its own or an engine's), proxy and a connection test.",
+  "در اجراهای زمان‌بندی‌شده و زیرگفتگوها ({n})": "In scheduled runs and sub-chats ({n})",
+  "اجرای زمان‌بندی": "Scheduled run",
+  "زیرگفتگو": "Sub-chat",
+  "· {n} اجرا": "· {n} runs",
+  "در اجراهای زمان‌بندی‌شده و زیرگفتگوها": "In scheduled runs and sub-chats",
+  "نتیجه‌ها": "Results"
 }

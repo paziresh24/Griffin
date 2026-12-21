@@ -247,7 +247,8 @@ export function syncSeen(chats, { request: send = api } = {}) {
  * seenOf(chat.id)). Running chats show the running spinner instead; the badge takes over the
  * moment the run ends. */
 export function isUnreadChat(chat, seenAt) {
-  if (!chat || chat.runStatus === "running") return false;
+  // A job run or sub chat a search found elsewhere (chat-list.js searchPool) was never in the list to be seen.
+  if (!chat || chat.runStatus === "running" || chat.searchKind) return false;
   return !!chat.updatedAt && seenAt !== chat.updatedAt;
 }
 
