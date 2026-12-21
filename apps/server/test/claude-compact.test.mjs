@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { createClaudeProvider, contextPressure, compactWindow, withModelWindow, withCompactWindow } from "../src/providers/claude.mjs";
+import { createClaudeProvider, contextPressure, compactWindow, onModelWindow, withModelWindow, withCompactWindow } from "../src/providers/claude.mjs";
+import { modelContextWindow } from "../src/model-window.mjs";
 
 // A fake Claude Code: `script(prompt, n)` gives the result of the n-th query; every prompt is logged.
 function fake(script, usage = null) {
@@ -104,4 +105,18 @@ test("a reading capped at the compact window gets the model's 1M back; a smaller
   // 480k of the capped 600k must not compact (80% of a 600k "window"); 610k still does.
   assert.equal(contextPressure(withModelWindow({ ...capped, totalTokens: 480_000 }, {}), 0.8, 600_000), false);
   assert.equal(contextPressure(withModelWindow({ ...capped, totalTokens: 610_000 }, {}), 0.8, 600_000), true);
+});
+
+// A switch to a smaller window compacts before the turn: the last reading is measured on the next model.
+test("onModelWindow: the last reading over the next model's window, only when it is smaller", () => {
+  const win = (model) => modelContextWindow({ model });
+  const opus = { totalTokens: 300_000, rawMaxTokens: 1_000_000, maxTokens: 1_000_000, model: "claude-opus-5-5" };
+  assert.equal(onModelWindow(opus, "opus", win), opus, "same model: untouched");
+  assert.equal(onModelWindow(opus, "", win), opus, "no model named: untouched");
+  const small = onModelWindow(opus, "deepseek-v4.1-flash", win);
+  assert.equal(small.rawMaxTokens, 128_000);
+  assert.equal(contextPressure(opus, 0.8), false);
+  assert.equal(contextPressure(small, 0.8), true, "bigger → smaller: compacts first");
+  const deepseek = { totalTokens: 100_000, rawMaxTokens: 128_000, model: "deepseek-v4.1-flash" };
+  assert.equal(onModelWindow(deepseek, "glm-5.4[1m]", win), deepseek, "smaller → bigger: the reading stays (the SDK reads the new window next turn)");
 });

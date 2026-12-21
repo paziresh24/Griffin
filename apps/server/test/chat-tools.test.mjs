@@ -188,7 +188,7 @@ test("GET /api/chats/:id/context: the last run's prompt tokens over the window",
   store.appendEvent(chat.id, runId, "usage", { inputTokens: 50_000, outputTokens: 10 });
   store.appendEvent(chat.id, runId, "run.finished", { status: "finished" });
   const got = await (await app.request(`/api/chats/${chat.id}/context`)).json();
-  assert.deepEqual(got, { available: true, used: 50_000, window: 200_000, percent: 25, model: "sonnet" });
+  assert.deepEqual(got, { available: true, used: 50_000, window: 1_000_000, percent: 5, model: "sonnet" });
 });
 
 test("GET /api/chats/:id/context: a 1M model's gauge is over its own 1M window", async () => {
@@ -200,4 +200,49 @@ test("GET /api/chats/:id/context: a 1M model's gauge is over its own 1M window",
   const got = await (await app.request(`/api/chats/${chat.id}/context`)).json();
   assert.equal(got.window, 1_000_000);
   assert.equal(got.percent, 15);
+});
+
+// Owner 2026-12-21: «در چندین چت کانتکست به اندازه کانتکست دیپ سیک هست، حتی وقتی سوییچ میکنیم روی نئون».
+// The window follows the model the next turn runs on, from the switch on, not the last turn's model.
+test("GET /api/chats/:id/context: a model switch moves the window at once, bigger or smaller", async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "griffin-chattools-"));
+  const store = openStore(path.join(dir, "db.sqlite"));
+  const runner = { isActive: () => false, activeCount: () => 0 };
+  // The engine's own list says Neon is 1M (provider metadata wins over the family table).
+  const listed = { "openai-antigravity2:gemini-4-neon": 1_048_576 };
+  const app = createApp({ store, runner, isValidRepo: () => true, contextWindowOf: (provider, model) => listed[`${provider}:${model}`] || null });
+  const chat = store.createChat({ title: "a" });
+  store.updateChat(chat.id, { model: "openai-opencodego:deepseek-v4.1-flash", provider: "openai-opencodego" });
+  const runId = store.startRun(chat.id);
+  store.appendEvent(chat.id, runId, "run.started", { model: "deepseek-v4.1-flash", provider: "openai-opencodego" });
+  store.appendEvent(chat.id, runId, "usage", { inputTokens: 100_000, outputTokens: 10 });
+  store.appendEvent(chat.id, runId, "run.finished", { status: "finished" });
+  const gauge = async () => (await app.request(`/api/chats/${chat.id}/context`)).json();
+  assert.deepEqual(await gauge(), { available: true, used: 100_000, window: 128_000, percent: 78, model: "deepseek-v4.1-flash" });
+  // DeepSeek → Neon (bigger): the same conversation over Neon's window, before any Neon turn.
+  store.updateChat(chat.id, { model: "openai-antigravity2:gemini-4-neon", provider: "openai-antigravity2" });
+  assert.deepEqual(await gauge(), { available: true, used: 100_000, window: 1_048_576, percent: 10, model: "gemini-4-neon" });
+  // Neon → GPT-4o (smaller): over 128k, the ring is full before the turn (the turn compacts first).
+  const run2 = store.startRun(chat.id);
+  store.appendEvent(chat.id, run2, "run.started", { model: "gemini-4-neon", provider: "openai-antigravity2" });
+  store.appendEvent(chat.id, run2, "usage", { inputTokens: 300_000, outputTokens: 10 });
+  store.appendEvent(chat.id, run2, "run.finished", { status: "finished" });
+  store.updateChat(chat.id, { model: "openai-x:gpt-4o", provider: "openai-x" });
+  assert.deepEqual(await gauge(), { available: true, used: 300_000, window: 128_000, percent: 100, model: "gpt-4o" });
+  // Unpinned («auto»): the model the last turn was routed to.
+  store.updateChat(chat.id, { model: "auto" });
+  assert.equal((await gauge()).window, 1_048_576);
+});
+
+test("GET /api/chats/:id/context: the Claude SDK's exact reading is used only while it is still the chat's model", async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "griffin-chattools-"));
+  const store = openStore(path.join(dir, "db.sqlite"));
+  const runner = { isActive: () => false, activeCount: () => 0, contextUsage: () => ({ totalTokens: 150_000, rawMaxTokens: 1_000_000, model: "claude-sonnet-5-5" }) };
+  const app = createApp({ store, runner, isValidRepo: () => true });
+  const chat = store.createChat({ title: "a" });
+  store.updateChat(chat.id, { model: "claude:sonnet" });
+  assert.equal((await (await app.request(`/api/chats/${chat.id}/context`)).json()).exact, true);
+  store.updateChat(chat.id, { model: "claude:haiku" });
+  const got = await (await app.request(`/api/chats/${chat.id}/context`)).json();
+  assert.deepEqual([got.exact, got.window, got.used, got.model], [undefined, 200_000, 150_000, "haiku"]);
 });

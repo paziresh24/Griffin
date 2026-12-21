@@ -14,3 +14,13 @@ export const isHeavyModel = (id) => {
 };
 export const isHeavyEffort = (effort) => held && ["high", "xhigh", "max"].includes(effort);
 export const DEFAULT_EFFORT = "medium";
+
+// The level a model really takes for the one asked (mirror of providers/ids.mjs clampEffort): the highest
+// it has at or below it, else its lowest. A chat moved to a model without «max» shows (and runs) its top level.
+const EFFORT_ORDER = ["low", "medium", "high", "xhigh", "max"];
+export function clampEffort(levels, effort) {
+  const have = EFFORT_ORDER.filter((l) => levels?.includes(l));
+  const want = EFFORT_ORDER.indexOf(effort);
+  if (!have.length || want < 0) return null;
+  return have.filter((l) => EFFORT_ORDER.indexOf(l) <= want).at(-1) || have[0];
+}

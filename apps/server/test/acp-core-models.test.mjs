@@ -83,6 +83,34 @@ describe("acp-core model list", () => {
   });
 });
 
+describe("acp-core efforts (agy: thought_level + per-level variants)", () => {
+  it("each family carries the levels it really has; the chat's effort goes as the nearest of them", async () => {
+    // Owner 2026-12-21: «Neon ایفورت xhigh داره ولی در گریفین نیست» — agy lists gemini-4-neon-xhigh, the
+    // picker offered low/medium/high and the chosen effort never reached agy at all.
+    const id = "openai-m4";
+    ids.push(id);
+    const log = path.join(dataDir, "set-options.log");
+    const p = createAcpProvider(flavor({ liveModels: true }), { id, binary: fake, dataDir, spawnImpl: spawnWith({ FAKE_ACP_AGY: "1", FAKE_ACP_LOG: log }), env });
+    const models = await p.listModels();
+    const of = (mid) => models.find((m) => m.id === mid);
+    assert.deepEqual(of("gemini-4-neon").efforts, ["low", "medium", "high", "xhigh"]);
+    assert.equal(of("gemini-4-neon").defaultEffort, "high");
+    assert.deepEqual(of("gemini-4-carbon").efforts, ["low", "high"]);
+    assert.deepEqual(of("gemini-pro-orchestrator").efforts, [], "no variants: no effort control");
+    // One account per turn: the fake answers every session as «s1».
+    const turn = async (n, model, effort) => {
+      ids.push(`${id}-${n}`);
+      const q = createAcpProvider(flavor({ liveModels: true }), { id: `${id}-${n}`, binary: fake, dataDir, spawnImpl: spawnWith({ FAKE_ACP_AGY: "1", FAKE_ACP_LOG: log }), env, settle: { unlearnedLimitMs: 20, pollMs: 5, debounceMs: 5 } });
+      await (await q.create({ cwd: dataDir, model: { id: model } }).send("hi", { effort })).wait();
+    };
+    await turn(1, "gemini-4-neon", "max");
+    await turn(2, "gemini-4-carbon", "xhigh");
+    await turn(3, "gemini-pro-orchestrator", "high");
+    const sent = fs.readFileSync(log, "utf8").trim().split("\n").filter((l) => l.startsWith("thought_level="));
+    assert.deepEqual(sent, ["thought_level=xhigh", "thought_level=high"]);
+  });
+});
+
 describe("ACP plan-limit errors carry their own reset time", () => {
   it("parses a relative reset from the error text", () => {
     const now = Date.now();

@@ -1,6 +1,8 @@
 // Real context window sizes (in tokens) per model family so non-Claude engines report accurate
 // context gauges and trigger proactive compaction at the right threshold instead of a hardcoded 200k.
 
+import { accountModel } from "./providers/ids.mjs";
+
 const DEFAULT_WINDOW = 200_000;
 
 // Per-model windows the owner set on an engine (Engines page -> context window, kv
@@ -58,8 +60,9 @@ export function modelContextWindow({ model = "", configWindow = null, envWindow 
   const explicit = Number(configWindow);
   if (Number.isFinite(explicit) && explicit > 0) return Math.floor(explicit);
 
-  const id = String(model || "").trim().toLowerCase();
-  if (id) {
+  // An account prefix («openai-antigravity2:gemini-4-neon») is not part of the model.
+  const id = String(accountModel(model)?.model ?? model ?? "").trim().toLowerCase();
+  if (id && id !== "auto") {
     // Z.ai's "[1m]" suffix is the window itself (glm-5.4[1m], docs.z.ai 2026-12): Claude Code reads 1M
     // from it, and the Claude-endpoint preset pins its GLM models with it. A bare GLM-5 pin keeps the
     // family value below — another vendor's route may serve less than the coding plan does.
@@ -67,6 +70,8 @@ export function modelContextWindow({ model = "", configWindow = null, envWindow 
     // Gemini & Antigravity Gemini models (e.g. gemini-2.5-*, gemini-3-*, gemini-4-hydrogen) -> 1M
     if (/(?:^|[/-])gemini(?:-|$)|hydrogen/.test(id)) return 1_000_000;
     // Anthropic Claude models (1M on Claude 4/4.5/4.6/4.7; older 3.x -> 200k)
+    // Claude Code's aliases name the current models (1M); Haiku stays at 200k.
+    if (/^(?:opus|sonnet|fable)(?:\[1m\])?$/.test(id)) return 1_000_000;
     if (id.includes("claude")) {
       if (/claude-3(?:\.|-|$)/.test(id)) return 200_000;
       return 1_000_000;

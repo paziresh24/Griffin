@@ -18,7 +18,7 @@ import { servingHeaders } from "./media.mjs";
 import { AGENTS, DEFAULT_AGENT } from "./agents/registry.mjs";
 import { DEFAULT_PROVIDER, normalizeProvider, PROVIDERS } from "./providers/index.mjs";
 import { modelContextWindow } from "./model-window.mjs";
-import { EFFORTS, effortOf, splitModel } from "./providers/ids.mjs";
+import { EFFORTS, accountModel, effortOf, splitModel } from "./providers/ids.mjs";
 import { chatAdvice, spendAdvice } from "./usage-advice.mjs";
 import { heavyKey, isHeavyEffort, isHeavyModel, modelHoldOn, needsConfirm, shownChoice } from "./model-policy.mjs";
 import { randomBytes } from "node:crypto";
@@ -843,21 +843,29 @@ export function createApp({ store, runner, heldToDefaults = () => false, modelUn
   app.get("/api/chats/:id/context", async (c) => {
     const chat = store.getChat(c.req.param("id"));
     if (!chat) return c.json({ error: "not found" }, 404);
-    // Claude: the SDK's own count (getContextUsage) of the live agent's last turn — the real window
-    // of the model (1M too), not the estimate below.
+    const last = (await timelines.get(chat.id)).timeline.messages.findLast((m) => m.role === "assistant" && m.usage?.context);
+    // The window is the one of the model the next turn runs on: the chat's pinned model (a switch counts at
+    // once, owner 2026-12-21: chats moved off DeepSeek kept its 128k), else the model the last turn was
+    // routed to. «auto» is no model.
+    const real = (id) => (id && id !== "auto" ? id : "");
+    const split = accountModel(chat.model);
+    const pinned = real(split ? split.model : chat.model);
+    const model = pinned || real(last?.model) || "";
+    const provider = pinned ? split?.provider || chat.provider : last?.provider || chat.provider;
+    // Claude: the SDK's own count (getContextUsage) of the live agent's last turn — the real window of the
+    // model (1M too). Only while that is still the model: after a switch its window is the old model's.
     const exact = runner.contextUsage?.(chat.id);
-    if (exact && Number(exact.totalTokens) >= 0 && Number(exact.rawMaxTokens || exact.maxTokens) > 0) {
+    const sameModel = exact?.model && (!model || String(exact.model).includes(model.replace(/\[1m\]$/, "")));
+    if (sameModel && Number(exact.totalTokens) >= 0 && Number(exact.rawMaxTokens || exact.maxTokens) > 0) {
       // The model's own window (1M); the session compacts at CLAUDE_COMPACT_WINDOW inside it.
       const window = Number(exact.rawMaxTokens || exact.maxTokens);
       const used = Number(exact.totalTokens);
       return c.json({ available: true, exact: true, used, window, percent: Math.min(100, Math.round((used / window) * 100)), model: exact.model || null });
     }
-    const last = (await timelines.get(chat.id)).timeline.messages.findLast((m) => m.role === "assistant" && m.usage?.context);
-    const activeModel = last?.model || chat.model || "";
-    const window = modelContextWindow({ model: activeModel, configWindow: contextWindowOf?.(chat.provider, activeModel), envWindow: process.env.GRIFFIN_CONTEXT_WINDOW });
-    if (!last) return c.json({ available: false, used: 0, window, percent: 0, model: activeModel || null });
-    const used = Number(last.usage.context) || 0;
-    return c.json({ available: true, used, window, percent: Math.min(100, Math.round((used / window) * 100)), model: last.model || null });
+    const window = modelContextWindow({ model, configWindow: contextWindowOf?.(provider, model), envWindow: process.env.GRIFFIN_CONTEXT_WINDOW });
+    const used = Number(exact?.totalTokens) >= 0 && exact?.model ? Number(exact.totalTokens) : Number(last?.usage?.context) || 0;
+    if (!last && !exact) return c.json({ available: false, used: 0, window, percent: 0, model: model || null });
+    return c.json({ available: true, used, window, percent: Math.min(100, Math.round((used / window) * 100)), model: model || null });
   });
 
   // The quiet nudges under the composer (usage-advice.mjs): this install's day is far above its usual

@@ -172,7 +172,7 @@ export const ENDPOINT_ENV_VARS = [
 // after the real limit ("Prompt is too long"): CLAUDE_CODE_AUTO_COMPACT_WINDOW says it.
 // A pin written before the [1m] ids ("GLM-5.3", any case) still matches its model, window included.
 const bareModel = (id) => String(id || "").toLowerCase().replace(/\[1m\]$/, "");
-const windowOf = (endpoint, model) =>
+export const windowOf = (endpoint, model) =>
   endpoint.models.find((m) => m.id === model)?.contextWindow || endpoint.models.find((m) => bareModel(m.id) === bareModel(model))?.contextWindow || null;
 
 /** The env of one run on the endpoint: the host env without any Anthropic login or override. */

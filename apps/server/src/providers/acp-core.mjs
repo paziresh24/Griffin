@@ -4,7 +4,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import readline from "node:readline";
-import { PROVIDER_OPENAI, SECURITY_TRUSTED } from "./ids.mjs";
+import { EFFORTS, PROVIDER_OPENAI, SECURITY_TRUSTED, clampEffort } from "./ids.mjs";
 import { openMcpTurn } from "./mcp-bridge.mjs";
 import { applyIsolatedToolPolicy, engineEnv } from "./isolation.mjs";
 import { genv } from "../env.mjs";
@@ -662,13 +662,26 @@ export function createAcpProvider(flavor, { id, defaultModel = flavor.defaultMod
       if (flavor.liveModels) throw error;
     }
   }
+  // agy offers families in its «model» option (gemini-4-neon) beside a «thought_level» option, and lists the
+  // levels each family really has as variants in models.availableModels (gemini-4-neon-xhigh; Carbon stops at
+  // high, Claude there at high, an orchestrator has none). Those variants are the model's efforts.
+  let thoughtOption = null;
   function rememberSessionModels(made) {
-    const option = (Array.isArray(made?.configOptions) ? made.configOptions : []).find((o) => o?.category === "model" || o?.id === "model");
+    const options = Array.isArray(made?.configOptions) ? made.configOptions : [];
+    const option = options.find((o) => o?.category === "model" || o?.id === "model");
+    const thought = options.find((o) => o?.category === "thought_level");
+    if (thought?.id) thoughtOption = { id: String(thought.id), current: String(thought.currentValue ?? ""), levels: (thought.options || []).map((o) => String(o?.value ?? "")).filter((l) => EFFORTS.includes(l)) };
     const choices = option?.options ?? made?.models?.availableModels;
+    const variants = option?.options && Array.isArray(made?.models?.availableModels) ? new Set(made.models.availableModels.map((m) => String(m?.modelId ?? ""))) : null;
     if (Array.isArray(choices)) {
       sessionModels = choices.flatMap((o) => Array.isArray(o?.options) ? o.options : [o])
         .map((o) => ({ id: String(o?.value ?? o?.modelId ?? o?.id ?? ""), name: String(o?.name ?? o?.label ?? o?.value ?? o?.modelId ?? "") }))
-        .filter((m) => m.id);
+        .filter((m) => m.id)
+        .map((m) => {
+          if (!thoughtOption || !variants?.size) return m;
+          const efforts = thoughtOption.levels.filter((l) => variants.has(`${m.id}-${l}`));
+          return { ...m, efforts, ...(efforts.includes(thoughtOption.current) ? { defaultEffort: thoughtOption.current } : {}) };
+        });
       sessionModel = String(option?.currentValue ?? option?.current_value ?? made?.models?.currentModelId ?? "");
     }
     return option;
@@ -820,6 +833,13 @@ export function createAcpProvider(flavor, { id, defaultModel = flavor.defaultMod
                 } else {
                   await c.request("session/set_model", { sessionId, modelId: model }).catch(() => {});
                 }
+              }
+              // The chat's effort, as the level this model has (agy: «thought_level»; max → xhigh, xhigh on Carbon → high).
+              const effort = sendOptions.effort || options.effort;
+              if (effort && thoughtOption) {
+                const row = sessionModels.find((m) => m.id === model);
+                const level = clampEffort(row?.efforts || thoughtOption.levels, effort);
+                if (level) await c.request("session/set_config_option", { sessionId, configId: thoughtOption.id, value: level }).catch(() => {});
               }
             };
             await applyModel();

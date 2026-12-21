@@ -90,9 +90,24 @@ export function splitModel(id) {
   return null;
 }
 
+// «account:model» for any account-shaped prefix, registered or not (a chat pinned to an engine that was
+// since removed still names its model); null for a bare id.
+export function accountModel(value) {
+  const m = String(value || "").match(/^([a-z]+(?:-[a-z0-9]{1,24})?):(.+)$/);
+  return splitModel(value) || (m && ACCOUNT_ID.test(m[1]) ? { provider: m[1], model: m[2] } : null);
+}
+
 // Reasoning effort a chat or agent may ask for; providers map it to what they support.
 export const EFFORTS = ["low", "medium", "high", "xhigh", "max"];
 export const effortOf = (value) => (EFFORTS.includes(value) ? value : null);
+// The level a model really takes for the one asked: the highest it has at or below it, else its lowest
+// («max» on a model that stops at xhigh runs xhigh; «low» on one that starts at medium runs medium).
+export function clampEffort(levels, effort) {
+  const have = EFFORTS.filter((l) => levels?.includes(l));
+  const want = EFFORTS.indexOf(effort);
+  if (!have.length || want < 0) return null;
+  return have.filter((l) => EFFORTS.indexOf(l) <= want).at(-1) || have[0];
+}
 
 export function normalizeProvider(value) {
   if (KIND_OF.has(value)) return value;
