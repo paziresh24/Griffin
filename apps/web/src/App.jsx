@@ -870,7 +870,7 @@ export default function App() {
                     <button type="button" onClick={() => setDrawer(true)} className={nova ? "g-nova-mob-btn relative inline-flex size-10 shrink-0 items-center justify-center rounded-xl text-foreground hover:bg-muted md:hidden" : "relative rounded-lg p-2 hover:bg-muted md:hidden"} aria-label={t("منو")}>
                       {nova ? <NovaSidebarIcon className="size-5" /> : <Menu className="size-5" />}
                       {badgeText(menuBadge) ? (
-                        <span className="g-badge absolute end-0.5 top-0.5 rounded-full bg-signal px-1 text-[10px] leading-4 text-signal-foreground" aria-label={t("{menuBadge} مورد منتظر شما", { menuBadge })}>{badgeText(menuBadge)}</span>
+                        <span className="g-badge absolute end-0.5 top-0.5 rounded-full bg-signal px-1 text-[10px] leading-4 text-signal-foreground" aria-label={t("{menuBadge} مورد منتظر شما", { menuBadge: num(menuBadge) })}>{badgeText(menuBadge)}</span>
                       ) : null}
                     </button>
                     {listHidden ? (
@@ -1182,7 +1182,7 @@ function NovaTitleMenu({ chat, privateShare = false, onDeleted, paneViews = [], 
   if (mobile) {
     return (
       <div className="flex min-w-0 justify-center">
-        <button type="button" onClick={() => setOpen(true)} className="g-nova-title-btn inline-flex max-w-full items-center gap-1 rounded-lg px-2 py-1 text-start">
+        <button type="button" onClick={() => setOpen(true)} className="g-nova-title-btn inline-flex min-w-0 items-center gap-1 rounded-lg px-2 py-1 text-start">
           <h1 className="min-w-0 truncate text-sm font-medium" dir={textDir(chat.title || t("گفتگو"))}>{chat.title || t("گفتگو")}</h1>
           <ChevronDown className="size-3.5 shrink-0 text-muted-foreground" />
         </button>
@@ -1243,10 +1243,12 @@ function NovaTitleMenu({ chat, privateShare = false, onDeleted, paneViews = [], 
     );
   }
   return (
-    <div className="min-w-0">
+    // A flex row, not max-w-full: a percentage max-width in a shrink-to-fit box sized the button to the
+    // title's longest word, «M Er…» with the whole header free (QA 2026-12-21).
+    <div className="flex min-w-0">
       <Popover.Root open={open} onOpenChange={setOpen}>
         <Popover.Trigger asChild>
-          <button type="button" className="g-nova-title-btn inline-flex max-w-full items-center gap-1.5 rounded-lg px-2 py-1 text-start">
+          <button type="button" className="g-nova-title-btn inline-flex min-w-0 items-center gap-1.5 rounded-lg px-2 py-1 text-start">
             <h1 className="min-w-0 truncate text-sm font-medium" dir={textDir(chat.title || t("گفتگو"))}>{chat.title || t("گفتگو")}</h1>
             <NovaChevronDown size={14} className="text-muted-foreground" />
           </button>

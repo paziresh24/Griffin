@@ -25,6 +25,7 @@ import { PaletteKey, SectionMenuFoot, SectionMenuItems } from "./SectionNav.jsx"
 import { groupOrder, sectionDrag } from "../drag.js";
 import { chatDragProps, groupDragProps, useSectionDrop } from "./SidebarDrag.jsx";
 import { isRtl, locale, t } from "../i18n.js";
+import { inboxRow } from "../shell-parts.js";
 import { askAlert, askConfirm, askPrompt } from "../dialog.jsx";
 import { runAction } from "../action.js";
 
@@ -38,12 +39,6 @@ const sourceOf = (chat) => (chat.global ? "telegram" : chat.source || "manual");
 const ONE_LIST_SOURCES = new Set(["manual", "job", "peer"]);
 const withoutSideChats = (list) => (list || []).filter((c) => !c.sideOf);
 
-// GET /api/telegram-inbox/status: a pinned row while the install's DM mode is "inbox".
-function inboxRow(status) {
-  if (status?.mode !== "inbox" || !status.chatId) return null;
-  const pending = Number(status.pending) || 0;
-  return { chatId: status.chatId, title: "Telegram inbox", badge: pending > 99 ? "99+" : pending > 0 ? String(pending) : null };
-}
 function withoutInboxChat(chats, status) {
   const row = inboxRow(status);
   return row ? (chats || []).filter((chat) => chat.id !== row.chatId) : chats || [];
@@ -529,9 +524,9 @@ function InboxRow({ row, active, onOpen }) {
     <div className="mt-1 flex min-w-0 items-center gap-1">
       <a href={`#/c/${row.chatId}`} onClick={() => onOpen(row.chatId)} data-active={active} className="kc-list-row w-full min-w-0 flex-1">
         <Inbox className="size-4 shrink-0 text-sky-500" />
-        <span className="ltr min-w-0 flex-1 truncate text-start">{row.title}</span>
+        <span className="min-w-0 flex-1 truncate" dir="ltr">{row.title}</span>
         {row.badge ? (
-          <span className="ltr shrink-0 rounded-full bg-signal px-1.5 py-0.5 text-[11px] font-medium leading-none text-signal-foreground" aria-label={t("{badge} در صف", { badge: row.badge })}>
+          <span className="g-badge shrink-0 rounded-full bg-signal px-1.5 py-0.5 text-[11px] font-medium leading-none text-signal-foreground" aria-label={t("{badge} در صف", { badge: row.badge })}>
             {row.badge}
           </span>
         ) : null}

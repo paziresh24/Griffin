@@ -190,6 +190,30 @@ function daysAgo(stamp, now, timeZone) {
   return Math.round((Date.parse(day(now)) - Date.parse(day(at))) / 86_400_000);
 }
 
+/**
+ * «بیشتر» of a long section opens to what is likely wanted, not the whole list (owner 2026-12-21): the
+ * first click brings the chats with activity today, or else those of the last five days, or else the next
+ * ten; every later click ten more. `head` is always in sight (the first `limit` and the open chat);
+ * `steps[i]` is what the (i+1)-th click adds, in the list's own order.
+ */
+export const MORE_DAYS = 5;
+export const MORE_STEP = 10;
+export function moreSteps(chats, { limit, activeId = null, now = new Date(), timeZone } = {}) {
+  const head = chats.filter((chat, i) => i < limit || chat.id === activeId);
+  let rest = chats.filter((chat, i) => !(i < limit || chat.id === activeId));
+  const steps = [];
+  const age = (chat) => daysAgo(chat.updatedAt || chat.createdAt, now, timeZone);
+  for (const [kind, days] of [["today", 0], ["days", MORE_DAYS - 1]]) {
+    const recent = rest.filter((chat) => age(chat) <= days);
+    if (!recent.length) continue;
+    steps.push({ kind, chats: recent });
+    rest = rest.filter((chat) => !recent.includes(chat));
+    break;
+  }
+  for (let i = 0; i < rest.length; i += MORE_STEP) steps.push({ kind: "next", chats: rest.slice(i, i + MORE_STEP) });
+  return { head, steps };
+}
+
 function bucket(list, keyOf, order = null) {
   const map = new Map();
   for (const chat of list) {

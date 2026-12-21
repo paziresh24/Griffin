@@ -44,8 +44,7 @@ const textBtn = "g-text-btn inline-flex items-center gap-1 rounded-md px-1.5 py-
 const tag = "g-tag rounded-md bg-muted px-1.5 py-0.5 text-[11px] text-muted-foreground";
 
 function CountBadge({ count, className = "" }) {
-  const text = badgeText(count);
-  return text ? <span className={`g-badge rounded-full bg-signal px-1.5 text-[10px] leading-4 text-signal-foreground ${className}`}>{text}</span> : null;
+  return badgeText(count) ? <span className={`g-badge rounded-full bg-signal px-1.5 text-[10px] leading-4 text-signal-foreground ${className}`}>{badgeText(count)}</span> : null;
 }
 
 // Before «شروع چت»: the repo as a tag, the model (changeable), and an optional note before or after the prompt.

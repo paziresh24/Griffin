@@ -104,5 +104,9 @@
   "جستجوی توصیفی": "Search by description",
   "توصیفی": "Describe",
   "جستجوی توصیفی: چت را با توضیح بگویید تا یک مدل ارزان پیدایش کند (Enter)": "Search by description: say what the chat was about and a cheap model finds it (Enter)",
-  "مدل جواب نداد؛ نتیجه فقط از روی کلمه‌های مشترک است": "The model did not answer; results are only by shared words"
+  "مدل جواب نداد؛ نتیجه فقط از روی کلمه‌های مشترک است": "The model did not answer; results are only by shared words",
+  "بیشتر (امروز {n})": "More (today {n})",
+  "{days} روز اخیر ({n})": "Last {days} days ({n})",
+  "{n} تای بعدی": "Next {n}",
+  "· {n} مانده": "· {n} left"
 }

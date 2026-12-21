@@ -33,7 +33,7 @@ test("inboxRow: only in inbox mode with a chat, badge in Persian digits", () => 
   assert.equal(inboxRow({ mode: "inbox", chatId: null }), null);
   assert.deepEqual(inboxRow({ mode: "inbox", chatId: "c1", pending: 0 }), { chatId: "c1", title: "Telegram inbox", badge: null });
   assert.equal(inboxRow({ mode: "inbox", chatId: "c1", pending: 12 }).badge, "۱۲");
-  assert.equal(inboxRow({ mode: "inbox", chatId: "c1", pending: 250 }).badge, "99+");
+  assert.equal(inboxRow({ mode: "inbox", chatId: "c1", pending: 250 }).badge, "۹۹+");
 });
 
 test("connectionRows: the «وضعیت اتصال‌ها» checklist from fast reads", () => {

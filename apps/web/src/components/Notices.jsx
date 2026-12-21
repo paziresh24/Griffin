@@ -11,7 +11,7 @@ import { enablePush, pushSupportIssue } from "../push.js";
 import { CPU_SUSTAIN } from "../host-health.js";
 import { TWO_STEP_EVENT, buildNotices, closeEntry, transientChanges, visibleNotices } from "../notices.js";
 import { uiFlag, useFlag } from "../ui-prefs.js";
-import { isRtl, num, t } from "../i18n.js";
+import { badgeText, isRtl, num, t } from "../i18n.js";
 
 // --- The store: one fetch per source for the whole page, whoever draws it. ---
 const state = { s: {}, dismissed: null, cpuStreak: 0, view: null };
@@ -222,7 +222,7 @@ export function NoticeBell({ className = "" }) {
           <Bell className="size-4" />
           {count ? (
             <span className={`g-badge absolute -top-1 -end-1 min-w-4 rounded-full px-1 text-center text-[10px] font-medium leading-4 ${urgent ? "bg-warn text-background" : "bg-primary text-primary-foreground"}`} aria-hidden>
-              {count > 9 ? "9+" : num(count)}
+              {badgeText(count)}
             </span>
           ) : null}
         </button>

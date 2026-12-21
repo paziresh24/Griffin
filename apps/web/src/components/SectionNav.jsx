@@ -25,7 +25,7 @@ import { focusText } from "../focus.js";
 import { useChatSearch } from "./ChatSearch.jsx";
 import { MODULE_ICONS } from "./ModulePage.jsx";
 import { useNavDrag } from "./SidebarDrag.jsx";
-import { locale, t, isRtl } from "../i18n.js";
+import { locale, num, t, isRtl } from "../i18n.js";
 
 export const NAV_TARGETS = {
   telegram: { section: "telegram", icon: MessageCircle, path: "/telegram" },
@@ -37,9 +37,8 @@ export const NAV_TARGETS = {
 
 /** The number beside a section's name (servers that need a look…): nothing for zero. */
 export function NavCount({ count, className = "" }) {
-  const text = badgeText(count);
-  if (!text) return null;
-  return <span className={`g-badge ms-auto shrink-0 rounded-full bg-warn px-1.5 text-[10px] leading-4 text-background ${className}`} aria-label={t("{badge} مورد نیاز به توجه", { badge: count })}>{text}</span>;
+  if (!badgeText(count)) return null;
+  return <span className={`g-badge ms-auto shrink-0 rounded-full bg-warn px-1.5 text-[10px] leading-4 text-background ${className}`} aria-label={t("{badge} مورد نیاز به توجه", { badge: num(count) })}>{badgeText(count)}</span>;
 }
 
 /** The chosen place; anything unknown (an older or newer page's value) is the default list. */

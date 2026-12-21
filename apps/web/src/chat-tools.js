@@ -1,5 +1,5 @@
 import { isMember } from "./auth-me.js";
-import { locale, t } from "./i18n.js";
+import { t } from "./i18n.js";
 // Pure logic for the chat tools (suggested chats, chapters). No React and no DOM here,
 // so node tests can import it directly.
 //
@@ -73,11 +73,7 @@ export function suggestionAnchor(id) {
   return `sg-${String(id).replace(/[^a-zA-Z0-9_-]/g, "")}`;
 }
 
-/** Badge text: empty for zero, capped at ۹+. */
-export function badgeText(count) {
-  if (!count || count < 1) return "";
-  return count > 9 ? `${(9).toLocaleString(locale)}+` : count.toLocaleString(locale);
-}
+export { badgeText } from "./i18n.js";
 
 /**
  * The start request: the hash of the prompt that was shown, plus what the owner changed on the

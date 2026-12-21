@@ -123,18 +123,23 @@ export function Home({ agent, composer, chats = [], recentTitles = [], onSuggest
   const starters = useMemo(() => (fresh ? pickSuggestions(agent, { count: 4, recentTitles, salt: "" }) : []), [fresh, agent, recentTitles]);
   if (blocking) return <ConnectModel notice={blocking} agent={agent} />;
   return (
-    <div className={`g-home mx-auto my-auto flex w-full max-w-2xl flex-col gap-5 py-6 sm:py-10 ${nova ? "is-nova" : ""}`} dir={dir}>
-      <div className="flex items-center justify-center gap-3">
-        <AgentGlyph id={agent} className="size-9 shrink-0" />
-        <h2 className={nova ? "g-nova-greeting-text" : "text-xl font-semibold sm:text-2xl"}>{greeting()}</h2>
-      </div>
-      <div className="relative w-full">
-        {nova ? (
-          <div className="g-nova-composer-buddy pointer-events-none absolute -top-[18px] end-7 z-10 hidden sm:block">
-            <NovaMascot size={38} mood="peek" />
-          </div>
-        ) : null}
-        {composer}
+    <div className={`g-home mx-auto flex w-full max-w-2xl flex-col gap-5 ${compact ? "my-auto py-6" : "pb-10"} ${nova ? "is-nova" : ""}`} dir={dir}>
+      {/* The greeting and the box are one calm block in the upper middle of the page (owner 2026-12-21:
+          «چت باکس خیلی رفته بالا»): a fixed height with the box at its foot, so it stands in the same place
+          whether the list under it is long, short or still loading — nothing jumps when it arrives. */}
+      <div className={`flex flex-col justify-end gap-5 ${compact ? "" : "min-h-[min(34dvh,22rem)] sm:min-h-[min(42dvh,26rem)]"}`}>
+        <div className="flex items-center justify-center gap-3">
+          <AgentGlyph id={agent} className="size-9 shrink-0" />
+          <h2 className={nova ? "g-nova-greeting-text" : "text-xl font-semibold sm:text-2xl"}>{greeting()}</h2>
+        </div>
+        <div className="relative w-full">
+          {nova ? (
+            <div className="g-nova-composer-buddy pointer-events-none absolute -top-[18px] end-7 z-10 hidden sm:block">
+              <NovaMascot size={38} mood="peek" />
+            </div>
+          ) : null}
+          {composer}
+        </div>
       </div>
       {compact ? null : <HomeNotice />}
       {starters.length ? (

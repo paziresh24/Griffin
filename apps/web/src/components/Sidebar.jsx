@@ -11,7 +11,7 @@ import { NovaMascot } from "./NovaMascot.jsx";
 import { NovaSheet, useIsMobile } from "./NovaSheet.jsx";
 import { PROFILE_EVENT, ownerView } from "../profile.js";
 import { textDir } from "../dir.js";
-import { FILTERS, GROUPS, SORTS, ago, chatState, describedChats, filterChats, groupChats, reminderLabel, searchChats, searchPool, sortChats } from "../chat-list.js";
+import { FILTERS, GROUPS, MORE_DAYS, SORTS, ago, chatState, moreSteps, describedChats, filterChats, groupChats, reminderLabel, searchChats, searchPool, sortChats } from "../chat-list.js";
 import { DescribeButton, SearchOffer, useChatSearch } from "./ChatSearch.jsx";
 import { isUnreadChat, markSeen, markUnread, seenOf, useSeenOf, useSeenVersion } from "../seen.js";
 import { isPlainClick } from "../sidebar-width.js";
@@ -33,7 +33,8 @@ import { useListChoice, useSectionOrder } from "../list-prefs.js";
 import { groupOrder, sectionDrag } from "../drag.js";
 import { chatDragProps, groupDragProps, useSectionDrop } from "./SidebarDrag.jsx";
 import { NavLauncher, NavSlot, PaletteKey, PinnedRow, SectionMenuFoot, SectionMenuItems, navStyleOf, openSearchPalette, useSections } from "./SectionNav.jsx";
-import { locale, t, isRtl } from "../i18n.js";
+import { badgeText, locale, num, t, isRtl } from "../i18n.js";
+import { Collapse } from "./MotionPrimitives.jsx";
 import { askConfirm, askPrompt } from "../dialog.jsx";
 import { goHash } from "../lib/back-stack.js";
 import { runAction } from "../action.js";
@@ -203,7 +204,6 @@ function TabList({ section, chats, archived, groups, looseAt, loading, failed, o
   const defaultGroupBy = section === "telegram" || section === "peer" ? "owner" : "none";
   const [activityRange, setActivityRange] = useState("all");
   const [listFolded, setListFolded] = useState(false);
-  const [viewAll, setViewAll] = useState(false);
   const groupBy = (GROUPS.some((g) => g.id === groupChoice[section]) && groupChoice[section]) || defaultGroupBy;
   const setGroupBy = (value) => setGroupChoice((g) => {
     const next = { ...g, [section]: value };
@@ -230,16 +230,16 @@ function TabList({ section, chats, archived, groups, looseAt, loading, failed, o
     writeSetting("griffin.sidebar.collapsed", JSON.stringify(next));
     return next;
   });
-  // «بیشتر» of a section stays open until the owner closes it (owner 2026-10-19): the Section comes and
-  // goes with a tab, the group-by choice, Settings and a reload, so what is open is kept here and in
-  // storage, per tab, not in the Section itself.
+  // How far each section's «بیشتر» is open (how many clicks), kept outside the Section: it comes and goes
+  // with a tab, the group-by choice and Settings (owner 2026-10-19). This visit only (owner 2026-12-21):
+  // a new visit starts short again.
   const [expanded, setExpanded] = useState(() => {
-    try { return JSON.parse(readSetting("griffin.sidebar.expanded", "{}")) || {}; } catch { return {}; }
+    try { return JSON.parse(sessionStorage.getItem(MORE_KEY) || "{}") || {}; } catch { return {}; }
   });
-  const toggleMore = (key) => setExpanded((e) => {
+  const setMore = (key, value) => setExpanded((e) => {
     const next = { ...e };
-    if (next[key]) delete next[key]; else next[key] = true;
-    writeSetting("griffin.sidebar.expanded", JSON.stringify(next));
+    if (value > 0) next[key] = value; else delete next[key];
+    try { sessionStorage.setItem(MORE_KEY, JSON.stringify(next)); } catch { /* no storage: this page only */ }
     return next;
   });
   // A filter lasts this visit only: kept across reloads it hid chats with no sign that it was on. App
@@ -466,24 +466,17 @@ function TabList({ section, chats, archived, groups, looseAt, loading, failed, o
                 const FLAT_CAP = 7;
                 const flatList = novaFlat ? sections.flatMap((s) => s.chats) : null;
                 if (novaFlat && flatList && flatList.length > 0) {
-                  const shown = viewAll ? flatList : flatList.slice(0, FLAT_CAP);
-                  const hiddenCount = flatList.length - shown.length;
+                  // The same «بیشتر» as a section's: today, or the last five days, or ten at a time.
+                  const plan = moreSteps(flatList, { limit: FLAT_CAP, activeId });
+                  const opened = Math.min(Number(expanded[`${section}/flat`]) || 0, plan.steps.length);
+                  const row = (chat) => <ChatItem key={chat.id} chat={chat} groups={groups} active={chat.id === activeId} onOpen={open} onGroupCreated={groupCreated} />;
                   return (
                     <>
-                      <ul className="space-y-0.5">
-                        {shown.map((chat) => (
-                          <ChatItem key={chat.id} chat={chat} groups={groups} active={chat.id === activeId} onOpen={open} onGroupCreated={groupCreated} />
-                        ))}
-                      </ul>
-                      {flatList.length > FLAT_CAP ? (
-                        <button
-                          type="button"
-                          onClick={() => setViewAll((v) => !v)}
-                          className="g-nova-view-all mt-1.5 px-2.5 py-1 text-start text-[13px] text-muted-foreground hover:text-foreground"
-                        >
-                          {viewAll ? t("نمایش کمتر") : t("مشاهدهٔ همه")}
-                        </button>
-                      ) : null}
+                      <ul className="space-y-0.5">{plan.head.map(row)}</ul>
+                      {plan.steps.map((step, i) => (
+                        <Collapse key={i} open={i < opened}><ul className="space-y-0.5 pt-0.5">{step.chats.map(row)}</ul></Collapse>
+                      ))}
+                      {plan.steps.length ? <div className="mt-1"><MoreButton steps={plan.steps} opened={opened} onMore={(value) => setMore(`${section}/flat`, value)} /></div> : null}
                     </>
                   );
                 }
@@ -502,8 +495,8 @@ function TabList({ section, chats, archived, groups, looseAt, loading, failed, o
                     collapsible={item.collapsible || Boolean(item.title)}
                     collapsed={(item.collapsible || Boolean(item.title)) && Boolean(collapsed[item.key])}
                     limit={item.title ? SECTION_LIMIT : 0}
-                    more={Boolean(expanded[`${section}/${item.key}`])}
-                    onMore={() => toggleMore(`${section}/${item.key}`)}
+                    more={Number(expanded[`${section}/${item.key}`]) || 0}
+                    onMore={(value) => setMore(`${section}/${item.key}`, value)}
                     onToggle={() => toggleGroup(item.key)}
                     onGroupCreated={groupCreated}
                     onNewChat={showArchived ? null : startChat}
@@ -1262,7 +1255,7 @@ function NavButton({ active, icon: Icon, novaGlyph = "", href, label, onClick, b
       {novaGlyph ? <AnthroIcon code={novaGlyph} size={17} /> : <Icon className="size-4 shrink-0" />}
       <span>{label}</span>
       {badge > 0 ? (
-        <span className="g-badge ms-auto rounded-full bg-warn px-1.5 text-[10px] leading-4 text-background" aria-label={t("{badge} مورد منتظر شما", { badge })}>{badge.toLocaleString(locale)}</span>
+        <span className="g-badge ms-auto rounded-full bg-warn px-1.5 text-[10px] leading-4 text-background" aria-label={t("{badge} مورد منتظر شما", { badge: num(badge) })}>{badgeText(badge, 99)}</span>
       ) : null}
     </a>
   );
@@ -1284,6 +1277,7 @@ const groupFailed = () => {
 // A titled section shows its first few chats and «بیشتر» for the rest (owner 2026-10-16); the open
 // chat always shows. Folding the whole section is its title's chevron.
 const SECTION_LIMIT = 5;
+const MORE_KEY = "griffin.sidebar.more";
 
 function Section({ title, group = null, repo = null, chats, groups, activeId, onOpen, dropTarget = null, drag = null, collapsible = false, collapsed = false, onToggle, onGroupCreated, onNewChat, newLoose = false, limit = 0, more = false, onMore }) {
   const nova = useUiPrefs().look === "nova";
@@ -1292,9 +1286,9 @@ function Section({ title, group = null, repo = null, chats, groups, activeId, on
   const handle = drag?.handle ? groupDragProps(drag.handle.id, drag.handle.scope) : {};
   // Folded, the open chat alone stays in sight (owner 2026-10-17: the folder holding the open chat
   // would not fold at all).
-  const shown = collapsed
-    ? chats.filter((chat) => chat.id === activeId)
-    : limit && !more ? chats.filter((chat, i) => i < limit || chat.id === activeId) : chats;
+  const plan = useMemo(() => (limit ? moreSteps(chats, { limit, activeId }) : null), [chats, limit, activeId]);
+  const opened = plan ? Math.min(more, plan.steps.length) : 0;
+  const shown = collapsed ? chats.filter((chat) => chat.id === activeId) : plan ? plan.head : chats;
   const drawn = useGradual(shown, activeId);
   // An empty group of the owner's still shows (a new one must show up to be used).
   if (!chats.length && !group) return null;
@@ -1377,15 +1371,43 @@ function Section({ title, group = null, repo = null, chats, groups, activeId, on
         {drawn.map((chat) => (
           <ChatItem key={chat.id} chat={chat} active={chat.id === activeId} onOpen={onOpen} groups={groups} onGroupCreated={onGroupCreated} />
         ))}
-        {limit && !collapsed && chats.length > limit ? (
-          <li>
-            <button type="button" onClick={onMore} className="flex w-full items-center gap-1.5 rounded-md px-3 py-1 text-[11px] text-muted-foreground hover:bg-muted hover:text-foreground">
-              <ChevronDown className={`size-3 transition-transform ${more ? "rotate-180" : ""}`} />
-              {more ? t("کمتر") : t("بیشتر ({toLocaleString})", { toLocaleString: (chats.length - shown.length).toLocaleString(locale) })}
-            </button>
-          </li>
-        ) : null}
       </ul>}
+      {/* Each click's rows slide in under the ones before (height + fade, MotionPrimitives Collapse);
+          «کمتر» folds them all back. */}
+      {plan && !collapsed ? plan.steps.map((step, i) => (
+        <Collapse key={i} open={i < opened}>
+          <ul>
+            {step.chats.map((chat) => (
+              <ChatItem key={chat.id} chat={chat} active={chat.id === activeId} onOpen={onOpen} groups={groups} onGroupCreated={onGroupCreated} />
+            ))}
+          </ul>
+        </Collapse>
+      )) : null}
+      {plan && !collapsed && plan.steps.length ? <MoreButton steps={plan.steps} opened={opened} onMore={onMore} /> : null}
+    </div>
+  );
+}
+
+const MORE_ROW = "flex items-center gap-1.5 rounded-md px-3 py-1 text-[11px] text-muted-foreground hover:bg-muted hover:text-foreground";
+
+/** What the next click opens, said on the button: «بیشتر (امروز ۴)», «۵ روز اخیر (۱۲)», «۱۰ تای بعدی»;
+ *  how many are still hidden beside it, muted; all open, «کمتر». */
+function MoreButton({ steps, opened, onMore }) {
+  const next = steps[opened];
+  const left = steps.slice(opened).reduce((sum, step) => sum + step.chats.length, 0);
+  const n = num(next?.chats.length || 0);
+  const label = !next ? t("کمتر")
+    : next.kind === "today" ? t("بیشتر (امروز {n})", { n })
+      : next.kind === "days" ? t("{days} روز اخیر ({n})", { days: num(MORE_DAYS), n })
+        : t("{n} تای بعدی", { n });
+  return (
+    <div className="flex items-center">
+      <button type="button" onClick={() => onMore(next ? opened + 1 : 0)} aria-expanded={!next} className={`${MORE_ROW} min-w-0 flex-1`}>
+        <ChevronDown className={`size-3 shrink-0 transition-transform duration-200 ${next ? "" : "rotate-180"}`} aria-hidden />
+        <span className="truncate">{label}</span>
+        {next && left > next.chats.length ? <span className="shrink-0">{t("· {n} مانده", { n: num(left) })}</span> : null}
+      </button>
+      {next && opened ? <button type="button" onClick={() => onMore(0)} className={MORE_ROW}>{t("کمتر")}</button> : null}
     </div>
   );
 }
@@ -1673,8 +1695,8 @@ function InboxRow({ row, active, onOpen }) {
       className={`g-chat-row flex min-w-0 flex-1 items-center gap-2 rounded-lg px-3 py-2 text-sm ${active ? "bg-muted" : "hover:bg-muted/60"}`}
     >
       <Inbox className="size-4 shrink-0 text-sky-500" />
-      <span className="ltr min-w-0 flex-1 truncate text-start">{row.title}</span>
-      {row.badge ? <span className="shrink-0 rounded-full bg-signal px-1.5 py-0.5 text-[11px] font-medium leading-none text-signal-foreground" aria-label={t("{badge} در صف", { badge: row.badge })}>{row.badge}</span> : null}
+      <span className="min-w-0 flex-1 truncate" dir="ltr">{row.title}</span>
+      {row.badge ? <span className="g-badge shrink-0 rounded-full bg-signal px-1.5 py-0.5 text-[11px] font-medium leading-none text-signal-foreground" aria-label={t("{badge} در صف", { badge: row.badge })}>{row.badge}</span> : null}
     </a>
       {/* The same inbox by sender, as Telegram lists it (InboxPeople.jsx). */}
       <a href={peoplePath()} title={t("به تفکیک فرستنده")} aria-label={t("به تفکیک فرستنده")} className="press flex size-8 shrink-0 items-center justify-center rounded-lg text-muted-foreground hover:bg-muted hover:text-foreground">
