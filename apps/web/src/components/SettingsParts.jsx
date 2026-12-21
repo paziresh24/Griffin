@@ -141,7 +141,7 @@ export function Choice({ label, value, options, onChange, disabled = false }) {
 /** A page's tabs. Segmented track so secondary tabs are immediately clear and never lost on phones. */
 export function Tabs({ label, tabs, value, onChange }) {
   return (
-    <div role="tablist" aria-label={label} className="g-settings-strip mb-6 inline-flex max-w-full flex-wrap gap-1 rounded-xl border border-border/70 bg-muted/40 p-1">
+    <div role="tablist" aria-label={label} className="g-settings-strip mb-4 inline-flex sm:mb-6 max-w-full flex-wrap gap-1 rounded-xl border border-border/70 bg-muted/40 p-1">
       {tabs.map((tab) => {
         const active = value === tab.id;
         return (

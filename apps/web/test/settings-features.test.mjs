@@ -33,8 +33,8 @@ test("a setting with on/off on the server is a switch here, with its real defaul
   for (const f of FEATURES) if (f.choices) for (const id of Object.keys(f.choices)) assert.ok(CONFIG_SCHEMA.find((c) => c.key === f.key).options.includes(id), `${f.key}: ${id}`);
 });
 
-test("eight pages, and every flag of «ظاهر» still has a place", () => {
-  assert.equal(SETTINGS_PAGES.length, 8);
+test("nine pages, and every flag of «ظاهر» still has a place", () => {
+  assert.equal(SETTINGS_PAGES.length, 9); // «تیم» became its own page (2026-12-21)
   const drawn = [...ZONES.flatMap((z) => z.flags), ...Object.keys(MERGED_FLAGS), ...Object.values(FLAGS_ELSEWHERE).flat()];
   assert.deepEqual(FLAGS.map((f) => f.key).filter((key) => !drawn.includes(key)), []);
   assert.deepEqual(drawn.filter((key, i) => drawn.indexOf(key) !== i), [], "one place each");
@@ -53,6 +53,12 @@ test("links from before the merge land on the right tab", () => {
   assert.equal(pageOf("providers").id, "engines");
   assert.equal(pageOf("secrets").id, "account");
   assert.equal(pageOf("config").id, "status");
+  // «تیم» left «حساب و امنیت» for a page of its own; its older links still open its first tab.
+  assert.equal(linkedSection("#/settings/users"), "users");
+  assert.equal(linkedSection("#/settings/team"), "users");
+  assert.equal(pageOf("users").id, "team");
+  assert.deepEqual(pageOf("team-log").sections.map((s) => s.id), ["users", "team-usage", "team-log", "team-defaults"]);
+  assert.equal(searchSettings("گزارش تغییرات", settingsIndex())[0].section, "team-log");
   // Non-technical users searching «تلگرام» or «کلاد» should reach the main section first, not deep flags.
   const idx = settingsIndex();
   assert.equal(searchSettings("تلگرام", idx)[0].section, "connections");

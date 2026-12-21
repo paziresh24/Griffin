@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { Dialog, Switch } from "radix-ui";
 import { AnimatePresence, motion } from "motion/react";
-import { Activity, BarChart3, Bell, Cpu, Palette, ArrowRight, Bot, Check, ChevronDown, ChevronLeft, Copy, ExternalLink, KeyRound, Languages, Loader2, LogOut, MessageSquare, Plug, Plus, RefreshCw, Search, Send, ShieldOff, Sparkles, Store, Trash2, UserRound, X, Pencil, Undo2 } from "lucide-react";
+import { Activity, Users, BarChart3, Bell, Cpu, Palette, ArrowRight, Bot, Check, ChevronDown, ChevronLeft, Copy, ExternalLink, KeyRound, Languages, Loader2, LogOut, MessageSquare, Plug, Plus, RefreshCw, Search, Send, ShieldOff, Sparkles, Store, Trash2, UserRound, X, Pencil, Undo2 } from "lucide-react";
 import { toast } from "sonner";
 import { api } from "../api.js";
 import { crossfade } from "../lib/back-stack.js";
@@ -41,7 +41,8 @@ import { ProxyStep, TelegramStep } from "./Setup.jsx";
 import { UpdateNotice } from "./UpdateNotice.jsx";
 import { SettingsSuggestions, useSettingsAsk } from "./SettingsSuggest.jsx";
 import { TwoStepSection } from "./TwoStep.jsx";
-import { MyUsage, TeamSection } from "./TeamAdmin.jsx";
+import { AuditLog, MyUsage, TeamDefaults, UsageDashboard } from "./TeamAdmin.jsx";
+import { UsersSection } from "./UsersSection.jsx";
 import { MyAssistantSection } from "./MyAssistant.jsx";
 import { useAuthMe } from "../auth-me.js";
 import { lang, locale, setLang, t } from "../i18n.js";
@@ -54,9 +55,10 @@ const KIND_META = {
   telegram_account: { label: t("اکانت تلگرام"), icon: UserRound, tint: "text-sky-500 bg-sky-500/12" },
 };
 
-const PAGE_ICONS = { activity: Activity, user: UserRound, palette: Palette, message: MessageSquare, bot: Bot, cpu: Cpu, plug: Plug, store: Store, chart: BarChart3 };
+const PAGE_ICONS = { users: Users, activity: Activity, user: UserRound, palette: Palette, message: MessageSquare, bot: Bot, cpu: Cpu, plug: Plug, store: Store, chart: BarChart3 };
 const GROUP_TINT = {
   personal: "bg-violet-500/12 text-violet-600 dark:text-violet-400",
+  team: "bg-emerald-500/12 text-emerald-600 dark:text-emerald-400",
   ai: "bg-primary/12 text-primary",
   integrations: "bg-sky-500/12 text-sky-600 dark:text-sky-400",
   system: "bg-amber-500/12 text-amber-600 dark:text-amber-400",
@@ -343,10 +345,11 @@ export function SettingsPage({ onBack, onSection, theme, onTheme, modal = false 
           {modal ? null : (
             <div className="mb-4 flex items-center gap-2 sm:hidden">
               {backArrow(t("همهٔ تنظیمات"), () => { window.location.hash = "/settings"; })}
-              <h1 className="font-semibold">{t("تنظیمات")}</h1>
+              <h1 className="font-semibold">{page.id === "team" ? page.label : t("تنظیمات")}</h1>
             </div>
           )}
-          {current.id === "connections" ? null : <SectionHeader title={page.label} description={current.description} />}
+          {/* The team page on a phone: its name is already the bar above, so its tabs come first. */}
+          {current.id === "connections" ? null : <div className={page.id === "team" ? "hidden sm:block" : undefined}><SectionHeader title={page.label} description={current.description} /></div>}
           {page.sections.length > 1 && current.id !== "connections" ? <Tabs label={page.label} tabs={page.sections} value={current.id} onChange={setSection} /> : null}
           <motion.div key={current.id} initial={{ opacity: 0, y: 6 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.15 }}>
             {current.id === "connections" ? (
@@ -402,8 +405,8 @@ export function SettingsPage({ onBack, onSection, theme, onTheme, modal = false 
               <SttSection />
             ) : current.id === "appearance" ? (
               <AppearanceSection onSection={setSection} theme={theme} onTheme={onTheme} focus={focus} />
-            ) : current.id === "users" && (!member || admin) ? (
-              <TeamSection />
+            ) : page.id === "team" && (!member || admin) ? (
+              current.id === "team-usage" ? <UsageDashboard /> : current.id === "team-log" ? <AuditLog /> : current.id === "team-defaults" ? <TeamDefaults /> : <UsersSection />
             ) : current.id === "market" ? (
               <ModulesSection />
             ) : (
