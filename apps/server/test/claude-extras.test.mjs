@@ -99,9 +99,9 @@ test("auto-continue: an answer that got out continues with «ادامه»; a mes
   }
 });
 
-test("auto-continue is for the owner's own chats, and not when another engine took the run over", async () => {
+test("auto-continue: the owner's chats and a colleague's thread wait for the reset, a subtask does not; not when another engine took the run over", async () => {
   const { store, done } = setup();
-  const { sdk } = fakeSdk((n) => (n === 1 ? limitHit() : n === 2 ? limitHit() : { status: "finished" }));
+  const { sdk } = fakeSdk(() => limitHit());
   const marked = [];
   const runner = createRunner({ store, sdk, agentOptions: () => ({}), log: {}, onPlanLimit: (chat) => (marked.push(chat.id), true) });
   try {
@@ -111,10 +111,15 @@ test("auto-continue is for the owner's own chats, and not when another engine to
     assert.equal(marked.length, 2, "the fallback's own limit marks its account too");
     assert.ok(runner.limitResumeAt(owner.id), "the fallback ran dry as well: wait for the reset");
 
+    // Owner 2026-12-21: a limit is the system's to wait out, not a card per chat on his board.
     const thread = store.createChat({ title: "رشته", caller: "team" });
     await runner.send(thread.id, { text: "y" });
-    await until(() => runsDone(store, thread.id, 1));
-    assert.equal(runner.limitResumeAt(thread.id), null, "a colleague's thread is not continued by itself");
+    await until(() => runsDone(store, thread.id, 2));
+    assert.ok(runner.limitResumeAt(thread.id), "a colleague's thread goes on by itself after the reset too");
+    const sub = store.createChat({ title: "زیرکار", parentChatId: owner.id });
+    await runner.send(sub.id, { text: "z" });
+    await until(() => runsDone(store, sub.id, 2));
+    assert.equal(runner.limitResumeAt(sub.id), null, "a subtask is its parent's to continue");
   } finally {
     done();
   }

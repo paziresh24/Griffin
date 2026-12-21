@@ -48,13 +48,30 @@ export const accountMoveNote = (hop, done = null) =>
 // Z.ai says when it resets: «Your limit will reset at 2026-10-13 18:00:00» (Inferred: Beijing time).
 // Claude: «You've hit your weekly limit · resets Nov 3, 2am (UTC)», the next such date.
 // Antigravity: «Resets in 108h21m19s.» / «Your quota will reset after 2h12m15s.»
+// How far a time zone's clock is ahead of UTC at `ms` (ms), or null for a zone Intl does not know.
+function zoneOffset(zone, ms) {
+  if (zone === "UTC") return 0;
+  try {
+    const p = Object.fromEntries(new Intl.DateTimeFormat("en-US", { timeZone: zone, hourCycle: "h23", year: "numeric", month: "numeric", day: "numeric", hour: "numeric", minute: "numeric", second: "numeric" }).formatToParts(ms).map((x) => [x.type, Number(x.value)]));
+    return Date.UTC(p.year, p.month - 1, p.day, p.hour, p.minute, p.second) - Math.floor(ms / 1000) * 1000;
+  } catch {
+    return null;
+  }
+}
+
 export function resetFromText(text, now = Date.now()) {
   const s = String(text || "");
-  const c = s.match(/resets ([A-Z][a-z]{2}) (\d{1,2}), (\d{1,2})(?::(\d{2}))?(am|pm) \(UTC\)/);
+  // The zone is the account's own: «(UTC)», «(Europe/Dublin)», «(Asia/Tehran)» (2026-12-21: a
+  // Dublin reset was not read, so nothing waited for it and every chat landed on the owner's board).
+  const c = s.match(/resets ([A-Z][a-z]{2}) (\d{1,2}), (\d{1,2})(?::(\d{2}))?(am|pm) \(([A-Za-z_]+(?:\/[A-Za-z_+-]+)*)\)/);
   if (c) {
     const hour = (Number(c[3]) % 12) + (c[5] === "pm" ? 12 : 0);
     const year = new Date(now).getUTCFullYear();
-    const at = (y) => Date.parse(`${c[1]} ${c[2]} ${y} ${hour}:${c[4] || "00"}:00 UTC`);
+    const at = (y) => {
+      const wall = Date.parse(`${c[1]} ${c[2]} ${y} ${hour}:${c[4] || "00"}:00 UTC`);
+      const off = zoneOffset(c[6], wall);
+      return Number.isFinite(wall) && off != null ? wall - off : NaN;
+    };
     return Number.isFinite(at(year)) ? (at(year) > now ? at(year) : at(year + 1)) : null;
   }
   const rel = s.match(/(?:resets?\s+in|reset\s+after)\s+((?:\d+\s*[dhms]\s*)+)/i);

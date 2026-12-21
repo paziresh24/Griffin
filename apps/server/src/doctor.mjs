@@ -29,8 +29,8 @@ export function companyChecks(company, now = Date.now()) {
   const who = (a) => a.email || a.name || String(a.org || "").slice(0, 8);
   for (const a of company.accounts) for (const id of a.ids || []) out.names[id] = tr("{who}، اکانت شرکت", { who: who(a) });
   for (const e of company.extras || []) {
+    // «noid» (no account known) names nothing: «claude-custom (اکانتش معلوم نیست)» told the owner nothing (2026-12-21).
     if (e.why === "other") out.names[e.id] = tr("{who}، بیرون از اکانت‌های شرکت", { who: e.email || String(e.org || "").slice(0, 8) });
-    else if (e.why === "noid") out.names[e.id] = tr("اکانتش معلوم نیست");
   }
   const lack = company.accounts.filter((a) => a.state !== "ok");
   const have = company.accounts.length - lack.length;

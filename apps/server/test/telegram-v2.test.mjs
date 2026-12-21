@@ -118,7 +118,7 @@ test("1: a mother run never delivers by itself; send_to_person does exactly one,
   }
 });
 
-test("2: the owner writes during a mother turn → the send is held as a draft; «بفرست» delivers it", async () => {
+test("2: the owner writes during a mother turn → the send is dropped, not left on his board (owner 2026-12-21)", async () => {
   const { store, runner, sends, delivered, acc, desk, app, watched, notes, cleanup } = setup();
   try {
     const rezaei = watched("1002", "رضایی");
@@ -133,22 +133,15 @@ test("2: the owner writes during a mother turn → the send is held as a draft; 
         held = parse(await tools.send_to_person.execute({ text: "رانر خراب بود، درست شد" }));
       },
     });
-    assert.equal(held.held, true);
-    assert.equal(held.reason, "owner_replied");
+    assert.deepEqual([held.held, held.reason, held.dropped], [true, "owner_replied", true]);
     assert.equal(delivered.length, 0, "nothing reached him while the owner was talking");
     assert.equal(notes(mother, "owner_line")[0].text, "خودم درستش کردم", "the owner's line shows in the mother chat");
-    await until(() => store.getKv(`tgstate:${rezaei.id}`)?.state === "waiting");
+    await until(() => store.getKv(`tgstate:${rezaei.id}`)?.state === "no_reply");
+    assert.match(store.getKv(`tgstate:${rezaei.id}`).line, /خودتان جواب داده بودید/);
 
     const feed = await (await app.request("/api/telegram/feed")).json();
     assert.equal(feed.globalChatId, store.getKv("tg:global"));
-    assert.equal(feed.waiting.length, 1);
-    assert.equal(feed.waiting[0].kind, "draft");
-    assert.equal(feed.waiting[0].text, "رانر خراب بود، درست شد");
-    const sent = await app.request(`/api/telegram/waiting/${feed.waiting[0].id}`, { method: "POST", body: JSON.stringify({ action: "send" }), headers: { "content-type": "application/json" } });
-    assert.equal(sent.status, 200);
-    assert.deepEqual(delivered, [{ chat: "1002", text: "رانر خراب بود، درست شد" }]);
-    assert.equal((await (await app.request("/api/telegram/feed")).json()).waiting.length, 0);
-    assert.equal(store.getKv(`tgstate:${rezaei.id}`).state, "sent");
+    assert.equal(feed.waiting.length, 0, "he answered them himself: nothing waits for him");
     assert.equal((await app.request("/api/telegram/waiting/nope", { method: "POST", body: JSON.stringify({ action: "send" }) })).status, 404);
   } finally {
     cleanup();
@@ -590,14 +583,23 @@ test("20: a turn that sent and then broke is recorded as sent, with no retry tha
   }
 });
 
-test("21: dismissing a held draft clears the person's «waiting»", async () => {
-  const { store, runner, sends, acc, desk, app, watched, cleanup } = setup();
+test("21: a draft held while the answers are paused: «بفرست» delivers it; dismissing one clears the person's «waiting»", async () => {
+  const { store, runner, sends, delivered, acc, desk, app, watched, cleanup } = setup();
   try {
     const p = watched("1018", "رضایی");
     await desk.colleague(acc.id, "1018", { person: p, text: "سرور کنده" });
     const mother = sends[0].chatId;
     const tools = createMotherTools({ store, runner, chatId: mother, name: "رضایی", sendToPerson: (t) => desk.sendToPerson(mother, t) });
-    await motherTurn(store, mother, { during: async () => (desk.ownerLine(acc.id, "1018", { text: "الان خودم نگاه می‌کنم" }), tools.send_to_person.execute({ text: "سلام" })) });
+    desk.setPaused(true);
+    await motherTurn(store, mother, { during: async () => assert.equal(parse(await tools.send_to_person.execute({ text: "سلام" })).reason, "paused") });
+    await until(() => store.getKv(`tgstate:${p.id}`)?.state === "waiting");
+    const [held] = (await (await app.request("/api/telegram/feed")).json()).waiting;
+    assert.deepEqual([held.kind, held.text], ["draft", "سلام"]);
+    assert.equal((await post(app, `/api/telegram/waiting/${held.id}`, { action: "send" })).status, 200);
+    assert.deepEqual(delivered, [{ chat: "1018", text: "سلام" }]);
+    assert.equal(store.getKv(`tgstate:${p.id}`).state, "sent");
+
+    await motherTurn(store, mother, { during: async () => tools.send_to_person.execute({ text: "دوباره سلام" }) });
     await until(() => store.getKv(`tgstate:${p.id}`)?.state === "waiting");
     const [draft] = (await (await app.request("/api/telegram/feed")).json()).waiting;
     assert.equal((await post(app, `/api/telegram/waiting/${draft.id}`, { action: "dismiss" })).status, 200);
@@ -763,12 +765,11 @@ test("29: the assistant sees what it sent and they have not answered, and edits 
     store.addPersonMessage({ personId: p.id, direction: "in", text: "مرسی", data: {} });
     assert.equal(desk.annotate(mother), null);
 
-    // While the owner is talking to them, an edit is held like a send: a draft he can apply.
+    // While the answers are paused, an edit is held like a send: a draft he can apply.
     await desk.colleague(acc.id, "1031", { person: p, text: "یه چیز دیگه" });
     await motherTurn(store, mother, {
       during: async () => {
-        await sleep(3);
-        desk.ownerLine(acc.id, "1031", { text: "خودم جواب میدم" });
+        desk.setPaused(true);
         assert.equal(parse(await tools.edit_sent.execute({ id: 2, text: "عدد درست ۵۰ است" })).held, true);
       },
     });

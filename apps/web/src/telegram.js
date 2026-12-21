@@ -199,6 +199,8 @@ export const waitingSend = (kind, op = null) =>
 
 // The status line under a send / edit / delete / hand-to-mother-chat card.
 export function sentStatus(result, toPerson) {
+  // He had answered them himself: the draft went nowhere and waits for nobody (desk.mjs).
+  if (result?.held && result.dropped) return { text: t("نفرستادم — {why}", { why: heldWhy(result.reason) }) };
   if (result?.held) return { text: t("نگه داشتم — {why}", { why: heldWhy(result.reason) }), warn: true };
   if (result?.skipped) return { text: t("فرستاده نشد (لازم نبود)") };
   if (result?.edited) return { text: t("✏️ ویرایش شد · #{id}", { id: result.id }) };
