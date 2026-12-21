@@ -10,6 +10,7 @@ import { NovaMascot } from "./NovaMascot.jsx";
 import { NeedsYou } from "./Board.jsx";
 import { HomeNotes } from "./Notes.jsx";
 import { HomeNotice, useNotices } from "./Notices.jsx";
+import { noticeText } from "../notices.js";
 import { continueChats, stepLine, todayJobs } from "../board.js";
 import { useInbox } from "../inbox.js";
 import { navigate, usePolling } from "../api.js";
@@ -98,16 +99,17 @@ function TodayJobs({ nova }) {
 
 /** Nothing connected yet: one step, nothing else. */
 function ConnectModel({ notice, agent }) {
+  const words = noticeText(notice);
   return (
     <div className="g-home-empty mx-auto my-auto flex w-full max-w-md flex-col items-center gap-4 px-4 py-10 text-center" dir={dir}>
       <AgentGlyph id={agent} className="size-14" />
       <div className="space-y-1.5">
-        <h2 className="text-xl font-semibold">{notice.title}</h2>
-        <p className="text-sm text-muted-foreground">{notice.body}</p>
+        <h2 className="text-xl font-semibold">{words.title}</h2>
+        <p className="text-sm text-muted-foreground">{words.body}</p>
       </div>
-      <a href={notice.action.href} className="g-home-cta press inline-flex h-11 items-center gap-2 rounded-xl bg-primary px-5 text-sm font-medium text-primary-foreground no-underline shadow-sm hover:opacity-90">
+      <a href={notice.href} className="g-home-cta press inline-flex h-11 items-center gap-2 rounded-xl bg-primary px-5 text-sm font-medium text-primary-foreground no-underline shadow-sm hover:opacity-90">
         <Plug className="size-4" aria-hidden />
-        {notice.action.label}
+        {words.label}
       </a>
     </div>
   );

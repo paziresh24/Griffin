@@ -58,8 +58,8 @@ test("the agent logos beside a chat are a flag, on in both presets", () => {
 });
 
 test("the update line in Settings is neutral grey, not a status or palette colour", () => {
-  // One slim line (owner 2026-10-24: «مثل کلاد کد»); the bell says a release is ready and leads there.
-  const line = src("components/UpdateNotice.jsx").split("\n").find((l) => l.includes('const lineClass = "g-update'));
+  // One slim line (owner 2026-10-24: «مثل کلاد کد»), at the sidebar's foot and in Settings.
+  const line = src("components/UpdateNotice.jsx").split("\n").find((l) => l.includes("const lineClass = ") && l.includes("g-update"));
   assert.ok(line, "the line");
   assert.match(line, /bg-muted/);
   assert.doesNotMatch(line, /signal|(?:text|bg|border)-primary/);

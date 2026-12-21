@@ -211,6 +211,7 @@ import { agentSlug, bindPersonaStore, gitPrefix, brandLine, liveOwnerName, OWNER
 import { profileRoutes } from "./profile.mjs";
 import { createHostStats } from "./host-stats.mjs";
 import { createPush } from "./push.mjs";
+import { createNotices } from "./notices.mjs";
 import { withinTime } from "./time-limit.mjs";
 import { telegramForShares } from "./private-share.mjs";
 import { createVpn, VPN_ENV } from "./vpn.mjs";
@@ -5109,6 +5110,9 @@ if (AUTH_OFF) {
     process.exit(1);
   }
 }
+const signIn = AUTH_OFF
+  ? undefined
+  : createAuth({ dataDir: DATA, store, secrets, requireTwoStep: () => genv("REQUIRE_2FA", "off"), secureCookie: genv("SECURE_COOKIE") === "1", publicUrl: genv("PUBLIC_URL", ""), trustedProxies: trustedProxies(), onEvent: (event) => integrations.notifyOwner(authNotice(event)).catch(() => false) });
 const app = createApp({
   engineName: (id) => engineLabel(id),
   // Advisory suggestion only when > 5 chats are simultaneously active on Claude (never an automatic switch).
@@ -5215,9 +5219,7 @@ const app = createApp({
   asks,
   models,
   usage,
-  auth: AUTH_OFF
-    ? undefined
-    : createAuth({ dataDir: DATA, store, secrets, requireTwoStep: () => genv("REQUIRE_2FA", "off"), secureCookie: genv("SECURE_COOKIE") === "1", publicUrl: genv("PUBLIC_URL", ""), trustedProxies: trustedProxies(), onEvent: (event) => integrations.notifyOwner(authNotice(event)).catch(() => false) }),
+  auth: signIn,
   version: genv("VERSION", "dev"),
   // A timed note («بعداً») that ran — or did not — is one line on the owner's Telegram.
   onNoteRun: (note, { chat, error }) =>
@@ -5317,7 +5319,7 @@ const app = createApp({
         headers: { "content-type": icon.type, "cache-control": "private, max-age=3600", "x-content-type-options": "nosniff", "content-security-policy": "default-src 'none'; style-src 'unsafe-inline'" },
       });
     });
-    api.get("/api/engines/alerts", (c) => {
+    const engineAlertsNow = () => {
       const nameOf = (a) => {
         const kind = { claude: "Claude", openai: "OpenAI-compatible", cursor: "Cursor", opencode: "OpenCode" }[a.kind] || a.kind;
         return a.label || claudeEndpoint(a.id)?.label || (a.id === a.kind ? kind : `${kind} · ${a.id.slice(a.kind.length + 1)}`);
@@ -5326,7 +5328,7 @@ const app = createApp({
       // What a new chat of the default agent runs on now: the engine that works in the meantime.
       const route = routeModel({ agent: DEFAULT_AGENT });
       const now = list.find((a) => a.id === route.provider && usableAccount(a.id));
-      return c.json({
+      return {
         engines: list
           .filter((a) => a.enabled)
           .map((a) => ({
@@ -5339,8 +5341,9 @@ const app = createApp({
           .filter((a) => a.state === "limited" || a.state === "credit" || a.state === "auth"),
         usable: list.some((a) => usableAccount(a.id)),
         meanwhile: now ? nameOf(now) : null,
-      });
-    });
+      };
+    };
+    api.get("/api/engines/alerts", (c) => c.json(engineAlertsNow()));
     // Models & providers page: what each engine runs on, its health, its models, and which agents use it.
     api.get("/api/providers", async (c) => {
       const payload = await buildProvidersPayload({ includeModels: true });
@@ -6070,6 +6073,26 @@ const app = createApp({
     // Live CPU/RAM/disk/load, this process's RSS and start time — Settings → وضعیت polls it.
     const hostStats = createHostStats();
     api.get("/api/host", async (c) => c.json(await hostStats()));
+    // The bell and the home page's one line (notices.mjs): composed here per person, live on /api/stream.
+    const notices = createNotices({
+      store,
+      sources: {
+        setup: () => ({ needsEngine: !engineConnected() }),
+        engines: engineAlertsNow,
+        host: hostStats,
+        integrations: () => integrations.list().filter((i) => !(i.kind === "telegram_account" && (i.owner_user_id || i.ownerUserId))),
+        announcement: () => accounting.announcement(),
+        update: () => updates.state(),
+        nudge: () => settingsNudges.current(),
+        twoStep: (user) => (signIn ? signIn.twoStepOn(user?.id || null) : null),
+        publicUrl: () => genv("PUBLIC_URL", ""),
+        // The owner's account is as old as their first chat.
+        since: (user) => (user ? Date.parse(user.createdAt) || null : Date.parse(store.db.prepare("SELECT MIN(created_at) AS at FROM chats").get()?.at || "") || null),
+        closeTip: (rule) => settingsNudges.close(rule, "later"),
+      },
+    });
+    notices.routes(api);
+    notices.attach();
     // «ارسال بازخورد» / «پشتیبانی» (feedback.mjs): kept here and posted to the maintainer's install;
     // on that install it lands in the inbox, a support request also in the owner's Saved Messages.
     const hostOfUrl = (url) => {

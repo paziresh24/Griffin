@@ -11,29 +11,19 @@ export function loadLevel(percent) {
   return p >= 85 ? "danger" : p >= 60 ? "warn" : "ok";
 }
 
-// CPU jumps for a moment (a build, a test run): it is said only after this many readings in a row.
-export const CPU_SUSTAIN = 3;
 const fa = (n) => Math.round(Number(n) || 0).toLocaleString(locale);
 
 // Each alert: a plain headline that names nothing (owner 2026-10-18: a red line naming the account
-// read as «my main account is finished») and its detail, shown only when the alert is opened.
-// Orange (warn) for what waits or slows down; red (danger) only for what is broken now.
+// read as «my main account is finished») and its detail. Which reading is worth a notice is the
+// server's (notices.mjs hostAlerts); this says it.
 const LOAD = t("منابع سرور زیر فشار است");
 
-/** What is worth a notice now: [{ key, sig, level: "warn"|"danger", text, detail }]. cpuStreak =
- *  readings in a row the CPU was at 90٪ or more, including this one. Memory and disk are said at once. */
-export function hostAlerts(host, { cpuStreak = 0 } = {}) {
-  if (!host) return [];
-  if (host.available === false) return [{ key: "down", level: "warn", text: t("منابع سرور خوانده نمی‌شود"), detail: t("برنامه نتوانست مصرف پردازنده، حافظه و دیسک سرور را بخواند.") }];
-  const out = [];
-  const cpu = host.cpu?.percent;
-  if (Number(cpu) >= 90 && cpuStreak >= CPU_SUSTAIN) out.push({ key: "cpu", sig: "cpu", level: "warn", text: LOAD, detail: t("پردازندهٔ سرور چند دقیقه است {fa}٪ درگیر است؛ پاسخ‌ها ممکن است کند شوند.", { fa: fa(cpu) }) });
-  const mem = host.memory?.percent;
-  if (Number(mem) >= 90) out.push({ key: "memory", sig: `memory:${mem >= 97 ? "danger" : "warn"}`, level: mem >= 97 ? "danger" : "warn", text: LOAD, detail: t("حافظهٔ سرور {fa}٪ پر است؛ اگر پر شود برنامه‌ها بسته می‌شوند.", { fa: fa(mem) }) });
-  const disk = host.disk?.percent;
-  // From 85٪: a disk fills up quietly, and a full one stops the database.
-  if (Number(disk) >= 85) out.push({ key: "disk", sig: `disk:${disk >= 97 ? "danger" : "warn"}`, level: disk >= 97 ? "danger" : "warn", text: t("دیسک سرور دارد پر می‌شود"), detail: t("دیسک سرور {fa}٪ پر است؛ وقتی پر شود گفتگوها و بکاپ‌ها ذخیره نمی‌شوند.", { fa: fa(disk) }) });
-  return out;
+/** { text, detail } for one host notice's data: { key: "down" | "cpu" | "memory" | "disk", percent }. */
+export function hostText({ key, percent } = {}) {
+  if (key === "cpu") return { text: LOAD, detail: t("پردازندهٔ سرور چند دقیقه است {fa}٪ درگیر است؛ پاسخ‌ها ممکن است کند شوند.", { fa: fa(percent) }) };
+  if (key === "memory") return { text: LOAD, detail: t("حافظهٔ سرور {fa}٪ پر است؛ اگر پر شود برنامه‌ها بسته می‌شوند.", { fa: fa(percent) }) };
+  if (key === "disk") return { text: t("دیسک سرور دارد پر می‌شود"), detail: t("دیسک سرور {fa}٪ پر است؛ وقتی پر شود گفتگوها و بکاپ‌ها ذخیره نمی‌شوند.", { fa: fa(percent) }) };
+  return { text: t("منابع سرور خوانده نمی‌شود"), detail: t("برنامه نتوانست مصرف پردازنده، حافظه و دیسک سرور را بخواند.") };
 }
 
 const clock = (at, now) =>

@@ -9,6 +9,7 @@ import { onNewVersion, reloadNow, reloadWhenFree } from "../new-version.js";
 import { isRtl, locale, t } from "../i18n.js";
 import { isMember } from "../auth-me.js";
 import { useFlag } from "../ui-prefs.js";
+import { laterNotice, useNotices } from "./Notices.jsx";
 
 // The command that updates an install this app can only tell about (update.manual).
 async function copyCommand(command) {
@@ -23,13 +24,17 @@ async function copyCommand(command) {
 const GLOWED = "griffin.updateGlowed"; // the release whose arrival the sidebar item already lit up
 
 // A newer release, its changes and «ری‌استارت و اعمال» (owner 2026-10-18: «خودکار آپدیت رو اعمال کنه
-// منتظر نمونه، فقط یوزرا دکمه ری‌استارت رو بزنن… توی صفحه آپدیتا جزئیات بیشتری ارائه بده»). Its line lives
-// in Settings → سلامت; the bell (Notices.jsx) says a release is ready and leads there. «دکمهٔ آپدیت بالای
-// صفحه» (flag updateTopButton): one icon at the top of the page that lights up with a release; a click
-// applies it.
-export function UpdateNotice({ place = "settings" }) {
+// منتظر نمونه، فقط یوزرا دکمه ری‌استارت رو بزنن… توی صفحه آپدیتا جزئیات بیشتری ارائه بده»).
+// One slim line at the foot of the sidebar — bottom right in Persian — with «ببینید» and «بعداً» (owner
+// 2026-12-21: «آپدیتا هم همون پایین سمت راست بیان دوباره»; for a while it was a line in the bell).
+// «بعداً» is the server's (notices.mjs, three days), so every tab and device puts it off together.
+// Nothing opens by itself in the middle of work; a new release only lights the line up softly.
+// «آپدیت فقط در تنظیمات» (updateInSettings): the line sits in Settings → سلامت only. «دکمهٔ آپدیت بالای
+// صفحه» (updateTopButton): one icon at the top of the page that lights up with a release; a click applies it.
+export function UpdateNotice({ place = "sidebar" }) {
   const top = useFlag("updateTopButton");
-  if (isMember() || (place === "top" && !top)) return null;
+  const inSettings = useFlag("updateInSettings");
+  if (isMember() || (place === "top" && !top) || (place === "sidebar" && (top || inSettings))) return null;
   return <UpdateLine place={place} />;
 }
 
@@ -75,6 +80,7 @@ function UpdateLine({ place }) {
     };
   }, [pressedAt, Boolean(update?.translating), update?.status?.state, Boolean(update?.requested)]);
 
+  const notices = useNotices();
   const state = offerState(update, pressedAt);
   // A release not seen here yet: the item glows a few times (styles.css .g-update-glow), once.
   const offered = ["offered", "downloading", "ready"].includes(state) ? update.available.commit : null;
@@ -89,7 +95,7 @@ function UpdateLine({ place }) {
     }
     setGlow(true);
   }, [offered]);
-  const lineClass = "g-update mb-4 flex h-9 items-center gap-2 rounded-lg border bg-muted/40 px-3 text-[13px]";
+  const lineClass = place === "settings" ? "g-update mb-4 flex h-9 items-center gap-2 rounded-lg border bg-muted/40 px-3 text-[13px]" : "g-update mx-2 mt-1.5 flex h-8 items-center gap-2 rounded-lg bg-muted/60 px-2.5 text-[13px]";
   if (!state && stalePage) {
     return (
       <button type="button" onClick={reloadNow} className={`press w-[calc(100%-1rem)] text-start text-muted-foreground hover:text-foreground ${lineClass}`} title={t("بارگذاری دوباره؛ پیش‌نویس پیام‌ها می‌ماند")}>
@@ -100,6 +106,9 @@ function UpdateLine({ place }) {
     );
   }
   if (!state) return null;
+  // Put off with «بعداً» (here, in another tab or on another device): the sidebar keeps quiet till then.
+  const putOff = place === "sidebar" && notices.ready && !notices.update && ["offered", "ready", "failed", "download-failed"].includes(state);
+  if (putOff) return null;
   const changes = update.available.changes || [];
   const working = state === "waiting" || state === "installing";
 
@@ -150,7 +159,18 @@ function UpdateLine({ place }) {
           <span className="min-w-0 flex-1 truncate">{label}{!working && changes.length ? <span className="opacity-70"> {t("· {toLocaleString} تغییر", { toLocaleString: changes.length.toLocaleString(locale) })}</span> : null}</span>
         </button>
       </Dialog.Trigger>
-      {working ? null : (
+      {working ? null : place === "sidebar" ? (
+        <>
+          <Dialog.Trigger asChild>
+            <button type="button" className="press shrink-0 font-medium text-foreground/80 hover:text-foreground">{t("ببینید")}</button>
+          </Dialog.Trigger>
+          {notices.update ? (
+            <button type="button" onClick={() => laterNotice(notices.update)} className="press shrink-0 text-muted-foreground hover:text-foreground" title={t("بعداً دوباره یادآوری می‌شود")}>
+              {t("بعداً")}
+            </button>
+          ) : null}
+        </>
+      ) : (
         <button type="button" onClick={press} disabled={busy} className="press flex shrink-0 items-center gap-0.5 font-medium text-foreground/80 hover:text-foreground disabled:opacity-60" title={t("ری‌استارت و اعمال نسخهٔ تازه")}>
           {busy ? <Loader2 className="size-3.5 animate-spin" /> : <>{t("اعمال")}<ChevronLeft className="rtl-mirror size-3.5" /></>}
         </button>

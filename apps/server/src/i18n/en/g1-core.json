@@ -204,5 +204,6 @@
   "در گفتگوی «{title}»": "The chat “{title}”",
   "کارگزار ابزارها در دسترس نیست ({error})": "Tools broker unreachable ({error})",
   "شناسهٔ اعلان نامعتبر است.": "Invalid notice id.",
-  "v، until یا t لازم است.": "v, until or t is required."
+  "این اعلان بسته نمی‌شود.": "This notice can't be dismissed.",
+  "این اعلان «بعداً» ندارد.": "This notice can't be snoozed."
 }

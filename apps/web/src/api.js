@@ -173,6 +173,7 @@ export function useChats() {
         const source = new EventSource("/api/stream");
         source.addEventListener("chats", loadSoon);
         source.addEventListener("inbox", () => window.dispatchEvent(new Event(INBOX_EVENT)));
+        source.addEventListener("notices", () => window.dispatchEvent(new Event("griffin:notices"))); // notices.js NOTICES_EVENT
         source.addEventListener("prefs", (ev) => window.dispatchEvent(new CustomEvent("griffin:settings-changed", { detail: { kind: ev.data || "all" } })));
         return source;
       },
