@@ -372,7 +372,7 @@ export function createDesk({ store, runner, channelOf, accountChannel = () => nu
   // chat that never wrote to them is still where their message goes.
   function recentText(chatId, n = 2) {
     // Bounded: only the newest events, then the user lines among them (events are indexed by chat).
-    const rows = store.db.prepare("SELECT data FROM (SELECT type, data FROM events WHERE chat_id = ? ORDER BY id DESC LIMIT 600) WHERE type = 'user' LIMIT ?").all(chatId, n);
+    const rows = store.db.prepare("SELECT data FROM (SELECT type, data FROM chat_events WHERE chat_id = ? ORDER BY id DESC LIMIT 600) WHERE type = 'user' LIMIT ?").all(chatId, n);
     return rows
       .map((r) => {
         try {
@@ -743,7 +743,7 @@ export function createDesk({ store, runner, channelOf, accountChannel = () => nu
   // The user event the latest turn started from (null if none).
   function turnInput(chatId) {
     const started = store.db.prepare("SELECT started_at FROM runs WHERE chat_id = ? ORDER BY started_at DESC LIMIT 1").get(chatId)?.started_at;
-    const users = store.db.prepare("SELECT id, data FROM events WHERE chat_id = ? AND type = 'user' AND at <= ? AND id < ? ORDER BY id DESC LIMIT 1");
+    const users = store.db.prepare("SELECT id, data FROM chat_events WHERE chat_id = ? AND type = 'user' AND at <= ? AND id < ? ORDER BY id DESC LIMIT 1");
     for (let before = Number.MAX_SAFE_INTEGER; ; ) {
       const row = users.get(chatId, started || "9", before);
       if (!row) return null;
@@ -768,7 +768,7 @@ export function createDesk({ store, runner, channelOf, accountChannel = () => nu
   // Forward from its own event id only (events_chat), never over the chat's older events.
   const queueStateOf = (chatId, userEventId) =>
     store.db
-      .prepare("SELECT json_extract(data, '$.state') AS state FROM events WHERE chat_id = ? AND id > ? AND type = 'user.queue' AND json_extract(data, '$.userEventId') = ? ORDER BY id DESC LIMIT 1")
+      .prepare("SELECT json_extract(data, '$.state') AS state FROM chat_events WHERE chat_id = ? AND id > ? AND type = 'user.queue' AND json_extract(data, '$.userEventId') = ? ORDER BY id DESC LIMIT 1")
       .get(chatId, userEventId, userEventId)?.state || null;
   function holdReason(chatId, mother) {
     if (ownerTurn(chatId)) return null;

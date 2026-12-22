@@ -78,6 +78,30 @@ and the database copy are put back. Nightly updates (asked once; `--auto-update 
 systemd timer (`griffin-update.timer`, around 03:00) running a saved copy of the installer with
 `--auto`: it updates only when there is a new image and nobody is mid-conversation.
 
+### Archived chats in a second file
+
+The events of archived chats, and of sub chats, side chats and job runs nobody touched for a week,
+move a batch at a time from `griffin.sqlite` into `griffin.archive.sqlite` next to it, so the file
+every request reads stays small (nothing is deleted; a chat taken out of the archive or touched again
+comes back). Moves into the archive run on a worker thread only while no
+chat is working: at night (00–07 in `GRIFFIN_TZ`) at about half the disk's time, by day at about a
+tenth; never while a backup copies. Search, timelines, token usage and exports read both files.
+Settings → Configuration → `ARCHIVE_DB` = `off` stops moves into the archive and brings everything back;
+`GRIFFIN_ARCHIVE_DB=off` before the first start never makes the file. The doctor shows how many chats
+moved, how many wait and both files' sizes.
+
+The main file keeps the pages the moved rows left (new writes reuse them). To give them back to the
+disk, with the app stopped and about twice the file's used size free next to it:
+
+```bash
+docker stop griffin
+docker run --rm -v griffin-data:/data ghcr.io/paziresh24/griffin:latest node apps/server/scripts/vacuum-db.mjs /data/griffin.sqlite
+docker start griffin
+```
+
+Each nightly backup is then two files with the same stamp, `griffin-<stamp>.sqlite.gz` and
+`griffin-<stamp>.archive.sqlite.gz`; restore both from the same stamp (see `apps/server/src/backup.mjs`).
+
 ### Options
 
 | Flag (after `sh -s --`) | Variable (before `sh`) | Meaning |

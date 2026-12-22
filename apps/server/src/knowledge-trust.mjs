@@ -76,7 +76,7 @@ const KNOWLEDGE_TAINT_PREFIXES = Object.freeze([...TAINT_PREFIXES, OWN_CHAT_SEND
 const OWNER_FROM = ["owner_web"];
 
 const TAINT_SQL = `
-  SELECT id FROM events
+  SELECT id FROM chat_events
   WHERE chat_id = ? AND id > ? AND (
     (type = 'user' AND (
       (json_extract(data, '$.from') IS NOT NULL AND COALESCE(json_extract(data, '$.from.kind'), '') NOT IN (${OWNER_FROM.map(() => "?").join(", ")}))
@@ -98,7 +98,7 @@ const OWNER_SAID = ["owner_web", "owner_line", "reminder"];
 // A user message someone else wrote: a group member through a paired bot, a colleague's routed
 // Telegram message, a peer's chat_send, a forward. Tool output is not looked at here.
 const OTHERS_SQL = `
-  SELECT id FROM events
+  SELECT id FROM chat_events
   WHERE chat_id = ? AND id > ? AND type = 'user' AND (
     (json_extract(data, '$.from') IS NOT NULL AND COALESCE(json_extract(data, '$.from.kind'), '') NOT IN (${OWNER_SAID.map(() => "?").join(", ")}))
     OR ${TAINT_PREFIXES.map(() => "COALESCE(json_extract(data, '$.text'), '') LIKE ? || '%'").join(" OR ")}

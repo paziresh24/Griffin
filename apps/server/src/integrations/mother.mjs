@@ -409,7 +409,7 @@ export function migrateTelegramV2(store, { isActive = () => false, isWaiting = (
     if (store.getChat(id) && !store.getChat(id).archived) store.updateChat(id, { archived: true });
   }
   for (const id of mothers) store.db.prepare("DELETE FROM thread_links WHERE chat_id = ?").run(id);
-  const said = store.db.prepare("SELECT 1 FROM events WHERE chat_id = ? AND type = 'user' LIMIT 1");
+  const said = store.db.prepare("SELECT 1 FROM chat_events WHERE chat_id = ? AND type = 'user' LIMIT 1");
   for (const m of allMothers(store)) {
     if (said.get(m.chatId)) continue;
     store.deleteChat(m.chatId);

@@ -158,7 +158,7 @@ export function healTarget(info, from, working) {
   return others.find((id) => engineFamily(info, from, id)) || others[0] || null;
 }
 
-export function createDoctor({ store, runner, providers, providerKey, providerConfig, openaiBaseUrl = () => "", engineIds, dataDir, integrations = null, backups = null, mcpServers = null, getCapabilities = null, engineConnected = () => false, fetchImpl = globalThis.fetch, now = () => Date.now(), onProbe = () => {}, notify = null }) {
+export function createDoctor({ store, runner, providers, providerKey, providerConfig, openaiBaseUrl = () => "", engineIds, dataDir, integrations = null, backups = null, archiveEnabled = () => true, mcpServers = null, getCapabilities = null, engineConnected = () => false, fetchImpl = globalThis.fetch, now = () => Date.now(), onProbe = () => {}, notify = null }) {
   const engineInfo = (id) => {
     const p = providers[id];
     return p ? { kind: p.kind || id, plan: p.plan || "", endpoint: p.endpoint?.id || p.endpoint?.baseUrl || "" } : null;
@@ -324,7 +324,7 @@ export function createDoctor({ store, runner, providers, providerKey, providerCo
         WHERE r.status != 'running' AND c.parent_chat_id IS NULL
         ORDER BY r.started_at DESC LIMIT ?`,
     ).all(limit);
-    const output = store.db.prepare("SELECT 1 FROM events WHERE chat_id = ? AND run_id = ? AND type IN ('text','tool.started') LIMIT 1");
+    const output = store.db.prepare("SELECT 1 FROM chat_events WHERE chat_id = ? AND run_id = ? AND type IN ('text','tool.started') LIMIT 1");
     // runs.shown (set as events arrive) answers without the probe; NULL = a run from before it.
     return rows.map(({ shown, ...row }) => ({ ...row, empty: row.status === "finished" && (shown == null ? !output.get(row.chat_id, row.id) : !shown) }));
   }
@@ -425,6 +425,20 @@ export function createDoctor({ store, runner, providers, providerKey, providerCo
     if (backup) add({ id: "backup", ...backup, fix: { id: "backup", title: tr("بکاپ همین حالا") } });
     const offsite = backups?.offsiteHealth?.();
     if (offsite) add({ id: "backup-offsite", ...offsite, ...(offsite.level === "error" ? { fix: { id: "backup", title: tr("بکاپ همین حالا") } } : {}) });
+
+    // Where archived chats' events are (archive-db.mjs): a status line; free pages in the main file only
+    // go back to the disk by a VACUUM with the app stopped (docs/configuration.md).
+    const archive = store.archiveStatus?.({ enabled: archiveEnabled() });
+    if (archive) {
+      const mb = (bytes) => Math.round(bytes / 1024 ** 2);
+      const pending = archive.pending.out + archive.pending.back;
+      add({
+        id: "archive-db",
+        title: tr("گفتگوهای بایگانی در فایل جدا: {moved} گفتگو، {pending} در صف انتقال؛ فایل اصلی {main} مگابایت ({free} مگابایت آزاد)، فایل بایگانی {archive} مگابایت"),
+        vars: { moved: archive.inArchive, pending, main: mb(archive.main.bytes), free: mb(archive.main.free), archive: mb(archive.archive.bytes) },
+        ...(archive.main.free > 1024 ** 3 && !pending ? { detail: "Free pages are reused by new writes; to give them back to the disk, stop the app and run node apps/server/scripts/vacuum-db.mjs <database file>." } : {}),
+      });
+    }
 
     const capabilities = getCapabilities ? await getCapabilities(engines).catch(() => null) : null;
     for (const issue of capabilities?.mcpIssues || []) {

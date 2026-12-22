@@ -64,7 +64,8 @@ built-in agent ships, and the rest are rows you create (see [agents](agents.md))
 
 ## Data
 
-SQLite on the data volume, one file. Chats keep their raw event stream, which is folded into messages
+SQLite on the data volume: the main file, and a second one that archived chats' events move into a
+batch at a time, so the file every request reads stays small (`apps/server/src/archive-db.mjs`). Chats keep their raw event stream, which is folded into messages
 by `packages/timeline`; a reconnecting client replays from `Last-Event-ID` instead of refetching. The
 agent's own notes live in a plain git repository under the workspace, and only notes the owner has
 reviewed are injected into the prompt — an unreviewed note is never treated as fact.

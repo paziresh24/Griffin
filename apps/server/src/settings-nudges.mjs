@@ -30,7 +30,7 @@ export const RULES = [
 
 // The first event of the window: ids grow with time, so a binary search on the primary key, not a scan.
 function firstEventSince(db, since) {
-  const bounds = db.prepare("SELECT MIN(id) AS lo, MAX(id) AS hi FROM events").get();
+  const bounds = db.prepare("SELECT (SELECT MIN(id) FROM events) AS lo, (SELECT MAX(id) FROM events) AS hi").get(); // both in one SELECT scan the whole index
   let lo = Number(bounds?.lo || 0);
   let hi = Number(bounds?.hi || 0);
   if (!hi) return null;

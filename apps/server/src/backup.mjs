@@ -5,14 +5,19 @@
 // SQLite's backup API, checks it, and writes <dir>/griffin-<UTC stamp>.sqlite.gz (0600).
 // <dir> = BACKUP_DIR, default <data>/backups — point it at another disk/mount to survive this one.
 // Kept: the newest BACKUP_KEEP (default 8) plus the newest of each of the last 7 days.
-// Restore: stop the app, keep the old file aside, `gunzip -c <backup> > <data>/griffin.sqlite`
-// (remove any griffin.sqlite-wal/-shm next to it), start the app.
+// With the archive file (archive-db.mjs: archived chats' events), each backup has a second file,
+// griffin-<same stamp>.archive.sqlite.gz, copied in the same run with the mover held: the two belong
+// together and are kept and pruned together.
+// Restore: stop the app, keep the old files aside, `gunzip -c <backup> > <data>/griffin.sqlite` and
+// `gunzip -c <its .archive.sqlite.gz> > <data>/griffin.archive.sqlite` — always both from the same
+// stamp — (remove any -wal/-shm next to them), start the app.
 // Off the machine: with `offsite` (backup-offsite.mjs) set up, each backup is also sent to S3.
 import { DEFAULT_TZ } from "./jobs/cron.mjs";
 import fs from "node:fs";
 import path from "node:path";
 import { Worker } from "node:worker_threads";
 import { dropCopy, offsiteCopyPath } from "./backup-offsite.mjs";
+import { archivePathOf } from "./archive-db.mjs";
 import { tr } from "./i18n.mjs";
 
 const WORKER = new URL("./backup-worker.mjs", import.meta.url);
@@ -50,7 +55,14 @@ export function toPrune(names, { keep = 8, days = 7 } = {}) {
   return sorted.filter((n) => !kept.has(n));
 }
 
-export function createBackups({ store, dbFile, dataDir, config = () => ({}), offsite = null, now = () => Date.now(), log = console }) {
+// The archive half of a backup file name: griffin-<stamp>.sqlite.gz → griffin-<stamp>.archive.sqlite.gz.
+const archiveName = (name) => name.replace(/\.sqlite\.gz$/, ".archive.sqlite.gz");
+const ARCHIVE_NAME = /^griffin-(\d{8}T\d{6}Z)\.archive\.sqlite\.gz$/;
+
+// quiesce: awaited before the copy starts, and the archive mover makes no move until the run ends
+// (index.mjs): a row moved between the two copies would be in neither or in both.
+export function createBackups({ store, dbFile, dataDir, config = () => ({}), offsite = null, quiesce = async () => {}, now = () => Date.now(), log = console }) {
+  const archiveFile = archivePathOf(dbFile);
   let running = null;
   let sending = null;
   const settings = () => {
@@ -88,7 +100,7 @@ export function createBackups({ store, dbFile, dataDir, config = () => ({}), off
 
   function dbBytes() {
     let total = 0;
-    for (const f of [dbFile, `${dbFile}-wal`]) {
+    for (const f of [dbFile, `${dbFile}-wal`, ...(archiveFile ? [archiveFile, `${archiveFile}-wal`] : [])]) {
       try {
         total += fs.statSync(f).size;
       } catch {}
@@ -133,15 +145,23 @@ export function createBackups({ store, dbFile, dataDir, config = () => ({}), off
     const part = `${final}.part`;
     // The checked copy stays for the off-site run, unless one is still sending (it takes the next).
     const keep = offsite?.settings().configured && !sending ? offsiteCopyPath(dir) : "";
+    const finalArchive = path.join(dir, archiveName(name));
+    const archive = archiveFile && fs.existsSync(archiveFile)
+      ? { src: archiveFile, tmp: path.join(dir, `.${archiveName(name)}.tmp`), dest: `${finalArchive}.part`, keep: keep ? archivePathOf(keep) : "" }
+      : null;
+    await quiesce();
     const result = await new Promise((resolve, reject) => {
-      const worker = new Worker(WORKER, { workerData: { src: dbFile, tmp: path.join(dir, `.${name}.tmp`), dest: part, keep } });
+      const worker = new Worker(WORKER, { workerData: { src: dbFile, tmp: path.join(dir, `.${name}.tmp`), dest: part, keep, archive } });
       worker.once("message", resolve);
       worker.once("error", reject);
       worker.once("exit", (code) => code && reject(new Error(`backup worker stopped (${code})`)));
     });
     if (!result.ok) throw new Error(result.error);
     fs.renameSync(part, final);
+    if (archive) fs.renameSync(archive.dest, finalArchive);
     for (const old of toPrune(fs.readdirSync(dir), { keep: keepN })) fs.rmSync(path.join(dir, old), { force: true });
+    // An archive half whose main file is gone goes with it.
+    for (const n of fs.readdirSync(dir)) if (ARCHIVE_NAME.test(n) && !fs.existsSync(path.join(dir, n.replace(".archive.sqlite.gz", ".sqlite.gz")))) fs.rmSync(path.join(dir, n), { force: true });
     if (keep) sendOff(keep, dir);
     return { ...result, file: name, ms: now() - started };
   }

@@ -642,7 +642,7 @@ export function createNetwork({ store, peerAuth, secrets, runner = null, env = {
     if (times.length < FAIL_MAX) return false;
     // Someone wrote in the chat after the last failure: their new message is a new decision.
     const last = new Date(Math.max(...times)).toISOString();
-    const wrote = store.db?.prepare?.("SELECT 1 FROM events WHERE chat_id = ? AND type = 'user' AND at > ? AND COALESCE(json_extract(data, '$.text'), '') NOT LIKE ? || '%' LIMIT 1").get(chatId, last, NETWORK_REPORT_PREFIX);
+    const wrote = store.db?.prepare?.("SELECT 1 FROM chat_events WHERE chat_id = ? AND type = 'user' AND at > ? AND COALESCE(json_extract(data, '$.text'), '') NOT LIKE ? || '%' LIMIT 1").get(chatId, last, NETWORK_REPORT_PREFIX);
     if (wrote) {
       store.deleteKv?.(failKey(chatId, agent));
       return false;

@@ -87,7 +87,7 @@ export function critiqueReport(parsed, { reviewer, sameVendor }) {
 
 /** The person's own words for this chat's current work: the last message the owner (or the member) typed. */
 export function ownerTask(store, chatId) {
-  const rows = store.db.prepare("SELECT data FROM events WHERE chat_id = ? AND type = 'user' ORDER BY id DESC LIMIT 50").all(chatId);
+  const rows = store.db.prepare("SELECT data FROM chat_events WHERE chat_id = ? AND type = 'user' ORDER BY id DESC LIMIT 50").all(chatId);
   for (const row of rows) {
     try {
       const data = JSON.parse(row.data);
