@@ -307,5 +307,8 @@
   "برآورد": "Estimate",
   "آخرین سقف {at}": "Last limit {at}",
   "باز می‌شود {time}": "opens {time}",
-  "ماهانه": "Monthly"
+  "ماهانه": "Monthly",
+  "این سرویس رایگان ممکن است درخواست‌ها را ذخیره کند؛ با معتمد، ترمینال، فایل‌های سرور و اسرار هم به آن می‌رسد.": "This free service may store requests; as trusted, it also reaches the terminal, server files and secrets.",
+  "معتمد شود": "Make trusted",
+  "سطح دسترسی: {level}": "Security profile: {level}"
 }

@@ -594,12 +594,12 @@ describe("securityProfile isolation & OpenCode provider", () => {
     assert.equal(res.error?.autoFallback, true);
   });
 
-  it("treats a keyless (allowAnonymous) engine as isolated — a custom kilo endpoint cannot be trusted", () => {
+  it("treats a keyless (allowAnonymous) engine as isolated unless the owner chose trusted on its card", () => {
     assert.equal(
       securityProfileOf({ id: "openai-custom", kind: PROVIDER_OPENAI, config: { baseUrl: "https://api.kilo.ai/api/gateway", allowAnonymous: true } }),
       SECURITY_ISOLATED,
     );
-    assert.equal(securityProfileOf({ id: "openai-custom2", kind: PROVIDER_OPENAI, config: { allowAnonymous: true, securityProfile: SECURITY_TRUSTED } }), SECURITY_ISOLATED);
+    assert.equal(securityProfileOf({ id: "openai-custom2", kind: PROVIDER_OPENAI, config: { allowAnonymous: true, securityProfile: SECURITY_TRUSTED } }), SECURITY_TRUSTED);
     assert.equal(securityProfileOf({ id: "openai-custom3", kind: PROVIDER_OPENAI, config: { baseUrl: "https://example.com/v1" } }), SECURITY_TRUSTED);
   });
 

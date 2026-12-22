@@ -19,6 +19,7 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 import { api } from "../api.js";
+import { useAuthMe } from "../auth-me.js";
 import { isRtl, locale, t } from "../i18n.js";
 import { Dialog } from "radix-ui";
 import { ACP_LOGO, EngineLogo } from "./EngineLogo.jsx";
@@ -348,7 +349,7 @@ const OAUTH_DIRECT_ITEMS = [
     kind: "openai",
     plan: "mimo",
     forcedIsolated: true,
-    riskNote: t("نشست وب Xiaomi MiMo همیشه در حالت ایزوله (بدون دسترسی به شل و اسرار سرور) اجرا می‌شود."),
+    riskNote: t("نشست وب Xiaomi MiMo به‌طور پیش‌فرض در حالت ایزوله (بدون دسترسی به شل و اسرار سرور) اجرا می‌شود."),
   },
 ];
 
@@ -785,6 +786,8 @@ export function EnginePicker({ data, onAdded, onClose = null, heading = true, Ti
   const [proxyUrl, setProxyUrl] = useState("");
   const [timezone, setTimezone] = useState("");
   const [securityProfile, setSecurityProfile] = useState("trusted");
+  // Only the install's owner (no role) lifts a free engine to trusted; an admin keeps the default (users.mjs refuses it too).
+  const owner = !useAuthMe()?.role;
   const [harnessMode, setHarnessMode] = useState("claude"); // "claude" | "openai" for ZCode/StepCode/OpenRouter
   const [stepRegion, setStepRegion] = useState("stepcode-oversea");
   const [baseUrl, setBaseUrl] = useState("");
@@ -853,7 +856,8 @@ export function EnginePicker({ data, onAdded, onClose = null, heading = true, Ti
       ...(label.trim() ? { label: label.trim() } : {}),
       ...(proxyUrl.trim() ? { proxyUrl: proxyUrl.trim() } : {}),
       ...(timezone.trim() ? { timezone: timezone.trim() } : {}),
-      ...(selected.forcedIsolated || securityProfile === "isolated" ? { securityProfile: "isolated" } : {}),
+      // Free/anonymous presets start isolated; the owner may still pick trusted (sent only then).
+      ...(securityProfile === "isolated" ? { securityProfile: "isolated" } : selected.forcedIsolated ? { securityProfile: "trusted" } : {}),
     };
     if (selected.flowType === "acp") {
       const acpEnv = {};
@@ -1386,13 +1390,16 @@ export function EnginePicker({ data, onAdded, onClose = null, heading = true, Ti
                       />
                     </label>
 
-                    {(selected.kind === "openai" || selected.flowType === "acp" || (selected.supportsHarnessToggle && harnessMode === "openai")) && !selected.forcedIsolated ? (
+                    {(selected.kind === "openai" || selected.flowType === "acp" || (selected.supportsHarnessToggle && harnessMode === "openai") || selected.forcedIsolated) && (owner || !selected.forcedIsolated) ? (
                       <label className="block">
                         <span className={labelCls}>{t("سطح دسترسی پیش‌فرض")}</span>
                         <select className={field} value={securityProfile} onChange={(e) => setSecurityProfile(e.target.value)}>
                           <option value="trusted">{t("معتمد — دسترسی کامل به ترمینال و ابزارها")}</option>
                           <option value="isolated">{t("ایزوله — بدون شل و با سانسور اسرار")}</option>
                         </select>
+                        {selected.forcedIsolated && securityProfile === "trusted" ? (
+                          <span className="mt-1.5 block text-xs leading-5 text-muted-foreground">{t("این سرویس رایگان ممکن است درخواست‌ها را ذخیره کند؛ با معتمد، ترمینال، فایل‌های سرور و اسرار هم به آن می‌رسد.")}</span>
+                        ) : null}
                       </label>
                     ) : selected.forcedIsolated ? (
                       <div className="flex items-end">

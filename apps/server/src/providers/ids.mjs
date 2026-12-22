@@ -61,9 +61,10 @@ export const kindOf = (id) => {
 
 export function securityProfileOf({ id = "", kind = "", preset = "", config = null } = {}) {
   const k = kind || kindOf(id) || "";
-  // Default account classification outside interactive owner sessions.
-  if (config?.securityProfile === SECURITY_ISOLATED || config?.plan === "mimo" || config?.allowAnonymous) return SECURITY_ISOLATED;
-  if (config?.securityProfile === SECURITY_TRUSTED) return SECURITY_TRUSTED;
+  // The owner's own choice on the card wins for every kind (owner 2026-12-22: «چرا یه سری پروایدرا رو این حالتن و نمیشه
+  // تغییرشون داد ؟»); only an account nobody chose for gets the defaults below (free/anonymous gateways start isolated).
+  if (SECURITY_PROFILES.includes(config?.securityProfile)) return config.securityProfile;
+  if (config?.plan === "mimo" || config?.allowAnonymous) return SECURITY_ISOLATED;
   if (k === PROVIDER_OPENCODE || preset === PROVIDER_OPENCODE || String(id || "").startsWith(PROVIDER_OPENCODE)) {
     return SECURITY_ISOLATED;
   }

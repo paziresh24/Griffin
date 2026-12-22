@@ -41,6 +41,7 @@ function makeFixture() {
       api.patch("/api/config", (c) => c.json({ restart: false }));
       api.get("/api/providers/claude/accounts", (c) => c.json({ accounts: [{ id: "claude", email: "a@example.com", apiKey: "sk-ant-1", token: "t", proxyUrl: "socks5://u:p@h:1" }] }));
       api.patch("/api/providers/:id", (c) => c.json({ ok: true }));
+      api.post("/api/providers", (c) => c.json({ ok: true }));
       api.get("/api/integrations", (c) => c.json({ integrations: [{ kind: "telegram_account" }] }));
       api.get("/api/telegram/people", (c) => c.json({ people: [{ name: "a contact" }] }));
       api.get("/api/modules", (c) => c.json({ modules: [{ id: "telegram" }, { id: "jobs" }, { id: "incidents" }] }));
@@ -348,6 +349,18 @@ test("admins run the install without ever seeing a secret, and sign members out"
   assert.equal((await t.admin.api.patch("/api/providers/openai", { baseUrl: "https://elsewhere.example" })).status, 403);
   assert.equal((await t.admin.api.patch("/api/providers/openai", { baseUrl: "https://elsewhere.example", apiKey: "their-own-key" })).status, 200);
   assert.equal((await t.admin.api.patch("/api/providers/openai", { label: "Team" })).status, 200);
+  // معتمد / ایزوله is the owner's alone, for every kind, even with a key of the admin's own; a member never reaches it.
+  for (const id of ["openai", "claude", "opencode", "cursor"]) {
+    for (const securityProfile of ["trusted", "isolated"]) {
+      assert.equal((await t.admin.api.patch(`/api/providers/${id}`, { securityProfile, apiKey: "their-own-key" })).status, 403, `admin ${id} ${securityProfile}`);
+      assert.equal((await t.ali.api.patch(`/api/providers/${id}`, { securityProfile })).status, 403, `member ${id} ${securityProfile}`);
+      assert.equal((await t.owner.patch(`/api/providers/${id}`, { securityProfile })).status, 200, `owner ${id} ${securityProfile}`);
+    }
+  }
+  // A new engine an admin adds keeps its default: no lifting a free one to trusted.
+  assert.equal((await t.admin.api.post("/api/providers", { kind: "opencode", securityProfile: "trusted" })).status, 403);
+  assert.equal((await t.admin.api.post("/api/providers", { kind: "opencode", securityProfile: "isolated" })).status, 200);
+  assert.equal((await t.owner.post("/api/providers", { kind: "opencode", securityProfile: "trusted" })).status, 200);
   // Still owner-only: the secrets vault and the Telegram app is write-only.
   assert.equal((await t.admin.api.get("/api/secrets")).status, 403);
 
