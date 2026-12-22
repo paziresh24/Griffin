@@ -60,7 +60,7 @@ readline.createInterface({ input: process.stdin }).on("line", (line) => {
         note("item/agentMessage/delta", { itemId: "a", delta: "lo" });
         note("item/started", { item: { id: "c1", type: "mcpToolCall", server: "griffin", tool: "echo", arguments: { x: 1 }, status: "inProgress" } });
         note("item/completed", { item: { id: "c1", type: "mcpToolCall", server: "griffin", tool: "echo", arguments: { x: 1 }, status: "completed", result: { content: [{ type: "text", text: "hi" }] } } });
-        note("thread/tokenUsage/updated", { tokenUsage: { total: { inputTokens: 100, cachedInputTokens: 60, outputTokens: 7, reasoningOutputTokens: 0, totalTokens: 107 }, last: {} } });
+        note("thread/tokenUsage/updated", { tokenUsage: { total: { inputTokens: 100, cachedInputTokens: 60, outputTokens: 7, reasoningOutputTokens: 0, totalTokens: 107 }, last: {}, modelContextWindow: 272000 } });
         note("turn/completed", { turn: { id: "u1", status: "completed", items: [] } });
       }, 10);
       return;

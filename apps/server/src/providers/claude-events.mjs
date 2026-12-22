@@ -6,7 +6,9 @@ import { agentSlug } from "../persona.mjs";
 // carry mcp__griffin__ in their history.
 const ownMcp = () => new RegExp(`^mcp__(?:${agentSlug()}|griffin)__`);
 
-export function createClaudeEventBridge() {
+// reportWindow: the turn's usage carries the SDK's modelUsage window (Qoder). Claude Code's own runs read
+// the exact getContextUsage instead: its modelUsage may name the compaction cap or echo an endpoint's env.
+export function createClaudeEventBridge({ reportWindow = false } = {}) {
   const blocks = new Map(); // index -> { kind, callId, name, partial }
   // callId -> { name, args }: a tool_result carries neither, and a completion named "tool" hid
   // end_agent from finalText — text written after it reached the colleague.
@@ -186,7 +188,10 @@ export function createClaudeEventBridge() {
     localOutputShown = false;
     turnText = false;
     streamedText.clear();
-    if (message.usage) out.push({ type: "turn-ended", usage: message.usage });
+    // The SDK's own window for the turn's model (modelUsage[*].contextWindow; Qoder's SDK has it too).
+    // ponytail: the largest one, a side model (Haiku 200k) next to the main one is the smaller.
+    const ctxWindow = !reportWindow ? 0 : Math.max(0, ...Object.values(message.modelUsage || {}).map((m) => Number(m?.contextWindow) || 0));
+    if (message.usage) out.push({ type: "turn-ended", usage: ctxWindow > 0 ? { ...message.usage, contextWindow: ctxWindow } : message.usage });
     // «ادامه در گفتگوی تازه از اینجا» forks the session up to this entry (SDK forkSession).
     if (lastChainUuid) out.push({ type: "checkpoint", lastMessageId: lastChainUuid, sessionId: message.session_id || null });
     // Fast mode as Claude Code reports it at every result ("on", "off", "cooldown").

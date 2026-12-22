@@ -1,13 +1,13 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { configuredWindow, modelContextWindow, parseContextWindows } from "../src/model-window.mjs";
+import { configuredWindow, contextCategories, modelContextWindow, parseContextWindows, rememberWindow, reportedWindow } from "../src/model-window.mjs";
 import { codexBody, geminiRequest } from "../src/providers/plan-transports.mjs";
 
 test("modelContextWindow returns real windows per model family instead of 200k everywhere", () => {
-  assert.equal(modelContextWindow({ model: "gemini-4-hydrogen" }), 1_000_000);
-  assert.equal(modelContextWindow({ model: "gemini-2.5-pro" }), 1_000_000);
+  assert.equal(modelContextWindow({ model: "gemini-4-hydrogen" }), 1_048_576);
+  assert.equal(modelContextWindow({ model: "gemini-2.5-pro" }), 1_048_576);
   assert.equal(modelContextWindow({ model: "claude-sonnet-4-6" }), 1_000_000);
-  assert.equal(modelContextWindow({ model: "gpt-5.4" }), 1_000_000);
+  assert.equal(modelContextWindow({ model: "gpt-5.4" }), 1_050_000);
   assert.equal(modelContextWindow({ model: "gpt-5-codex" }), 272_000);
   assert.equal(modelContextWindow({ model: "glm-5.3" }), 200_000);
   assert.equal(modelContextWindow({ model: "glm-5.3", configWindow: 128_000 }), 128_000);
@@ -16,6 +16,36 @@ test("modelContextWindow returns real windows per model family instead of 200k e
   assert.equal(modelContextWindow({ model: "GLM-5.3-Flash[1m]" }), 1_000_000);
   assert.equal(modelContextWindow({ model: "glm-5.4" }), 200_000);
   assert.equal(modelContextWindow({ model: "glm-5.4[1m]", configWindow: 400_000 }), 400_000);
+});
+
+// Fallback numbers checked against openrouter.ai/api/v1/models (2026-12-21).
+test("the family table knows current models: DeepSeek V4 and Kimi K3 are 1M, Opus 4.5 and Haiku 4.5 200k", () => {
+  assert.equal(modelContextWindow({ model: "deepseek/deepseek-v4.1-flash-1214" }), 1_048_576);
+  assert.equal(modelContextWindow({ model: "deepseek-chat" }), 128_000);
+  assert.equal(modelContextWindow({ model: "kimi-k3.1-pro" }), 1_048_576);
+  assert.equal(modelContextWindow({ model: "kimi-k2.6" }), 262_144);
+  assert.equal(modelContextWindow({ model: "claude-opus-4-5-20251101" }), 200_000);
+  assert.equal(modelContextWindow({ model: "claude-haiku-4-5" }), 200_000);
+  assert.equal(modelContextWindow({ model: "claude-opus-4-6" }), 1_000_000);
+  assert.equal(modelContextWindow({ model: "anthropic/claude-opus-4.7" }), 1_000_000);
+  assert.equal(modelContextWindow({ model: "gpt-5.4-mini" }), 400_000);
+  assert.equal(modelContextWindow({ model: "qwen3.7-max" }), 1_000_000);
+  assert.equal(modelContextWindow({ model: "qwen3-coder" }), 262_144);
+});
+
+test("a window an engine reported is remembered per account and model, account prefix and «auto» aside", () => {
+  rememberWindow("openai-kimi", "openai-kimi:kimi-k3", 262_144);
+  rememberWindow("openai-kimi", "auto", 5);
+  rememberWindow("openai-kimi", "x", 0);
+  assert.equal(reportedWindow("openai-kimi", "kimi-k3"), 262_144);
+  assert.equal(reportedWindow("openai-kimi", "auto"), null);
+  assert.equal(reportedWindow("openai-kimi", "x"), null);
+  assert.equal(reportedWindow("other", "kimi-k3"), null);
+});
+
+test("contextCategories: Griffin's parts scaled down to an engine total smaller than their estimate", () => {
+  const rows = Object.fromEntries(contextCategories({ window: 100_000, used: 10_000, parts: { system_prompt: 15_000, system_tools: 5_000 } }).map((c) => [c.key, c.tokens]));
+  assert.deepEqual([rows.system_prompt, rows.system_tools, rows.messages, rows.autocompact_buffer, rows.free], [7_500, 2_500, 0, 0, 90_000]);
 });
 
 test("parseContextWindows reads a map, a JSON string or «model=size» lines and drops junk", () => {

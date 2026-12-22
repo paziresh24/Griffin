@@ -512,14 +512,17 @@ export function antigravityCatalog(body) {
   for (const id of usable) {
     const name = String(all[id].displayName);
     const level = id.match(/-(low|medium|high|xhigh)$/)?.[1];
+    // The catalog's own window for the model (maxTokens): the gauge reads it before the family table.
+    const size = Math.floor(Number(all[id].maxTokens) || 0);
+    const win = size > 0 ? { contextWindow: size } : {};
     if (!level || !new RegExp(`\\(${level}\\)\\s*$`, "i").test(name)) {
-      rows.push({ id, name });
+      rows.push({ id, name, ...win });
       continue;
     }
     const base = id.slice(0, -level.length - 1);
     let family = families.get(base);
     if (!family) {
-      family = { id: base, name: name.replace(/\s*\([^)]*\)\s*$/, ""), levels: [] };
+      family = { id: base, name: name.replace(/\s*\([^)]*\)\s*$/, ""), levels: [], ...win };
       families.set(base, family);
       rows.push(family);
     }
@@ -544,7 +547,7 @@ export function antigravityCatalog(body) {
   }));
   const mapped = rows
     .map((m) => {
-      const base = m.levels ? { id: m.id, name: m.name, efforts: [...m.levels].sort(byLevel) } : m;
+      const base = m.levels ? { id: m.id, name: m.name, efforts: [...m.levels].sort(byLevel), ...(m.contextWindow ? { contextWindow: m.contextWindow } : {}) } : m;
       return /^gemini-[0-3](?:\.|-|$)/i.test(base.id) ? { ...base, more: true } : base;
     })
     .sort((a, b) => Number(Boolean(a.more)) - Number(Boolean(b.more)));

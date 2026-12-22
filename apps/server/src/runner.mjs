@@ -12,6 +12,7 @@ import { explainEgress } from "./egress-down.mjs";
 import { colleagueCaller, fullAccessLive } from "./colleague-access.mjs";
 import { UPGRADE_TOOL, upgradeNote } from "./model-upgrade.mjs";
 import { currentLang, num, tr } from "./i18n.mjs";
+import { rememberWindow } from "./model-window.mjs";
 import { accountMoveNote, doneTools, droppedNote, ENGINE_UNAVAILABLE, resetFromText, FALLBACK_KEY, FALLBACK_OFFERS_KEY, fallbackNote, fallbackQuestion, saidWait, saidYes, storableMessage, withLeadNote } from "./plan-fallback.mjs";
 
 // Kept messages: the owner's message whose run ended in an error before anything
@@ -328,6 +329,7 @@ export function createRunner({
     active.set(chatId, entry);
     const emit = (type, data) => {
       entry.lastEventAt = Date.now();
+      if (type === "usage") rememberWindow(entry.provider, data?.model || entry.model, data?.contextWindow);
       store.appendEvent(chatId, runId, type, data);
     };
     const label = runLabel(chat);
@@ -1052,6 +1054,7 @@ export function createRunner({
     const sdkMessage = withNote(chatId, message);
     const emit = (type, data) => {
       entry.lastEventAt = Date.now();
+      if (type === "usage") rememberWindow(entry.provider, data?.model || entry.model, data?.contextWindow);
       store.appendEvent(chatId, runId, type, data);
     };
     let status = "error";

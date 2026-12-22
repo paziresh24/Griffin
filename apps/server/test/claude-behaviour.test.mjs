@@ -18,6 +18,14 @@ test("a Griffin tool's result keeps its JSON summary apart from the text meant f
   assert.deepEqual(done.toolCall.result.value.content.map((c) => c.text), ['{"media":{"mediaId":"m1"}}', "# file text"]);
 });
 
+test("a Qoder turn's usage carries the SDK's own window (modelUsage); Claude Code's runs keep getContextUsage", () => {
+  const result = { type: "result", subtype: "success", is_error: false, result: "", usage: { input_tokens: 5, output_tokens: 1 }, modelUsage: { "qwen-max": { contextWindow: 1_000_000 }, lite: { contextWindow: 128_000 } } };
+  const qoder = createClaudeEventBridge({ reportWindow: true }).consume(result).find((u) => u.type === "turn-ended");
+  assert.equal(qoder.usage.contextWindow, 1_000_000);
+  const claude = createClaudeEventBridge().consume(result).find((u) => u.type === "turn-ended");
+  assert.equal("contextWindow" in claude.usage, false);
+});
+
 test("another tool's result is still plain text", () => {
   const bridge = createClaudeEventBridge();
   bridge.consume({ type: "assistant", message: { content: [{ type: "tool_use", id: "t2", name: "Read", input: {} }] } });

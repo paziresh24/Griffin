@@ -188,7 +188,57 @@ test("GET /api/chats/:id/context: the last run's prompt tokens over the window",
   store.appendEvent(chat.id, runId, "usage", { inputTokens: 50_000, outputTokens: 10 });
   store.appendEvent(chat.id, runId, "run.finished", { status: "finished" });
   const got = await (await app.request(`/api/chats/${chat.id}/context`)).json();
-  assert.deepEqual(got, { available: true, used: 50_000, window: 1_000_000, percent: 5, model: "sonnet" });
+  const { categories, compactAt, estimated, ...gauge } = got;
+  assert.deepEqual(gauge, { available: true, used: 50_000, window: 1_000_000, percent: 5, model: "sonnet" });
+  // No breakdown of what was sent and no compaction known: all of it is messages, the rest is free.
+  assert.deepEqual([compactAt, estimated], [null, true]);
+  assert.deepEqual(Object.fromEntries(categories.filter((c) => c.tokens).map((c) => [c.key, c.tokens])), { messages: 50_000, free: 950_000 });
+});
+
+// Owner 2026-12-21: «کانتکست رو هم میخوام برای همه پروایدر ها مثل کلاد ریز باشه» — Claude Code's /context rows.
+test("GET /api/chats/:id/context: every engine gets the /context breakdown, estimated and scaled to its own total", async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "griffin-chattools-"));
+  const store = openStore(path.join(dir, "db.sqlite"));
+  const runner = { isActive: () => false, activeCount: () => 0 };
+  const parts = { system_prompt: 20_000, system_tools: 15_000, skills: 3_000, memory: 12_000 };
+  const app = createApp({ store, runner, isValidRepo: () => true, contextWindowOf: () => 200_000, contextPartsOf: () => parts, compactAtOf: (_provider, window) => Math.floor(window * 0.65) });
+  const chat = store.createChat({ title: "a" });
+  const runId = store.startRun(chat.id);
+  store.appendEvent(chat.id, runId, "run.started", { model: "deepseek-chat", provider: "openai" });
+  store.appendEvent(chat.id, runId, "usage", { prompt_tokens: 80_000, completion_tokens: 10 });
+  store.appendEvent(chat.id, runId, "run.finished", { status: "finished" });
+  const got = await (await app.request(`/api/chats/${chat.id}/context`)).json();
+  const rows = Object.fromEntries(got.categories.map((c) => [c.key, c.tokens]));
+  assert.equal(got.estimated, true);
+  assert.equal(got.compactAt, 130_000);
+  // 50k of what Griffin sends; the engine counted 80k, so 30k are messages. Above 130k is the reserve.
+  assert.deepEqual(rows, { messages: 30_000, system_prompt: 20_000, system_tools: 15_000, mcp_tools: 0, skills: 3_000, memory: 12_000, agents: 0, autocompact_buffer: 70_000, free: 50_000 });
+  assert.equal(got.categories.reduce((n, c) => n + c.tokens, 0), got.window);
+});
+
+test("GET /api/chats/:id/context: Claude's breakdown is the SDK's own (getContextUsage), not an estimate", async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "griffin-chattools-"));
+  const store = openStore(path.join(dir, "db.sqlite"));
+  const sdk = [
+    { id: "system_prompt", tokens: 6_000, kind: "used" },
+    { id: "system_tools", tokens: 14_000, kind: "used" },
+    { id: "mcp_tools", tokens: 9_000, kind: "used" },
+    { id: "mcp_tools_deferred", tokens: 40_000, kind: "deferred" },
+    { id: "memory_files", tokens: 20_000, kind: "used" },
+    { id: "skills", tokens: 2_000, kind: "used" },
+    { id: "custom_agents", tokens: 1_000, kind: "used" },
+    { id: "messages", tokens: 98_000, kind: "used" },
+    { id: "autocompact_buffer", tokens: 33_000, kind: "buffer" },
+    { id: "free_space", tokens: 817_000, kind: "free" },
+  ];
+  const runner = { isActive: () => false, activeCount: () => 0, contextUsage: () => ({ totalTokens: 150_000, rawMaxTokens: 1_000_000, model: "claude-sonnet-5-5", categories: sdk, autoCompactThreshold: 967_000, isAutoCompactEnabled: true }) };
+  const app = createApp({ store, runner, isValidRepo: () => true, contextPartsOf: () => ({ system_prompt: 1 }), compactAtOf: () => 600_000 });
+  const chat = store.createChat({ title: "a" });
+  const got = await (await app.request(`/api/chats/${chat.id}/context`)).json();
+  const rows = Object.fromEntries(got.categories.map((c) => [c.key, c.tokens]));
+  assert.equal(got.estimated, false);
+  assert.equal(got.compactAt, 600_000, "Griffin's own trigger comes before Claude Code's");
+  assert.deepEqual(rows, { messages: 98_000, system_prompt: 6_000, system_tools: 14_000, mcp_tools: 9_000, skills: 2_000, memory: 20_000, agents: 1_000, autocompact_buffer: 400_000, free: 450_000 });
 });
 
 test("GET /api/chats/:id/context: a 1M model's gauge is over its own 1M window", async () => {
@@ -212,13 +262,16 @@ test("GET /api/chats/:id/context: a model switch moves the window at once, bigge
   const listed = { "openai-antigravity2:gemini-4-neon": 1_048_576 };
   const app = createApp({ store, runner, isValidRepo: () => true, contextWindowOf: (provider, model) => listed[`${provider}:${model}`] || null });
   const chat = store.createChat({ title: "a" });
-  store.updateChat(chat.id, { model: "openai-opencodego:deepseek-v4.1-flash", provider: "openai-opencodego" });
+  store.updateChat(chat.id, { model: "openai-opencodego:deepseek-chat", provider: "openai-opencodego" });
   const runId = store.startRun(chat.id);
-  store.appendEvent(chat.id, runId, "run.started", { model: "deepseek-v4.1-flash", provider: "openai-opencodego" });
+  store.appendEvent(chat.id, runId, "run.started", { model: "deepseek-chat", provider: "openai-opencodego" });
   store.appendEvent(chat.id, runId, "usage", { inputTokens: 100_000, outputTokens: 10 });
   store.appendEvent(chat.id, runId, "run.finished", { status: "finished" });
-  const gauge = async () => (await app.request(`/api/chats/${chat.id}/context`)).json();
-  assert.deepEqual(await gauge(), { available: true, used: 100_000, window: 128_000, percent: 78, model: "deepseek-v4.1-flash" });
+  const gauge = async () => {
+    const { categories: _rows, compactAt: _at, estimated: _est, ...got } = await (await app.request(`/api/chats/${chat.id}/context`)).json();
+    return got;
+  };
+  assert.deepEqual(await gauge(), { available: true, used: 100_000, window: 128_000, percent: 78, model: "deepseek-chat" });
   // DeepSeek → Neon (bigger): the same conversation over Neon's window, before any Neon turn.
   store.updateChat(chat.id, { model: "openai-antigravity2:gemini-4-neon", provider: "openai-antigravity2" });
   assert.deepEqual(await gauge(), { available: true, used: 100_000, window: 1_048_576, percent: 10, model: "gemini-4-neon" });

@@ -176,13 +176,13 @@ export const windowOf = (endpoint, model) =>
   endpoint.models.find((m) => m.id === model)?.contextWindow || endpoint.models.find((m) => bareModel(m.id) === bareModel(model))?.contextWindow || null;
 
 /** The env of one run on the endpoint: the host env without any Anthropic login or override. */
-export function endpointEnv(endpoint, key, model, base = process.env) {
+export function endpointEnv(endpoint, key, model, base = process.env, ownWindow = null) {
   // A custom account with no base URL must never fall through to Anthropic with the vendor's key.
   if (!endpoint.baseUrl) throw new Error(`${endpoint.label}: no base URL set for this account`);
   const env = engineEnv(base); // no server secret, no inherited Anthropic login (isolation.mjs)
   for (const name of Object.keys(env)) if (ENDPOINT_ENV_VARS.includes(name) || /^ANTHROPIC_DEFAULT_[A-Z0-9_]*_MODEL$/.test(name)) delete env[name];
   const small = endpoint.smallModel || model;
-  const window = windowOf(endpoint, model);
+  const window = Number(ownWindow) > 0 ? Math.floor(Number(ownWindow)) : windowOf(endpoint, model);
   return {
     ...env,
     ...(window ? { CLAUDE_CODE_AUTO_COMPACT_WINDOW: String(window), CLAUDE_CODE_MAX_CONTEXT_TOKENS: String(window) } : {}),

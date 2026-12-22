@@ -56,6 +56,18 @@ export function configuredWindow(contextWindows, model) {
   return byBare && Number(map[byBare]) > 0 ? Math.floor(Number(map[byBare])) : null;
 }
 
+// What engines reported for a model while running (ACP usage_update size, Codex modelContextWindow,
+// Claude/Qoder SDK modelUsage.contextWindow), per engine account: { [account]: { [model]: tokens } }.
+// ponytail: in memory, a restart falls back to the listed/family window until the next run reports.
+const reported = {};
+export function rememberWindow(account, model, tokens) {
+  const size = Math.floor(Number(tokens));
+  const id = String(accountModel(model)?.model ?? model ?? "").trim();
+  if (!account || !id || id === "auto" || !(size > 0)) return;
+  (reported[account] ||= {})[id] = size;
+}
+export const reportedWindow = (account, model) => configuredWindow(reported[account], model);
+
 export function modelContextWindow({ model = "", configWindow = null, envWindow = null } = {}) {
   const explicit = Number(configWindow);
   if (Number.isFinite(explicit) && explicit > 0) return Math.floor(explicit);
@@ -67,31 +79,62 @@ export function modelContextWindow({ model = "", configWindow = null, envWindow 
     // from it, and the Claude-endpoint preset pins its GLM models with it. A bare GLM-5 pin keeps the
     // family value below — another vendor's route may serve less than the coding plan does.
     if (/\[1m\]$/.test(id)) return 1_000_000;
+    // Last resort only: what the engine reports wins (windowOf in index.mjs). Numbers from OpenRouter's
+    // public model list (openrouter.ai/api/v1/models, 2026-12-21).
     // Gemini & Antigravity Gemini models (e.g. gemini-2.5-*, gemini-3-*, gemini-4-hydrogen) -> 1M
-    if (/(?:^|[/-])gemini(?:-|$)|hydrogen/.test(id)) return 1_000_000;
-    // Anthropic Claude models (1M on Claude 4/4.5/4.6/4.7; older 3.x -> 200k)
+    if (/(?:^|[/-])gemini(?:-|$)|hydrogen/.test(id)) return 1_048_576;
+    // Anthropic Claude: 1M from Opus 4.6 / Sonnet 4.5 / Haiku 5.5 on; Claude 3, Haiku 4.x and Opus 4–4.5 200k.
     // Claude Code's aliases name the current models (1M); Haiku stays at 200k.
     if (/^(?:opus|sonnet|fable)(?:\[1m\])?$/.test(id)) return 1_000_000;
     if (id.includes("claude")) {
-      if (/claude-3(?:\.|-|$)/.test(id)) return 200_000;
+      if (/claude-(?:3|haiku-4|opus-4(?:[.-][015])?(?:$|-\d{8}|[^.\d-]))/.test(id)) return 200_000;
       return 1_000_000;
     }
-    // OpenAI GPT-4.1 / GPT-5.4 / o3 / o4 / Codex families
-    if (/gpt-4\.1(?:-|$)/.test(id)) return 1_000_000;
+    // OpenAI GPT-4.1 / GPT-5.x / Codex families
+    if (/gpt-4\.1(?:-|$)/.test(id)) return 1_047_576;
     if (/codex/.test(id)) return 272_000;
-    if (/gpt-5\.4/.test(id)) return 1_000_000;
+    if (/gpt-5\.(?:[4-9]|\d\d)/.test(id) && !/mini|nano/.test(id)) return 1_050_000;
     if (/gpt-5/.test(id)) return 400_000;
     if (/(?:^|[/-])gpt-4o/.test(id)) return 128_000;
-    // Z.ai GLM (GLM-4.5/4.6/4.7/5/5.3) -> 200k
+    // Z.ai GLM -> 200k (its 1M is the [1m] id above; OpenRouter lists its own 1M, which wins)
     if (/(?:^|[/-])glm(?:-|$)/.test(id)) return 200_000;
-    // Qwen3-coder / Qwen3 -> 256k / 128k
-    if (/qwen3-coder/.test(id)) return 256_000;
+    // Qwen: 3.5+ / 4 max·plus·flash 1M, Qwen3-coder 256k, the rest 128k
+    if (/qwen(?:3\.[5-9]|4)-(?:max|plus|flash)|qwen-plus/.test(id)) return 1_000_000;
+    if (/qwen3-coder/.test(id)) return 262_144;
     if (/qwen/.test(id)) return 128_000;
-    // DeepSeek -> 128k
+    // DeepSeek V4 and later 1M; V3 / chat / R1 128k (DeepSeek's own API)
+    if (/deepseek-v(?:[4-9]|\d\d)/.test(id)) return 1_048_576;
     if (/deepseek/.test(id)) return 128_000;
+    // Moonshot Kimi: K3 and later 1M, K2.x 256k
+    if (/kimi-k(?:[3-9]|\d\d)/.test(id)) return 1_048_576;
+    if (/kimi/.test(id)) return 262_144;
   }
 
   const env = Number(envWindow);
   if (Number.isFinite(env) && env > 0) return Math.floor(env);
   return DEFAULT_WINDOW;
+}
+
+// The /context breakdown, Claude Code's rows for every engine (GET /api/chats/:id/context).
+export const CONTEXT_KEYS = ["messages", "system_prompt", "system_tools", "mcp_tools", "skills", "memory", "agents", "autocompact_buffer", "free"];
+const SDK_ROWS = { messages: "messages", system_prompt: "system_prompt", system_tools: "system_tools", mcp_tools: "mcp_tools", mcp_instructions: "mcp_tools", skills: "skills", memory_files: "memory", custom_agents: "agents" };
+
+// sdk: Claude Code's own getContextUsage rows (exact). Else `parts`, Griffin's estimate of what it sends each
+// turn ({ system_prompt, system_tools, skills, memory, … }), scaled down to the engine-reported `used` when
+// it is smaller, the rest of `used` being the messages. Above `compactAt` sits the compaction reserve.
+export function contextCategories({ window, used = 0, parts = null, sdk = null, compactAt = null }) {
+  const out = Object.fromEntries(CONTEXT_KEYS.map((k) => [k, 0]));
+  if (sdk) {
+    for (const row of sdk) if (SDK_ROWS[row?.id] && row.kind !== "deferred") out[SDK_ROWS[row.id]] += Math.max(0, Math.round(Number(row.tokens) || 0));
+  } else {
+    const fixed = Object.entries(parts || {}).filter(([k, v]) => k !== "messages" && k in out && Number(v) > 0);
+    const sum = fixed.reduce((n, [, v]) => n + Number(v), 0);
+    const scale = used > 0 && sum > used ? used / sum : 1;
+    for (const [k, v] of fixed) out[k] = Math.round(Number(v) * scale);
+    out.messages = Math.max(0, Math.round(used) - fixed.reduce((n, [k]) => n + out[k], 0));
+  }
+  const taken = CONTEXT_KEYS.slice(0, 7).reduce((n, k) => n + out[k], 0);
+  out.autocompact_buffer = compactAt > 0 ? Math.max(0, Math.min(window - compactAt, window - taken)) : 0;
+  out.free = Math.max(0, window - taken - out.autocompact_buffer);
+  return CONTEXT_KEYS.map((key) => ({ key, tokens: out[key] }));
 }

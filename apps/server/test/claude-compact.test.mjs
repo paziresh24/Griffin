@@ -113,7 +113,7 @@ test("onModelWindow: the last reading over the next model's window, only when it
   const opus = { totalTokens: 300_000, rawMaxTokens: 1_000_000, maxTokens: 1_000_000, model: "claude-opus-5-5" };
   assert.equal(onModelWindow(opus, "opus", win), opus, "same model: untouched");
   assert.equal(onModelWindow(opus, "", win), opus, "no model named: untouched");
-  const small = onModelWindow(opus, "deepseek-v4.1-flash", win);
+  const small = onModelWindow(opus, "deepseek-chat", win);
   assert.equal(small.rawMaxTokens, 128_000);
   assert.equal(contextPressure(opus, 0.8), false);
   assert.equal(contextPressure(small, 0.8), true, "bigger → smaller: compacts first");

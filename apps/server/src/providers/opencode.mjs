@@ -139,6 +139,8 @@ export function createOpenCodeProvider({
           return free.map((m) => ({
             id: m.id,
             name: m.cost?.text?.input?.price === 0 ? `${m.id} (Free)` : m.id,
+            // Zen's own window for the model (limit.context): the gauge reads it before the family table.
+            ...(Number(m.limit?.context) > 0 ? { contextWindow: Math.floor(Number(m.limit.context)) } : {}),
           }));
         }
       }

@@ -271,6 +271,14 @@ test("antigravity models: offered Gemini only, no disabled or internal ones, eff
   assert.equal(antigravityCatalog({ ...AG_BODY, defaultAgentModelId: "gemini-3-flash" }).defaultId, "gemini-4-neon");
 });
 
+test("antigravity models carry the catalog's own window (maxTokens) for the gauge", () => {
+  const body = { ...AG_BODY, models: { ...AG_BODY.models, "gemini-4-neon-high": { displayName: "Gemini 4 Neon (High)", maxTokens: 1048576 }, "gemini-3-flash": { displayName: "Gemini 3 Flash", maxTokens: 524288 } } };
+  const c = antigravityCatalog(body);
+  assert.equal(c.models.find((m) => m.id === "gemini-4-neon").contextWindow, 1048576);
+  assert.equal(c.models.find((m) => m.id === "gemini-3-flash").contextWindow, 524288);
+  assert.equal("contextWindow" in c.models.find((m) => m.id === "gemini-3.8-flash"), false);
+});
+
 test("antigravity: the chat's effort picks the variant; another account's model is named plainly", () => {
   const c = antigravityCatalog(AG_BODY);
   assert.equal(antigravityTransport.resolve("gemini-4-neon", "xhigh", c), "gemini-4-neon-xhigh");

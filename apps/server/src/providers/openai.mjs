@@ -2,7 +2,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { goUsageFetch, parseGoUsage } from "../opencode-usage.mjs";
 import fs from "node:fs";
 import path from "node:path";
-import { configuredWindow, modelContextWindow } from "../model-window.mjs";
+import { modelContextWindow } from "../model-window.mjs";
 import { parseSyntheticQuota, syntheticQuotaFetch } from "../synthetic-usage.mjs";
 import { PROVIDER_OPENAI, SECURITY_ISOLATED, SECURITY_TRUSTED } from "./ids.mjs";
 import { maskText } from "../redact.mjs";
@@ -253,9 +253,9 @@ export function createOpenAIProvider({
   // header named by `sessionHeader`, so the vendor can route and cache per conversation.
   headers: extraHeaders = null,
   sessionHeader = "",
-  // The owner's own context window for the model this run uses (Engines page), by model id:
-  // { "subq-savant-1.4": 4000000 }. A model missing here keeps its family's real window.
-  contextWindows = null,
+  // The account's window for a model (index.mjs windowOf: the owner's number, else what the engine
+  // reported or listed), the same one the context gauge shows. null: this provider's own /models list.
+  windowOf = null,
   log = console,
 } = {}) {
   const fetchFn = fetchImpl || createEgressFetch(egress);
@@ -264,6 +264,11 @@ export function createOpenAIProvider({
   const limiter = rateLimiter || createAdaptiveLimiter();
   const sessions = new Map(); // agentId -> { messages: [] } (OpenAI messages; system rebuilt per send)
   const keys = Array.isArray(apiKeys) ? parseApiKeys(apiKeys) : parseApiKeys(apiKey);
+  // Each model's window as the endpoint's own /models lists it (OpenRouter: context_length; OpenCode Zen:
+  // limit.context), so a DeepSeek V4.1 Flash reads 1M instead of the family table's 128k. windowOf still wins.
+  const listedWindows = new Map();
+  // Where a run compacts on a window of this size (the pressure trigger below); the context gauge shows it.
+  const compactAtOf = (window) => Math.min(compactAtTokens, Math.max(40_000, Math.floor(window * 0.65)));
   const poolEntries = Array.isArray(fallbackPool)
     ? fallbackPool
         .map((entry) => {
@@ -1129,9 +1134,9 @@ export function createOpenAIProvider({
             if (!hasAnyKeyOrAnon()) throw new Error("OpenAI API key missing");
             if (!root && !poolEntries.length) throw new Error("OpenAI base url missing");
             const modelId = sendOptions.model?.id || options?.model?.id || defaultModel;
-            const windowTokens = modelContextWindow({ model: modelId, configWindow: configuredWindow(contextWindows, modelId), envWindow: process.env.GRIFFIN_CONTEXT_WINDOW });
+            const windowTokens = modelContextWindow({ model: modelId, configWindow: windowOf?.(modelId) || listedWindows.get(modelId), envWindow: process.env.GRIFFIN_CONTEXT_WINDOW });
             const effectiveClearAt = Math.min(clearAtTokens, Math.max(20_000, Math.floor(windowTokens * 0.35)));
-            const effectiveCompactAt = Math.min(compactAtTokens, Math.max(40_000, Math.floor(windowTokens * 0.65)));
+            const effectiveCompactAt = compactAtOf(windowTokens);
             // xhigh/max are Claude levels; an OpenAI-style endpoint gets its own top level unless allowXhigh is enabled (e.g. Gemini 4 Hydrogen).
             // Antigravity has its own xhigh variants (transport.resolve picks them): the level goes as is.
             // Only an engine the owner marked (allowXhigh, e.g. the Gemini 4 Hydrogen preset) may send xhigh:
@@ -1493,6 +1498,7 @@ export function createOpenAIProvider({
     id: PROVIDER_OPENAI,
     securityProfile,
     defaultModel,
+    compactAt: compactAtOf,
     // A subscription engine: its secret is the sign-in grant, not a key (doctor.mjs probes it with health()).
     plan: transport ? plan : null,
     async listModels() {
@@ -1545,12 +1551,15 @@ export function createOpenAIProvider({
             (freeOnlyModels ? filtered : rawList).map((m) => {
               const id = String(m.id);
               const more = /(?:^|\/)glm-.*(?:flash|air|lite)/i.test(id);
-              return { id, name: String(m.name || m.id), provider: PROVIDER_OPENAI, ...(more ? { more: true } : {}) };
+              const size = Math.floor(Number(m.context_length || m.top_provider?.context_length || m.context_window || m.limit?.context || 0));
+              if (size > 0) listedWindows.set(id, size);
+              return { id, name: String(m.name || m.id), provider: PROVIDER_OPENAI, ...(more ? { more: true } : {}), ...(size > 0 ? { contextWindow: size } : {}) };
             }),
           );
           if (!curated.length) return remote;
           const seen = new Set(curated.map((m) => m.id));
-          return [...curated, ...remote.filter((m) => !seen.has(m.id))];
+          // A curated row keeps the window /models listed for it (the gauge reads the row, the run the map).
+          return [...curated.map((m) => (listedWindows.has(m.id) ? { ...m, contextWindow: listedWindows.get(m.id) } : m)), ...remote.filter((m) => !seen.has(m.id))];
         } catch {
           /* fall through to next key or curated */
         }
