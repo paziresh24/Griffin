@@ -129,6 +129,7 @@ export function buildInbox({ store, asks, isActive = () => false, nameOf = (id) 
       multiSelect: a.multiSelect,
       ...(a.detail ? { detail: a.detail } : {}),
       ...(a.via ? { via: a.via } : {}),
+      ...(a.step ? { step: a.step } : {}),
       at: new Date(a.at).toISOString(),
     });
   }

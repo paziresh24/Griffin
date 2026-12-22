@@ -516,7 +516,10 @@ export function createPush({
       const chat = store.getChat(chatId);
       if (!chat || chat.sim || chat.parent_chat_id) return;
       if (event.type === "ask.pending") {
-        if (event.data?.audience !== "requester" && once(`ask:${event.id}`)) notify("question", chat, { question: event.data?.question });
+        // An approval asked while a plan runs says which step it is for (chat-plan.mjs stepContext).
+        const step = event.data?.step;
+        const question = step ? tr("گام {n} · {title}: {question}", { n: step.n, title: step.title, question: event.data?.question || "" }) : event.data?.question;
+        if (event.data?.audience !== "requester" && once(`ask:${event.id}`)) notify("question", chat, { question });
         return;
       }
       if ((chat.caller || "owner") !== "owner") return;

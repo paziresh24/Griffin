@@ -118,7 +118,7 @@ export function runtimeKey(previousKey, previousChatId, chatId) {
 
 const noSubscribe = () => () => {};
 // timeline, or source ({ get, subscribe }, api.js useTimelineSource): then only this follows the stream.
-export function GriffinRuntime({ chatId, timeline: given, source, settings, kept = [], onError, children }) {
+export function GriffinRuntime({ chatId, timeline: given, source, settings, kept = [], onError, intercept = null, children }) {
   const timeline = useSyncExternalStore(source ? source.subscribe : noSubscribe, source ? source.get : () => given, source ? source.get : () => given);
   const waiting = useSyncExternalStore(outbox.subscribe, () => outbox.forChat(chatId), () => outbox.forChat(chatId));
   // The owner's messages still on their way show after the thread, each with its state.
@@ -166,6 +166,8 @@ export function GriffinRuntime({ chatId, timeline: given, source, settings, kept
   );
   const onErrorRef = useRef(onError);
   onErrorRef.current = onError;
+  const interceptRef = useRef(intercept);
+  interceptRef.current = intercept;
   const convert = useCallback((message) => {
     const converted = convertMessage(message);
     // The last run (its error actions show only there) and the run a kept message waits under.
@@ -185,6 +187,8 @@ export function GriffinRuntime({ chatId, timeline: given, source, settings, kept
         return;
       }
       if (!typed.files.length) delete typed.files;
+      // «کجاییم؟» while a run is on: answered here from the plan, never sent (App.jsx statusPhrase).
+      if (chatId && isRunning && (intent === "send" || intent === "queue" || intent === "steer") && !typed.images?.length && !typed.files?.length && !freeQuotes(boxId).length && interceptRef.current?.(typed.typed)) return;
       // The folded quotes join the message here and leave the box only once it is delivered.
       const quotes = freeQuotes(boxId);
       for (const q of quotes) quotesInFlight.add(q.id);

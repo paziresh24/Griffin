@@ -4,6 +4,7 @@ import { OWNER, PERSONA } from "./persona.mjs";
 import { escalateReason, POD_READ_HINT, podReadOnly } from "./handoff.mjs";
 import { consentText, normalizeConsent, readConsent } from "./consent-text.mjs";
 import { tr } from "./i18n.mjs";
+import { grantStep, stepGrant } from "./chat-plan.mjs";
 
 // Code-level gate for irreversible tool calls. Applies to every run whose chain is not rooted
 // in the owner (teammate coverage, scheduler, ops room, and — later — external peers): the
@@ -957,6 +958,13 @@ export function guardTools(tools, { chatId, asks, store = null, caller = "?", ex
           store?.recordApproval?.({ chatId, caller, tool: name, args: redactArgs(name, args), decision: "learned", approver: "owner", detail: `قبلاً برای همین شخص و همین محدوده «بله» گفته شده (${learned.at})` });
           return inner(args);
         }
+        // His yes for the plan step the work is on (chat-plan.mjs stepGrant): «از الان تأیید کن», or
+        // «برای بقیهٔ همین نصب دیگر نپرس» on an earlier card of the same step. Ends with the step.
+        const stepYes = stepGrant(store, chatId, name);
+        if (stepYes) {
+          store?.recordApproval?.({ chatId, caller, tool: name, args: redactArgs(name, args), decision: "step-granted", approver: "owner", detail: `تأیید Owner برای همین گام پلن (${stepYes.kind === "pre" ? "از پیش" : "بقیهٔ گام"}، ${stepYes.at})` });
+          return inner(args);
+        }
         const askedAt = unanswered.get(key);
         if (askedAt && Date.now() - askedAt < UNANSWERED_TTL_MS) {
           store?.recordApproval?.({
@@ -1080,6 +1088,7 @@ export function guardTools(tools, { chatId, asks, store = null, caller = "?", ex
         if (conf?.answered) {
           decisions.set(key, { yes, conf, at: Date.now() });
           if (yes) learnGrant(store, chatId, name, args, question);
+          if (yes && conf.stepGrant) grantStep(store, chatId, { kind: "rest", tool: name });
           unanswered.delete(key);
         } else {
           unanswered.set(key, Date.now());

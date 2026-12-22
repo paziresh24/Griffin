@@ -188,7 +188,7 @@ function WaitingRow({ item, nova, onePlace }) {
         ))}
       </div>
       {ask && !onePlace ? (
-        <AskCard args={{ question: item.question, options: item.options, multiSelect: item.multiSelect, detail: item.detail, via: item.via }} chatId={item.chatId} askId={item.askId} onDone={refreshInbox} />
+        <AskCard args={{ question: item.question, options: item.options, multiSelect: item.multiSelect, detail: item.detail, via: item.via, step: item.step }} chatId={item.chatId} askId={item.askId} onDone={refreshInbox} />
       ) : detail ? (
         <details className="mt-0.5 text-xs text-muted-foreground">
           <summary className="cursor-pointer select-none">{t("جزئیات")}</summary>

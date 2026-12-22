@@ -18,17 +18,12 @@ import { nowLine } from "./Work.jsx";
 // The tracker loads with the pane or the phone's sheet, not with every chat (bundle-budget.mjs).
 const PlanTracker = lazy(() => import("./PlanTracker.jsx").then((m) => ({ default: m.PlanTracker })));
 
-/** The tracker with what the run is doing right now: its newest step (unless that is the plan's own
- *  bookkeeping, a chat_plan call), and the engine's own list. */
-export function PlanPaneView({ plan, act, messages = null, todos = null }) {
-  const run = messages ? lastRun(messages) : null;
-  const running = run?.status === "running";
-  const parts = running ? run.parts || [] : [];
-  const work = parts.filter((p) => !(p.type === "tool" && p.name === "chat_plan"));
-  const live = work.length && work.at(-1) === parts.at(-1) ? nowLine(work) : "";
+/** The tracker with what the run is doing right now, and the engine's own list under the current step. */
+export function PlanPaneView({ messages = null, todos = null, ...props }) {
+  const { running, live } = runNow(messages);
   return (
     <Suspense fallback={<div className="flex flex-1 items-center justify-center"><Loader2 className="size-5 animate-spin text-muted-foreground motion-reduce:animate-none" /></div>}>
-      <PlanTracker plan={plan} act={act} running={running} live={live} todos={running ? todos : null} />
+      <PlanTracker {...props} running={running} live={live} todos={running ? todos : null} />
     </Suspense>
   );
 }
@@ -76,37 +71,61 @@ export function useChatPane() {
   return [pane, dispatch];
 }
 
-/** The chat's plan, kept fresh: agents change it through a tool, so it is read again while the chat runs. */
+/** The chat's plan, kept fresh: agents change it through a tool, so it is read again while the chat runs.
+ *  waiting: the approval the chain waits on now (shown on its step); answer settles it from the tracker. */
 export function useChatPlan(chatId, running) {
-  const [plan, setPlan] = useState(null);
+  const [state, setState] = useState({ plan: null, waiting: null });
+  const reload = useRef(null);
   useEffect(() => {
-    setPlan(null);
+    setState({ plan: null, waiting: null });
     if (!chatId) return undefined;
     let alive = true;
     let timer = null;
     const load = async () => {
+      clearTimeout(timer);
       if (!document.hidden) {
         try {
           const data = await api(`/api/chats/${chatId}/plan`);
-          if (alive) setPlan(data?.plan || null);
+          if (alive) setState({ plan: data?.plan || null, waiting: data?.waiting || null });
         } catch { /* the next round tries again */ }
       }
       if (alive) timer = setTimeout(load, running ? 2500 : 15000);
     };
+    reload.current = load;
     load();
     return () => { alive = false; clearTimeout(timer); };
   }, [chatId, running]);
   const act = useCallback(async (path, body) => {
     try {
       const data = await api(`/api/chats/${chatId}/plan/${path}`, { method: "POST", body });
-      setPlan(data?.plan || null);
+      setState((prev) => ({ ...prev, plan: data?.plan || null }));
       return true;
     } catch (error) {
       toast.error(error.message);
       return false;
     }
   }, [chatId]);
-  return { plan, act };
+  const answer = useCallback(async (askId, label, stepGrant = false) => {
+    try {
+      await api(`/api/chats/${chatId}/answer`, { method: "POST", body: { askId, selected: [label], ...(stepGrant ? { stepGrant: true } : {}) } });
+      setState((prev) => ({ ...prev, waiting: null }));
+      setTimeout(() => reload.current?.(), 800);
+      return true;
+    } catch (error) {
+      toast.error(error.message);
+      return false;
+    }
+  }, [chatId]);
+  return { plan: state.plan, waiting: state.waiting, act, answer };
+}
+
+/** Whether the last run is on and its newest step (unless that is the plan's own bookkeeping). */
+export function runNow(messages) {
+  const run = messages ? lastRun(messages) : null;
+  const running = run?.status === "running";
+  const parts = running ? run.parts || [] : [];
+  const work = parts.filter((p) => !(p.type === "tool" && p.name === "chat_plan"));
+  return { running, live: work.length && work.at(-1) === parts.at(-1) ? nowLine(work) : "" };
 }
 
 function useChanges(chatId, active) {
@@ -354,7 +373,7 @@ function ViewTab({ id, pane, dispatch, full, nova = false }) {
   );
 }
 
-export function ChatPane({ chatId, chat = null, messages = null, pane, dispatch, available, plan, act, todos = null, onSend, browserExists, sideProps, layout = "grid", setLayout = () => {}, terminalOpen = false, onToggleTerminal = null, onDockTerminal = null }) {
+export function ChatPane({ chatId, chat = null, messages = null, pane, dispatch, available, plan, planProps = {}, todos = null, onSend, browserExists, sideProps, layout = "grid", setLayout = () => {}, terminalOpen = false, onToggleTerminal = null, onDockTerminal = null }) {
   const nova = useLook() === "nova";
   const mobile = useIsMobile(767);
   const [width, setWidth] = useState(() => (typeof localStorage === "undefined" ? null : read(WIDTH_KEY)) || 470);
@@ -414,7 +433,7 @@ export function ChatPane({ chatId, chat = null, messages = null, pane, dispatch,
   ) : null;
 
   const renderTileBody = (id) => {
-    if (id === "plan") return <PlanPaneView plan={plan} act={act} messages={messages} todos={todos} />;
+    if (id === "plan") return <PlanPaneView {...planProps} messages={messages} todos={todos} />;
     if (id === "changes") return <ChangesView chatId={chatId} onSend={onSend} tile />;
     if (id === "terminal") return <Terminals key={chatId} chatId={chatId} />;
     if (id === "browser") return <BrowserPanel key={chatId} chatId={chatId} exists={browserExists} embedded tile onClose={close} />;
@@ -568,7 +587,7 @@ export function ChatPane({ chatId, chat = null, messages = null, pane, dispatch,
           </div>
         ) : (
           <>
-            {tab === "plan" ? <PlanPaneView plan={plan} act={act} messages={messages} todos={todos} /> : null}
+            {tab === "plan" ? <PlanPaneView {...planProps} messages={messages} todos={todos} /> : null}
             {tab === "changes" ? <ChangesView chatId={chatId} onSend={onSend} onClose={nova ? close : null} extraAction={novaSelfHeader ? novaAddBtn : null} /> : null}
             {terminalSeen ? <div className={tab === "terminal" ? "flex min-h-0 flex-1 flex-col" : "hidden"}><Terminals key={chatId} chatId={chatId} /></div> : null}
             {tab === "browser" ? <BrowserPanel key={chatId} chatId={chatId} exists={browserExists} embedded onClose={close} extraAction={novaSelfHeader ? novaAddBtn : null} /> : null}

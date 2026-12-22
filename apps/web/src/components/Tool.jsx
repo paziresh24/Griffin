@@ -413,7 +413,7 @@ function InnerAskCard(props) {
   return (
     <>
       <GenericToolCard {...props} />
-      {item ? <AskCard args={{ question: item.question, options: item.options, multiSelect: item.multiSelect, detail: item.detail, via: item.via }} chatId={item.chatId} askId={item.askId} onDone={refreshInbox} /> : null}
+      {item ? <AskCard args={{ question: item.question, options: item.options, multiSelect: item.multiSelect, detail: item.detail, via: item.via, step: item.step }} chatId={item.chatId} askId={item.askId} onDone={refreshInbox} /> : null}
     </>
   );
 }

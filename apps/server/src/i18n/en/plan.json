@@ -1,4 +1,8 @@
 {
+  "حذف": "Remove",
+  "پلن تمام شد: {goal}": "Plan finished: {goal}",
   "پلن را ادامه بده.": "Continue the plan.",
-  "پلن را مکث کردم: زیرگامی را که در آن هستی تمام کن و بایست؛ گام تازه‌ای شروع نکن.": "I paused the plan: finish the sub-step you are on and stop; don't start a new step."
+  "پلن را مکث کردم: زیرگامی را که در آن هستی تمام کن و بایست؛ گام تازه‌ای شروع نکن.": "I paused the plan: finish the sub-step you are on and stop; don't start a new step.",
+  "گام {n} · {title}: {question}": "Step {n} · {title}: {question}",
+  "گیر کرد: «{title}»{note}": "Stuck: “{title}”{note}"
 }
