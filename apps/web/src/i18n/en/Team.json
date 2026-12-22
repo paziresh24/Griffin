@@ -169,5 +169,8 @@
   "فعال کردن|action": "Enable",
   "غیرفعال کردن|action": "Disable",
   "اشتراک|share": "Share",
-  "مدل‌های پرمصرف در ۳۰ روز": "Top models, last 30 days"
+  "مدل‌های پرمصرف در ۳۰ روز": "Top models, last 30 days",
+  "با {name}، {access}": "With {name}, {access}",
+  "با {n} نفر یا گروه": "With {n} people or groups",
+  "با کسی به اشتراک گذاشته نشده": "Not shared with anyone"
 }

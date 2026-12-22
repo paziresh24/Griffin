@@ -4,6 +4,8 @@ import { toast } from "sonner";
 import { api } from "../api.js";
 import { askConfirm } from "../dialog.jsx";
 import { t } from "../i18n.js";
+import { teamLine } from "../share-lines.js";
+import { Help } from "./SettingsParts.jsx";
 
 const ACCESS = { read: () => t("فقط خواندن"), continue: () => t("خواندن و ادامه در گفتگوی خودش") };
 
@@ -28,9 +30,9 @@ export function Avatar({ name, size = "size-10", text = "text-sm", dim = false, 
 
 // Sharing one chat with people of this install (server team.mjs), and handing it over. Shown only on
 // a chat of one's own: the server answers 404 for anyone else's, and then nothing shows.
-export function TeamSharePanel({ chatId }) {
+export function TeamSharePanel({ chatId, onState = null }) {
   const [shares, setShares] = useState(undefined);
-  const [people, setPeople] = useState([]);
+  const [people, setPeople] = useState(null); // null: still reading
   const [grantee, setGrantee] = useState("*");
   const [access, setAccess] = useState("read");
   const [to, setTo] = useState("");
@@ -39,14 +41,21 @@ export function TeamSharePanel({ chatId }) {
   useEffect(() => {
     let alive = true;
     api(`/api/team/chats/${chatId}/shares`).then((d) => alive && setShares(d.shares || []), () => alive && setShares(null));
-    api("/api/team/people").then((d) => alive && setPeople(d.people || []), () => {});
+    api("/api/team/people").then((d) => alive && setPeople(d.people || []), () => alive && setPeople([]));
     return () => {
       alive = false;
     };
   }, [chatId]);
-  if (!shares) return null;
-  const nameOf = (id) => (id === "*" ? t("همهٔ تیم") : id === "owner" ? t("مالک نصب") : people.find((p) => p.id === id)?.displayName || id);
-  const others = people.filter((p) => p.id !== "owner");
+  const nameOf = (id) => (id === "*" ? t("همهٔ تیم") : id === "owner" ? t("مالک نصب") : people?.find((p) => p.id === id)?.displayName || id);
+  const others = (people || []).filter((p) => p.id !== "owner");
+  // The row in the share menu (Share.jsx): hidden on a chat not one's own (404) and on an install with
+  // nobody but the owner (owner 2026-12-22: «تیم (در صورتی که یوزری به غیر از یوزر اصلی وجود داره)»).
+  const line = teamLine(shares, people, nameOf, (a) => ACCESS[a]?.() || "");
+  const lineKey = line === undefined ? undefined : JSON.stringify(line);
+  useEffect(() => {
+    if (lineKey !== undefined) onState?.(JSON.parse(lineKey));
+  }, [lineKey, onState]);
+  if (!line) return null;
   const act = async (fn) => {
     setBusy(true);
     try {
@@ -67,8 +76,7 @@ export function TeamSharePanel({ chatId }) {
   });
   const select = "h-9 min-w-0 rounded-lg border bg-background px-2 text-xs";
   return (
-    <div className="mb-4 space-y-3 border-b pb-4">
-      <p className="flex items-center gap-1.5 font-medium"><Users className="size-4 text-muted-foreground" />{t("اشتراک با تیم")}</p>
+    <div className="space-y-3">
       {shares.length ? (
         <ul className="space-y-0.5">
           {shares.map((s) => (
@@ -95,12 +103,12 @@ export function TeamSharePanel({ chatId }) {
             <option value="read">{ACCESS.read()}</option>
             <option value="continue">{ACCESS.continue()}</option>
           </select>
+          <Help title={t("اشتراک با تیم")}><p>{t("کسی که می‌بیند در این گفتگو پیامی نمی‌فرستد؛ «ادامه» یک گفتگوی تازهٔ خودش با همین متن می‌سازد و به پوشه و فایل‌های شما دست نمی‌زند.")}</p></Help>
           <button type="button" disabled={busy} onClick={share} className="press inline-flex h-9 shrink-0 items-center rounded-lg bg-primary px-3.5 text-xs font-medium text-primary-foreground disabled:opacity-50">
             {busy ? <Loader2 className="size-3.5 animate-spin" /> : t("اشتراک", { ctx: "share" })}
           </button>
         </div>
       </div>
-      <p className="text-[11px] leading-5 text-muted-foreground">{t("کسی که می‌بیند در این گفتگو پیامی نمی‌فرستد؛ «ادامه» یک گفتگوی تازهٔ خودش با همین متن می‌سازد و به پوشه و فایل‌های شما دست نمی‌زند.")}</p>
       <div>
         <button type="button" onClick={() => setMoving(!moving)} aria-expanded={moving} className="press flex h-9 w-full items-center gap-1.5 rounded-lg text-xs text-muted-foreground hover:text-foreground">
           <ArrowLeftRight className="size-3.5" />

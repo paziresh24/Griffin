@@ -20,11 +20,16 @@ let devicePush = false; // this browser could take push and has none (only the b
 const tab = Math.random().toString(36).slice(2, 10);
 const channel = typeof BroadcastChannel === "function" ? new BroadcastChannel("griffin-notices") : null;
 
+let wake = null;
 function apply(d) {
   if (!d || !Array.isArray(d.items)) return;
   state = { ready: true, list: d.items, update: d.update || null };
   for (const fn of listeners) fn();
   carryLegacy(d.items);
+  // Something put off («بعداً», the release's two hours) comes back on its own in an open tab, too.
+  clearTimeout(wake);
+  const next = Math.min(...Object.values(d.dismissed || {}).map((e) => e?.until || Infinity).filter((u) => u > Date.now()));
+  if (next < Infinity) wake = setTimeout(load, Math.min(next - Date.now() + 1000, 2 ** 31 - 1));
 }
 
 // The old announcement bar's ✕ lived in this browser: said to the server once.

@@ -952,5 +952,10 @@
   "رسیدگی خودکار خطا داد، گفتگو را ببینید": "Automatic handling failed, see the chat",
   "گفتگوی رسیدگی را باز کن": "Open the chat handling this",
   "رسیدگی خودکار به بازخوردها": "Automatic feedback handling",
-  "برای هر بازخوردی که به صندوق این نصب می‌رسد یک گفتگو ساخته می‌شود که مشکل را بررسی می‌کند و اگر اشکال کد باشد MR باز می‌کند. مرج و دیپلوی با شما می‌ماند.": "Each report that reaches this install's inbox gets a chat that investigates it and, if it is a code defect, opens an MR. Merging and deploying stay with you."
+  "برای هر بازخوردی که به صندوق این نصب می‌رسد یک گفتگو ساخته می‌شود که مشکل را بررسی می‌کند و اگر اشکال کد باشد MR باز می‌کند. مرج و دیپلوی با شما می‌ماند.": "Each report that reaches this install's inbox gets a chat that investigates it and, if it is a code defect, opens an MR. Merging and deploying stay with you.",
+  "تا دو ساعت دیگر نشان داده نمی‌شود": "Hidden for the next two hours",
+  "در حال نصب…": "Installing…",
+  "آپدیت": "Update",
+  "چه تغییر کرده؟": "What changed?",
+  "آپدیت ثبت شد": "Update requested"
 }

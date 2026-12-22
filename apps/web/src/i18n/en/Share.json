@@ -29,5 +29,11 @@
   "کسی با این نام در تلگرامِ شما پیدا نشد.": "No one with this name in your Telegram.",
   "برای اشتراکِ خصوصی، اول تلگرامِ خودتان را از تنظیمات به {name} وصل کنید.": "To share privately, first connect your Telegram to {name} in Settings.",
   "دانلود Markdown": "Download Markdown",
-  "گفتگو پیامی ندارد": "The chat has no messages"
+  "گفتگو پیامی ندارد": "The chat has no messages",
+  "دانلود مارک‌داون": "Download Markdown",
+  "همهٔ پیام‌ها در یک فایل متنی": "Every message in one text file",
+  "روشن · هر کس لینک را دارد، بدون ورود می‌بیند": "On · anyone with the link can view it without signing in",
+  "{n} نفر · فقط می‌خوانند و یادداشت می‌گذارند": "{n} people · they read and leave notes",
+  "خصوصی با یک نفر، از تلگرام شما": "Privately with one person, from your Telegram",
+  "تلگرام شما هنوز وصل نیست": "Your Telegram is not connected yet"
 }

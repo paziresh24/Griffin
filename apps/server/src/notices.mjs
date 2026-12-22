@@ -23,7 +23,9 @@ export const CPU_SUSTAIN = 3; // readings in a row at 90٪ before the CPU is wor
 export const TWO_STEP_AFTER_MS = 3 * DAY;
 export const LONG_RUN_MS = 2 * MIN;
 export const ANNOUNCEMENT_MAX_MS = 14 * DAY;
-export const UPDATE_LATER_MS = 3 * DAY;
+// The release's ✕ and «بعداً» put it off for two hours, then it may show again if still waiting (owner
+// 2026-12-22: «وقتی هم میزنن رو بستن تا 2 ساعت نمایش داده نشه»).
+export const UPDATE_LATER_MS = 2 * 60 * MIN;
 const PRESENCE_TTL_MS = 6 * MIN; // a visible tab says so every 5 minutes
 const RANK = { blocking: 0, action: 1, info: 2 };
 const DOWN = new Set(["error", "unavailable", "stopped"]);
@@ -232,16 +234,17 @@ export function createNotices({ store, sources, now = () => Date.now(), pollMs =
       const id = c.req.param("id");
       if (!NOTICE_ID.test(id)) return c.json({ error: tr("شناسهٔ اعلان نامعتبر است.") }, 400);
       const n = find(user, id);
-      if (!n) return c.json({ ...forUser(user), ok: false });
+      if (!n) return c.json({ ...forUser(user), dismissed: read(user), ok: false });
       if (n.severity === "blocking") return c.json({ error: tr("این اعلان بسته نمی‌شود.") }, 400);
-      const later = c.req.param("how") === "later";
+      // The release has no «closed for good»: its ✕ is the same two-hour «بعداً».
+      const later = c.req.param("how") === "later" || n.kind === "update";
       if (later && !n.later) return c.json({ error: tr("این اعلان «بعداً» ندارد.") }, 400);
       const all = { ...read(user) };
       delete all[id];
       all[id] = later ? { until: now() + n.later } : n.transient ? { v: n.v, t: now() } : { v: n.v };
       if (n.kind === "tip") call(sources.closeTip, id.slice(4));
       write(user, all);
-      return c.json({ ...forUser(user), ok: true });
+      return c.json({ ...forUser(user), dismissed: all, ok: true });
     });
     // Whether a tab is on screen: push is offered only after a long run ended with every tab hidden.
     app.post("/api/notices/presence", async (c) => {

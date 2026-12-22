@@ -78,7 +78,7 @@ export function Help({ title, children }) {
   return (
     <Popover.Root>
       <Popover.Trigger asChild>
-        <button type="button" className="press inline-flex size-6 shrink-0 items-center justify-center rounded-full text-muted-foreground/70 hover:bg-muted hover:text-foreground data-[state=open]:bg-muted data-[state=open]:text-primary" aria-label={t("راهنمای {title}", { title })}>
+        <button type="button" className="press relative inline-flex size-6 shrink-0 items-center justify-center rounded-full text-muted-foreground/70 pointer-coarse:before:absolute pointer-coarse:before:-inset-2.5 pointer-coarse:before:content-[''] hover:bg-muted hover:text-foreground data-[state=open]:bg-muted data-[state=open]:text-primary" aria-label={t("راهنمای {title}", { title })}>
           <CircleHelp className="size-3.5" />
         </button>
       </Popover.Trigger>
