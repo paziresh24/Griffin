@@ -88,8 +88,9 @@ export function createOpenCodeProvider({
   // Another opencode program for the same CLI path (opencode-google.mjs): { resolveBinary, args, modelPrefix, models,
   // health, env, classifyError }. Without it the card runs opencode 1.x on OpenCode's free models, as before.
   flavor = null,
-  // Only a flavor may run trusted (the «Google AI Ultra» card, by the owner's choice): its turns then get Griffin's whole
-  // toolset over MCP. opencode's own tools stay off either way; the free/Zen card is always isolated.
+  // A flavor (the «Google AI Ultra» card) runs trusted by default: its turns get Griffin's whole toolset over MCP.
+  // opencode's own tools stay off either way. The free/Zen card starts isolated; the owner's «معتمد» on its card
+  // reaches each turn as options.runSecurityProfile (the runner's effectiveProfile), which makeAgent honours.
   securityProfile = SECURITY_ISOLATED,
   fetchImpl = globalThis.fetch.bind(globalThis),
   spawnImpl = nodeSpawn,

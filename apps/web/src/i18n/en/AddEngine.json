@@ -62,7 +62,6 @@
   "شبیه‌سازی پلاگین CodeBuddy Global؛ استفاده با پروکسی ثابت توصیه می‌شود.": "Emulates the CodeBuddy Global plugin; use with a fixed proxy is recommended.",
   "ورود با حساب یا اسکن QR شیائومی (مدل‌های ۱ میلیون توکنی در پروفایل ایزوله)": "Sign in with a Xiaomi account or QR scan (1-million-token models in an isolated profile)",
   "QR · ایزوله": "QR · Isolated",
-  "نشست وب Xiaomi MiMo همیشه در حالت ایزوله (بدون دسترسی به شل و اسرار سرور) اجرا می‌شود.": "The Xiaomi MiMo web session always runs in isolated mode (no access to the shell or server secrets).",
   "Anthropic Claude (کلید رسمی API)": "Anthropic Claude (official API key)",
   "اجرای کامل Claude Code با کلید sk-ant-api03 (پرداخت به‌ازای مصرف، بدون محدودیت هم‌زمانی اشتراک)": "Run full Claude Code with an sk-ant-api03 key (pay-as-you-go, without subscription concurrency limits)",
   "Z.ai — GLM Coding Plan (روی موتور Claude Code)": "Z.ai — GLM Coding Plan (on the Claude Code engine)",
@@ -381,5 +380,7 @@
   "این روش پروتکل داخلی سرویس را مستقیم اجرا می‌کند و برخی فروشندگان آن را خلاف شرایط استفاده می‌دانند؛ پیش از ورود یک «پروکسی اختصاصی ثابت» تنظیم کن.": "This method speaks the vendor's internal protocol directly, which some vendors consider against their terms; set a fixed dedicated proxy before you sign in.",
   "این سرور به {host} نمی‌رسد؛ اول یک پراکسی بگذارید.": "This server can't reach {host}. Set a proxy first.",
   "تنظیم پراکسی": "Set a proxy",
-  "مثلاً حساب شخصی": "e.g. personal account"
+  "مثلاً حساب شخصی": "e.g. personal account",
+  "این سرویس رایگان ممکن است درخواست‌ها را ذخیره کند؛ با معتمد، ترمینال، فایل‌های سرور و اسرار هم به آن می‌رسد.": "This free service may store requests; as trusted, it also reaches the terminal, server files and secrets.",
+  "نشست وب Xiaomi MiMo به‌طور پیش‌فرض در حالت ایزوله (بدون دسترسی به شل و اسرار سرور) اجرا می‌شود.": "The Xiaomi MiMo web session runs in isolated mode by default (no access to the shell or server secrets)."
 }

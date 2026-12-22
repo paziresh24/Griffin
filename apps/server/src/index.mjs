@@ -158,6 +158,7 @@ import {
   PROVIDER_QODER,
   PROVIDERS,
   SECURITY_ISOLATED,
+  SECURITY_PROFILES,
   SECURITY_TRUSTED,
   kindOf,
   securityProfileOf,
@@ -2521,6 +2522,8 @@ async function buildProvidersPayload({ includeModels = true } = {}) {
         id,
         kind,
         securityProfile: securityProfileOf({ id, kind, config: cfg }),
+        // What the account starts as when nobody chose (free/anonymous gateways: isolated); the card asks before lifting it.
+        securityDefault: (kind === PROVIDER_OPENAI && openaiPresetOf(id, cfg)?.securityProfile) || securityProfileOf({ id, kind, config: { ...cfg, securityProfile: null } }),
         ...(kind === PROVIDER_OPENCODE ? { opencodeMode: secrets.has(`engine/${id}`) ? "zen" : "cli" } : {}),
         label: sanitizeEngineLabel(account.label),
         name: engineLabel(id),
@@ -2706,7 +2709,8 @@ function updateEngineAccount(id, body) {
       secrets.delete(`engine-pool/${id}`);
     }
   }
-  if (kind === PROVIDER_OPENAI && typeof body.securityProfile === "string") {
+  // Every kind: the runner's gates (effectiveProfile, accountIsolated, the isolated tool policy) apply to all of them.
+  if (typeof body.securityProfile === "string") {
     if (![SECURITY_TRUSTED, SECURITY_ISOLATED].includes(body.securityProfile)) return { status: 400, error: "invalid securityProfile" };
     next.securityProfile = body.securityProfile;
   }
@@ -5700,15 +5704,15 @@ const app = createApp({
             plan: plan.id,
             model: chosenModel || plan.model,
             ...(plan.id === "codex" && body.transport === "cli" ? { transport: "cli" } : {}),
-            ...(plan.id !== "mimo" && body.securityProfile === SECURITY_ISOLATED ? { securityProfile: SECURITY_ISOLATED } : {}),
+            ...(SECURITY_PROFILES.includes(body.securityProfile) ? { securityProfile: body.securityProfile } : {}),
           }
         : preset
           ? {
               preset: preset.id,
               baseUrl: chosenBase,
               ...(preset.keyFile ? { keyFile: preset.keyFile } : {}),
-              ...(body.securityProfile === SECURITY_ISOLATED
-                ? { securityProfile: SECURITY_ISOLATED }
+              ...(SECURITY_PROFILES.includes(body.securityProfile)
+                ? { securityProfile: body.securityProfile }
                 : preset.securityProfile
                   ? { securityProfile: preset.securityProfile }
                   : {}),
@@ -5718,12 +5722,12 @@ const app = createApp({
               ...(chosenModel ? { model: chosenModel } : {}),
             }
           : kind === PROVIDER_OPENCODE
-            ? { model: chosenModel || "big-pickle", opencodeMode: body.apiKey ? "zen" : "cli", securityProfile: SECURITY_ISOLATED }
-            : chosenBase || chosenModel || body.securityProfile === SECURITY_ISOLATED
+            ? { model: chosenModel || "big-pickle", opencodeMode: body.apiKey ? "zen" : "cli", securityProfile: body.securityProfile === SECURITY_TRUSTED ? SECURITY_TRUSTED : SECURITY_ISOLATED }
+            : chosenBase || chosenModel || SECURITY_PROFILES.includes(body.securityProfile)
               ? {
                   ...(chosenBase ? { baseUrl: chosenBase } : {}),
                   ...(chosenModel ? { model: chosenModel } : {}),
-                  ...(body.securityProfile === SECURITY_ISOLATED ? { securityProfile: SECURITY_ISOLATED } : {}),
+                  ...(SECURITY_PROFILES.includes(body.securityProfile) ? { securityProfile: body.securityProfile } : {}),
                   ...(body.allowAnonymous || chosenBase.includes("api.kilo.ai/api/gateway") ? { allowAnonymous: true } : {}),
                   ...(body.allowXhigh === true ? { allowXhigh: true } : {}),
                 }

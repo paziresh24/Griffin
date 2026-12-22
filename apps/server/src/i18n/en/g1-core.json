@@ -205,5 +205,6 @@
   "کارگزار ابزارها در دسترس نیست ({error})": "Tools broker unreachable ({error})",
   "شناسهٔ اعلان نامعتبر است.": "Invalid notice id.",
   "این اعلان بسته نمی‌شود.": "This notice can't be dismissed.",
-  "این اعلان «بعداً» ندارد.": "This notice can't be snoozed."
+  "این اعلان «بعداً» ندارد.": "This notice can't be snoozed.",
+  "فقط مالک نصب سطح دسترسی موتور (معتمد / ایزوله) را تغییر می‌دهد.": "Only the install owner changes an engine's security profile (trusted / isolated)."
 }

@@ -298,11 +298,19 @@ export function memberApiGuard() {
       if (locked.length) return c.json({ error: tr("فقط مالک نصب این‌ها را تغییر می‌دهد: {keys}", { keys: locked.join(tr("، ")) }), errorEn: `Only the install owner changes: ${locked.join(", ")}` }, 403);
     }
 
+    // A new engine an admin adds keeps its default profile: lifting a free/anonymous one to trusted is the owner's call.
+    if (role === "admin" && method === "POST" && path === "/api/providers") {
+      const body = await c.req.json().catch(() => ({}));
+      if (body?.securityProfile === "trusted") return c.json({ error: tr("فقط مالک نصب سطح دسترسی موتور (معتمد / ایزوله) را تغییر می‌دهد."), errorEn: "Only the install owner changes an engine's security profile (trusted / isolated)." }, 403);
+    }
+
     // Pointing an account's stored key at another address would hand that key to whoever runs it:
     // an admin moves an account only together with a key of their own.
     if (role === "admin" && method === "PATCH" && /^\/api\/providers\/[^/]+$/.test(path)) {
       const body = await c.req.json().catch(() => ({}));
-      const moves = ["baseUrl", "endpoint", "proxyUrl", "preset", "fallbackEndpoints", "securityProfile", "acpEnv", "acpEnvReplace", "codexCli"].filter((k) => body && k in body);
+      // معتمد / ایزوله is the owner's alone: a trusted engine reaches his terminal, server files and secrets.
+      if (body && "securityProfile" in body) return c.json({ error: tr("فقط مالک نصب سطح دسترسی موتور (معتمد / ایزوله) را تغییر می‌دهد."), errorEn: "Only the install owner changes an engine's security profile (trusted / isolated)." }, 403);
+      const moves = ["baseUrl", "endpoint", "proxyUrl", "preset", "fallbackEndpoints", "acpEnv", "acpEnvReplace", "codexCli"].filter((k) => body && k in body);
       if (moves.length && !(typeof body.apiKey === "string" && body.apiKey.trim())) return c.json({ error: tr("تغییر آدرس یا پراکسی یک حساب فقط همراه کلید تازه؛ کلید فعلی به آدرس دیگری نمی‌رود."), errorEn: "Change an account's address or proxy only together with a new key; the current key is never sent elsewhere." }, 403);
     }
 

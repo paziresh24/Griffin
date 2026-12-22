@@ -37,6 +37,8 @@ import { EngineLogo, engineLogoId, engineIconSrc } from "./EngineLogo.jsx";
 import { DEFAULT_ENGINE_EVENT } from "../engine-events.js";
 import { AddEngineDrawer } from "./AddEngineDrawer.jsx";
 import { askConfirm } from "../dialog.jsx";
+import { useAuthMe } from "../auth-me.js";
+import { DropdownMenu } from "radix-ui";
 
 const DEFAULT_ENGINE_LABELS = new Set([
   "google antigravity",
@@ -65,7 +67,7 @@ const isDefaultEngineLabel = (raw) => {
   const s = String(raw || "").trim().toLowerCase().replace(/\s*·\s*\d+$/, "");
   return Boolean(s && DEFAULT_ENGINE_LABELS.has(s));
 };
-import { locale, t, tWindow } from "../i18n.js";
+import { isRtl, locale, t, tWindow } from "../i18n.js";
 
 export const KIND_LABEL = { claude: "Claude", openai: "OpenAI-compatible", cursor: "Cursor", qoder: "Qoder", opencode: "OpenCode" };
 const KIND_NAME = { claude: "Claude", openai: "OpenAI", cursor: "Cursor", qoder: "Qoder", opencode: "OpenCode" };
@@ -575,6 +577,51 @@ function sameEngineGroup(a, b) {
   return a.kind === b.kind && (a.baseUrl || "") === (b.baseUrl || "") && (a.endpoint || "") === (b.endpoint || "");
 }
 
+const PROFILE_TONE = {
+  trusted: "bg-emerald-500/12 text-emerald-600 dark:text-emerald-400",
+  isolated: "bg-amber-500/12 text-amber-600 dark:text-amber-400",
+};
+const menuItem = "flex min-h-10 w-full cursor-pointer select-none items-center gap-2.5 rounded-lg px-2.5 text-start text-sm outline-none data-[highlighted]:bg-muted data-[disabled]:opacity-50";
+
+// The engine's security profile on its card: a badge everyone sees, a two-item menu for the install's owner only.
+function ProfileMenu({ p, disabled, onPick }) {
+  const owner = !useAuthMe()?.role;
+  const level = p.securityProfile === "isolated" ? "isolated" : "trusted";
+  const name = level === "isolated" ? t("ایزوله") : t("معتمد");
+  const hint = level === "isolated"
+    ? t("ایزوله به‌طور پیش‌فرض: در چت با حالت «بدون پرسیدن» دسترسی کامل می‌گیرد؛ حالت‌های دیگر ترمینال و فایل‌های سرور را ندارند.")
+    : t("معتمد: ترمینال و فایل‌های سرور را مثل کدکس دارد.");
+  const badge = `inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-medium ${PROFILE_TONE[level]}`;
+  if (!owner) return <span className={badge} title={hint}>{name}</span>;
+  return (
+    <DropdownMenu.Root dir={isRtl ? "rtl" : "ltr"}>
+      <DropdownMenu.Trigger asChild>
+        <button type="button" disabled={disabled} title={hint} aria-label={t("سطح دسترسی: {level}", { level: name })} className={`press ${badge} hover:opacity-85 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50`}>
+          {name}
+          <ChevronDown className="size-3" />
+        </button>
+      </DropdownMenu.Trigger>
+      <DropdownMenu.Portal>
+        <DropdownMenu.Content align="start" sideOffset={4} collisionPadding={10} className="g-menu pop z-50 w-max max-w-[calc(100vw-20px)] overflow-hidden rounded-xl border bg-card p-1.5 text-foreground shadow-xl">
+          <DropdownMenu.RadioGroup value={level} onValueChange={onPick}>
+            {[
+              ["trusted", t("معتمد — دسترسی کامل به ترمینال و ابزارها")],
+              ["isolated", t("ایزوله — بدون شل و با سانسور اسرار")],
+            ].map(([id, text]) => (
+              <DropdownMenu.RadioItem key={id} value={id} className={menuItem}>
+                <span className="flex size-4 shrink-0 items-center justify-center">
+                  <DropdownMenu.ItemIndicator><Check className="size-4 text-primary" /></DropdownMenu.ItemIndicator>
+                </span>
+                <span className="min-w-0 flex-1">{text}</span>
+              </DropdownMenu.RadioItem>
+            ))}
+          </DropdownMenu.RadioGroup>
+        </DropdownMenu.Content>
+      </DropdownMenu.Portal>
+    </DropdownMenu.Root>
+  );
+}
+
 function EngineCard({ p, groupSiblings = 0, presets, claudeEndpoints, editing, onEdit, onClose, reload, zaiQuota = false }) {
   const shouldProbeOnMount = Boolean(p.enabled && p.hasKey);
   const [busy, setBusy] = useState(false);
@@ -684,6 +731,15 @@ function EngineCard({ p, groupSiblings = 0, presets, claudeEndpoints, editing, o
   };
 
   const toggle = (enabled) => run(() => api(`/api/providers/${p.id}`, { method: "PATCH", body: { enabled } }))();
+  // معتمد / ایزوله, the owner's choice for every engine. Lifting one that starts isolated (a free/anonymous gateway) asks once.
+  const setProfile = async (next) => {
+    if (next === p.securityProfile) return;
+    if (next === "trusted" && p.securityDefault === "isolated") {
+      const ok = await askConfirm(t("این سرویس رایگان ممکن است درخواست‌ها را ذخیره کند؛ با معتمد، ترمینال، فایل‌های سرور و اسرار هم به آن می‌رسد."), { yes: t("معتمد شود") });
+      if (!ok) return;
+    }
+    await run(() => api(`/api/providers/${p.id}`, { method: "PATCH", body: { securityProfile: next } }))();
+  };
   const clearLimit = run(() => api(`/api/providers/${p.id}`, { method: "PATCH", body: { clearLimit: true } }));
   const remove = run(async () => {
     const ok = await askConfirm(t("حساب «{name}» و کلیدش حذف شود؟", { name: accountLabel(p) }), { yes: t("حذف"), danger: true });
@@ -747,18 +803,7 @@ function EngineCard({ p, groupSiblings = 0, presets, claudeEndpoints, editing, o
                 {kindBadgeLabel(p)}
               </span>
 
-              {p.kind === "openai" ? (
-                <span
-                  className={`rounded-full px-2 py-0.5 text-[11px] font-medium ${p.securityProfile === "isolated" ? "bg-amber-500/12 text-amber-600 dark:text-amber-400" : "bg-emerald-500/12 text-emerald-600 dark:text-emerald-400"}`}
-                  title={p.securityProfile === "isolated" ? t("ایزوله به‌طور پیش‌فرض: در چت با حالت «بدون پرسیدن» دسترسی کامل می‌گیرد؛ حالت‌های دیگر ترمینال و فایل‌های سرور را ندارند.") : t("معتمد: ترمینال و فایل‌های سرور را مثل کدکس دارد.")}
-                >
-                  {p.securityProfile === "isolated" ? t("ایزوله") : t("معتمد")}
-                </span>
-              ) : p.securityProfile === "isolated" ? (
-                <span className="rounded-full bg-amber-500/12 px-2 py-0.5 text-[11px] font-medium text-amber-600 dark:text-amber-400" title={t("بدون دسترسی به اسرار پروژه و با سانسور خروجی پیش از مدل")}>
-                  {t("ایزوله")}
-                </span>
-              ) : null}
+              <ProfileMenu p={p} disabled={busy} onPick={setProfile} />
 
               {p.isDefault ? (
                 <span className="inline-flex items-center gap-1 rounded-full bg-primary/12 px-2 py-0.5 text-[11px] font-medium text-primary">

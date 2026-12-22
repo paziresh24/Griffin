@@ -21,6 +21,26 @@ test("trusted accounts of every kind follow the composer mode in attended owner 
     }
   }
 });
+test("the owner's explicit profile wins over every default; unset keeps the defaults", () => {
+  // Defaults: anonymous, MiMo, OpenCode and the free presets start isolated.
+  const defaults = [
+    { kind: "openai", config: { allowAnonymous: true } },
+    { kind: "openai", config: { plan: "mimo" } },
+    { kind: "opencode", config: {} },
+    { kind: "openai", config: { preset: "groq" } },
+    { id: "openai-openrouter-free", kind: "openai", config: {} },
+  ];
+  for (const d of defaults) {
+    assert.equal(securityProfileOf(d), "isolated", JSON.stringify(d));
+    assert.equal(securityProfileOf({ ...d, config: { ...d.config, securityProfile: "trusted" } }), "trusted", JSON.stringify(d));
+    assert.equal(securityProfileOf({ ...d, config: { ...d.config, securityProfile: "nonsense" } }), "isolated", JSON.stringify(d));
+  }
+  for (const kind of ACCOUNT_KINDS) {
+    assert.equal(securityProfileOf({ kind, config: { securityProfile: "isolated" } }), "isolated", kind);
+    assert.equal(securityProfileOf({ kind, config: { securityProfile: "trusted" } }), "trusted", kind);
+  }
+  assert.equal(securityProfileOf({ kind: "claude", config: {} }), "trusted");
+});
 test("an isolated account is lifted only on «بدون پرسیدن» when the owner pinned it, and never gets the host", () => {
   for (const kind of ACCOUNT_KINDS) {
     const base = securityProfileOf({ kind, config: { securityProfile: "isolated" } });
