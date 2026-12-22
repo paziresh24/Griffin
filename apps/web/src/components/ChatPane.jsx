@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useReducer, useRef, useState } from "react";
+import { Suspense, lazy, useCallback, useEffect, useReducer, useRef, useState } from "react";
 import { Popover } from "radix-ui";
 import { Check, ChevronDown, Columns2, GitCompare, Globe, LayoutGrid, ListChecks, Loader2, Maximize2, MessagesSquare, PanelBottom, PanelLeft, Pin, Plus, RefreshCw, Rows2, Square, SquareTerminal, X } from "lucide-react";
 import { useBackClose } from "../lib/back-stack.js";
@@ -13,13 +13,24 @@ import { BrowserPanel } from "./BrowserPanel.jsx";
 import { SidePanel } from "./SideChat.jsx";
 import { Terminal, useTermTabs } from "./Workbench.jsx";
 import { lastRun } from "@griffin/timeline";
-import { PlanTracker } from "./PlanTracker.jsx";
+import { nowLine } from "./Work.jsx";
 
-/** The tracker with what the run is doing right now: its newest step, and the engine's own list. */
+// The tracker loads with the pane or the phone's sheet, not with every chat (bundle-budget.mjs).
+const PlanTracker = lazy(() => import("./PlanTracker.jsx").then((m) => ({ default: m.PlanTracker })));
+
+/** The tracker with what the run is doing right now: its newest step (unless that is the plan's own
+ *  bookkeeping, a chat_plan call), and the engine's own list. */
 export function PlanPaneView({ plan, act, messages = null, todos = null }) {
   const run = messages ? lastRun(messages) : null;
   const running = run?.status === "running";
-  return <PlanTracker plan={plan} act={act} running={running} parts={running ? run.parts || [] : null} todos={running ? todos : null} />;
+  const parts = running ? run.parts || [] : [];
+  const work = parts.filter((p) => !(p.type === "tool" && p.name === "chat_plan"));
+  const live = work.length && work.at(-1) === parts.at(-1) ? nowLine(work) : "";
+  return (
+    <Suspense fallback={<div className="flex flex-1 items-center justify-center"><Loader2 className="size-5 animate-spin text-muted-foreground motion-reduce:animate-none" /></div>}>
+      <PlanTracker plan={plan} act={act} running={running} live={live} todos={running ? todos : null} />
+    </Suspense>
+  );
 }
 
 // The pane beside a chat (owner 2026-11-05, the «Claude دسکتاپ» design): the chat's plan, its git

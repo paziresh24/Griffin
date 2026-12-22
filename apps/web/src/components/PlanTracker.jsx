@@ -4,7 +4,7 @@ import { ChevronDown, ListChecks, Loader2, MoreHorizontal, Pause, Play, Plus, Ro
 import { planSummary, planUnits, spanMinutes, taskState } from "../chat-pane.js";
 import { askConfirm } from "../dialog.jsx";
 import { isRtl, num, t } from "../i18n.js";
-import { formatDuration, nowLine } from "./Work.jsx";
+import { formatDuration } from "../elapsed.js";
 import { PlanDecision, StepMark } from "./PlanBits.jsx";
 
 // The chat plan as a live tracker (owner 2026-12-22, direction A: «Yes, build A»): the agent writes it
@@ -41,10 +41,7 @@ function stepMeta(task, active) {
   return [span ? minutes(span) : "", count].filter(Boolean).join(" · ");
 }
 
-export function PlanTracker({ plan, act, running = false, parts = null, todos = null }) {
-  // The newest step of the run, unless it is the plan's own bookkeeping (a chat_plan call says nothing new).
-  const work = parts ? parts.filter((p) => !(p.type === "tool" && p.name === "chat_plan")) : null;
-  const live = work?.length && work.at(-1) === parts.at(-1) ? nowLine(work) : "";
+export function PlanTracker({ plan, act, running = false, live = "", todos = null }) {
   const s = planSummary(plan);
   const [open, setOpen] = useState({});
   const addTask = (title) => act("edit", { op: "add-task", title });
