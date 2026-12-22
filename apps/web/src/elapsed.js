@@ -63,3 +63,18 @@ export function clockLabel(stamp, now = new Date()) {
     ? `${dayFormatter.format(at)} ${clock}`
     : dateFormatter.format(at);
 }
+
+// A span of seconds in words («۴ دقیقه و ۳ ثانیه», compact «۴د ۳ث»; Work.jsx re-exports it).
+export function formatDuration(seconds, { compact = false } = {}) {
+  if (seconds < 60) return compact ? t("{fa}ث", { fa: fa(seconds) }) : t("{fa} ثانیه", { fa: fa(seconds) });
+  if (seconds >= 3600) {
+    const hours = Math.floor(seconds / 3600);
+    const mins = Math.floor((seconds % 3600) / 60);
+    if (compact) return mins ? t("{h}س {m}د", { h: fa(hours), m: fa(mins) }) : t("{h}س", { h: fa(hours) });
+    return mins ? t("{h} ساعت و {m} دقیقه", { h: fa(hours), m: fa(mins) }) : t("{h} ساعت", { h: fa(hours) });
+  }
+  const minutes = Math.floor(seconds / 60);
+  const rest = seconds % 60;
+  if (compact) return rest ? t("{fa}د {fa2}ث", { fa: fa(minutes), fa2: fa(rest) }) : t("{fa}د", { fa: fa(minutes) });
+  return rest ? t("{fa} دقیقه و {fa2} ثانیه", { fa: fa(minutes), fa2: fa(rest) }) : t("{fa} دقیقه", { fa: fa(minutes) });
+}

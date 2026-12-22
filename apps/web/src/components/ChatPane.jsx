@@ -1,17 +1,37 @@
-import { useCallback, useEffect, useReducer, useRef, useState } from "react";
+import { Suspense, lazy, useCallback, useEffect, useReducer, useRef, useState } from "react";
 import { Popover } from "radix-ui";
-import { Check, CheckCircle2, ChevronDown, Circle, Columns2, GitCompare, Globe, LayoutGrid, Lightbulb, ListChecks, Loader2, Maximize2, MessagesSquare, PanelBottom, PanelLeft, Pin, Plus, RefreshCw, Rows2, Square, SquareTerminal, X } from "lucide-react";
+import { Check, ChevronDown, Columns2, GitCompare, Globe, LayoutGrid, ListChecks, Loader2, Maximize2, MessagesSquare, PanelBottom, PanelLeft, Pin, Plus, RefreshCw, Rows2, Square, SquareTerminal, X } from "lucide-react";
 import { useBackClose } from "../lib/back-stack.js";
 import { useIsMobile } from "./NovaSheet.jsx";
 import { toast } from "sonner";
 import { api } from "../api.js";
-import { emptyPane, cleanPane, diffRows, missingViews, paneReducer, planSummary, taskDone, PANE_VIEWS } from "../chat-pane.js";
+import { emptyPane, cleanPane, diffRows, missingViews, paneReducer, planSummary, PANE_VIEWS } from "../chat-pane.js";
 import { isRtl, num, t } from "../i18n.js";
 import { useLook } from "../ui-prefs.js";
 import { NovaMascot } from "./NovaMascot.jsx";
 import { BrowserPanel } from "./BrowserPanel.jsx";
 import { SidePanel } from "./SideChat.jsx";
 import { Terminal, useTermTabs } from "./Workbench.jsx";
+import { lastRun } from "@griffin/timeline";
+import { nowLine } from "./Work.jsx";
+
+// The tracker loads with the pane or the phone's sheet, not with every chat (bundle-budget.mjs).
+const PlanTracker = lazy(() => import("./PlanTracker.jsx").then((m) => ({ default: m.PlanTracker })));
+
+/** The tracker with what the run is doing right now: its newest step (unless that is the plan's own
+ *  bookkeeping, a chat_plan call), and the engine's own list. */
+export function PlanPaneView({ plan, act, messages = null, todos = null }) {
+  const run = messages ? lastRun(messages) : null;
+  const running = run?.status === "running";
+  const parts = running ? run.parts || [] : [];
+  const work = parts.filter((p) => !(p.type === "tool" && p.name === "chat_plan"));
+  const live = work.length && work.at(-1) === parts.at(-1) ? nowLine(work) : "";
+  return (
+    <Suspense fallback={<div className="flex flex-1 items-center justify-center"><Loader2 className="size-5 animate-spin text-muted-foreground motion-reduce:animate-none" /></div>}>
+      <PlanTracker plan={plan} act={act} running={running} live={live} todos={running ? todos : null} />
+    </Suspense>
+  );
+}
 
 // The pane beside a chat (owner 2026-11-05, the «Claude دسکتاپ» design): the chat's plan, its git
 // changes, its terminals, its browser and its side chats, as tabs it opens itself. The top button of
@@ -112,7 +132,7 @@ function useChanges(chatId, active) {
 
 function PlanLabel({ summary }) {
   if (summary.proposed) return <><span className="size-1.5 rounded-full bg-warn" />{t("پلن")}<span className="hidden font-normal lg:inline">{t("· منتظر تأیید")}</span></>;
-  if (summary.active && !summary.finished) return <>{t("پلن")} <bdi className="ltr tabular-nums">{num(summary.done)}/{num(summary.total)}</bdi></>;
+  if (summary.active && !summary.finished && !summary.stale) return <>{t("پلن")} <bdi className="ltr hidden tabular-nums sm:inline">{num(summary.stepsDone)}/{num(summary.steps)}</bdi></>;
   return t("پلن");
 }
 
@@ -334,7 +354,7 @@ function ViewTab({ id, pane, dispatch, full, nova = false }) {
   );
 }
 
-export function ChatPane({ chatId, chat = null, messages = null, pane, dispatch, available, plan, act, onSend, browserExists, sideProps, onRefine, layout = "grid", setLayout = () => {}, terminalOpen = false, onToggleTerminal = null, onDockTerminal = null }) {
+export function ChatPane({ chatId, chat = null, messages = null, pane, dispatch, available, plan, act, todos = null, onSend, browserExists, sideProps, layout = "grid", setLayout = () => {}, terminalOpen = false, onToggleTerminal = null, onDockTerminal = null }) {
   const nova = useLook() === "nova";
   const mobile = useIsMobile(767);
   const [width, setWidth] = useState(() => (typeof localStorage === "undefined" ? null : read(WIDTH_KEY)) || 470);
@@ -380,7 +400,7 @@ export function ChatPane({ chatId, chat = null, messages = null, pane, dispatch,
       dispatch={dispatch}
       available={available}
       summary={summary}
-      counts={{ plan: summary.active ? `${num(summary.done)}/${num(summary.total)}` : "" }}
+      counts={{ plan: summary.active && !summary.finished && !summary.stale ? `${num(summary.stepsDone)}/${num(summary.steps)}` : "" }}
       layout={layout}
       setLayout={setLayout}
       terminalOpen={terminalOpen}
@@ -394,7 +414,7 @@ export function ChatPane({ chatId, chat = null, messages = null, pane, dispatch,
   ) : null;
 
   const renderTileBody = (id) => {
-    if (id === "plan") return <PlanView plan={plan} act={act} onRefine={onRefine} />;
+    if (id === "plan") return <PlanPaneView plan={plan} act={act} messages={messages} todos={todos} />;
     if (id === "changes") return <ChangesView chatId={chatId} onSend={onSend} tile />;
     if (id === "terminal") return <Terminals key={chatId} chatId={chatId} />;
     if (id === "browser") return <BrowserPanel key={chatId} chatId={chatId} exists={browserExists} embedded tile onClose={close} />;
@@ -548,7 +568,7 @@ export function ChatPane({ chatId, chat = null, messages = null, pane, dispatch,
           </div>
         ) : (
           <>
-            {tab === "plan" ? <PlanView plan={plan} act={act} onRefine={onRefine} /> : null}
+            {tab === "plan" ? <PlanPaneView plan={plan} act={act} messages={messages} todos={todos} /> : null}
             {tab === "changes" ? <ChangesView chatId={chatId} onSend={onSend} onClose={nova ? close : null} extraAction={novaSelfHeader ? novaAddBtn : null} /> : null}
             {terminalSeen ? <div className={tab === "terminal" ? "flex min-h-0 flex-1 flex-col" : "hidden"}><Terminals key={chatId} chatId={chatId} /></div> : null}
             {tab === "browser" ? <BrowserPanel key={chatId} chatId={chatId} exists={browserExists} embedded onClose={close} extraAction={novaSelfHeader ? novaAddBtn : null} /> : null}
@@ -558,221 +578,6 @@ export function ChatPane({ chatId, chat = null, messages = null, pane, dispatch,
         {dragging ? <div className="absolute inset-0 cursor-col-resize" /> : null}
       </div>
     </aside>
-  );
-}
-
-const PlanMark = ({ done, doing }) => (done ? <CheckCircle2 className="size-4 shrink-0 text-ok" /> : doing ? <Loader2 className="size-4 shrink-0 animate-spin text-primary" /> : <Circle className="size-4 shrink-0 text-muted-foreground/70" />);
-
-function AddInput({ placeholder, onAdd, className = "" }) {
-  const [text, setText] = useState("");
-  const submit = async () => {
-    const value = text.trim();
-    if (value && (await onAdd(value))) setText("");
-  };
-  return (
-    <input
-      value={text}
-      onChange={(e) => setText(e.target.value)}
-      onKeyDown={(e) => { if (e.key === "Enter" && !e.nativeEvent.isComposing) { e.preventDefault(); submit(); } }}
-      placeholder={placeholder}
-      aria-label={placeholder}
-      dir="auto"
-      className={`g-nova-bare-input min-w-0 w-full flex-1 bg-transparent outline-none placeholder:text-muted-foreground ${className}`}
-    />
-  );
-}
-
-export function PlanView({ plan, act, onRefine }) {
-  const nova = useLook() === "nova";
-  const [closed, setClosed] = useState(() => new Set());
-  const summary = planSummary(plan);
-  const addTask = (title) => act("edit", { op: "add-task", title });
-  const addTaskRow = (
-    <label className="flex h-9 min-w-0 w-full items-center gap-2 overflow-hidden rounded-lg border bg-card px-2.5 text-[13px] focus-within:border-foreground/30">
-      <Plus className="size-3.5 shrink-0 text-muted-foreground" />
-      <AddInput placeholder={t("تسک تازه برای این گفتگو")} onAdd={addTask} className="text-[13px]" />
-    </label>
-  );
-  if (!plan) {
-    return (
-      <div className="scrollbar-thin min-h-0 flex-1 overflow-y-auto px-4 py-8">
-        <div className="mx-auto flex max-w-sm flex-col items-center gap-2 text-center">
-          {nova ? <NovaMascot size={46} mood="curious" /> : <ListChecks className="size-7 text-muted-foreground" />}
-          <p className="font-semibold">{t("این گفتگو هنوز پلنی ندارد")}</p>
-          <p className="text-sm text-muted-foreground">{t("خودتان تسک بنویسید، یا از ایجنت بخواهید پیشنهاد بدهد.")}</p>
-          <div className="mt-3 w-full text-start">{addTaskRow}</div>
-        </div>
-      </div>
-    );
-  }
-  return (
-    <>
-      <div className="scrollbar-thin min-h-0 flex-1 overflow-y-auto p-3">
-        <div className="flex flex-col gap-2">
-          <div className="flex min-h-6 items-center gap-2 text-xs text-muted-foreground">
-            <span className={`rounded-full px-2.5 py-0.5 font-medium ${summary.proposed ? "bg-warn/15 text-warn" : summary.finished ? "bg-ok/15 text-ok" : "bg-signal/15 text-signal"}`}>
-              {summary.proposed ? t("پیشنهاد · منتظر تأیید") : summary.finished ? t("تمام شد") : t("در حال اجرا")}
-            </span>
-            {summary.active ? <span className="ms-auto tabular-nums">{t("{done} از {total} زیرتسک", { done: num(summary.done), total: num(summary.total) })}</span> : null}
-          </div>
-          {summary.active ? <progress value={summary.done} max={Math.max(summary.total, 1)} aria-label={t("پیشرفت پلن")} className="chat-plan-progress" /> : null}
-          {plan.tasks.map((task) => {
-            const allDone = summary.active && taskDone(task);
-            const doing = summary.active && !allDone && task.subs.includes(summary.current);
-            // The finished ones fold by themselves; a click flips either.
-            const open = closed.has(task.id) ? allDone : !allDone;
-            const doneCount = task.subs.filter((s) => s.status === "done").length;
-            const flip = () => setClosed((prev) => { const next = new Set(prev); if (next.has(task.id)) next.delete(task.id); else next.add(task.id); return next; });
-            return (
-              <div key={task.id} className="rounded-xl border bg-card">
-                <button type="button" className="flex min-h-10 w-full items-center gap-2 rounded-xl px-2.5 text-start text-sm font-medium hover:bg-muted" onClick={flip} aria-expanded={open}>
-                  <PlanMark done={allDone} doing={doing} />
-                  <span className={`min-w-0 flex-1 ${allDone ? "text-muted-foreground" : ""}`} dir="auto">{task.title}</span>
-                  <span className="shrink-0 text-xs font-normal tabular-nums text-muted-foreground">{summary.active ? `${num(doneCount)}/${num(task.subs.length)}` : t("{n} زیرتسک", { n: num(task.subs.length) })}</span>
-                  <ChevronDown className={`size-4 shrink-0 text-muted-foreground transition-transform ${open ? "rotate-180" : ""}`} />
-                </button>
-                {open ? (
-                  <div className="flex flex-col gap-px px-1.5 pb-1.5">
-                    {task.subs.map((sub) => {
-                      const subDone = summary.active && sub.status === "done";
-                      const subDoing = summary.current?.id === sub.id;
-                      return (
-                        <div key={sub.id} className="flex items-center">
-                          <button type="button" className="flex min-h-8 min-w-0 flex-1 items-center gap-2 rounded-lg px-1.5 py-0.5 text-start text-[13px] hover:bg-muted disabled:hover:bg-transparent" disabled={!summary.active} aria-pressed={subDone} onClick={() => act("edit", { op: "set", id: sub.id, status: subDone ? "pending" : "done" })}>
-                            {subDone ? <Check className="size-4 shrink-0 text-ok" /> : subDoing ? <Loader2 className="size-4 shrink-0 animate-spin text-primary" /> : <Circle className="size-3.5 shrink-0 text-muted-foreground/70" />}
-                            <span className={`min-w-0 flex-1 ${subDone ? "text-muted-foreground line-through" : subDoing ? "font-medium" : ""}`} dir="auto">{sub.title}</span>
-                            {subDoing ? <span className="shrink-0 text-[11px] text-primary">{t("الان")}</span> : null}
-                          </button>
-                          {summary.proposed ? (
-                            <button type="button" className="flex size-6 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-muted hover:text-bad" onClick={() => act("edit", { op: "remove-sub", id: sub.id })} aria-label={t("حذف زیرتسک")} title={t("حذف زیرتسک")}>
-                              <X className="size-3" />
-                            </button>
-                          ) : null}
-                        </div>
-                      );
-                    })}
-                    <label className="flex min-h-7 items-center gap-2 px-1.5 text-xs text-muted-foreground">
-                      <Plus className="size-3.5 shrink-0" />
-                      <AddInput placeholder={t("زیرتسک تازه")} onAdd={(title) => act("edit", { op: "add-sub", taskId: task.id, title })} className="text-foreground" />
-                    </label>
-                  </div>
-                ) : null}
-              </div>
-            );
-          })}
-          <PlanSuggestions plan={plan} act={act} />
-          {addTaskRow}
-        </div>
-      </div>
-      {summary.proposed ? (
-        <div className="flex shrink-0 flex-col gap-2 border-t p-3">
-          <p className="text-xs text-muted-foreground">{t("تا تأیید نکنید ایجنت کاری شروع نمی‌کند. می‌توانید تسک‌ها را عوض کنید.")}</p>
-          <PlanAnswers act={act} onRefine={onRefine} wide />
-        </div>
-      ) : null}
-    </>
-  );
-}
-
-function PlanAnswers({ act, onRefine, wide = false, small = false }) {
-  const size = small ? "px-2.5 py-1 text-xs" : "px-3 py-1.5 text-sm";
-  return (
-    <div className="flex flex-wrap gap-1.5">
-      <button type="button" className={`press rounded-lg bg-primary ${size} font-medium text-primary-foreground ${wide ? "flex-1" : ""}`} onClick={() => act("approve")}>{t("تأیید و شروع")}</button>
-      <button type="button" className={`press rounded-lg border ${size} hover:bg-muted`} onClick={onRefine}>{t("ادامهٔ برنامه‌ریزی")}</button>
-      <button type="button" className={`press rounded-lg border ${size} text-bad hover:bg-bad/10`} onClick={() => act("reject")}>{t("رد")}</button>
-    </div>
-  );
-}
-
-/** Above the chat box: a plan that waits for him, or the list of the one running. Finished: nothing. */
-// The agent's suggestions for the plan, as one list (owner 2026-11-07: «این پیشنهاد ها رو یه طوری مدیریت کن
-// خیلی زیادن»): a line each with its task, accept or drop one or all; more than two start folded.
-function PlanSuggestions({ plan, act, className = "" }) {
-  const list = plan.suggestions || [];
-  const [open, setOpen] = useState(list.length <= 2);
-  const [busy, setBusy] = useState(false);
-  if (!list.length) return null;
-  const taskOf = (s) => plan.tasks.find((x) => x.id === s.taskId)?.title || "";
-  const all = async (op) => {
-    setBusy(true);
-    for (const s of list) if (!(await act("edit", { op, id: s.id }))) break;
-    setBusy(false);
-  };
-  return (
-    <section className={`rounded-xl border border-dashed border-primary/50 bg-card text-[13px] ${className}`} aria-label={t("پیشنهادهای ایجنت")}>
-      <div className="flex items-center gap-1.5 px-3 py-2">
-        <button type="button" className="flex min-w-0 flex-1 items-center gap-1.5 text-start text-xs font-semibold text-primary" onClick={() => setOpen(!open)} aria-expanded={open}>
-          <Lightbulb className="size-3.5 shrink-0" />
-          <span className="truncate">{t("{n} پیشنهاد ایجنت برای پلن", { n: num(list.length) })}</span>
-          <ChevronDown className={`size-3.5 shrink-0 transition-transform ${open ? "rotate-180" : ""}`} />
-        </button>
-        {list.length > 1 ? (
-          <>
-            <button type="button" disabled={busy} className="press shrink-0 rounded-md bg-primary px-2.5 py-1 text-xs font-medium text-primary-foreground disabled:opacity-50" onClick={() => all("accept")}>{t("همه را اضافه کن")}</button>
-            <button type="button" disabled={busy} className="press shrink-0 rounded-md border px-2.5 py-1 text-xs hover:bg-muted disabled:opacity-50" onClick={() => all("dismiss")}>{t("هیچ‌کدام")}</button>
-          </>
-        ) : null}
-      </div>
-      {open ? (
-        <ul className="scrollbar-thin max-h-48 overflow-y-auto border-t border-dashed border-primary/30 py-1">
-          {list.map((s) => (
-            <li key={s.id} className="flex items-center gap-2 px-3 py-1 hover:bg-muted/50">
-              <span className="min-w-0 flex-1 truncate" dir="auto" title={`${taskOf(s)}: ${s.title}`}>
-                <span className="text-muted-foreground">{taskOf(s)} · </span>{s.title}
-              </span>
-              <button type="button" disabled={busy} className="flex size-7 shrink-0 items-center justify-center rounded-md text-ok hover:bg-ok/15 disabled:opacity-50" onClick={() => act("edit", { op: "accept", id: s.id })} title={t("اضافه کن")} aria-label={`${t("اضافه کن")}: ${s.title}`}><Check className="size-4" /></button>
-              <button type="button" disabled={busy} className="flex size-7 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-bad/10 hover:text-bad disabled:opacity-50" onClick={() => act("edit", { op: "dismiss", id: s.id })} title={t("نه")} aria-label={`${t("نه")}: ${s.title}`}><X className="size-4" /></button>
-            </li>
-          ))}
-        </ul>
-      ) : null}
-    </section>
-  );
-}
-
-/**
- * The plan in the chat. part "waiting" (above the chat box): what waits for him — a proposal, the
- * agent's suggestions. part "running" (the floating widget): the list of the plan in progress.
- */
-export function PlanInChat({ plan, act, onOpen, onRefine, part }) {
-  const summary = planSummary(plan);
-  if (summary.none) return null;
-  if (part === "waiting") {
-    if (!summary.proposed) return <PlanSuggestions key={plan.suggestions?.length > 2 ? "many" : "few"} plan={plan} act={act} className="mb-2" />;
-  } else if (summary.proposed || summary.finished) return null;
-  if (summary.proposed) {
-    const subs = plan.tasks.reduce((sum, task) => sum + task.subs.length, 0);
-    return (
-      <section className="g-box mb-2 rounded-xl border bg-card text-sm" aria-label={t("پیشنهاد پلن")}>
-        <div className="flex items-center gap-2 px-3 pt-2.5 font-semibold">
-          <ListChecks className="size-4 text-primary" />
-          {t("پیشنهاد پلن")}
-          <span className="text-xs font-normal tabular-nums text-muted-foreground">{t("{tasks} تسک · {subs} زیرتسک", { tasks: num(plan.tasks.length), subs: num(subs) })}</span>
-          <button type="button" className="ms-auto text-xs font-medium text-primary hover:underline" onClick={onOpen}>{t("جزئیات")}</button>
-        </div>
-        <ol className="flex max-h-28 flex-col gap-0.5 overflow-y-auto px-3 py-2 text-[13px]">
-          {plan.tasks.map((task, i) => <li key={task.id} className="flex gap-2"><span className="tabular-nums text-muted-foreground">{num(i + 1)}.</span><span dir="auto">{task.title}</span></li>)}
-        </ol>
-        <div className="border-t px-3 py-2"><PlanAnswers act={act} onRefine={onRefine} /></div>
-      </section>
-    );
-  }
-  return (
-    <div className="g-box mb-2 max-h-36 overflow-y-auto rounded-xl border bg-card p-1 text-[13px]">
-      {plan.tasks.map((task) => {
-        const allDone = taskDone(task);
-        const doing = !allDone && task.subs.includes(summary.current);
-        const doneCount = task.subs.filter((s) => s.status === "done").length;
-        return (
-          <button key={task.id} type="button" className="flex min-h-7 w-full items-center gap-2 rounded-lg px-2 text-start hover:bg-muted" onClick={onOpen}>
-            <PlanMark done={allDone} doing={doing} />
-            <span className={`min-w-0 flex-1 truncate ${allDone ? "text-muted-foreground" : doing ? "font-medium" : ""}`} dir="auto">{doing && summary.current ? `${task.title} — ${summary.current.title}` : task.title}</span>
-            <span className="shrink-0 text-xs tabular-nums text-muted-foreground">{num(doneCount)}/{num(task.subs.length)}</span>
-          </button>
-        );
-      })}
-    </div>
   );
 }
 

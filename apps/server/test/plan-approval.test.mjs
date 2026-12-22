@@ -81,7 +81,10 @@ test("with PLAN_APPROVAL the plan file goes to the owner's card; his approval mo
   const planApproval = {
     ask: async (args) => (asked.push(args), { answered: true, answer: PLAN_APPROVE, selected: [PLAN_APPROVE] }),
     onApproved: () => (approved += 1),
+    // The plan's text also becomes the draft tracker beside the chat (chat-plan.mjs draftFromMarkdown).
+    onPlan: (text) => planTexts.push(text),
   };
+  const planTexts = [];
   const cwd = tmpCwd();
   const agent = createClaudeProvider({ apiKey: "sk-ant-api-test", queryImpl: fake.queryImpl }).create({ cwd, fileAccess: { read: ["/tmp"], write: ["/tmp"] }, planApproval });
   const result = await (await agent.send("برنامه بده", { mode: "plan", onDelta: async ({ update }) => updates.push(update) })).wait();
@@ -100,6 +103,7 @@ test("with PLAN_APPROVAL the plan file goes to the owner's card; his approval mo
   assert.match(asked[0].question, /فایل را بساز/, "the whole plan is on the card");
   assert.deepEqual(asked[0].options.map((o) => o.label), [PLAN_APPROVE, PLAN_KEEP]);
   assert.equal(approved, 1);
+  assert.deepEqual(planTexts, ["۱. فایل را بساز\n۲. تست بزن"], "the draft tracker gets the same text before the card");
   assert.equal(fs.existsSync(path.join(cwd, PLANS_DIR)), false, "the approved plan's file does not stay in the chat's folder");
   // The card shows in the chat as an ask_owner call that hides the native ExitPlanMode twin.
   const started = updates.find((u) => u.type === "tool-call-started");
@@ -153,6 +157,23 @@ test("asks: an approval word settles this chat's one plan card, never an ordinar
     assert.equal(asks.isWaiting(chat.id), true, "the ordinary question is still open");
     asks.answer(chat.id, { answer: "main" });
     await question;
+  } finally {
+    done();
+  }
+});
+
+test("asks: «رد» on the draft bar answers this chat's plan card with the note, and nothing else", async () => {
+  const { store, done } = setupStore();
+  try {
+    const asks = createAsks({ store, log: {} });
+    const chat = store.createChat({ title: "p" });
+    const card = asks.plan(chat.id, { question: "Approve this plan?\n\nA", options: [{ label: PLAN_APPROVE }, { label: PLAN_KEEP }] });
+    await tick();
+    assert.equal(asks.keepPlanning(chat.id, "رد شد"), true);
+    const answer = await card;
+    assert.deepEqual([answer.answered, answer.answer, answer.selected], [true, "رد شد", []]);
+    assert.equal(isPlanApprovalText(answer.answer), false);
+    assert.equal(asks.keepPlanning(chat.id, "رد شد"), false);
   } finally {
     done();
   }

@@ -860,6 +860,12 @@ export function makeAgent(sessionId, options, { apiKey, defaultModel, lastLimits
     ? async (toolName, toolInput, ctx = {}) => {
         if (liveMode === "plan") {
           if (toolName === "ExitPlanMode") {
+            // The same text as a draft tracker beside the chat (chat-plan.mjs draftFromMarkdown); best effort.
+            try {
+              if (typeof toolInput?.plan === "string" && toolInput.plan.trim()) options.planApproval.onPlan?.(toolInput.plan);
+            } catch {
+              /* the card below is what he approves */
+            }
             const decision = await planDecision(toolInput, options.planApproval.ask, { emit: emitNow, toolUseID: ctx.toolUseID || null, cwd: options.cwd || null });
             if (decision.behavior === "allow") {
               liveMode = "agent";

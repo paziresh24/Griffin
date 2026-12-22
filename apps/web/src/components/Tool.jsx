@@ -27,7 +27,7 @@ import {
   Globe, HardDrive, KeyRound, Lock, Network, Send, ListChecks, Loader2, PencilLine, Router, ScrollText, Search, Server, ShieldAlert, Terminal, Trash2, Workflow, X,
   Square, RotateCw, Activity, AlarmClock, CalendarClock, BookOpen, Users, Pause, Inbox, Camera, Keyboard, MousePointerClick, Settings2,
 } from "lucide-react";
-import { locale, t } from "../i18n.js";
+import { locale, num, t } from "../i18n.js";
 import { toast } from "sonner";
 import { useAction } from "../action.js";
 import { copyText } from "../copy.js";
@@ -418,8 +418,25 @@ function InnerAskCard(props) {
   );
 }
 
+// The plan the agent wrote (chat_plan set): one quiet line in the thread, not a card above the chat box
+// (owner 2026-12-22, direction A); a click opens the tracker (App.jsx listens).
+const planWritten = (name, args) => name === "chat_plan" && (args?.action === "set" || args?.action === "propose");
+function PlanChip({ args = {}, result, isError }) {
+  if (isError) return <GenericToolCard toolName="chat_plan" args={args} result={result} isError />;
+  const tasks = Array.isArray(args.tasks) ? args.tasks : [];
+  const subs = tasks.reduce((n, task) => n + (Array.isArray(task?.subtasks) ? task.subtasks.length : 0), 0);
+  const draft = result?.plan?.state === "draft";
+  return (
+    <button type="button" className="press my-1 flex w-fit max-w-full items-center gap-2 rounded-lg px-1 py-0.5 text-[13px] text-muted-foreground hover:bg-muted hover:text-foreground" onClick={() => window.dispatchEvent(new Event("griffin:open-plan"))}>
+      <ListChecks className="size-3.5 shrink-0" />
+      <span className="truncate">{draft ? t("پیش‌نویس پلن ساخته شد · {m} گام · {n} زیرگام", { m: num(tasks.length), n: num(subs) }) : t("پلن ساخته شد · {m} گام · {n} زیرگام", { m: num(tasks.length), n: num(subs) })}</span>
+    </button>
+  );
+}
+
 export function ToolCard(props) {
   if (props.toolName === "ask_owner" || props.toolName === "ask_requester") return <AskCard {...props} />;
+  if (planWritten(props.toolName, props.args)) return <PlanChip {...props} />;
   if (ASKS_INSIDE.has(props.toolName)) return <InnerAskCard {...props} />;
   if (props.toolName === "visualize") return <ChartCard {...props} />;
   // A settings card the owner applies with their own click (settings-suggest.mjs); the agent changed nothing.

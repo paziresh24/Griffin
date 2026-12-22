@@ -16,7 +16,7 @@ const FAMILIES = [
   { names: ["ask_owner"], line: "ask_owner — a decision or approval only the owner can give (once, with options)." },
   { names: ["ask_requester"], line: "ask_requester — ask whoever started this request what they meant; never for permission." },
   { names: ["owner_task"], line: "owner_task — ask the owner for an access nobody gave you (lands on his main page)." },
-  { names: ["chat_plan"], line: "chat_plan — this chat's tasks and subtasks: propose one for work with several steps, wait for his yes, then keep it current." },
+  { names: ["chat_plan"], line: "chat_plan — this chat's live plan tracker: write it for work with several steps, start at once and keep it current (a draft he approves only in plan mode)." },
   { names: ["request_full_access"], line: "request_full_access — ask the owner to let this conversation act without asking each time." },
   { names: ["request_owner_chat"], line: "request_owner_chat — ask the owner to run one job in a chat of his own, for a login or a machine this conversation cannot reach." },
   { names: ["tell_owner", "notify_owner"], line: "tell_owner (a heads-up line in his Telegram, incidents) · notify_owner (ring his phone, urgent only)." },

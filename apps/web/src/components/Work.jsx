@@ -6,7 +6,9 @@ import { ToolCard, stepLine, stepTitle, toolIcon } from "./Tool.jsx";
 import { useFlag } from "../ui-prefs.js";
 import { groupLabel, groupNow, groupWork } from "../work-groups.js";
 import { locale, t } from "../i18n.js";
-import { parseStamp } from "../elapsed.js";
+import { formatDuration, parseStamp } from "../elapsed.js";
+
+export { formatDuration };
 
 // Tools whose output is the answer itself; they stay visible outside the collapsed work log.
 // send_to_person: every message that reached a colleague keeps its «📤» card in sight; owner_task:
@@ -31,8 +33,10 @@ function askClosed(part) {
   if (/nobody is watching|withdrawn/.test(String(result?.reason || ""))) return true;
   return Boolean(isError && result && !result.cancelled);
 }
+// The plan the agent wrote (chat_plan set) is a line of the answer, not a step of the log (Tool.jsx PlanChip).
+const planWritten = (part) => part.name === "chat_plan" && ["set", "propose"].includes(part.args?.action);
 const isResult = (part) =>
-  part.type === "tool" && RESULT_TOOLS.has(part.name) && !((part.name === "ask_owner" || part.name === "ask_requester") && askClosed(part));
+  part.type === "tool" && ((RESULT_TOOLS.has(part.name) && !((part.name === "ask_owner" || part.name === "ask_requester") && askClosed(part))) || planWritten(part));
 
 // The built-in AskUserQuestion, when the host routed it through ask_owner, lands twice: as the native
 // call (raw JSON, no card) and as the ask_owner card, whose callId is `<native callId>:ask:<n>`
@@ -260,17 +264,3 @@ export function formatAnsweredAt(iso, now = new Date()) {
   return dayKey.format(at) === dayKey.format(now) ? time : t("{format}، {time}", { format: day.format(at), time });
 }
 
-export function formatDuration(seconds, { compact = false } = {}) {
-  const fa = (n) => n.toLocaleString(locale);
-  if (seconds < 60) return compact ? t("{fa}ث", { fa: fa(seconds) }) : t("{fa} ثانیه", { fa: fa(seconds) });
-  if (seconds >= 3600) {
-    const hours = Math.floor(seconds / 3600);
-    const mins = Math.floor((seconds % 3600) / 60);
-    if (compact) return mins ? t("{h}س {m}د", { h: fa(hours), m: fa(mins) }) : t("{h}س", { h: fa(hours) });
-    return mins ? t("{h} ساعت و {m} دقیقه", { h: fa(hours), m: fa(mins) }) : t("{h} ساعت", { h: fa(hours) });
-  }
-  const minutes = Math.floor(seconds / 60);
-  const rest = seconds % 60;
-  if (compact) return rest ? t("{fa}د {fa2}ث", { fa: fa(minutes), fa2: fa(rest) }) : t("{fa}د", { fa: fa(minutes) });
-  return rest ? t("{fa} دقیقه و {fa2} ثانیه", { fa: fa(minutes), fa2: fa(rest) }) : t("{fa} دقیقه", { fa: fa(minutes) });
-}

@@ -110,7 +110,7 @@ import { TELEGRAM_LEDGER_CONFIG, ledgerRecorder, ledgerTools } from "./telegram-
 import { watchListTools } from "./integrations/telegram-watch-list.mjs";
 import { INBOX_PROMPT, createInbox, createInboxTools, dmMode, inboxRoutes, restrictForInbox } from "./telegram-inbox.mjs";
 import { TELEGRAM_BOT_API_CONFIG } from "./integrations/bots.mjs";
-import { PLAN_TOOL, chatPlanRoutes, chatPlanTool, offersPlan, planLine } from "./chat-plan.mjs";
+import { PLAN_TOOL, activateDraft, chatPlanRoutes, chatPlanTool, draftFromMarkdown, migratePlans, offersPlan, planLine, watchPlans } from "./chat-plan.mjs";
 import { chatChanges, chatFileDiff, chatTerminalRun } from "./chat-changes.mjs";
 import { OWNER_TASK_TOOL, TODO_TOOL, offersOwnerTask, openChoresLine, ownerTaskTool, todoWriteTool, watchTodos } from "./todos.mjs";
 import { inboxTool, migrateInbox } from "./inbox.mjs";
@@ -471,6 +471,14 @@ let ownerChatToolkit = null;
 // Each run's step list (kv todo:<chat>) for the owner's board: native lists copied, cleared at run
 // end once no delegated subtask still owes a report.
 watchTodos(store, { pendingDelegates: (chatId) => peersHolder.current?.pendingDelegates(chatId) || 0 });
+// The chat plan (chat-plan.mjs): v1 entries rewritten once; a run's end leaves no sub-step «doing».
+try {
+  const moved = migratePlans(store);
+  if (moved) console.log(`[plan] ${moved} plan(s) moved to the live tracker`);
+} catch (error) {
+  console.error(`[plan] migration: ${error.message}`);
+}
+watchPlans(store);
 // On by default (owner 2026-10-19): notes the agent wrote in the owner's own clean chats reach his
 // later chats without review (knowledge-trust.mjs decides "clean"). GRIFFIN_KNOWLEDGE_AUTO_TRUST=0
 // => only owner-reviewed notes, as before.
@@ -3656,8 +3664,8 @@ const runner = createRunner({
     // never jobs, the ops room or a peer's /mcp chain); a rehearsal records it (sim.mjs).
     if (kindOf(runModel(chat).provider) === PROVIDER_OPENAI || kindOf(runModel(chat).provider) === PROVIDER_OPENCODE) filtered[TODO_TOOL] = todoWriteTool({ store, chatId: chat.id });
     if (agent === DEFAULT_AGENT && access.asOwner) filtered.inbox_list = inboxTool({ store, asks });
-    // The chat's plan (chat-plan.mjs): only where he is there to approve it.
-    if (offersPlan(chat, { rootCaller, unattended })) filtered[PLAN_TOOL] = chatPlanTool({ store, chatId: chat.id });
+    // The chat's plan (chat-plan.mjs): a live tracker in his own chats; a draft he approves only in plan mode.
+    if (offersPlan(chat, { rootCaller, unattended })) filtered[PLAN_TOOL] = chatPlanTool({ store, chatId: chat.id, planMode: () => store.getChat(chat.id)?.mode === "plan" });
     filtered.later = laterTool({ store, chatId: chat.id });
     // Skills for every engine (skills.mjs): the owner's own Claude skills only in his chains, the bundled ones everywhere.
     // His installed skills: all of them in his own chains; in a member's own chain the ones shared with their role
@@ -4101,7 +4109,10 @@ const runner = createRunner({
         ? {
             planApproval: {
               ask: (args) => asks.plan(chat.id, args),
+              // The plan's text also shows as a draft tracker in the «پلن» pane; his yes runs it.
+              onPlan: (text) => draftFromMarkdown(store, chat.id, text),
               onApproved: () => {
+                activateDraft(store, chat.id);
                 store.updateChat(chat.id, { mode: "agent" });
                 store.bus?.emit?.("chats", { type: "live", chatId: chat.id });
               },
@@ -6634,7 +6645,15 @@ const app = createApp({
     api.get("/api/mybrowser/extension.zip", (c) => c.body(zipDir(EXTENSION_DIR, "griffin-chrome/", { "config.json": JSON.stringify({ server: new URL(genv("PUBLIC_URL", "") || c.req.url).origin }) }), 200, { "content-type": "application/zip", "content-disposition": 'attachment; filename="griffin-chrome.zip"' }));
     // The pane beside a chat (web ChatPane.jsx): its plan, what its worktree changed, and a shell in that
     // folder. Only his own chats; a chat with no folder gets the sandbox, as the workbench does.
-    chatPlanRoutes(api, { store, send: (chatId, text) => runner.send(chatId, { text, from: { kind: "owner_web" }, intent: runner.isActive(chatId) ? "queue" : "send" }) });
+    chatPlanRoutes(api, {
+      store,
+      asks,
+      send: (chatId, text, intent = null) => runner.send(chatId, { text, from: { kind: "owner_web" }, intent: runner.isActive(chatId) ? intent || "queue" : "send" }),
+      setMode: (chatId, mode) => {
+        store.updateChat(chatId, { mode });
+        store.bus?.emit?.("chats", { type: "live", chatId });
+      },
+    });
     const ownFolder = (c) => {
       const chat = store.getChat(c.req.param("id"));
       if (!chat || (chat.caller || "owner") !== "owner") return { refused: c.json({ error: "not found" }, 404) };

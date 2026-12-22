@@ -129,3 +129,14 @@ test("unknown part types are set aside, never handed to the text or tool rendere
   assert.deepEqual(answer.map((p) => p.text), ["جواب"]);
   assert.deepEqual(other.map((p) => p.type), ["chapter", "suggestion", "mystery"]);
 });
+
+test("the plan the agent wrote is a line of the answer; its updates stay in the log", () => {
+  const parts = [
+    { type: "tool", name: "chat_plan", args: { action: "set", tasks: [] } },
+    { type: "tool", name: "chat_plan", args: { action: "update", updates: [] } },
+    { type: "tool", name: "kube_status" },
+  ];
+  const { work, answer } = splitRun(parts);
+  assert.deepEqual(answer.map((p) => p.args?.action), ["set"]);
+  assert.deepEqual(work.map((p) => p.args?.action || p.name), ["update", "kube_status"]);
+});

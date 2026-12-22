@@ -65,24 +65,73 @@ export function paneReducer(state, action) {
 /** What «+» offers: only the views that are not open. */
 export const missingViews = (state, available = PANE_VIEWS) => available.filter((id) => !state.tabs.includes(id));
 
-export function planSummary(plan) {
-  const subs = (plan?.tasks || []).flatMap((t) => t.subs);
-  const done = subs.filter((s) => s.status === "done").length;
-  const proposed = plan?.state === "proposed";
-  const active = plan?.state === "active";
+// The chat plan as the live tracker draws it (server chat-plan.mjs, v2; a v1 entry still reads).
+// A sub-step: pending | doing | paused (a run ended in its middle) | done | skipped | blocked.
+const CLOSED = new Set(["done", "skipped", "completed"]);
+const STATUS_ALIAS = { in_progress: "doing", completed: "done", cancelled: "skipped" };
+export const PLAN_STALE_MS = 7 * 86_400_000;
+const statusOf = (item) => STATUS_ALIAS[item?.status] || item?.status || "pending";
+/** What progress counts in a step: its sub-steps, or the step itself while it has none. */
+export const planUnits = (task) => (task.subs?.length ? task.subs.map((s) => ({ ...s, status: statusOf(s) })) : [{ ...task, status: statusOf(task) }]);
+
+/** One step's state: done | skipped | blocked | doing | paused | partial | pending. */
+export function taskState(task) {
+  const units = planUnits(task);
+  if (units.every((s) => CLOSED.has(s.status))) return units.every((s) => s.status === "skipped") ? "skipped" : "done";
+  for (const state of ["blocked", "doing", "paused"]) if (units.some((s) => s.status === state)) return state;
+  return units.some((s) => CLOSED.has(s.status)) ? "partial" : "pending";
+}
+export const taskDone = (task) => ["done", "skipped"].includes(taskState(task));
+
+export function planSummary(plan, now = Date.now()) {
+  const tasks = plan?.tasks || [];
+  const units = tasks.flatMap(planUnits);
+  const done = units.filter((s) => CLOSED.has(s.status)).length;
+  const state = plan ? (plan.state === "proposed" ? "draft" : plan.state || "active") : null;
+  const running = state === "active" || state === "paused";
+  const finished = running && units.length > 0 && done === units.length;
+  const stale = state === "active" && !finished && now - Date.parse(plan?.at || 0) > PLAN_STALE_MS;
+  // The step the work is on: one marked doing, blocked or left paused, else the first not finished.
+  const currentTask = running && !finished
+    ? tasks.find((t) => ["blocked", "doing", "paused"].includes(taskState(t))) || tasks.find((t) => !taskDone(t)) || null
+    : null;
+  const pick = (list) => ["doing", "blocked", "paused"].map((st) => list.find((s) => s.status === st)).find(Boolean) || list.find((s) => !CLOSED.has(s.status)) || null;
   return {
     none: !plan,
-    proposed,
-    active,
+    state,
+    draft: state === "draft",
+    proposed: state === "draft",
+    active: running,
+    paused: state === "paused",
+    archived: state === "archived",
+    stale,
+    finished,
     done,
-    total: subs.length,
-    finished: active && subs.length > 0 && done === subs.length,
-    // What the agent is on: what it marked, else the next one.
-    current: active ? subs.find((s) => s.status === "in_progress") || subs.find((s) => s.status !== "done") || null : null,
+    total: units.length,
+    blocked: running && units.some((s) => s.status === "blocked"),
+    // The sub-steps proper (the thread's «پلن ساخته شد · … زیرگام» counts these); a step with none counts in steps.
+    subsDone: tasks.flatMap((t) => (t.subs || []).map(statusOf)).filter((st) => CLOSED.has(st)).length,
+    subsTotal: tasks.reduce((n, t) => n + (t.subs?.length || 0), 0),
+    steps: tasks.length,
+    stepsDone: tasks.filter(taskDone).length,
+    stepIndex: currentTask ? tasks.indexOf(currentTask) : -1,
+    currentTask,
+    current: currentTask ? pick(planUnits(currentTask)) : null,
   };
 }
 
-export const taskDone = (task) => task.subs.length > 0 && task.subs.every((s) => s.status === "done");
+/** Whether the plan is worth a line in the chat: running, paused or a draft (not finished, closed or stale). */
+export const planLive = (plan) => {
+  const s = planSummary(plan);
+  return Boolean(plan) && (s.draft || (s.active && !s.finished && !s.stale));
+};
+
+/** Minutes between two stamps (or until now), at least one once started. */
+export function spanMinutes(start, end = null, now = Date.now()) {
+  if (!start) return null;
+  const ms = (end ? Date.parse(end) : now) - Date.parse(start);
+  return Number.isFinite(ms) ? Math.max(1, Math.round(ms / 60_000)) : null;
+}
 
 /** A unified diff as rows to draw: no file header, each line with its kind. */
 export function diffRows(text) {
