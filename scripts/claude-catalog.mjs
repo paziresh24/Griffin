@@ -85,7 +85,8 @@ export async function buildCatalog({ previous = null, query, version } = {}) {
       models: sortKeys({ ...(previous?.models || {}), ...Object.fromEntries(Object.entries(models).map(([id, m]) => [id, sortKeys({ ...(previous?.models?.[id] || {}), ...m })])) }),
     };
   } finally {
-    fs.rmSync(home, { recursive: true, force: true });
+    // The CLI may still be writing into its empty HOME as it exits (ENOTEMPTY under a busy test run).
+    fs.rmSync(home, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 }
 
