@@ -1,0 +1,560 @@
+<!doctype html>
+<html lang="__LANG__" dir="__DIR__" class="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<meta name="color-scheme" content="light dark">
+<title>Status</title>
+<style>
+/* Tokens: the web app's roles and values (apps/web/src/styles.css); the status colours are a step darker
+   in light (lighter in dark) so they pass 4.5:1 as text on a card, which the app uses them less as. */
+:root {
+  --background: oklch(0.985 0.002 250);
+  --foreground: oklch(0.2 0.02 255);
+  --card: oklch(1 0 0);
+  --muted: oklch(0.955 0.005 250);
+  --muted-foreground: oklch(0.5 0.02 255);
+  --border: oklch(0.9 0.008 250);
+  --primary: oklch(0.7 0.15 55);
+  --primary-foreground: oklch(0.2 0.04 50);
+  --ok: oklch(0.55 0.14 155);
+  --warn: oklch(0.6 0.15 65);
+  --bad: oklch(0.56 0.2 25);
+  --signal: oklch(0.55 0.18 255);
+  --radius: 0.75rem;
+  --radius-sm: 0.5rem;
+  --space: 0.25rem;
+  --shadow: 0 1px 2px oklch(0.2 0.02 255 / 0.06);
+  --dur: 200ms;
+  --ease: cubic-bezier(0.2, 0, 0, 1);
+  --font: "Vazirmatn Variable", Vazirmatn, "Segoe UI", Tahoma, system-ui, sans-serif;
+  --mono: ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace;
+  --text-xs: 0.75rem; --lh-xs: 1.125rem;
+  --text-sm: 0.875rem; --lh-sm: 1.375rem;
+  --text-base: 1rem; --lh-base: 1.625rem;
+  --text-lg: 1.25rem; --lh-lg: 1.875rem;
+  --text-xl: 1.75rem; --lh-xl: 2.375rem;
+}
+.dark {
+  --background: oklch(0.16 0.012 255);
+  --foreground: oklch(0.93 0.008 250);
+  --card: oklch(0.2 0.014 255);
+  --muted: oklch(0.24 0.014 255);
+  --muted-foreground: oklch(0.72 0.015 255);
+  --border: oklch(0.3 0.015 255);
+  --primary: oklch(0.78 0.14 55);
+  --primary-foreground: oklch(0.2 0.04 50);
+  --ok: oklch(0.76 0.14 155);
+  --warn: oklch(0.82 0.14 80);
+  --bad: oklch(0.72 0.18 25);
+  --signal: oklch(0.74 0.15 255);
+  --shadow: 0 1px 2px oklch(0 0 0 / 0.3);
+}
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+html { background: var(--background); color: var(--foreground); font-family: var(--font); font-size: 16px; -webkit-text-size-adjust: 100%; }
+body { margin: 0; min-height: 100vh; display: flex; flex-direction: column; }
+:lang(fa) { font-feature-settings: "ss01"; }
+a { color: inherit; }
+:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; border-radius: var(--radius-sm); }
+.wrap { width: 100%; max-width: 60rem; margin-inline: auto; padding-inline: calc(var(--space) * 4); }
+header.top { border-block-end: 1px solid var(--border); }
+header.top .wrap { display: flex; align-items: center; gap: calc(var(--space) * 3); min-height: 3.5rem; }
+.brand { display: flex; align-items: center; gap: calc(var(--space) * 2); font-weight: 600; font-size: var(--text-base); margin: 0; }
+.brand small { font-weight: 400; color: var(--muted-foreground); font-size: var(--text-sm); }
+.mark { width: 1.75rem; height: 1.75rem; border-radius: var(--radius-sm); background: var(--primary); color: var(--primary-foreground); display: grid; place-items: center; font-weight: 600; font-size: var(--text-sm); }
+.spacer { flex: 1; }
+.btn { white-space: nowrap; font: inherit; font-size: var(--text-sm); line-height: var(--lh-sm); display: inline-flex; align-items: center; justify-content: center; gap: calc(var(--space) * 2); min-height: 2.75rem; padding-inline: calc(var(--space) * 4); border-radius: var(--radius-sm); border: 1px solid var(--border); background: var(--card); color: var(--foreground); cursor: pointer; text-decoration: none; transition: background-color var(--dur) var(--ease); }
+.btn:hover { background: var(--muted); }
+.btn.primary { background: var(--primary); border-color: transparent; color: var(--primary-foreground); font-weight: 600; }
+.btn.primary:hover { filter: brightness(1.05); }
+.btn.ghost { border-color: transparent; background: transparent; }
+.btn.ghost:hover { background: var(--muted); }
+.btn.icon { width: 2.75rem; padding: 0; }
+.btn[disabled] { opacity: 0.6; cursor: default; }
+svg.i { width: 1.125rem; height: 1.125rem; flex: none; stroke: currentColor; fill: none; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+main { flex: 1; padding-block: calc(var(--space) * 6); display: flex; flex-direction: column; gap: calc(var(--space) * 4); }
+.card { background: var(--card); border: 1px solid var(--border); border-radius: var(--radius); padding: calc(var(--space) * 5); box-shadow: var(--shadow); min-width: 0; }
+.card h2 { font-size: var(--text-base); line-height: var(--lh-base); font-weight: 600; margin: 0 0 calc(var(--space) * 3); display: flex; align-items: center; gap: calc(var(--space) * 2); }
+.card h2 .spacer { flex: 1; }
+.hero { display: grid; grid-template-columns: auto 1fr; gap: calc(var(--space) * 4); align-items: start; padding: calc(var(--space) * 6); }
+.badge { width: 3rem; height: 3rem; border-radius: 999px; display: grid; place-items: center; color: var(--tone); background: color-mix(in oklch, var(--tone) 16%, transparent); }
+.badge svg.i { width: 1.5rem; height: 1.5rem; }
+.hero h1 { font-size: var(--text-xl); line-height: var(--lh-xl); font-weight: 600; margin: 0; text-wrap: balance; }
+.hero .reason { margin: calc(var(--space) * 1) 0 0; font-size: var(--text-base); line-height: var(--lh-base); color: var(--foreground); max-width: 40rem; }
+.hero .notes { margin: calc(var(--space) * 3) 0 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: calc(var(--space) * 2); }
+.hero .notes li { display: flex; gap: calc(var(--space) * 2); align-items: start; font-size: var(--text-sm); line-height: var(--lh-sm); }
+.hero .notes li svg { margin-block-start: 0.125rem; }
+.hero .meta { margin-block-start: calc(var(--space) * 4); display: flex; flex-wrap: wrap; align-items: center; gap: calc(var(--space) * 3); font-size: var(--text-sm); color: var(--muted-foreground); }
+.returning { color: var(--ok); font-weight: 600; }
+.t-ok { --tone: var(--ok); } .t-warn { --tone: var(--warn); } .t-bad { --tone: var(--bad); } .t-signal { --tone: var(--signal); } .t-muted { --tone: var(--muted-foreground); }
+.tone { color: var(--tone); }
+.strip { display: grid; grid-template-columns: repeat(96, 1fr); gap: 1px; height: 2.25rem; align-items: stretch; }
+.strip span { border-radius: 1px; background: var(--muted); }
+.strip span.up { background: var(--ok); }
+.strip span.part { background: var(--warn); }
+.strip span.down { background: var(--bad); }
+.strip-legend { margin-block-start: calc(var(--space) * 2); display: flex; justify-content: space-between; gap: calc(var(--space) * 2); font-size: var(--text-xs); line-height: var(--lh-xs); color: var(--muted-foreground); }
+.grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: calc(var(--space) * 4); }
+.grid .wide { grid-column: 1 / -1; }
+dl.rows { margin: 0; display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: calc(var(--space) * 2) calc(var(--space) * 4); font-size: var(--text-sm); line-height: var(--lh-sm); }
+dl.rows dt { color: var(--muted-foreground); }
+dl.rows dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }
+.meter { margin-block-start: calc(var(--space) * 1); height: 0.5rem; border-radius: 999px; background: var(--muted); overflow: hidden; }
+.meter > i { display: block; height: 100%; background: var(--tone); border-radius: inherit; inline-size: var(--w); }
+.mono { font-family: var(--mono); font-size: 0.8125rem; }
+bdi.code { font-family: var(--mono); font-size: 0.8125rem; direction: ltr; unicode-bidi: isolate; }
+pre.log { margin: calc(var(--space) * 3) 0 0; padding: calc(var(--space) * 3); max-height: 18rem; overflow: auto; background: var(--muted); border-radius: var(--radius-sm); font-family: var(--mono); font-size: var(--text-xs); line-height: var(--lh-xs); white-space: pre-wrap; overflow-wrap: anywhere; direction: ltr; text-align: left; }
+.muted { color: var(--muted-foreground); }
+.small { font-size: var(--text-sm); line-height: var(--lh-sm); }
+.callout { margin: 0 0 calc(var(--space) * 3); padding: calc(var(--space) * 3); border-radius: var(--radius-sm); background: color-mix(in oklch, var(--tone) 12%, transparent); font-size: var(--text-sm); line-height: var(--lh-sm); display: flex; gap: calc(var(--space) * 2); align-items: start; }
+.callout svg { color: var(--tone); margin-block-start: 0.125rem; }
+ol.events { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; }
+ol.events li { display: grid; grid-template-columns: auto 1fr; gap: calc(var(--space) * 3); align-items: start; padding-block: calc(var(--space) * 3); border-block-start: 1px solid var(--border); font-size: var(--text-sm); line-height: var(--lh-sm); }
+ol.events li:first-child { border-block-start: 0; padding-block-start: 0; }
+ol.events .dot { width: 0.625rem; height: 0.625rem; border-radius: 999px; background: var(--tone); margin-block-start: 0.375rem; }
+ol.events .when { color: var(--muted-foreground); white-space: nowrap; }
+form.login { display: flex; flex-wrap: wrap; gap: calc(var(--space) * 3); align-items: end; }
+form.login .field { flex: 1 1 16rem; display: flex; flex-direction: column; gap: calc(var(--space) * 1); }
+label { font-size: var(--text-sm); font-weight: 600; }
+input[type=password] { font: inherit; font-size: var(--text-base); min-height: 2.75rem; padding-inline: calc(var(--space) * 3); border: 1px solid color-mix(in oklch, var(--border), var(--foreground) 35%); border-radius: var(--radius-sm); background: var(--background); color: var(--foreground); direction: ltr; width: 100%; }
+.error { color: var(--bad); font-size: var(--text-sm); margin: calc(var(--space) * 2) 0 0; min-height: var(--lh-sm); }
+footer { padding-block: calc(var(--space) * 6); font-size: var(--text-xs); line-height: var(--lh-xs); color: var(--muted-foreground); }
+svg.spark { width: 100%; height: 3rem; display: block; margin-block-start: calc(var(--space) * 2); transform: scaleX(var(--flip, 1)); }
+[dir=rtl] svg.spark { --flip: -1; }
+.spark-cap { margin-block-start: calc(var(--space) * 4); display: flex; justify-content: space-between; gap: calc(var(--space) * 2); font-size: var(--text-xs); line-height: var(--lh-xs); color: var(--muted-foreground); }
+svg.spark path { stroke: var(--signal); fill: none; stroke-width: 1.5; vector-effect: non-scaling-stroke; }
+svg.spark path.area { stroke: none; fill: color-mix(in oklch, var(--signal) 8%, transparent); }
+.sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+@media (max-width: 52rem) { .grid { grid-template-columns: minmax(0, 1fr); } }
+@media (max-width: 30rem) {
+  .hero { grid-template-columns: minmax(0, 1fr); padding: calc(var(--space) * 5); gap: calc(var(--space) * 3); }
+  .hero h1 { font-size: var(--text-lg); line-height: var(--lh-lg); }
+  .card { padding: calc(var(--space) * 4); }
+  .brand small { display: none; }
+}
+@media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }
+@keyframes spin { to { transform: rotate(360deg); } }
+.spin { animation: spin 1.6s linear infinite; }
+</style>
+<style>/*__ACCENT__*/</style>
+</head>
+<body>
+<header class="top"><div class="wrap">
+  <p class="brand"><span class="mark" id="mark" aria-hidden="true">G</span><span id="brand-name"></span><small id="brand-sub"></small></p>
+  <span class="spacer"></span>
+  <button type="button" class="btn ghost" id="logout" hidden></button>
+  <button type="button" class="btn ghost" id="lang-btn"></button>
+  <button type="button" class="btn ghost icon" id="theme-btn"></button>
+</div></header>
+<main class="wrap" id="main">
+  <section class="card hero" id="hero">
+    <div class="badge" id="badge"></div>
+    <div>
+      <div aria-live="polite"><h1 id="headline"></h1>
+      <p class="reason" id="reason"></p></div>
+      <ul class="notes" id="notes"></ul>
+      <div class="meta"><span id="checked"></span><span id="returning" class="returning" hidden></span><a class="btn" id="open-app" href="/"></a></div>
+    </div>
+  </section>
+  <section class="card" aria-labelledby="h-day">
+    <h2 id="h-day"></h2>
+    <div class="strip" id="strip" role="img"></div>
+    <div class="strip-legend"><span id="leg-from"></span><span id="leg-up"></span><span id="leg-now"></span></div>
+  </section>
+  <section class="card" id="login" hidden aria-labelledby="h-login">
+    <h2 id="h-login"></h2>
+    <p class="small muted" id="login-help" style="margin:0 0 calc(var(--space) * 3)"></p>
+    <form class="login" id="login-form">
+      <div class="field"><label for="token" id="token-label"></label><input type="password" id="token" name="token" autocomplete="current-password" required></div>
+      <button type="submit" class="btn primary" id="login-btn"></button>
+    </form>
+    <p class="error" id="login-error" role="alert"></p>
+  </section>
+  <div class="grid" id="details" hidden></div>
+  <section class="card" id="events-card" aria-labelledby="h-events">
+    <h2 id="h-events"></h2>
+    <ol class="events" id="events"></ol>
+  </section>
+</main>
+<footer><div class="wrap" id="foot"></div></footer>
+<script nonce="__NONCE__">
+const BOOT = __BOOT__;
+const STR = {
+  fa: {
+    status: "وضعیت", openApp: "باز کردن {name}", checkedAgo: "آخرین بررسی: {ago} پیش", checkedNow: "آخرین بررسی: همین الان", justNow: "همین الان",
+    "h.checking": "در حال بررسی…", "r.checking": "اولین پاسخ {name} هنوز نرسیده است.",
+    "h.ok": "{name} در حال کار است", "r.ok": "همه‌چیز عادی است.",
+    "h.updating": "در حال آپدیت به نسخهٔ {to}", "h.updating0": "در حال آپدیت به نسخهٔ تازه", "r.updating": "از {ago} پیش. معمولاً تا ۲ دقیقه طول می‌کشد؛ اگر نسخهٔ تازه سالم بالا نیاید، نسخهٔ قبلی خودش برمی‌گردد.", "r.updatingLong": "از {ago} پیش؛ بیشتر از معمول طول کشیده است. اگر نسخهٔ تازه سالم بالا نیاید، نسخهٔ قبلی خودش برمی‌گردد و اگر گیر کند، سرور خودش برنامه را دوباره راه می‌اندازد.",
+    "h.restarting": "{name} در حال ری‌استارت است", "r.restarting": "از {ago} پیش. چند لحظه صبر کنید.",
+    "h.down": "{name} جواب نمی‌دهد", "r.down": "از ساعت {clock} ({ago}).", "r.downHung": "از ساعت {clock} ({ago}). سرور برنامه را خودش دوباره راه می‌اندازد.", "r.downSoon": "اگر تا {min} دقیقه جواب ندهد، سرور برنامه را خودش دوباره راه می‌اندازد.",
+    "h.disk-full": "دیسک سرور پر است", "r.disk-full": "{name} کار می‌کند، اما تا جا باز نشود ممکن است گفتگوها و فایل‌ها ذخیره نشوند.",
+    "h.slow": "{name} کند است", "r.slow": "تأخیر پاسخ حدود {sec} ثانیه است.", "r.slowMiss": "چند پاسخ اخیر نرسید.",
+    "h.rebooted": "سرور تازه ری‌استارت شده", "r.rebooted": "{ago} پیش؛ {name} دوباره بالا آمده است.",
+    "n.disk-full": "دیسک سرور پر است.", "n.rebooted": "سرور {ago} پیش ری‌استارت شد.",
+    "w.public": "یک آپدیت آماده است و بعد از تمام شدن کارهای در حال اجرا نصب می‌شود؛ حداکثر تا ساعت {clock}.",
+    "w.details": "منتظر است هیچ چتی در حال اجرا نباشد — {n} چت در حال اجرا. حداکثر تا ساعت {clock} در هر حال نصب می‌شود.",
+    "w.detailsNoCount": "منتظر است هیچ چتی در حال اجرا نباشد. حداکثر تا ساعت {clock} در هر حال نصب می‌شود.",
+    back: "{name} برگشت؛ در حال بازگشت…",
+    day: "۲۴ ساعت گذشته", dayAgo: "۲۴ ساعت پیش", now: "اکنون", upShare: "{p}٪ در دسترس", noData: "هنوز داده‌ای نیست", stripLabel: "در دسترس بودن در ۲۴ ساعت گذشته: {p}٪",
+    events: "رویدادها", noEvents: "در این مدت رویدادی ثبت نشده است.", ongoing: "ادامه دارد", lasted: "{d}",
+    "e.down": "جواب نمی‌داد", "e.slow": "کند بود", "e.updating": "آپدیت", "e.restarting": "ری‌استارت", "e.disk-full": "دیسک پر بود", "e.reboot": "سرور ری‌استارت شد",
+    login: "جزئیات (فقط مدیر)", loginHelp: "عددهای سرور، نسخه‌ها و لاگ آپدیت. با همان توکن مالکی که با آن وارد {name} می‌شوید.", token: "توکن مالک", show: "نمایش جزئیات",
+    "le.wrong": "توکن درست نیست.", "le.too-many": "تلاش زیاد بود؛ {min} دقیقهٔ دیگر دوباره امتحان کنید.", "le.not-ready": "هنوز آماده نیست: {name} باید یک بار کامل بالا آمده باشد.", "le.net": "صفحهٔ وضعیت جواب نداد؛ دوباره امتحان کنید.",
+    logout: "خروج",
+    app: "{name}", server: "سرور", update: "آپدیت",
+    answer: "سلامت", answers: "پاسخ می‌دهد", noAnswer: "جواب نمی‌دهد ({e})", latency: "تأخیر", ms: "{n}\u00a0میلی‌ثانیه", version: "نسخه", runs: "اجراها", runsVal: "{a} فعال · {w} در حال کار", quiet: "آخرین کار در چت‌ها", container: "کانتینر", restarts: "{n} ری‌استارت", startedAgo: "از {ago} پیش",
+    uptime: "روشن", lastBoot: "آخرین ری‌استارت", load: "بار پردازنده", loadVal: "{l} · {c}\u00a0هسته", cpu: "پردازنده", memory: "حافظه", swap: "حافظهٔ جانبی", of: "{u} از {t}",
+    current: "نسخهٔ فعلی", available: "نسخهٔ تازه", upToDate: "به‌روز است", requested: "درخواست نصب", stateLbl: "وضعیت", log: "لاگ آپدیت", noLog: "لاگی نیست.",
+    "us.installing": "در حال نصب", "us.failed": "نصب نشد؛ نسخهٔ قبلی برگشت", "us.ready": "دانلود شده، آماده", "us.downloading": "در حال دانلود", "us.download-failed": "دانلود نشد", "us.waiting": "منتظر", "us.idle": "کاری نیست", "us.restarting": "در حال ری‌استارت",
+    "dk.system": "دیسک سیستم (Docker)", "dk.data": "دیسک داده‌ها",
+    foot: "این صفحه جدا از خود {name} اجرا می‌شود و هر ۵ ثانیه تازه می‌شود.",
+    theme: "تغییر پوسته", langBtn: "English", stale: "صفحهٔ وضعیت جواب نمی‌دهد؛ آخرین وضعیت دانسته نشان داده می‌شود.",
+    latDay: "تأخیر پاسخ در ۲۴ ساعت گذشته", latMax: "بیشینه {n} میلی‌ثانیه",
+    watch: "چت‌ها و پراسس‌ها", interruptedNone: "هیچ چتی منتظر ادامه بعد از ری‌استارت نیست.", interruptedSome: "چت‌های منتظر ادامه بعد از ری‌استارت: {n}. اگر تا {min} دقیقه خودشان ادامه پیدا نکنند، ادامه داده می‌شوند.",
+    interrupted: "منتظر ادامه", procs: "پراسس‌ها", procsVal: "{n} پراسس · {mem}", orphans: "رهاشده", none: "ندارد", orphansVal: "{n} ({names}) — بسته شدن بعد از {min} دقیقه", zombies: "زامبی", staleRuns: "اجرای ناتمام بی‌صاحب", noContainer: "این نصب داخل کانتینر نیست؛ هیچ پراسسی رهاشده حساب نمی‌شود.", watchOff: "تا {name} جواب ندهد، این بخش به‌روز نمی‌شود.",
+    window: "آپدیت روزانه", windowOk: "الان فرصت آپدیت است: کسی با {name} کار نمی‌کند و نسخهٔ تازه نصب می‌شود.", windowWait: "آپدیت بعدی: وقتی {idle} دقیقه کسی {name} را باز نکند و چتی در حال اجرا نباشد — الان {parts}.", windowOff: "آپدیت روزانه خاموش است.",
+    wWorking: "{n} چت در حال اجرا", wIdle: "{n} دقیقه است کسی صفحه را باز نکرده", wNoIdle: "همین الان کسی صفحه را باز دارد", wDisk: "دیسک پر است", wLoad: "بار سرور بالاست", wDown: "{name} جواب نمی‌دهد", wReady: "همه‌چیز آماده است",
+    "e.resumed": "ادامهٔ چت‌های مانده بعد از ری‌استارت", "e.reaped": "بستن پراسس‌های رهاشده", evCount: "{n} مورد",
+    lessMin: "کمتر از یک دقیقه", min: "{n}\u00a0دقیقه", hour: "{n}\u00a0ساعت", hourMin: "{h}\u00a0ساعت و {m}\u00a0دقیقه", days: "{n}\u00a0روز", sec: "{n}\u00a0ثانیه", ago: "{d} پیش",
+  },
+  en: {
+    status: "Status", openApp: "Open {name}", checkedAgo: "Last check: {ago} ago", checkedNow: "Last check: just now", justNow: "just now",
+    "h.checking": "Checking…", "r.checking": "No answer from {name} yet.",
+    "h.ok": "{name} is working", "r.ok": "Everything is normal.",
+    "h.updating": "Updating to version {to}", "h.updating0": "Updating to a new version", "r.updating": "Started {ago} ago. It usually takes up to 2 minutes; if the new version does not come up healthy, the previous one comes back by itself.", "r.updatingLong": "Started {ago} ago; this is taking longer than usual. If the new version does not come up healthy the previous one comes back, and if it is stuck the server restarts it by itself.",
+    "h.restarting": "{name} is restarting", "r.restarting": "Started {ago} ago. Please wait a moment.",
+    "h.down": "{name} is not answering", "r.down": "Since {clock} ({ago}).", "r.downHung": "Since {clock} ({ago}). The server is restarting it by itself.", "r.downSoon": "If it does not answer within {min} minutes, the server restarts it by itself.",
+    "h.disk-full": "The server's disk is full", "r.disk-full": "{name} works, but until space is freed chats and files may not be saved.",
+    "h.slow": "{name} is slow", "r.slow": "Answers take about {sec} seconds.", "r.slowMiss": "Some recent answers did not arrive.",
+    "h.rebooted": "The server restarted recently", "r.rebooted": "{ago} ago; {name} is back up.",
+    "n.disk-full": "The server's disk is full.", "n.rebooted": "The server restarted {ago} ago.",
+    "w.public": "An update is ready and will be installed once the work in progress finishes; at the latest by {clock}.",
+    "w.details": "Waiting until no chat is running — {n} running. It is installed anyway by {clock}.",
+    "w.detailsNoCount": "Waiting until no chat is running. It is installed anyway by {clock}.",
+    back: "{name} is back; returning…",
+    day: "Last 24 hours", dayAgo: "24 hours ago", now: "Now", upShare: "{p}% available", noData: "No data yet", stripLabel: "Availability over the last 24 hours: {p}%",
+    events: "Events", noEvents: "Nothing happened in this period.", ongoing: "ongoing", lasted: "{d}",
+    "e.down": "Not answering", "e.slow": "Slow", "e.updating": "Update", "e.restarting": "Restart", "e.disk-full": "Disk full", "e.reboot": "Server restarted",
+    login: "Details (owner only)", loginHelp: "Server figures, versions and the update log. Use the owner token you sign in to {name} with.", token: "Owner token", show: "Show details",
+    "le.wrong": "That token is not right.", "le.too-many": "Too many tries; try again in {min} minutes.", "le.not-ready": "Not ready yet: {name} has to have started once.", "le.net": "The status page did not answer; try again.",
+    logout: "Sign out",
+    app: "{name}", server: "Server", update: "Update",
+    answer: "Health", answers: "answering", noAnswer: "not answering ({e})", latency: "Latency", ms: "{n}\u00a0ms", version: "Version", runs: "Runs", runsVal: "{a} active · {w} working", quiet: "Last chat activity", container: "Container", restarts: "{n} restarts", startedAgo: "since {ago} ago",
+    uptime: "Up for", lastBoot: "Last restart", load: "Load", loadVal: "{l} · {c}\u00a0cores", cpu: "CPU", memory: "Memory", swap: "Swap", of: "{u} of {t}",
+    current: "Current version", available: "New version", upToDate: "up to date", requested: "Install requested", stateLbl: "State", log: "Update log", noLog: "No log.",
+    "us.installing": "installing", "us.failed": "failed; the previous version is back", "us.ready": "downloaded, ready", "us.downloading": "downloading", "us.download-failed": "download failed", "us.waiting": "waiting", "us.idle": "idle", "us.restarting": "restarting",
+    "dk.system": "System disk (Docker)", "dk.data": "Data disk",
+    foot: "This page runs separately from {name} and refreshes every 5 seconds.",
+    theme: "Toggle theme", langBtn: "فارسی", stale: "The status page is not answering; showing the last known state.",
+    latDay: "Response time, last 24 hours", latMax: "max {n} ms",
+    watch: "Chats and processes", interruptedNone: "No chat is waiting to continue after a restart.", interruptedSome: "Chats waiting to continue since the restart: {n}. If they have not continued within {min} minutes, they are continued.",
+    interrupted: "Waiting to continue", procs: "Processes", procsVal: "{n} processes · {mem}", orphans: "Orphaned", none: "none", orphansVal: "{n} ({names}) — will be closed after {min} minutes", zombies: "Zombies", staleRuns: "Unfinished run rows", noContainer: "This install is not in a container; no process is called orphaned.", watchOff: "This part updates once {name} answers.",
+    window: "Daytime update", windowOk: "Now is a good moment: nobody is using {name}, the new version is installed.", windowWait: "Next update: once nobody has opened {name} for {idle} minutes and no chat is running — now {parts}.", windowOff: "Daytime updates are off.",
+    wWorking: "{n} chats running", wIdle: "no page opened for {n} min", wNoIdle: "a page is in use right now", wDisk: "the disk is full", wLoad: "the server is busy", wDown: "{name} is not answering", wReady: "all set",
+    "e.resumed": "Chats continued after a restart", "e.reaped": "Orphaned processes ended", evCount: "{n}",
+    lessMin: "less than a minute", min: "{n}\u00a0min", hour: "{n}\u00a0h", hourMin: "{h}\u00a0h {m}\u00a0min", days: "{n}\u00a0days", sec: "{n}\u00a0s", ago: "{d} ago",
+  },
+};
+const lang = (() => { try { const v = localStorage.getItem("griffin.lang"); if (v === "fa" || v === "en") return v; } catch {} return BOOT.lang; })();
+const locale = lang === "fa" ? "fa-IR" : "en-US";
+document.documentElement.lang = lang;
+document.documentElement.dir = lang === "fa" ? "rtl" : "ltr";
+const NAME = lang === "fa" ? BOOT.name : BOOT.nameLatin;
+const t = (k, p = {}) => (STR[lang][k] ?? STR.fa[k] ?? k).replace(/\{(\w+)\}/g, (_, x) => (x === "name" ? NAME : p[x] ?? ""));
+const num = (n, o) => Number(n).toLocaleString(locale, o);
+const clock = (ms) => new Date(ms).toLocaleTimeString(locale, { hour: "2-digit", minute: "2-digit" });
+const dateTime = (ms) => new Date(ms).toLocaleString(locale, { day: "numeric", month: "long", hour: "2-digit", minute: "2-digit" });
+function dur(ms) {
+  const m = Math.floor(Math.max(0, ms) / 60000);
+  if (m < 1) return t("lessMin");
+  if (m < 60) return t("min", { n: num(m) });
+  const h = Math.floor(m / 60);
+  if (h < 48) return m % 60 ? t("hourMin", { h: num(h), m: num(m % 60) }) : t("hour", { n: num(h) });
+  return t("days", { n: num(Math.floor(h / 24)) });
+}
+const bytes = (b) => {
+  const g = b / 1024 ** 3;
+  return g >= 1 ? `${num(g, { maximumFractionDigits: 1 })}\u00a0${lang === "fa" ? "گیگابایت" : "GB"}` : `${num(Math.round(b / 1024 ** 2))}\u00a0${lang === "fa" ? "مگابایت" : "MB"}`;
+};
+const level = (p) => (p >= 90 ? "t-bad" : p >= 80 ? "t-warn" : "t-ok");
+const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
+const code = (s) => `<bdi class="code">${esc(s)}</bdi>`;
+const ICON = {
+  ok: '<path d="M20 6 9 17l-5-5"/>',
+  sync: '<path d="M21 12a9 9 0 0 0-15-6.7L3 8"/><path d="M3 3v5h5"/><path d="M3 12a9 9 0 0 0 15 6.7L21 16"/><path d="M16 16h5v5"/>',
+  alert: '<path d="m21.7 18-8-14a2 2 0 0 0-3.5 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.7-3"/><path d="M12 9v4"/><path d="M12 17h.01"/>',
+  down: '<circle cx="12" cy="12" r="10"/><path d="m15 9-6 6"/><path d="m9 9 6 6"/>',
+  clock: '<circle cx="12" cy="12" r="10"/><path d="M12 6v6l4 2"/>',
+  disk: '<path d="M22 12H2"/><path d="M5.5 5.1 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.5-6.9A2 2 0 0 0 16.8 4H7.2a2 2 0 0 0-1.7 1.1"/><path d="M6 16h.01"/><path d="M10 16h.01"/>',
+  power: '<path d="M12 2v10"/><path d="M18.4 6.6a9 9 0 1 1-12.8 0"/>',
+  sun: '<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M6.3 17.7l-1.4 1.4M19.1 4.9l-1.4 1.4"/>',
+  moon: '<path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9"/>',
+  out: '<path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><path d="m16 17 5-5-5-5"/><path d="M21 12H9"/>',
+};
+const icon = (n, cls = "") => `<svg class="i ${cls}" viewBox="0 0 24 24" aria-hidden="true">${ICON[n]}</svg>`;
+const LOOK = { checking: ["t-muted", "clock"], ok: ["t-ok", "ok"], updating: ["t-signal", "sync"], restarting: ["t-signal", "sync"], down: ["t-bad", "down"], "disk-full": ["t-warn", "disk"], slow: ["t-warn", "alert"], rebooted: ["t-warn", "power"] };
+const EVENT_TONE = { down: "t-bad", slow: "t-warn", updating: "t-signal", restarting: "t-signal", "disk-full": "t-warn", reboot: "t-muted", resumed: "t-ok", reaped: "t-ok" };
+const UP = new Set(["ok", "slow", "disk-full", "rebooted"]);
+
+let authed = BOOT.authed;
+let data = BOOT.summary;
+let lastOkFetch = Date.now();
+let leaving = false;
+const $ = (id) => document.getElementById(id);
+
+// --- theme and language (the same storage keys as the app, so one choice serves both) ---
+function applyTheme() {
+  let theme = "dark";
+  try { theme = localStorage.getItem("griffin.theme") || "dark"; } catch {}
+  document.documentElement.classList.toggle("dark", theme === "dark");
+  $("theme-btn").innerHTML = icon(theme === "dark" ? "sun" : "moon");
+}
+$("theme-btn").setAttribute("aria-label", t("theme"));
+$("theme-btn").title = t("theme");
+$("theme-btn").addEventListener("click", () => {
+  const next = document.documentElement.classList.contains("dark") ? "light" : "dark";
+  try { localStorage.setItem("griffin.theme", next); } catch {}
+  applyTheme();
+});
+$("lang-btn").textContent = t("langBtn");
+$("lang-btn").lang = lang === "fa" ? "en" : "fa";
+$("lang-btn").addEventListener("click", () => {
+  const next = lang === "fa" ? "en" : "fa";
+  try { localStorage.setItem("griffin.lang", next); } catch {}
+  document.cookie = `griffin.lang=${next}; path=/; max-age=31536000; samesite=lax`;
+  location.reload();
+});
+applyTheme();
+
+// --- static text ---
+document.title = `${t("status")} · ${NAME}`;
+$("brand-name").textContent = NAME;
+$("brand-sub").textContent = t("status");
+$("mark").textContent = (BOOT.nameLatin || "G").slice(0, 1).toUpperCase();
+$("open-app").textContent = t("openApp");
+$("open-app").href = BOOT.returnTo || BOOT.appUrl || "/";
+$("h-day").textContent = t("day");
+$("h-events").textContent = t("events");
+$("h-login").textContent = t("login");
+$("login-help").textContent = t("loginHelp");
+$("token-label").textContent = t("token");
+$("login-btn").textContent = t("show");
+$("foot").textContent = t("foot");
+$("logout").innerHTML = `${icon("out")}<span>${esc(t("logout"))}</span>`;
+$("logout").addEventListener("click", async () => {
+  await fetch(`${BOOT.base}api/logout`, { method: "POST" }).catch(() => {});
+  authed = false;
+  render();
+});
+
+// --- render ---
+function headline(s) {
+  const now = Date.now();
+  const ago = s.since ? dur(now - s.since) : "";
+  switch (s.state) {
+    case "updating": return [s.to ? t("h.updating", { to: s.to }) : t("h.updating0"), t(s.since && now - s.since > 10 * 60000 ? "r.updatingLong" : "r.updating", { ago })];
+    case "down": {
+      const hung = s.since && now - s.since >= 5 * 60000;
+      return [t("h.down"), (hung ? t("r.downHung", { clock: clock(s.since), ago }) : `${t("r.down", { clock: clock(s.since), ago })} ${t("r.downSoon", { min: num(5) })}`)];
+    }
+    case "slow": return [t("h.slow"), s.latencyMs ? t("r.slow", { sec: num(s.latencyMs / 1000, { maximumFractionDigits: 1 }) }) : t("r.slowMiss")];
+    case "restarting": case "rebooted": return [t(`h.${s.state}`), t(`r.${s.state}`, { ago })];
+    default: return [t(`h.${s.state}`), t(`r.${s.state}`)];
+  }
+}
+
+function renderHero(s) {
+  const [tone, ic] = LOOK[s.state] || LOOK.checking;
+  $("hero").className = `card hero ${tone}`;
+  const spin = (s.state === "updating" || s.state === "restarting") ? "spin" : "";
+  const badge = icon(ic, spin);
+  if ($("badge").dataset.k !== badge) { $("badge").innerHTML = badge; $("badge").dataset.k = badge; }
+  const [h, r] = headline(s);
+  if ($("headline").textContent !== h) $("headline").textContent = h;
+  if ($("reason").textContent !== r) $("reason").textContent = r;
+  const notes = [];
+  for (const n of s.notes || []) {
+    if (n.key === s.state || (n.key === "rebooted" && s.state === "rebooted")) continue;
+    if (n.key === "disk-full") notes.push(`<li class="t-warn">${icon("disk", "tone")}<span>${esc(t("n.disk-full"))}</span></li>`);
+    if (n.key === "rebooted") notes.push(`<li class="t-warn">${icon("power", "tone")}<span>${esc(t("n.rebooted", { ago: dur(Date.now() - n.at) }))}</span></li>`);
+  }
+  if (s.wait) notes.push(`<li class="t-signal">${icon("clock", "tone")}<span>${esc(t("w.public", { clock: clock(s.wait.deadline) }))}</span></li>`);
+  $("notes").innerHTML = notes.join("");
+  $("notes").hidden = !notes.length;
+  const sec = s.checkedAt ? Math.round((Date.now() - s.checkedAt) / 1000) : null;
+  $("checked").textContent = Date.now() - lastOkFetch > 30000 ? t("stale") : sec == null ? "" : sec < 15 ? t("checkedNow") : t("checkedAgo", { ago: sec < 60 ? t("sec", { n: num(sec) }) : dur(sec * 1000) });
+  // Back to the app once it answers, when this page stood in for it (the proxy's fallback) or was opened from its banner.
+  const back = UP.has(s.state) && (BOOT.fallback || BOOT.returnTo);
+  $("returning").hidden = !back;
+  // While it does not answer the link would lead back here; the page goes there by itself when it does.
+  $("open-app").hidden = !UP.has(s.state) || Boolean(back);
+  if (back) {
+    $("returning").textContent = t("back");
+    if (!leaving) {
+      leaving = true;
+      setTimeout(() => (BOOT.fallback ? location.reload() : location.replace(BOOT.returnTo)), 1500);
+    }
+  }
+}
+
+function renderStrip(bars) {
+  const known = bars.filter((b) => b.up != null);
+  const share = known.length ? known.reduce((a, b) => a + b.up, 0) / known.length : null;
+  $("strip").innerHTML = bars.map((b) => {
+    const cls = b.up == null ? "" : b.up >= 0.99 ? "up" : b.up > 0.5 ? "part" : "down";
+    const label = `${clock(b.t)}${b.up == null ? "" : ` · ${num(Math.round(b.up * 100))}٪`}`;
+    return `<span class="${cls}" title="${esc(lang === "fa" ? label : label.replace("٪", "%"))}"></span>`;
+  }).join("");
+  const p = share == null ? null : num(Math.floor(share * 1000) / 10, { maximumFractionDigits: 1 });
+  $("strip").setAttribute("aria-label", p == null ? t("noData") : t("stripLabel", { p }));
+  $("leg-from").textContent = t("dayAgo");
+  $("leg-up").textContent = p == null ? t("noData") : t("upShare", { p });
+  $("leg-now").textContent = t("now");
+}
+
+function renderEvents(list) {
+  if (!list?.length) { $("events").innerHTML = `<li><span></span><span class="muted">${esc(t("noEvents"))}</span></li>`; return; }
+  $("events").innerHTML = list.slice(0, 15).map((e) => {
+    const when = e.kind === "reboot" ? dateTime(e.start) : `${dateTime(e.start)}`;
+    const point = e.kind === "reboot" || e.kind === "resumed" || e.kind === "reaped";
+    const length = point ? "" : e.end == null ? t("ongoing") : dur(e.end - e.start);
+    const extra = [];
+    if (authed && e.to) extra.push(code(String(e.to).slice(0, 7)));
+    if (authed && e.error) extra.push(code(e.error));
+    if (authed && e.worstMs && (e.kind === "slow" || e.kind === "down")) extra.push(t("ms", { n: num(e.worstMs) }));
+    if (authed && e.count) extra.push(t("evCount", { n: num(e.count) }));
+    if (authed && e.rssKb) extra.push(bytes(e.rssKb * 1024));
+    if (authed && e.names?.length) extra.push(code(e.names.join(", ")));
+    const label = e.end == null && ["down", "slow", "disk-full"].includes(e.kind) ? t(`h.${e.kind}`) : t(`e.${e.kind}`);
+    return `<li class="${EVENT_TONE[e.kind] || "t-muted"}"><span class="dot"></span><span>${esc(label)}${extra.length ? ` <span class="muted">· ${extra.join(" · ")}</span>` : ""}<br><span class="when">${esc(when)}${length ? ` · ${esc(length)}` : ""}</span></span></li>`;
+  }).join("");
+}
+
+const row = (k, v) => `<dt>${esc(k)}</dt><dd>${v}</dd>`;
+const meter = (p) => `<div class="meter ${level(p)}" role="presentation"><i style="--w:${Math.min(100, Math.max(0, p))}%"></i></div>`;
+
+function spark(bars) {
+  const pts = bars.map((b, i) => [i, b.ms]).filter(([, v]) => v != null);
+  if (pts.length < 2) return "";
+  const top = Math.max(...pts.map(([, v]) => v));
+  const max = Math.max(top * 1.5, 100);
+  const x = (i) => (i / (bars.length - 1)) * 100;
+  const y = (v) => 30 - (v / max) * 28;
+  const line = pts.map(([i, v], k) => `${k ? "L" : "M"}${x(i).toFixed(2)} ${y(v).toFixed(2)}`).join(" ");
+  const area = `${line} L${x(pts.at(-1)[0]).toFixed(2)} 30 L${x(pts[0][0]).toFixed(2)} 30 Z`;
+  return `<div class="spark-cap"><span>${esc(t("latDay"))}</span><span>${esc(t("latMax", { n: num(top) }))}</span></div><svg class="spark" viewBox="0 0 100 30" preserveAspectRatio="none" role="img" aria-label="${esc(t("latDay"))}"><path class="area" d="${area}"/><path d="${line}"/></svg>`;
+}
+
+function renderDetails(d) {
+  const now = Date.now();
+  const h = d.app?.health || {};
+  const last = d.app?.probes?.at(-1);
+  const app = (d.containers?.containers || []).find((c) => c.role === "app");
+  const appRows = [
+    row(t("answer"), last ? (last.ok ? `<span class="t-ok tone">${esc(t("answers"))}</span>` : `<span class="t-bad tone">${esc(t("noAnswer", { e: last.error || "?" }))}</span>`) : "—"),
+    row(t("latency"), d.app?.latencyMs != null ? esc(t("ms", { n: num(d.app.latencyMs) })) : "—"),
+    row(t("version"), h.version || h.commit ? `${esc(h.version || "")} ${h.commit ? code(String(h.commit).slice(0, 12)) : ""}` : "—"),
+    row(t("runs"), h.activeRuns != null ? esc(t("runsVal", { a: num(h.activeRuns), w: num(h.workingRuns ?? h.activeRuns) })) : "—"),
+    h.quietSec != null ? row(t("quiet"), esc(h.quietSec < 60 ? t("justNow") : t("ago", { d: dur(h.quietSec * 1000) }))) : "",
+    app ? row(t("container"), `${code(app.state || "?")}${app.health ? ` · ${code(app.health)}` : ""} · ${esc(t("restarts", { n: num(app.restarts || 0) }))}${app.startedAt ? ` · ${esc(t("startedAgo", { ago: dur(now - Date.parse(app.startedAt)) }))}` : ""}`) : "",
+  ].join("");
+  const host = d.host || {};
+  const disks = (host.disks || []).map((k) => row(STR[lang][`dk.${k.label}`] || k.label, `${esc(t("of", { u: bytes(k.total - k.free), t: bytes(k.total) }))} · ${num(k.usedPct)}٪${meter(k.usedPct)}`)).join("");
+  const serverRows = [
+    host.uptimeSec != null ? row(t("uptime"), esc(dur(host.uptimeSec * 1000))) : "",
+    host.uptimeSec != null ? row(t("lastBoot"), esc(dateTime(now - host.uptimeSec * 1000))) : "",
+    host.load ? row(t("load"), esc(t("loadVal", { l: host.load.map((x) => num(x, { maximumFractionDigits: 2 })).join(lang === "fa" ? "، " : ", "), c: num(host.cpus || 0) }))) : "",
+    host.cpuPct != null ? row(t("cpu"), `${num(host.cpuPct)}٪${meter(host.cpuPct)}`) : "",
+    host.mem ? row(t("memory"), `${esc(t("of", { u: bytes(host.mem.total - host.mem.available), t: bytes(host.mem.total) }))} · ${num(host.mem.usedPct)}٪${meter(host.mem.usedPct)}`) : "",
+    disks,
+  ].join("");
+  const u = d.update || {};
+  const st = u.status?.state || u.updater?.state;
+  const waitLine = u.wait ? (u.wait.working != null ? t("w.details", { n: num(u.wait.working), clock: clock(u.wait.deadline) }) : t("w.detailsNoCount", { clock: clock(u.wait.deadline) })) : "";
+  const updRows = [
+    row(t("current"), u.current ? code(String(u.current).slice(0, 12)) : "—"),
+    row(t("available"), u.available ? `${code(u.available.commit.slice(0, 12))}${u.available.at ? ` · ${esc(dateTime(Date.parse(u.available.at)))}` : ""}` : (u.updater?.target ? code(u.updater.target) : esc(t("upToDate")))),
+    u.request ? row(t("requested"), esc(dateTime(Date.parse(u.request.at)))) : "",
+    st ? row(t("stateLbl"), esc(t(`us.${st}`))) : "",
+  ].join("");
+  const win = u.window;
+  let winLine = "";
+  if (win && (u.available || win.available)) {
+    if (!win.enabled) winLine = t("windowOff");
+    else if (win.ok) winLine = t("windowOk");
+    else {
+      const parts = [];
+      if (!win.checks.answering) parts.push(t("wDown"));
+      if (win.working) parts.push(t("wWorking", { n: num(win.working) }));
+      if (!win.checks.webIdle) parts.push(win.webIdleSec != null && win.webIdleSec >= 60 ? t("wIdle", { n: num(Math.floor(win.webIdleSec / 60)) }) : t("wNoIdle"));
+      if (!win.checks.lowLoad) parts.push(t("wLoad"));
+      if (win.checks.diskOk === false) parts.push(t("wDisk"));
+      winLine = t("windowWait", { idle: num(win.idleMin), parts: parts.join(lang === "fa" ? "، " : ", ") || t("wReady") });
+    }
+  }
+  const w = d.watchdog;
+  const intr = w?.interrupted || [];
+  const procs = w?.procs;
+  const watchRows = w ? [
+    row(t("interrupted"), intr.length ? esc(intr.map((i) => `${i.title || i.chatId} (${dur(i.ageSec * 1000)})`).join(lang === "fa" ? "، " : ", ")) : esc(t("none"))),
+    procs ? row(t("procs"), esc(t("procsVal", { n: num(procs.count), mem: bytes(procs.rssKb * 1024) }))) : "",
+    procs ? row(t("orphans"), procs.orphans.length ? esc(t("orphansVal", { n: num(procs.orphans.length), names: procs.orphans.slice(0, 4).map((p) => p.comm).join(", "), min: num(w.reapAfterMin) })) : esc(t("none"))) : "",
+    procs?.zombies?.length ? row(t("zombies"), esc(num(procs.zombies.length))) : "",
+    w.staleRuns ? row(t("staleRuns"), esc(num(w.staleRuns))) : "",
+  ].join("") : "";
+  const watchLead = !w ? t("watchOff") : intr.length ? t("interruptedSome", { n: num(intr.length), min: num(w.resumeAfterMin) }) : t("interruptedNone");
+  const fix = (s) => (lang === "fa" ? s : s.replace(/٪/g, "%"));
+  $("details").innerHTML = fix(`
+    <section class="card" aria-labelledby="h-app"><h2 id="h-app">${esc(t("app"))}</h2><dl class="rows">${appRows}</dl>${spark(d.bars || [])}</section>
+    <section class="card" aria-labelledby="h-srv"><h2 id="h-srv">${esc(t("server"))}</h2><dl class="rows">${serverRows}</dl></section>
+    <section class="card wide" aria-labelledby="h-watch"><h2 id="h-watch">${esc(t("watch"))}</h2><p class="callout ${intr.length ? "t-warn" : "t-ok"}">${icon(intr.length ? "clock" : "ok")}<span>${esc(watchLead)}</span></p>${watchRows ? `<dl class="rows">${watchRows}</dl>` : ""}${w && !w.container ? `<p class="small muted" style="margin:calc(var(--space) * 3) 0 0">${esc(t("noContainer"))}</p>` : ""}</section>
+    <section class="card wide" aria-labelledby="h-upd"><h2 id="h-upd">${esc(t("update"))}</h2>${waitLine ? `<p class="callout t-signal">${icon("clock")}<span>${esc(waitLine)}</span></p>` : ""}${winLine && !waitLine ? `<p class="callout ${win.ok ? "t-ok" : "t-muted"}">${icon(win.ok ? "ok" : "clock")}<span>${esc(winLine)}</span></p>` : ""}<dl class="rows">${updRows}</dl>
+      <h2 style="margin-block-start:calc(var(--space) * 5)">${esc(t("log"))}</h2>${d.log?.length ? `<pre class="log">${d.log.map(esc).join("\n")}</pre>` : `<p class="small muted" style="margin:0">${esc(t("noLog"))}</p>`}</section>`);
+}
+
+function render() {
+  renderHero(data);
+  renderStrip(data.bars || []);
+  renderEvents(data.incidents);
+  $("login").hidden = authed;
+  $("logout").hidden = !authed;
+  $("details").hidden = !authed;
+  if (authed && data.app) renderDetails(data);
+}
+
+async function refresh() {
+  try {
+    const res = await fetch(`${BOOT.base}api/${authed ? "details" : "summary"}`, { cache: "no-store" });
+    if (res.status === 401 && authed) { authed = false; return refresh(); }
+    if (!res.ok) throw new Error(String(res.status));
+    data = await res.json();
+    lastOkFetch = Date.now();
+  } catch { /* keep the last state; the hero says it is stale after 30 s */ }
+  render();
+}
+
+$("login-form").addEventListener("submit", async (ev) => {
+  ev.preventDefault();
+  const btn = $("login-btn");
+  btn.disabled = true;
+  $("login-error").textContent = "";
+  try {
+    const res = await fetch(`${BOOT.base}api/login`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ token: $("token").value }) });
+    const body = await res.json().catch(() => ({}));
+    if (res.ok) { authed = true; $("token").value = ""; await refresh(); return; }
+    $("login-error").textContent = t(`le.${body.error || "net"}`, { min: num(Math.ceil((body.retryAfter || 60) / 60)) });
+  } catch {
+    $("login-error").textContent = t("le.net");
+  } finally {
+    btn.disabled = false;
+  }
+});
+
+render();
+refresh();
+setInterval(refresh, 5000);
+</script>
+</body>
+</html>

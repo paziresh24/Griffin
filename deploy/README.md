@@ -28,6 +28,7 @@ commit beside the running one, waits for idle chats and rolls back on a failed h
 ```
 /srv/griffin/
   data/         SQLite, cursor.api-key / anthropic.api-key (0600), tls/, owner.token
+    status/     shared with the status page (owner.sha256, watchdog.key, hung.json, window.json)
   workspace/    agent workspaces, rules, knowledge git
   # only for the broker (profile "tools"):
   config/       site.json (from config/site.example.json), ssh_known_hosts
@@ -69,7 +70,7 @@ the build uses it offline whenever it is present:
 
 ```bash
 rm -rf .build && mkdir -p .build/src && cp package.json package-lock.json .build/src/
-for w in packages/timeline apps/server apps/broker apps/web; do mkdir -p .build/src/$w && cp $w/package.json .build/src/$w/; done
+for w in packages/timeline apps/server apps/broker apps/web apps/status; do mkdir -p .build/src/$w && cp $w/package.json .build/src/$w/; done
 (cd .build/src && npx -y npm@11.19.0 ci --cache ../npm-cache --ignore-scripts) && rm -rf .build/src
 ```
 
@@ -82,6 +83,34 @@ A restart marks any active run as failed, so gate on it in the same command:
 ```bash
 curl -s 127.0.0.1:${GRIFFIN_PORT:-3100}/healthz   # activeRuns must be 0
 ```
+
+## Status page
+
+`apps/status` is a small container of its own (`status` in compose, `griffin-status` from the
+installer) that is up when Griffin is not. It asks `/healthz` every 10 s and shows one page: the state
+and its reason for everyone (working, updating to version X, restarting, not answering since…, slow,
+disk full, just rebooted, the last 24 hours, incidents), and for the owner (owner token) the server's
+numbers, versions, the update state and why an install waits, chats a restart left waiting, leftover
+processes and the update log (secrets, addresses and identities masked).
+
+- It shares `<data>/status` with the app: the app writes `owner.sha256` (the sign-in works while the app
+  is down; resetting the token signs status pages out) and `watchdog.key` (the bearer for the app's
+  `/api/internal/watchdog*`, never in a URL). It writes `history.json`, `hung.json` (no answer for
+  `STATUS_HUNG_MIN`, default 5 minutes) and `window.json` (the daytime update window) there.
+- Through the watchdog it asks the app to continue chats a restart left waiting for 10 minutes
+  (`STATUS_RESUME_AFTER_MIN`) and to end orphaned processes older than 10 minutes
+  (`STATUS_REAP_AFTER_MIN`; only in a container, only processes whose parent died). The app decides and
+  acts; the sidecar has no Docker socket and kills nothing itself.
+- Daytime update window: open when no run is working, no browser has used Griffin for
+  `STATUS_WINDOW_IDLE_MIN` (10) minutes, the load per CPU is under `STATUS_WINDOW_MAX_LOAD` (1; 0 = no
+  check) and no disk is full. `STATUS_WINDOW=off` turns it off.
+- `docs/install.sh` runs it behind Caddy at `/_status/`, makes it Caddy's answer to a page load when the
+  app is down or gives no answer in 20 s, sets `GRIFFIN_STATUS_URL` (the web links to it after 20 s
+  without the server) and adds `griffin-watch.timer`: every minute it restarts a hung app, finishes an
+  update that waited for chats (forced after `GRIFFIN_WAIT_IDLE_MAX`, default 2 h) and, with nightly
+  updates on, takes a new release in the daytime window. `GRIFFIN_STATUS=off` leaves all of it out.
+- With compose, create `data/status` owned by `GRIFFIN_UID` before the first start, and point a proxy
+  route `/_status/` at port 3199 if you want it public.
 
 ## Login
 

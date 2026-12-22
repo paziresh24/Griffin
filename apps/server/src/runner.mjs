@@ -506,6 +506,7 @@ export function createRunner({
     }
   });
   let stopping = false; // shutdown() began: nothing new starts, cut turns are recorded for the next boot
+  const bootAt = Date.now(); // a chat waiting to continue counts its wait from here (watchdog.mjs)
 
   // A «در صف» message reached the agent (started) or will never run (dropped): its label follows
   // it, live and after a reload (the timeline folds user.queue onto that message).
@@ -529,7 +530,7 @@ export function createRunner({
       const list = pending.list();
       const item = list.find((i) => i.chatId === chatId);
       if (item) item.cont ||= cont;
-      else list.push({ chatId, cont });
+      else list.push({ chatId, cont, at: Date.now() });
       pending.write(list);
     },
     remove: (chatId) => {
@@ -1873,6 +1874,27 @@ export function createRunner({
 
     activeChatIds() {
       return [...active.keys()];
+    },
+
+    // Chats a restart cut that have not continued yet, for the status sidecar (watchdog.mjs):
+    // [{ chatId, cont, since }] — since = when it began waiting in this boot.
+    interrupted() {
+      return pending.list().map((item) => ({ chatId: item.chatId, cont: Boolean(item.cont), since: Math.max(Number(item.at) || 0, bootAt) }));
+    },
+
+    // The sidecar's «continue them» for chats still waiting minAgeMs after the boot's own resume loop
+    // should have taken them (it died, or an item got stuck). resumeOne keeps every rule: the owner's
+    // Stop already took the chat off the list, MAX_RESUMES gives up, a consult or a task is not resumed.
+    async resumeStale(minAgeMs) {
+      const out = [];
+      for (const item of pending.list()) {
+        if (stopping) break;
+        if (Date.now() - Math.max(Number(item.at) || 0, bootAt) < minAgeMs || active.has(item.chatId)) continue;
+        await resumeOne(item).catch((error) => log.error?.(`[runner] watchdog resume ${item.chatId}: ${error?.message || error}`));
+        if (pending.has(item.chatId)) pending.remove(item.chatId); // never offered twice
+        out.push({ chatId: item.chatId, resumed: active.has(item.chatId) });
+      }
+      return out;
     },
 
     // When the chat will continue by itself after the plan limit resets (ms), or null.

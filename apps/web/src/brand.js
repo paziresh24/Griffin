@@ -96,8 +96,10 @@ export const AGENT_META = {
   },
 };
 
-function applyInfo({ name, latin, product, productLatin, productId, iconV, modelHold }) {
+function applyInfo({ name, latin, product, productLatin, productId, iconV, modelHold, statusUrl }) {
   if (iconV) setIconVersion(iconV);
+  // The status page (apps/status), where the web sends people when it cannot reach the server.
+  BRAND.statusUrl = typeof statusUrl === "string" && statusUrl ? statusUrl : null;
   setModelHold(modelHold);
   // The assistant's own name per install (server persona); English UI shows its Latin form.
   const shown = (lang === "en" && latin) || name;

@@ -98,6 +98,7 @@ import { catalogNow, createSettingsSuggest, settingsSuggestTools } from "./setti
 import { NUDGES_CONFIG, createSettingsNudges } from "./settings-nudges.mjs";
 import { createUpdates } from "./update.mjs";
 import { createUpdateCheck } from "./update-check.mjs";
+import { createActivity, startStatusFiles, statusDirOf } from "./watchdog.mjs";
 import { cloneUrl, isGitUrl } from "./repo-clone.mjs";
 import { dropKeptFiles } from "./attachments.mjs";
 import { readBuildCommit } from "./build-commit.mjs";
@@ -5274,7 +5275,10 @@ if (AUTH_OFF) {
 const signIn = AUTH_OFF
   ? undefined
   : createAuth({ dataDir: DATA, store, secrets, requireTwoStep: () => genv("REQUIRE_2FA", "off"), secureCookie: genv("SECURE_COOKIE") === "1", publicUrl: genv("PUBLIC_URL", ""), trustedProxies: trustedProxies(), onEvent: (event) => integrations.notifyOwner(authNotice(event)).catch(() => false) });
+// The status sidecar (apps/status): its sign-in hash and its bearer in the shared status folder.
+const statusFiles = genv("DEMO") === "1" ? null : startStatusFiles({ dir: statusDirOf(DATA), tokenFile: path.join(DATA, "owner.token") });
 const app = createApp({
+  watchdog: statusFiles?.key() ? { key: statusFiles.key, activity: createActivity() } : null,
   engineName: (id) => engineLabel(id),
   // Advisory suggestion only when > 5 chats are simultaneously active on Claude (never an automatic switch).
   concurrentAdvice: (chat) => {

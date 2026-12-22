@@ -8,7 +8,8 @@
     "packages/timeline",
     "apps/server",
     "apps/broker",
-    "apps/web"
+    "apps/web",
+    "apps/status"
   ],
   "bin": {
     "griffin": "bin/griffin.mjs"

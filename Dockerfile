@@ -16,6 +16,7 @@ COPY packages/timeline/package.json packages/timeline/
 COPY apps/server/package.json apps/server/
 COPY apps/broker/package.json apps/broker/
 COPY apps/web/package.json apps/web/
+COPY apps/status/package.json apps/status/
 # The Qoder SDK's postinstall downloads qodercli with a 60s timeout, and from some build hosts that
 # download stalls for hours. npm ci runs without it; the download is its own step, retried.
 RUN if [ -d npm-cache ]; then QODER_SKIP_DOWNLOAD=1 npm ci --offline --cache npm-cache --no-audit --no-fund; \
@@ -187,6 +188,22 @@ HEALTHCHECK --interval=30s --timeout=5s --start-period=20s \
   CMD node -e "const h=process.env.HOST;fetch('http://'+(h&&h!=='0.0.0.0'&&h!=='::'?h:'127.0.0.1')+':'+process.env.PORT+'/healthz').then(r=>process.exit(r.ok?0:1),()=>process.exit(1))"
 ENTRYPOINT ["/usr/bin/tini", "--"]
 CMD ["node", "apps/server/src/index.mjs"]
+
+# The status sidecar (apps/status): a page that is up when the app is not (down, hung, updating).
+# Standard library only, so no npm step and nothing in common with the app's layers.
+FROM ${NODE_ALPINE} AS status
+WORKDIR /app
+COPY apps/status/package.json apps/status/package.json
+COPY apps/status/src apps/status/src
+ENV NODE_ENV=production \
+    STATUS_PORT=3199 \
+    STATUS_DATA=/data
+RUN mkdir -p /data && chown node:node /data
+USER node
+EXPOSE 3199
+HEALTHCHECK --interval=30s --timeout=5s --start-period=5s \
+  CMD node -e "fetch('http://127.0.0.1:'+process.env.STATUS_PORT+'/healthz').then(r=>process.exit(r.ok?0:1),()=>process.exit(1))"
+CMD ["node", "apps/status/src/server.mjs"]
 
 FROM ${NODE_ALPINE} AS broker
 # python3 + the two crypto libs are for the vendored Winbox client (apps/broker/vendor/winbox),

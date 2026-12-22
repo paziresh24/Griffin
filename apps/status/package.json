@@ -1,0 +1,14 @@
+{
+  "name": "@griffin/status",
+  "private": true,
+  "version": "0.3.0",
+  "type": "module",
+  "description": "Griffin's status sidecar: an always-up page for the server, the app and its updates",
+  "scripts": {
+    "start": "node src/server.mjs",
+    "test": "node --test \"test/**/*.test.mjs\""
+  },
+  "engines": {
+    "node": ">=24"
+  }
+}

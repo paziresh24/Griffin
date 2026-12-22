@@ -10,6 +10,7 @@ import { isRtl, locale, t } from "../i18n.js";
 import { isMember } from "../auth-me.js";
 import { useFlag } from "../ui-prefs.js";
 import { laterNotice, useNotices } from "./Notices.jsx";
+import { setInstalling } from "../status-banner.js";
 
 // The command that updates an install this app can only tell about (update.manual).
 async function copyCommand(command) {
@@ -82,6 +83,9 @@ function UpdateLine({ place }) {
 
   const notices = useNotices();
   const state = offerState(update, pressedAt);
+  // An install that drags on: the top of the page links to the status page (StatusBanner.jsx).
+  const installingAt = state === "installing" ? update.status?.at || "now" : null;
+  useEffect(() => setInstalling(installingAt), [installingAt]);
   // A release not seen here yet: the item glows a few times (styles.css .g-update-glow), once.
   const offered = ["offered", "downloading", "ready"].includes(state) ? update.available.commit : null;
   const [glow, setGlow] = useState(false);
