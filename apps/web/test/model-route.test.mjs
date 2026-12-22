@@ -46,11 +46,12 @@ test("the menu groups accounts by service behind one account button, lists every
 });
 
 test("the Engines page has a switch per model of an account, sends the list with the save, and shows the count on the card", () => {
-  const editor = providers.slice(providers.indexOf("function ProviderEditor("));
+  // The model rows (switch + context window per model) sit just above the editor that uses them.
+  const editor = providers.slice(providers.indexOf("function ModelRows("));
   assert.match(editor, /new Set\(\(provider\.offModels \|\| \[\]\)/, "opens with what is stored");
   assert.match(editor, /\.\.\.\(provider\.models\?\.length \|\| provider\.offModels\?\.length \? \{ offModels: \[...off\], \.\.\.\(applyToGroup \? \{ applyOffToGroup: true \} : \{\}\) \} : \{\}\)/, "saves the list and optional group propagation");
   assert.match(editor, /groupSiblings > 0/, "offers applying off/on models across sibling accounts of the same provider");
-  assert.match(editor, /setOff\(\(prev\) => \{ const next = new Set\(prev\); next\.delete\(e\.target\.value\.toLowerCase\(\)\); return next; \}\)/, "choosing a default model switches it back on");
+  assert.match(editor, /setOff\(\(prev\) => \{ const next = new Set\(prev\); next\.delete\(v\.toLowerCase\(\)\); return next; \}\)/, "choosing a default model switches it back on");
   assert.match(editor, /const isDefault = Boolean\(model\) && id\.toLowerCase\(\) === model\.trim\(\)\.toLowerCase\(\);/, "the default is recognised whatever its letter case");
   assert.match(editor, /const isOff = isDefault \? false : off\.has\(id\.toLowerCase\(\)\);/, "…and is never shown off");
   // The one shared Switch (components/Switch.jsx); its `label` is the aria-label.
