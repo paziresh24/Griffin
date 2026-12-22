@@ -167,7 +167,7 @@ import {
   setAccounts,
 } from "./providers/index.mjs";
 import { QODER_MODELS, stopQoderDaemon, stopAllQoderDaemons } from "./providers/qoder.mjs";
-import { interactiveProfile, effortOf, splitModel, ACCOUNT_ID, KINDS } from "./providers/ids.mjs";
+import { interactiveProfile, effortOf, splitModel, accountModel, ACCOUNT_ID, KINDS } from "./providers/ids.mjs";
 import { OPENCODE_CLI_MARKER } from "./providers/opencode.mjs";
 import { createGoogleUltraAuth, GOOGLE_ULTRA_PLAN } from "./providers/opencode-google.mjs";
 import { clientHeadersFor } from "./provider-headers.mjs";
@@ -1772,6 +1772,22 @@ const clearEngineMarks = (id, { keepLock = false } = {}) => {
   store.deleteKv(`planusage:${id}`);
   if (!keepLock) store.deleteKv(`synlock:${id}`);
 };
+// The chat's own model choice: «account:model» from the picker, or a bare id («opus», from the API or
+// another chat), which names a model and no account. A bare one was read as no choice and ran the
+// engine's default (a chat set to «opus» ran Sonnet). It goes to the chat's own account when that one
+// has the model, else the first usable account that does.
+function pinOf(chat) {
+  const split = splitModel(chat?.model);
+  const model = String(chat?.model || "");
+  // «engine:model» of an engine that is gone stays as it was: no account to give it to.
+  if (split || !model || model === "auto" || accountModel(model)) return split;
+  const claudeName = /^(claude-|opus$|sonnet$|haiku$|fable$)/i.test(model);
+  const serves = (id) => Boolean(id && kindOf(id)) && accountEnabled(id) && keyedAccount(id) && (claudeName
+    ? kindOf(id) === PROVIDER_CLAUDE && !claudeEndpoint(id)
+    : (modelCache.byProvider[id] || []).some((m) => m.id === model));
+  const provider = [chat.provider, defaultEngine(), ...engineOrder().map((a) => a.id)].find(serves);
+  return provider ? { provider, model } : null;
+}
 // Candidates in order; the first USABLE one runs (enabled, has a key, not at its plan limit):
 //   1. a model the chat pinned in the picker ("claude-2:sonnet")
 //   2. colleague-thread routing (TEAM_* for the thread, TEAM_SUB_* for what it delegates)
@@ -1812,7 +1828,7 @@ function rawModelCandidates(chat) {
       }
     }
   };
-  const pinned = splitModel(chat?.model);
+  const pinned = pinOf(chat);
   if (pinned) add(pinned.provider, pinned.model);
   const teamRoot = chat?.caller === COVERAGE_CALLER || (chat?.parent_chat_id && rootCallerOf(store, chat) === COVERAGE_CALLER);
   const prefix = chat?.caller === COVERAGE_CALLER ? "TEAM" : "TEAM_SUB";
@@ -1928,7 +1944,7 @@ function isBackgroundChat(chat) {
 const unattendedChat = (chat) => Boolean(chat) && !consultOf(store, chat.id) && (isBackgroundChat(chat) || Boolean(chat.parent_chat_id || chat.side_of));
 // One line in a job's run chat when its pinned engine is spent and the run goes elsewhere (jobs/index.mjs).
 function spentPinNote(chat) {
-  const pin = splitModel(chat?.model);
+  const pin = pinOf(chat);
   const until = pin ? limitedUntil(pin.provider, pin.model) : 0;
   if (!(until > Date.now())) return null;
   const run = routeModel(chat);
@@ -2193,7 +2209,7 @@ function routeModel(chat) {
   const baseList = balancedCandidates(chat);
   const home = baseList.find((c) => accountEnabled(c.provider) && keyedAccount(c.provider)) || baseList[0] || null;
   const list = ask ? baseList : rankByState(baseList, (id, c) => stateOf(id, c?.model ?? null));
-  const pinnedSplit = splitModel(chat?.model);
+  const pinnedSplit = pinOf(chat);
   const pinnedId = pinnedSplit?.model || (home?.model && home.model !== "auto" ? home.model : null);
   // Never silently switch models/accounts over concurrent run counts or warmup caps (owner 2026-12-18:
   // only hard unavailability — plan limit, empty credit, auth failure, disabled — moves a route; >5 active
@@ -2217,7 +2233,7 @@ const accountName = (id) => engineLabel(id);
 // person chose ({ provider, model } or null for «خودکار»), `run` what the active run is currently on
 // (while running) or what the next run really uses. `why` names the reason when the two differ.
 function chatRoute(chat) {
-  const pinned = splitModel(chat?.model);
+  const pinned = pinOf(chat);
   const run = routeModel(chat);
   const runModelId = run?.model && run.model !== "auto" ? run.model : null;
   const same = Boolean(pinned) && run?.provider === pinned.provider && runModelId === pinned.model;
