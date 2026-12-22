@@ -46,6 +46,12 @@ jobs:
   docker:
     needs: test
     runs-on: ubuntu-latest
+    # One image build per branch and target at a time, in merge order: three merges a minute apart
+    # (2026-12-22) built side by side and the oldest finished last, so :latest went back a version and
+    # installs pulled it. A newer merge replaces a still-waiting older one (its image would be stale anyway).
+    concurrency:
+      group: docker-${{ matrix.target }}-${{ github.ref }}
+      cancel-in-progress: false
     permissions:
       contents: read
       packages: write
