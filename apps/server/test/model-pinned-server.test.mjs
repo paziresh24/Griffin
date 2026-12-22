@@ -360,3 +360,22 @@ test("server: doctor engine probe on a plan account does not wipe active limited
     store.close();
   }
 });
+
+test("a bare model on a chat («opus», from the API) is its choice, not the engine's default", async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "griffin-pinned-"));
+  seed(dir);
+  const { api, stop } = await startServer(dir);
+  t.after(async () => {
+    await stop();
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+  let r = await api("POST", "/api/chats", { title: "لخت", text: "سلام" });
+  assert.equal(r.status, 201, r.text);
+  const chatId = r.json.chat.id;
+  r = await api("PATCH", `/api/chats/${chatId}`, { model: "opus", confirm: true });
+  assert.equal(r.status, 200, r.text);
+  r = await api("GET", `/api/chats/${chatId}/route`);
+  assert.equal(r.json.run?.model, "opus", r.text.slice(0, 400));
+  assert.equal(r.json.pinned?.model, "opus");
+  assert.match(r.json.run?.provider, /^claude/);
+});
