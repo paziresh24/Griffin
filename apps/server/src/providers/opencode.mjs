@@ -7,6 +7,7 @@ import readline from "node:readline";
 import { promisify } from "node:util";
 import { createOpenAIProvider } from "./openai.mjs";
 import { openMcpTurn } from "./mcp-bridge.mjs";
+import { acpSeedPrompt } from "./acp-core.mjs";
 import { PROVIDER_OPENCODE, SECURITY_ISOLATED, SECURITY_TRUSTED } from "./ids.mjs";
 export { PROVIDER_OPENCODE };
 import { applyIsolatedToolPolicy, buildIsolatedProcessEnv, redactForModel } from "./isolation.mjs";
@@ -178,6 +179,9 @@ export function createOpenCodeProvider({
   function makeAgent(initialSessionId, options = {}) {
     let sessionId = initialSessionId ? String(initialSessionId) : null;
     const fallbackId = sessionId || randomUUID();
+    // A fresh session (after /compact, a rewind or an account move) gets the chat so far with its first
+    // turn, as the other engines do; before, OpenCode started it blank.
+    let seed = sessionId ? null : options.seedMessages;
     const isolatedTools = (options.runSecurityProfile ?? profile) === SECURITY_TRUSTED ? options.customTools || {} : applyIsolatedToolPolicy(options.customTools || {}, { mask: maskText });
 
     const mcpTool = (name, args) => ({
@@ -225,7 +229,9 @@ export function createOpenCodeProvider({
         const variant = flavor?.variant?.(sendOptions.effort || options.effort || reasoningEffort) || "";
         const baseRef = toModelRef(sendOptions.model?.id || options.model?.id || options.model || defaultModel, flavor?.modelPrefix, fallbackModel);
         const modelRef = variant ? `${baseRef.replace(/#.*$/, "")}#${variant}` : baseRef;
-        const promptText = typeof message === "string" ? message : String(message?.text || "");
+        const asked = typeof message === "string" ? message : String(message?.text || "");
+        const promptText = seed?.length ? acpSeedPrompt(seed, asked) : asked;
+        seed = null;
 
         (async () => {
           // Everything below runs inside this try: a failure while preparing the sandbox (disk full,

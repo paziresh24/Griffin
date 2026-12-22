@@ -262,7 +262,7 @@ function ContextDetails({ chatId, ctx, running, onCompact }) {
   );
 }
 
-function ContextBar({ chatId, ctx, running }) {
+function ContextBar({ chatId, ctx, running, onCompacted }) {
   const [open, setOpen] = useState(false);
   const [triggerRef, anchorRef] = useAboveComposer();
   const mobile = useIsMobile();
@@ -273,7 +273,7 @@ function ContextBar({ chatId, ctx, running }) {
   const compact = () => {
     setOpen(false);
     api(`/api/chats/${chatId}/messages`, { method: "POST", body: { text: "/compact", intent: "send" } })
-      .then(() => toast.success(t("خلاصه‌سازی گفتگو شروع شد")))
+      .then(() => (toast.success(t("خلاصه‌سازی گفتگو شروع شد")), onCompacted?.()))
       .catch((error) => toast.error(t("خلاصه‌سازی شروع نشد"), { description: String(error?.message || error) }));
   };
   const trigger = (
@@ -505,7 +505,7 @@ export function ComposerUsage({ chatId, running, provider = null, model = "" }) 
   const engine = pinned ? provider : ctx?.provider || provider;
   return (
     <span className="kc-composer-usage">
-      {chatId ? <ContextBar chatId={chatId} ctx={ctx} running={running} /> : null}
+      {chatId ? <ContextBar chatId={chatId} ctx={ctx} running={running} onCompacted={loadContext} /> : null}
       <EngineRing provider={engine} />
     </span>
   );

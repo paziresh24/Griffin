@@ -19,6 +19,33 @@ export function addTurn(store, chatId, userText, answer) {
   store.finishRun(chatId, runId, "finished");
 }
 
+// «/compact» typed (or the context bar's «فشرده کن») on an engine without its own compaction.
+export const COMPACT_COMMAND = /^\s*\/compact\s*$/;
+const RECAP_CHARS = 24_000; // the whole recap, about 6–8k tokens
+const RECAP_TURN_CHARS = 2_000; // one long answer is cut to its start
+
+// The seed of a session that starts after «/compact»: what came before it as ONE short recap (newest
+// turns first into the budget, each long turn cut), then the turns after it as they are. Before, the
+// fresh session got the last 40 turns whole, so a long chat came back nearly as big as it was.
+export function compactedTurns(turns) {
+  const at = turns.findLastIndex((t) => t.role === "user" && COMPACT_COMMAND.test(t.content));
+  if (at < 0) return turns;
+  const lines = [];
+  let room = RECAP_CHARS;
+  for (let i = at - 1; i >= 0 && room > 0; i -= 1) {
+    const text = turns[i].content.length > RECAP_TURN_CHARS ? `${turns[i].content.slice(0, RECAP_TURN_CHARS)} …[cut]` : turns[i].content;
+    const line = `${turns[i].role === "user" ? "User" : "You"}: ${text}`;
+    if (line.length > room) break;
+    lines.unshift(line);
+    room -= line.length;
+  }
+  const recap = lines.length
+    ? `[Earlier conversation, compacted: its text only, long messages cut, oldest dropped first; tool calls and their results are gone.]\n${lines.join("\n\n")}\n[End of the compacted part.]` // i18n-ignore: prompt for the model
+    : "[The conversation was compacted.]"; // i18n-ignore: prompt for the model
+  // The recap takes the place of «/compact», so the turns still alternate (its answer follows).
+  return [{ role: "user", content: recap }, ...turns.slice(at + 1)];
+}
+
 // runId: the run to fork after; null = the last finished one (none yet: an empty chat in the same
 // folder). Returns the new chat, or { error, status } for an unknown or unfinished run.
 export async function forkChat({ store, runner, parent, runId = null, title = null }) {
