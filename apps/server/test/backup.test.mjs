@@ -102,6 +102,22 @@ test("a backup survives writes from another connection and clears what a restart
   assert.deepEqual(fs.readdirSync(path.join(dir, "backups")).filter((n) => n.startsWith(".")), [], "no copy left behind");
 });
 
+test("a backup copies the file page for page instead of rebuilding it (VACUUM INTO stalled a busy server for an hour)", async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "griffin-backup-"));
+  const dbFile = path.join(dir, "griffin.sqlite");
+  const store = openStore(dbFile);
+  const insert = store.db.prepare("INSERT INTO chats (id, title, created_at, updated_at) VALUES (?, ?, 'x', 'x')");
+  for (let i = 0; i < 3000; i++) insert.run(`c${i}`, "t".repeat(500));
+  store.db.exec("DELETE FROM chats WHERE id != 'c1'; PRAGMA wal_checkpoint(TRUNCATE)");
+  const pages = store.db.prepare("PRAGMA page_count").get().page_count;
+  assert.ok(store.db.prepare("PRAGMA freelist_count").get().freelist_count > 100);
+  const r = await createBackups({ store, dbFile, dataDir: dir, log: {} }).run();
+  assert.equal(r.ok, true, r.error);
+  assert.equal(r.chats, 1);
+  // A rebuild (VACUUM INTO) drops the free pages; a page copy keeps the file's size and order.
+  assert.equal(r.rawBytes, pages * store.db.prepare("PRAGMA page_size").get().page_size);
+});
+
 test("off and failures show up in the doctor", async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "griffin-backup-"));
   const store = openStore(path.join(dir, "griffin.sqlite"));
