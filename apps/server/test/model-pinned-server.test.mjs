@@ -361,7 +361,7 @@ test("server: doctor engine probe on a plan account does not wipe active limited
   }
 });
 
-test("a bare model on a chat («opus», from the API) is its choice, not the engine's default", async (t) => {
+test("a bare model is stored as «account:model» by create and by change; an unknown one is refused", async (t) => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "griffin-pinned-"));
   seed(dir);
   const { api, stop } = await startServer(dir);
@@ -369,13 +369,62 @@ test("a bare model on a chat («opus», from the API) is its choice, not the eng
     await stop();
     fs.rmSync(dir, { recursive: true, force: true });
   });
-  let r = await api("POST", "/api/chats", { title: "لخت", text: "سلام" });
+  let r = await api("POST", "/api/chats", { title: "ساخت", text: "سلام", model: "sonnet" });
   assert.equal(r.status, 201, r.text);
+  assert.match(r.json.chat.model, /^claude[\w-]*:sonnet$/, r.json.chat.model);
   const chatId = r.json.chat.id;
+
   r = await api("PATCH", `/api/chats/${chatId}`, { model: "opus", confirm: true });
   assert.equal(r.status, 200, r.text);
+  assert.match(r.json.chat.model, /^claude[\w-]*:opus$/);
   r = await api("GET", `/api/chats/${chatId}/route`);
   assert.equal(r.json.run?.model, "opus", r.text.slice(0, 400));
   assert.equal(r.json.pinned?.model, "opus");
-  assert.match(r.json.run?.provider, /^claude/);
+
+  for (const [method, url, body] of [
+    ["PATCH", `/api/chats/${chatId}`, { model: "gpt-nothing", confirm: true }],
+    ["POST", "/api/chats", { title: "ناشناس", model: "gpt-nothing", confirm: true }],
+  ]) {
+    r = await api(method, url, body);
+    assert.equal(r.status, 400, `${method}: ${r.text.slice(0, 200)}`);
+  }
+  r = await api("GET", `/api/chats/${chatId}`);
+  assert.match((r.json.chat || r.json).model, /:opus$/, "a refused change leaves the chat as it was");
+
+  r = await api("POST", "/api/notes", { text: "بعداً", options: { model: "gpt-nothing" } });
+  assert.equal(r.status, 400, r.text);
+  const job = { name: "گزارش", prompt: "سلام", triggerType: "schedule", trigger: { kind: "every", minutes: 60 } };
+  r = await api("POST", "/api/jobs", { ...job, model: "sonnet" });
+  assert.equal(r.status, 201, r.text);
+  assert.match(r.json.job.model, /^claude[\w-]*:sonnet$/);
+  r = await api("POST", "/api/jobs", { ...job, model: "gpt-nothing" });
+  assert.equal(r.status, 400, r.text);
+});
+
+test("any other writer's bare model is resolved too, and one nobody serves is not stored", () => {
+  const store = openStore(path.join(fs.mkdtempSync(path.join(os.tmpdir(), "griffin-pinned-")), "griffin.sqlite"));
+  store.setModelResolver((model) => (model === "opus" ? "claude:opus" : model.includes(":") ? model : null));
+  const chat = store.createChat({ title: "job", model: "opus" });
+  assert.deepEqual([chat.model, chat.provider], ["claude:opus", "claude"]);
+  assert.equal(store.updateChat(chat.id, { model: "gpt-nothing" }).model, null);
+  assert.equal(store.updateChat(chat.id, { model: "claude:sonnet" }).model, "claude:sonnet");
+  // A row from before: shown as what it runs.
+  assert.equal(store.chatModel("opus"), "claude:opus");
+  store.close();
+});
+
+test("a bare model already on a row from before is still its choice", async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "griffin-pinned-"));
+  seed(dir);
+  const prep = openStore(path.join(dir, "griffin.sqlite"));
+  const old = prep.createChat({ title: "قدیمی", model: "opus", provider: "claude" });
+  prep.setKv(`heavyok:${old.id}`, { model: true });
+  prep.close();
+  const { api, stop } = await startServer(dir);
+  t.after(async () => {
+    await stop();
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+  const r = await api("GET", `/api/chats/${old.id}/route`);
+  assert.equal(r.json.run?.model, "opus", r.text.slice(0, 400));
 });

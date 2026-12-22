@@ -357,10 +357,13 @@ function prepare(input, current = null, store = null) {
   if (!profile.meta?.callers?.scheduler) {
     throw new TriggerError(tr("ایجنت «{agent}» برای جاب زمان‌بند سهمیه ندارد", { agent: tr(profile.label) }));
   }
+  // A bare model («opus») is stored with its account; one no account serves is refused.
+  const model = input.model ? store?.chatModel?.(input.model) ?? (store?.chatModel ? null : input.model) : null;
+  if (input.model && !model) throw new TriggerError(tr("مدلی به نام «{model}» در هیچ موتوری نیست", { model: String(input.model).slice(0, 80) }));
   return {
     name: name.slice(0, 80),
     prompt,
-    model: input.model === undefined ? current?.model ?? null : input.model || null,
+    model: input.model === undefined ? current?.model ?? null : model,
     mode: jobMode(input.mode, current?.mode),
     agent,
     triggerType,
