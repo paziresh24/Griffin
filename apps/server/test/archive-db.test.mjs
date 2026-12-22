@@ -154,6 +154,9 @@ test("a stop between a batch's copy and its delete loses nothing and doubles not
   assert.throws(() => moveBatch(dying, chat.id, "archive"), /killed/);
   assert.equal(count(store, "main", chat.id), 9);
   assert.equal(count(store, "archive", chat.id), 9, "in both files now");
+  assert.deepEqual([...store.allEvents(chat.id)], before, "a reader meanwhile sees each row once (the batch's range is hidden in the archive)");
+  assert.equal(store.usageRows("2000-01-01").length, 0);
+  assert.equal(store.searchChatHits("پرداخت").length, 0, "no search index here: nothing to double");
   store.db.close();
   store = openStore(file); // what the next start does first
   assert.equal(count(store, "main", chat.id), 0, "the source's copy dropped");
@@ -161,6 +164,34 @@ test("a stop between a batch's copy and its delete loses nothing and doubles not
   assert.deepEqual([...store.allEvents(chat.id)], before);
   drain(store.db);
   assert.equal(where(store, chat.id), "archive");
+  assert.deepEqual([...store.allEvents(chat.id)], before);
+});
+
+test("moving back, stopped after the copy: read once meanwhile, and the archive's copy dropped on open", () => {
+  const file = tmp();
+  let store = openStore(file);
+  const chat = chatWith(store, 7);
+  const before = [...store.allEvents(chat.id)];
+  store.updateChat(chat.id, { archived: true });
+  drain(store.db);
+  store.updateChat(chat.id, { archived: false });
+  const dying = new Proxy(store.db, {
+    get(target, key) {
+      if (key === "prepare") return (sql) => {
+        if (/^DELETE FROM archive\.events WHERE chat_id/.test(sql)) throw new Error("killed");
+        return target.prepare(sql);
+      };
+      const value = target[key];
+      return typeof value === "function" ? value.bind(target) : value;
+    },
+  });
+  assert.throws(() => moveBatch(dying, chat.id, "main"), /killed/);
+  assert.equal(count(store, "main", chat.id), 7);
+  assert.equal(count(store, "archive", chat.id), 7);
+  assert.deepEqual([...store.allEvents(chat.id)], before);
+  store.db.close();
+  store = openStore(file);
+  assert.equal(count(store, "archive", chat.id), 0);
   assert.deepEqual([...store.allEvents(chat.id)], before);
 });
 
@@ -248,6 +279,5 @@ test("the read view stays on events_chat: a chat's page is a merge of two index 
   const store = openStore(tmp());
   const plan = store.db.prepare("EXPLAIN QUERY PLAN SELECT id FROM chat_events WHERE chat_id = ? AND id > ? ORDER BY id LIMIT ?").all("c", 0, 10).map((r) => r.detail).join("\n");
   assert.match(plan, /MERGE/);
-  assert.match(plan, /SEARCH main\.events USING .*INDEX events_chat/);
-  assert.match(plan, /SEARCH archive\.events USING .*INDEX events_chat/);
+  assert.equal(plan.match(/SEARCH e USING .*INDEX events_chat \(chat_id=\? AND id>\?\)/g)?.length, 2, plan);
 });

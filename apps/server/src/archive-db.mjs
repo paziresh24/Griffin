@@ -12,11 +12,12 @@
 //   (a batch in flight, a new message into a cold chat) reads the same either way.
 // - Where a chat's events are: chats.events_in — NULL (main), 'archive', 'split' (both; a write into
 //   a chat whose events are in the archive sets it). The mover finds chats in the wrong file by that column.
-// - A batch: copy into the target file (one transaction, with a marker of the range in that same
-//   file), then delete from the source only the rows the target holds (a second transaction). Across
-//   two WAL files one transaction is not atomic, so it is two; a crash between them leaves the batch
-//   in both, and healMove (on open) drops the source's copy. The mover's connection commits with
-//   synchronous=FULL, so the copy is on disk before the source's rows go.
+// - A batch: across two WAL files one transaction is not atomic, so it is copy, then delete from the
+//   source only the rows the target holds. While a batch is in flight its range sits in
+//   main.archive_moving (set before or with the copy, cleared with the main file's delete); every
+//   read hides the archive's rows in that range (keepArchived), so a reader sees each row once, and
+//   a stop between the two steps is undone on open (healMove: the source's copy goes). The mover's
+//   connection commits with synchronous=FULL, so the copy is on disk before the source's rows go.
 // - The message search: the archive has its own events_fts; a move copies the rows' index entries
 //   (the main file's delete trigger drops its own); a move back lets the main file's trigger index them.
 import { existsSync } from "node:fs";
@@ -29,7 +30,11 @@ export const ARCHIVE_SCHEMA = "archive";
 export const COLD_AFTER_MS = 3 * 24 * 3600_000;
 export const MOVE_BATCH = 2000;
 const MOVES_KEY = "archive:batches"; // main kv: batches so far (the blob sweep's "did anything move?")
-const MOVING_KEY = "archive:moving"; // the marker, in the file a batch is copied into
+
+// The batch in flight (one row at most), in the main file. Made on open by the server (openStore).
+export const MOVING_SQL = "CREATE TABLE IF NOT EXISTS main.archive_moving (chat_id TEXT NOT NULL, lo INTEGER NOT NULL, hi INTEGER NOT NULL, dir TEXT NOT NULL)";
+/** The condition an archive row `alias` needs to be read: not in the range of the batch in flight. */
+export const keepArchived = (alias) => `NOT EXISTS (SELECT 1 FROM main.archive_moving m WHERE m.chat_id = ${alias}.chat_id AND ${alias}.id BETWEEN m.lo AND m.hi)`;
 
 /** The archive file of a main database file: griffin.sqlite → griffin.archive.sqlite (null for :memory:). */
 export function archivePathOf(file) {
@@ -54,7 +59,7 @@ export function attachArchive(db, mainFile, { create = true } = {}) {
     CREATE INDEX IF NOT EXISTS archive.events_usage_at ON events(at) WHERE type = 'usage';
     CREATE INDEX IF NOT EXISTS archive.events_run_started ON events(chat_id, id) WHERE type = 'run.started';
     CREATE INDEX IF NOT EXISTS archive.events_manifest ON events(id) WHERE type = 'manifest';
-    CREATE TABLE IF NOT EXISTS archive.kv (key TEXT PRIMARY KEY, value TEXT NOT NULL);`);
+    ${MOVING_SQL};`);
   try {
     db.exec(`CREATE VIRTUAL TABLE IF NOT EXISTS archive.events_fts USING fts5(chat_id UNINDEXED, body, prefix = '2 3');
       CREATE TRIGGER IF NOT EXISTS archive.events_fts_ad AFTER DELETE ON events WHEN OLD.type IN (${SEARCH_TYPES})
@@ -68,20 +73,19 @@ export function attachArchive(db, mainFile, { create = true } = {}) {
 const hasTable = (db, schema, name) => Boolean(db.prepare(`SELECT 1 FROM ${schema}.sqlite_master WHERE name = ?`).get(name));
 const fileOf = (to) => (to === "archive" ? ["main", ARCHIVE_SCHEMA] : [ARCHIVE_SCHEMA, "main"]);
 
-// Drops the source's copy of rows a batch left in both files (a stop between copy and delete).
-// Idempotent; on open, before anything reads.
+// Deletes from the source the rows of a batch the target already holds (a range in both files).
+const dropCopied = (db, src, dst, chat, lo, hi) =>
+  db.prepare(`DELETE FROM ${src}.events WHERE chat_id = ? AND id BETWEEN ? AND ? AND id IN (SELECT id FROM ${dst}.events WHERE chat_id = ? AND id BETWEEN ? AND ?)`)
+    .run(chat, lo, hi, chat, lo, hi).changes;
+
+// Finishes a batch a stop left in flight: its source's copy goes (idempotent). On open, before reads.
 export function healMove(db) {
   let healed = 0;
-  for (const schema of ["main", ARCHIVE_SCHEMA]) {
-    const row = db.prepare(`SELECT value FROM ${schema}.kv WHERE key = ?`).get(MOVING_KEY);
-    if (!row) continue;
-    const mark = JSON.parse(row.value);
-    const [src, dst] = fileOf(mark.to);
-    healed += db
-      .prepare(`DELETE FROM ${src}.events WHERE chat_id = ? AND id BETWEEN ? AND ? AND id IN (SELECT id FROM ${dst}.events WHERE chat_id = ? AND id BETWEEN ? AND ?)`)
-      .run(mark.chat, mark.lo, mark.hi, mark.chat, mark.lo, mark.hi).changes;
-    db.prepare(`DELETE FROM ${schema}.kv WHERE key = ?`).run(MOVING_KEY);
+  for (const mark of db.prepare("SELECT chat_id, lo, hi, dir FROM main.archive_moving").all()) {
+    const [src, dst] = fileOf(mark.dir);
+    healed += dropCopied(db, src, dst, mark.chat_id, mark.lo, mark.hi);
   }
+  db.exec("DELETE FROM main.archive_moving");
   return healed;
 }
 
@@ -146,8 +150,9 @@ export function moveBatch(db, chat, to, { batch = MOVE_BATCH } = {}) {
   const lo = rows[0].id;
   const hi = rows.at(-1).id;
   const range = [chat, lo, hi];
-  tx(db, () => {
-    db.prepare(`INSERT OR REPLACE INTO ${dst}.kv (key, value) VALUES (?, ?)`).run(MOVING_KEY, JSON.stringify({ chat, to, lo, hi }));
+  const mark = () => db.prepare("INSERT INTO main.archive_moving (chat_id, lo, hi, dir) VALUES (?, ?, ?, ?)").run(...range, to);
+  const unmark = () => db.exec("DELETE FROM main.archive_moving");
+  const copy = () => {
     // The source wins over a stale copy in the archive; into the main file only what is missing (its
     // insert trigger indexes each row, and a replaced row would leave a search entry behind).
     db.prepare(`INSERT OR ${dst === "main" ? "IGNORE" : "REPLACE"} INTO ${dst}.events (id, chat_id, run_id, type, data, at)
@@ -163,12 +168,16 @@ export function moveBatch(db, chat, to, { batch = MOVE_BATCH } = {}) {
         if (entry) put.run(id, entry.chat_id, entry.body);
       }
     }
-    if (dst === "main") bump(db);
-  });
-  tx(db, () => {
-    db.prepare(`DELETE FROM ${src}.events WHERE chat_id = ? AND id BETWEEN ? AND ? AND id IN (SELECT id FROM ${dst}.events WHERE chat_id = ? AND id BETWEEN ? AND ?)`).run(...range, ...range);
-    if (src === "main") bump(db);
-  });
+  };
+  if (to === "archive") {
+    tx(db, () => (unmark(), mark())); // main: the range is hidden in the archive from now on
+    tx(db, copy); // archive
+    tx(db, () => (dropCopied(db, src, dst, ...range), unmark(), bump(db))); // main: rows gone and range shown, at once
+  } else {
+    tx(db, () => (copy(), unmark(), mark(), bump(db))); // main: the rows, and their archive copies hidden
+    tx(db, () => dropCopied(db, src, dst, ...range)); // archive
+    tx(db, unmark);
+  }
   return rows.length;
 }
 

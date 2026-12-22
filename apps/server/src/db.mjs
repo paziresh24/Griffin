@@ -8,7 +8,7 @@ import { seedProfilesFromRegistry, unique } from "./agents/profiles.mjs";
 import { normalizeProvider } from "./providers/ids.mjs";
 import { nameOf } from "./profile.mjs";
 import { healRepeatedStream } from "@griffin/timeline";
-import { ARCHIVE_SCHEMA, attachArchive, healMove, movesSoFar, pendingMoves } from "./archive-db.mjs";
+import { ARCHIVE_SCHEMA, MOVING_SQL, attachArchive, healMove, keepArchived, movesSoFar, pendingMoves } from "./archive-db.mjs";
 
 // i18n-ignore-start: Persian in SQL comments
 const SCHEMA = `
@@ -673,14 +673,16 @@ export function openStore(file, { seedProvider, coalesceMs = Number(process.env.
   db.exec("CREATE INDEX IF NOT EXISTS chats_events_in ON chats(events_in) WHERE events_in IS NOT NULL");
   const archived = attachArchive(db, file, { create: archive });
   if (archived) {
+    db.exec(MOVING_SQL);
     const healed = healMove(db);
     if (healed) console.log(`[archive] ${healed} rows a stopped move had left in both files: the extra copy dropped`);
   }
   // The same SELECT on each file: a chat's events wherever they are, for a query a view cannot carry
   // (a join, a correlated subquery, another index). Named parameters only ($x): an arm repeats them.
-  const both = (arm) => (archived ? `${arm("main.")} UNION ALL ${arm("archive.")}` : arm("main."));
+  // keep(alias) goes into each arm's WHERE: in the archive's, it hides the rows of a batch in flight.
+  const both = (arm) => (archived ? `${arm("main.", () => "1")} UNION ALL ${arm("archive.", keepArchived)}` : arm("main.", () => "1"));
   // Reads by chat_id with bound values only (archive-db.mjs).
-  db.exec(`CREATE TEMP VIEW IF NOT EXISTS chat_events AS ${both((s) => `SELECT id, chat_id, run_id, type, data, at FROM ${s}events INDEXED BY events_chat`)}`);
+  db.exec(`CREATE TEMP VIEW IF NOT EXISTS chat_events AS ${both((s, keep) => `SELECT id, chat_id, run_id, type, data, at FROM ${s}events e INDEXED BY events_chat WHERE ${keep("e")}`)}`);
   // Per-run model, tokens, turns and whether it showed anything , kept as events
   // arrive so nothing scans the event log for them. Adding nullable columns is O(1); runs from
   // before have NULL (unknown) and are never backfilled — that would read the whole event log.
@@ -1974,9 +1976,9 @@ export function openStore(file, { seedProvider, coalesceMs = Number(process.env.
         .all(afterRowid, ceiling, limit);
       if (!rows.length) return { nextCursor: ceiling, updated: 0 };
       const startOf = db.prepare(
-        `${both((s) => `SELECT id, json_extract(data, '$.model') AS model, json_extract(data, '$.provider') AS provider
-         FROM ${s}events INDEXED BY events_run_started
-         WHERE type = 'run.started' AND chat_id = $chat AND run_id = $run`)}
+        `${both((s, keep) => `SELECT id, json_extract(data, '$.model') AS model, json_extract(data, '$.provider') AS provider
+         FROM ${s}events e INDEXED BY events_run_started
+         WHERE type = 'run.started' AND chat_id = $chat AND run_id = $run AND ${keep("e")}`)}
          ORDER BY id DESC LIMIT 1`,
       );
       const upd = db.prepare("UPDATE runs SET model = COALESCE(model, ?), provider = COALESCE(provider, ?) WHERE id = ?");
@@ -2148,7 +2150,7 @@ export function openStore(file, { seedProvider, coalesceMs = Number(process.env.
     // so GET /api/chats/:id/route reports what an active turn is actually running on.
     lastRunStarted(chatId) {
       const row = db
-        .prepare(`${both((s) => `SELECT id, run_id AS runId, data FROM ${s}events INDEXED BY events_run_started WHERE chat_id = $chat AND type = 'run.started'`)} ORDER BY id DESC LIMIT 1`)
+        .prepare(`${both((s, keep) => `SELECT id, run_id AS runId, data FROM ${s}events e INDEXED BY events_run_started WHERE chat_id = $chat AND type = 'run.started' AND ${keep("e")}`)} ORDER BY id DESC LIMIT 1`)
         .get({ chat: String(chatId) });
       if (!row) return null;
       try {
@@ -2207,7 +2209,7 @@ export function openStore(file, { seedProvider, coalesceMs = Number(process.env.
              COALESCE(SUM(COALESCE(json_extract(data,'$.prompt_tokens'), json_extract(data,'$.inputTokens'), json_extract(data,'$.input_tokens'), 0)), 0) AS input,
              COALESCE(SUM(COALESCE(json_extract(data,'$.completion_tokens'), json_extract(data,'$.outputTokens'), json_extract(data,'$.output_tokens'), 0)), 0) AS output,
              COALESCE(SUM(COALESCE(json_extract(data,'$.prompt_tokens_details.cached_tokens'), json_extract(data,'$.cacheReadTokens'), 0)), 0) AS cached
-           FROM (${both((s) => `SELECT data FROM ${s}events INDEXED BY events_usage_at WHERE type = 'usage' AND at >= $since`)})`,
+           FROM (${both((s, keep) => `SELECT data FROM ${s}events e INDEXED BY events_usage_at WHERE type = 'usage' AND at >= $since AND ${keep("e")}`)})`,
         )
         .get({ since: String(since) });
       return { requests: Number(row.requests), input: Number(row.input), output: Number(row.output), cached: Number(row.cached) };
@@ -2221,7 +2223,7 @@ export function openStore(file, { seedProvider, coalesceMs = Number(process.env.
           `SELECT r.provider AS provider, COUNT(*) AS requests,
              COALESCE(SUM(COALESCE(json_extract(e.data,'$.prompt_tokens'), json_extract(e.data,'$.inputTokens'), json_extract(e.data,'$.input_tokens'), 0)), 0)
              + COALESCE(SUM(COALESCE(json_extract(e.data,'$.completion_tokens'), json_extract(e.data,'$.outputTokens'), json_extract(e.data,'$.output_tokens'), 0)), 0) AS tokens
-           FROM (${both((s) => `SELECT run_id, data FROM ${s}events INDEXED BY events_usage_at WHERE type = 'usage' AND at >= $since`)}) e
+           FROM (${both((s, keep) => `SELECT run_id, data FROM ${s}events e INDEXED BY events_usage_at WHERE type = 'usage' AND at >= $since AND ${keep("e")}`)}) e
            CROSS JOIN runs r ON r.id = e.run_id
            WHERE r.provider IS NOT NULL GROUP BY r.provider`,
         )
@@ -2231,7 +2233,7 @@ export function openStore(file, { seedProvider, coalesceMs = Number(process.env.
 
     /** When the first usage record of this install was written (null: none). */
     firstUsageAt() {
-      return db.prepare(`SELECT MIN(at) AS at FROM (${both((s) => `SELECT MIN(at) AS at FROM ${s}events INDEXED BY events_usage_at WHERE type = 'usage'`)})`).get()?.at || null;
+      return db.prepare(`SELECT MIN(at) AS at FROM (${both((s) => `SELECT MIN(at) AS at FROM ${s}events INDEXED BY events_usage_at WHERE type = 'usage'`)})`).get()?.at || null; // a duplicate cannot move a MIN
     },
 
     // Every recorded turn since `sinceIso` with its chat and the model its run used — the rows behind
@@ -2244,17 +2246,17 @@ export function openStore(file, { seedProvider, coalesceMs = Number(process.env.
     usageRows(sinceIso, untilIso = null, { needProvider = true } = {}) {
       const rows = db
         .prepare(
-          `${both((s) => `SELECT e.id AS id, e.at AS at, e.chat_id AS chatId, e.run_id AS runId, c.title, e.data,
+          `${both((s, keep) => `SELECT e.id AS id, e.at AS at, e.chat_id AS chatId, e.run_id AS runId, c.title, e.data,
                   r.id AS hasRun, r.model AS runModel, r.provider AS runProvider
            FROM ${s}events e INDEXED BY events_usage_at JOIN chats c ON c.id = e.chat_id
            LEFT JOIN runs r ON r.id = e.run_id
-           WHERE e.type = 'usage' AND e.at >= $since ${untilIso ? "AND e.at < $until" : ""}`)} ORDER BY at, id`,
+           WHERE e.type = 'usage' AND e.at >= $since ${untilIso ? "AND e.at < $until" : ""} AND ${keep("e")}`)} ORDER BY at, id`,
         )
         .all({ since: String(sinceIso), ...(untilIso ? { until: String(untilIso) } : {}) });
       const startOf = db.prepare(
-        `${both((s) => `SELECT id, json_extract(data, '$.model') AS model, json_extract(data, '$.provider') AS provider
-         FROM ${s}events INDEXED BY events_run_started
-         WHERE type = 'run.started' AND chat_id = $chat AND id < $before AND run_id = $run`)}
+        `${both((s, keep) => `SELECT id, json_extract(data, '$.model') AS model, json_extract(data, '$.provider') AS provider
+         FROM ${s}events e INDEXED BY events_run_started
+         WHERE type = 'run.started' AND chat_id = $chat AND id < $before AND run_id = $run AND ${keep("e")}`)}
          ORDER BY id DESC LIMIT 1`,
       );
       const backfill = new Map();
@@ -2318,8 +2320,8 @@ export function openStore(file, { seedProvider, coalesceMs = Number(process.env.
              SELECT id FROM chats WHERE caller = $caller AND COALESCE(agent, 'griffin') = $agent AND parent_chat_id IS NULL
              UNION SELECT c.id FROM chats c JOIN tree t ON c.parent_chat_id = t.id
            )
-           ${both((s) => `SELECT e.data, e.at FROM chats c JOIN ${s}events e INDEXED BY events_chat ON e.chat_id = c.id
-           WHERE c.id IN (SELECT id FROM tree) AND c.updated_at >= $since AND e.type = 'usage' AND e.at >= $since`)}`,
+           ${both((s, keep) => `SELECT e.data, e.at FROM chats c JOIN ${s}events e INDEXED BY events_chat ON e.chat_id = c.id
+           WHERE c.id IN (SELECT id FROM tree) AND c.updated_at >= $since AND e.type = 'usage' AND e.at >= $since AND ${keep("e")}`)}`,
         )
         .all({ caller: String(caller), agent: String(agent), since: String(sinceIso) });
       let tokens = 0;
@@ -2438,7 +2440,7 @@ export function openStore(file, { seedProvider, coalesceMs = Number(process.env.
       // Each file's own index (archived chats' messages are in the archive's, archive-db.mjs), newest first across both.
       const files = archived && tableExistsIn(ARCHIVE_SCHEMA, "events_fts") ? ["main", ARCHIVE_SCHEMA] : ["main"];
       const reads = files.map((schema) => [schema, db.prepare(`SELECT f.rowid AS id, f.chat_id, c.title, c.updated_at, c.job_id, c.parent_chat_id, c.side_of, e.type, e.run_id FROM ${schema}.events_fts f JOIN chats c ON c.id = f.chat_id JOIN ${schema}.events e ON e.id = f.rowid
-        WHERE events_fts MATCH ? AND c.user_id IS ? ${chatId ? "AND f.chat_id = ?" : ""} ORDER BY f.rowid DESC LIMIT ?`)]);
+        WHERE events_fts MATCH ? AND c.user_id IS ? ${chatId ? "AND f.chat_id = ?" : ""} ${schema === "main" ? "" : `AND ${keepArchived("e")}`} ORDER BY f.rowid DESC LIMIT ?`)]);
       const collect = (match, isLoose) => {
         const args = chatId ? [match, userId == null ? null : String(userId), String(chatId), scan] : [match, userId == null ? null : String(userId), scan];
         const rows = reads.flatMap(([schema, read]) => read.all(...args).map((r) => ({ ...r, schema })));

@@ -53,9 +53,9 @@ try {
   if (archive) {
     await pageCopy(archive.src, archive.tmp);
     const copyA = new DatabaseSync(archive.tmp);
-    const checkA = copyA.prepare("PRAGMA quick_check(kv)").get(); // its small table: the file opens and reads
+    const opens = copyA.prepare("SELECT COUNT(*) AS n FROM sqlite_master WHERE name = 'events'").get().n; // a page copy, like the main one: it opens and has its table
     copyA.close();
-    if (Object.values(checkA || {})[0] !== "ok") throw new Error("archive copy failed quick_check");
+    if (opens !== 1) throw new Error("archive copy has no events table");
     await gzipTo(archive.tmp, archive.dest);
     archived = { bytes: statSync(archive.dest).size, rawBytes: statSync(archive.tmp).size };
     leave(archive.tmp, archive.keep);
