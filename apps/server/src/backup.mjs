@@ -2,7 +2,7 @@
 // migration or a wrong delete never costs the chats (owner 2026-10-18: «تا چتا نپرن»).
 // Every night at BACKUP_HOUR, in the owner's zone (GRIFFIN_TZ, else the server's; default 5, the quietest hour; off = no backups; owner
 // 2026-11-04: «بکاپا رو کلا ببر شبا») a worker thread (backup-worker.mjs) takes an online copy with
-// VACUUM INTO, checks it, and writes <dir>/griffin-<UTC stamp>.sqlite.gz (0600).
+// SQLite's backup API, checks it, and writes <dir>/griffin-<UTC stamp>.sqlite.gz (0600).
 // <dir> = BACKUP_DIR, default <data>/backups — point it at another disk/mount to survive this one.
 // Kept: the newest BACKUP_KEEP (default 8) plus the newest of each of the last 7 days.
 // Restore: stop the app, keep the old file aside, `gunzip -c <backup> > <data>/griffin.sqlite`
@@ -122,7 +122,7 @@ export function createBackups({ store, dbFile, dataDir, config = () => ({}), off
         return null;
       }
     })();
-    // Peak use: the VACUUM INTO copy (up to the database and its WAL) and its gzip next to it, which
+    // Peak use: the page copy (up to the database and its WAL) and its gzip next to it, which
     // for already-compressed media is nearly the same size again; plus room the live database keeps
     // for its own writes meanwhile. 1.5x was short of that peak (audit 2026-12).
     const need = dbBytes() * 2 + HEADROOM;

@@ -1,10 +1,15 @@
-// One backup on its own thread (backup.mjs): an online copy of the live database with VACUUM INTO, one
-// read snapshot that the server's writes never disturb, checked with quick_check, then gzipped. Not
-// SQLite's backup API: every write from another connection restarts it, so on a busy server it rewrote
-// the same file for half an hour and more and kept the disk from everything else (2026-11-04).
-// Nothing here runs on the server's event loop.
+// One backup on its own thread (backup.mjs): an online copy of the live database with SQLite's backup
+// API in ONE step (a read snapshot the server's writes never disturb), checked, then
+// gzipped. Nothing here runs on the server's event loop, but it shares the server's disk:
+// - not VACUUM INTO: it reads every table in b-tree order (random reads all over a fragmented file) and
+//   rebuilds every index into the copy. On a 13 GB database on a virtual disk of a few thousand IOPS it took 40+
+//   minutes at the disk's limit (87% busy, 16 MB/s) and every page the server read waited behind it:
+//   an hour of multi-second event-loop stalls, then a hang (2026-12-22). A page copy reads the file in
+//   order (~200 MB/s on the same disk).
+// - one step, not many small ones: between steps a write from another connection restarts the copy, so
+//   on a busy server stepping rewrote the same file for half an hour and more (2026-11-04).
 import { parentPort, workerData } from "node:worker_threads";
-import { DatabaseSync } from "node:sqlite";
+import { DatabaseSync, backup } from "node:sqlite";
 import { createReadStream, createWriteStream, mkdirSync, renameSync, rmSync, statSync } from "node:fs";
 import { dirname } from "node:path";
 import { pipeline } from "node:stream/promises";
@@ -16,11 +21,13 @@ const dropTmp = () => { for (const f of [tmp, `${tmp}-wal`, `${tmp}-shm`, `${tmp
 try {
   const live = new DatabaseSync(src, { readOnly: true });
   live.exec("PRAGMA busy_timeout = 5000;");
-  live.prepare("VACUUM INTO ?").run(tmp);
+  await backup(live, tmp, { rate: 2 ** 31 - 1 }); // every page in one step
   live.close();
 
   const copy = new DatabaseSync(tmp);
-  const check = copy.prepare("PRAGMA quick_check").get();
+  // The chats table only: a page copy is exactly what the snapshot held, and a whole-file quick_check
+  // reads 13 GB in random 4 KB pages (~20 minutes at the disk's limit, the other half of 2026-12-22).
+  const check = copy.prepare("PRAGMA quick_check(chats)").get();
   const verdict = check ? Object.values(check)[0] : "no answer";
   const chats = copy.prepare("SELECT COUNT(*) AS n FROM chats").get().n;
   const events = copy.prepare("SELECT MAX(id) AS n FROM events").get().n || 0;
