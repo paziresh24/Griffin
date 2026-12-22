@@ -1010,7 +1010,7 @@ function UserBar({ onNavigate, nova = false, theme = "dark", onTheme = null }) {
               <span className="flex-1">{t("تنظیمات")}</span>
             </button>
             <div className="my-1 border-t border-border/60" />
-            {PROFILE_ITEMS.map(({ id, icon: Icon, label, rule }) => {
+            {PROFILE_ITEMS.map(({ id, icon: Icon, label, hint, rule }) => {
               if (member && id !== "profile" && id !== "language" && id !== "logout") return null;
               return (
                 <div key={id}>
@@ -1018,6 +1018,7 @@ function UserBar({ onNavigate, nova = false, theme = "dark", onTheme = null }) {
                   <button type="button" className={`flex min-h-[48px] w-full items-center gap-3 rounded-xl px-3.5 py-2.5 text-start text-[15px] active:bg-muted ${id === "logout" ? "text-bad" : ""}`} onClick={() => { setMenu(false); profileAction(id, { editProfile: () => openSettings("account") }); }}>
                     <Icon className={`size-[18px] ${id === "logout" ? "-scale-x-100" : "text-muted-foreground"}`} />
                     <span>{label}</span>
+                    {hint ? <span className="ms-auto text-xs text-muted-foreground" lang={hint === "English" ? "en" : "fa"}>{hint}</span> : null}
                   </button>
                 </div>
               );
@@ -1082,7 +1083,7 @@ function UserBar({ onNavigate, nova = false, theme = "dark", onTheme = null }) {
                 <div className="my-1 border-t" />
               </>
             ) : null}
-            {PROFILE_ITEMS.map(({ id, icon: Icon, label, rule }) => {
+            {PROFILE_ITEMS.map(({ id, icon: Icon, label, hint, rule }) => {
               if (member && id !== "profile" && id !== "language" && id !== "logout") return null;
               return (
               <div key={id}>
@@ -1090,6 +1091,7 @@ function UserBar({ onNavigate, nova = false, theme = "dark", onTheme = null }) {
                 <button type="button" className="press flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-start hover:bg-muted" onClick={() => { setMenu(false); profileAction(id, { editProfile: () => openSettings("account") }); }}>
                   <Icon className={`size-4 text-muted-foreground ${id === "logout" ? "-scale-x-100" : ""}`} />
                   <span>{label}</span>
+                  {hint ? <span className="ms-auto text-xs text-muted-foreground" lang={hint === "English" ? "en" : "fa"}>{hint}</span> : null}
                 </button>
               </div>
               );

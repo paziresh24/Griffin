@@ -58,6 +58,9 @@ test("the foot holds the profile menu, Settings (a gear) and the usage ring; fee
   assert.match(src("components/SidebarOneList.jsx"), /<UsageFoot onNavigate=\{onNavigate\} \/>/);
   for (const file of ["components/Sidebar.jsx", "components/SidebarOneList.jsx"]) assert.doesNotMatch(src(file), /FeedbackBarButton|UsageChip/, file);
   assert.match(src("components/Feedback.jsx"), /\{ id: "feedback", icon: Bug, label: t\("ارسال بازخورد یا گزارش مشکل"\) \}/);
+  // Owner 2026-12-22: «دکمه زبان در منوی کناری رو بکن زبان نه اینکه انگلیسی بنویسیش» — «زبان», the other language as a hint.
+  assert.match(src("components/Feedback.jsx"), /\{ id: "language", icon: Languages, label: t\("زبان"\), hint: lang === "fa" \? "English" : "فارسی" \}/);
+  for (const file of ["components/Sidebar.jsx", "components/SidebarOneList.jsx"]) assert.match(src(file), /\{hint \? <span/, file);
   assert.doesNotMatch(foot, aria("خروج"));
   assert.match(src("components/Feedback.jsx"), /\{ id: "logout", icon: LogOut, label: (t\()?"خروج"/);
   // Owner 2026-10-18: the profile opens its own menu (edit profile, about, support, feedback), not Settings.

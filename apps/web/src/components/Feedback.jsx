@@ -170,8 +170,9 @@ export const PROFILE_ITEMS = [
   { id: "about", icon: Info, label: t("درباره") },
   { id: "feedback", icon: Bug, label: t("ارسال بازخورد یا گزارش مشکل") },
   { id: "support", icon: LifeBuoy, label: t("پشتیبانی") },
-  // The other language, named in itself: whoever cannot read this one still finds it.
-  { id: "language", icon: Languages, label: lang === "fa" ? "English" : "فارسی" }, // i18n-ignore (language names)
+  // «زبان», with the other language named in itself as a quiet hint: whoever cannot read this one still finds it
+  // (owner 2026-12-22: «دکمه زبان در منوی کناری رو بکن زبان نه اینکه انگلیسی بنویسیش»).
+  { id: "language", icon: Languages, label: t("زبان"), hint: lang === "fa" ? "English" : "فارسی" }, // i18n-ignore (language names)
   { id: "logout", icon: LogOut, label: t("خروج"), rule: true },
 ];
 const logout = () =>

@@ -432,8 +432,8 @@ export function UserMenu({ onNavigate }) {
           >
             {/* «جای بخش‌ها: منوی کاربر»: the sections first (SectionNav.jsx); nothing otherwise. */}
             <SectionMenuItems onPick={() => { setOpen(false); onNavigate?.(); }} rowClass="kc-row" iconClass="size-4 kc-muted" />
-            {PROFILE_ITEMS.filter((item) => item.id !== "logout" && (!member || item.id === "profile" || item.id === "language")).map(({ id, icon, label }) => (
-              <MenuRow key={id} icon={icon} label={label} onClick={() => { setOpen(false); profileAction(id, { editProfile: () => go("/settings", "account") }); }} />
+            {PROFILE_ITEMS.filter((item) => item.id !== "logout" && (!member || item.id === "profile" || item.id === "language")).map(({ id, icon, label, hint }) => (
+              <MenuRow key={id} icon={icon} label={label} hint={hint} onClick={() => { setOpen(false); profileAction(id, { editProfile: () => go("/settings", "account") }); }} />
             ))}
             <div className="my-1 border-t" />
             {member ? null : <MenuRow icon={Bot} label={t("ایجنت‌ها")} onClick={() => go("/agents")} />}
@@ -452,11 +452,12 @@ export function UserMenu({ onNavigate }) {
   );
 }
 
-function MenuRow({ icon: Icon, label, onClick, warn = false }) {
+function MenuRow({ icon: Icon, label, hint = null, onClick, warn = false }) {
   return (
     <button type="button" onClick={onClick} className="kc-row">
       <Icon className="size-4 kc-muted" />
       <span>{label}</span>
+      {hint ? <span className="ms-auto text-xs kc-muted" lang={hint === "English" ? "en" : "fa"}>{hint}</span> : null}
       {warn ? <span className="ms-auto size-2 rounded-full bg-warn" aria-hidden /> : null}
     </button>
   );
