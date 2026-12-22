@@ -37,8 +37,9 @@ export function planLoad(raw, now = Date.now()) {
  *   fetchUsage(id) -> provider.planUsage() of that account
  *   runLoad(id)    -> accountLoad of the windows its last run reported, or null
  *   runAt(id)      -> when that run reported them (ms), or 0
+ *   onOpen(id)     -> a fresh read found every shared window below 100% (clears a stale limit mark)
  */
-  export function createAccountLoads({ ids, fetchUsage, runLoad, runAt = () => 0, runWindows = null, refreshMs = REFRESH_MS, now = () => Date.now(), sleep = (ms) => new Promise((r) => setTimeout(r, ms).unref?.()), log = console.error }) {
+  export function createAccountLoads({ ids, fetchUsage, runLoad, runAt = () => 0, runWindows = null, onOpen = () => {}, refreshMs = REFRESH_MS, now = () => Date.now(), sleep = (ms) => new Promise((r) => setTimeout(r, ms).unref?.()), log = console.error }) {
   const read = new Map(); // id -> { load, parsed, at }
   let timer = null;
   let running = null;
@@ -54,6 +55,10 @@ export function planLoad(raw, now = Date.now()) {
       if (parsed.available || load != null) {
         // Windows a run reported (the read's fallback) are as old as that run, not as this read.
         read.set(id, { load, parsed: parsed.available ? parsed : null, at: parsed.seenAt ? Date.parse(parsed.seenAt) : now() });
+        // A fresh read (not a run's old windows) with every shared window below 100%: the account is open
+        // again (an early or free reset), whatever its limit mark said. A full per-model pool does not count.
+        const shared = parsed.available && !parsed.seenAt ? parsed.rows.filter((r) => SHARED.has(r.id)) : [];
+        if (shared.length && shared.every((r) => r.percent < 100)) onOpen(id);
         return read.get(id);
       }
       reason = parsed.reason;

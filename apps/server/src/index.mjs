@@ -1995,6 +1995,14 @@ const accountLoads = createAccountLoads({
   runLoad: (id) => accountLoad(providers[id]?.lastWindows?.()),
   runAt: (id) => providers[id]?.lastWindowsAt?.() || 0,
   runWindows: (id) => providers[id]?.lastWindows?.() ?? null,
+  // An early or free reset: the limit mark still says the old resetsAt, the plan says open. Used again at once.
+  onOpen: (id) => {
+    if (!(Number(store.getKv(`limited:${id}`)) > Date.now())) return;
+    store.deleteKv(`limited:${id}`);
+    store.deleteKv(`limitseen:${id}`);
+    runner.resumeLimitedNow().catch(() => {});
+    console.log(`[${id}] plan read shows its windows open again; limit mark cleared`);
+  },
 });
 function claudeLoad(id) {
   return accountLoads.loadOf(id);

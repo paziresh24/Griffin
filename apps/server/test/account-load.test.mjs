@@ -115,3 +115,27 @@ test("ensure: reads an unknown account once per period, and a limited one again 
   await new Promise((r) => setImmediate(r));
   assert.equal(reads, 2, "limited and old: read again");
 });
+
+test("a fresh read with every shared window below 100% clears the limit mark; a failed read, run windows or a full shared window do not", async () => {
+  let answer;
+  const limited = new Set();
+  const loads = createAccountLoads({ ids: () => [], fetchUsage: async () => answer, runLoad: () => null, onOpen: (id) => limited.delete(id), now: () => NOW, sleep: async () => {}, log: () => {} });
+  const team = (rate_limits, extra = {}) => ({ subscription_type: "team", rate_limits_available: true, rate_limits, ...extra });
+  limited.add("a");
+  answer = team(null); // Claude Code could not read
+  await loads.refreshOne("a");
+  assert.ok(limited.has("a"), "failed read: still limited");
+  answer = team({ seven_day: { utilization: 0, resets_at: later } }, { seen_at: "2026-11-04T07:00:00.000Z" }); // a run's old windows
+  await loads.refreshOne("a");
+  assert.ok(limited.has("a"), "run-fallback rows: still limited");
+  answer = team({ five_hour: { utilization: 0, resets_at: null }, seven_day: { utilization: 100, resets_at: later } });
+  await loads.refreshOne("a");
+  assert.ok(limited.has("a"), "the week still full: still limited");
+  answer = team({ five_hour: { utilization: 0, resets_at: null }, seven_day: { utilization: 0, resets_at: later } });
+  await loads.refreshOne("a");
+  assert.ok(!limited.has("a"), "early reset read fresh: not limited");
+  limited.add("b");
+  answer = team({ five_hour: { utilization: 3, resets_at: null }, seven_day: { utilization: 40, resets_at: later }, model_scoped: [{ display_name: "Fable", utilization: 100, resets_at: later }] });
+  await loads.refreshOne("b");
+  assert.ok(!limited.has("b"), "a full per-model pool alone does not keep the account limited");
+});
