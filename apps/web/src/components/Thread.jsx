@@ -1863,13 +1863,13 @@ function Composer({ agentLabel, variant = "dock", mode = "agent", model = "", ag
     const sendControl = (
       <>
         {running && canForce ? (
-          <ComposerPrimitive.Cancel className="g-nova-icon" data-stop="" title={t("توقف")} aria-label={t("توقف")}>
+          <ComposerPrimitive.Cancel className="g-nova-icon" data-stop="" title={t("لغو کامل کار")} aria-label={t("لغو کامل کار")}>
             <Square className="size-3 fill-current" />
           </ComposerPrimitive.Cancel>
         ) : null}
         {forceButton}
         {running && !canForce ? (
-          <ComposerPrimitive.Cancel className="g-nova-send" data-stop="" title={t("توقف")} aria-label={t("توقف")}>
+          <ComposerPrimitive.Cancel className="g-nova-send" data-stop="" title={t("لغو کامل کار")} aria-label={t("لغو کامل کار")}>
             <Square className="size-3 fill-current" />
           </ComposerPrimitive.Cancel>
         ) : quotesOnly ? (
@@ -2017,13 +2017,13 @@ function Composer({ agentLabel, variant = "dock", mode = "agent", model = "", ag
           {/* With something to send, the main button sends (it stays «در صف» or reaches the agent as usual)
               and stop steps aside: a thumb going for send must not stop the run (phone walk 2026-11-05). */}
           {running && canForce ? (
-            <ComposerPrimitive.Cancel data-stop="" className="g-icon-btn flex size-9 items-center justify-center rounded-full text-muted-foreground hover:bg-muted hover:text-foreground" title={t("توقف")} aria-label={t("توقف")}>
+            <ComposerPrimitive.Cancel data-stop="" className="g-icon-btn flex size-9 items-center justify-center rounded-full text-muted-foreground hover:bg-muted hover:text-foreground" title={t("لغو کامل کار")} aria-label={t("لغو کامل کار")}>
               <Square className="size-3.5 fill-current" />
             </ComposerPrimitive.Cancel>
           ) : null}
           {forceButton}
           {running && !canForce ? (
-            <ComposerPrimitive.Cancel data-stop="" className="g-send flex size-9 items-center justify-center rounded-full bg-foreground text-background" title={t("توقف")}>
+            <ComposerPrimitive.Cancel data-stop="" className="g-send flex size-9 items-center justify-center rounded-full bg-foreground text-background" title={t("لغو کامل کار")} aria-label={t("لغو کامل کار")}>
               {hero ? (
                 <span className="agent-dots agent-dots-on-dark" aria-hidden><i /><i /><i /></span>
               ) : (

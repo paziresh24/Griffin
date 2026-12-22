@@ -81,7 +81,10 @@ test("with PLAN_APPROVAL the plan file goes to the owner's card; his approval mo
   const planApproval = {
     ask: async (args) => (asked.push(args), { answered: true, answer: PLAN_APPROVE, selected: [PLAN_APPROVE] }),
     onApproved: () => (approved += 1),
+    // The plan's text also becomes the draft tracker beside the chat (chat-plan.mjs draftFromMarkdown).
+    onPlan: (text) => planTexts.push(text),
   };
+  const planTexts = [];
   const cwd = tmpCwd();
   const agent = createClaudeProvider({ apiKey: "sk-ant-api-test", queryImpl: fake.queryImpl }).create({ cwd, fileAccess: { read: ["/tmp"], write: ["/tmp"] }, planApproval });
   const result = await (await agent.send("برنامه بده", { mode: "plan", onDelta: async ({ update }) => updates.push(update) })).wait();
@@ -100,6 +103,7 @@ test("with PLAN_APPROVAL the plan file goes to the owner's card; his approval mo
   assert.match(asked[0].question, /فایل را بساز/, "the whole plan is on the card");
   assert.deepEqual(asked[0].options.map((o) => o.label), [PLAN_APPROVE, PLAN_KEEP]);
   assert.equal(approved, 1);
+  assert.deepEqual(planTexts, ["۱. فایل را بساز\n۲. تست بزن"], "the draft tracker gets the same text before the card");
   assert.equal(fs.existsSync(path.join(cwd, PLANS_DIR)), false, "the approved plan's file does not stay in the chat's folder");
   // The card shows in the chat as an ask_owner call that hides the native ExitPlanMode twin.
   const started = updates.find((u) => u.type === "tool-call-started");

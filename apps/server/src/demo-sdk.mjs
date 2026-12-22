@@ -162,6 +162,49 @@ async function chartScenario(options, localTools) {
   await say(L(text, "Activity peaks around noon and is lowest after midnight.", "اوج فعالیت حوالی ظهر و کمترینش بعد از نیمه‌شب است."));
 }
 
+// "plan" / "پلن" in the message: write a chat plan (the live tracker beside the chat) and work through it,
+// staying on one sub-step a while so the tracker can be seen mid-run.
+async function planScenario(options, localTools, ref) {
+  const text = options.text || "";
+  const say = async (s) => {
+    for (const chunk of s.split(/(?<= )/)) {
+      await options.onDelta({ update: { type: "text-delta", text: chunk } });
+      await sleep(35);
+    }
+  };
+  let n = 0;
+  const call = async (args) => {
+    const callId = `plan${(n += 1)}`;
+    const toolCall = { type: "mcp", args: { providerIdentifier: "custom-user-tools", toolName: "chat_plan", args } };
+    await options.onDelta({ update: { type: "tool-call-started", callId, toolCall } });
+    const result = await localTools.chat_plan.execute(args);
+    await options.onDelta({ update: { type: "tool-call-completed", callId, toolCall: { ...toolCall, result: { status: "success", value: result } } } });
+    return JSON.parse(result.content[0].text).plan;
+  };
+  const plan = await call({
+    action: "set",
+    goal: L(text, "Weekly report, from data to delivery", "گزارش هفتگی، از داده تا تحویل"),
+    tasks: [
+      { title: L(text, "Gather the data", "جمع کردن داده"), subtasks: [L(text, "Read last week's tickets", "خواندن تیکت‌های هفتهٔ قبل"), L(text, "Pull the usage numbers", "گرفتن عددهای مصرف")] },
+      { title: L(text, "Write the report", "نوشتن گزارش"), subtasks: [L(text, "Summary in five lines", "خلاصه در پنج خط"), L(text, "Chart of the week", "نمودار هفته"), L(text, "What to do next week", "کارهای هفتهٔ بعد")] },
+      { title: L(text, "Send it to the team", "فرستادن برای تیم"), subtasks: [] },
+    ],
+  });
+  if (!plan) return;
+  const [s1, s2] = plan.tasks[0].subs;
+  const [w1] = plan.tasks[1].subs;
+  await say(L(text, "The plan is beside the chat; I'm starting. ", "پلن کنار گفتگوست؛ شروع کردم. "));
+  for (const [id, wait] of [[s1.id, 900], [s2.id, 900], [w1.id, 0]]) {
+    if (ref.cancelled) return;
+    await call({ action: "update", updates: [{ id, status: "doing" }] });
+    if (!wait) break;
+    await sleep(wait);
+    await call({ action: "update", updates: [{ id, status: "done" }] });
+  }
+  // A long step, cut short by a stop: what the tracker shows mid-run.
+  for (let i = 0; i < 40 && !ref.cancelled; i += 1) await sleep(500);
+}
+
 function makeAgent(agentId, agentOptions = {}) {
   return {
     agentId,
@@ -180,6 +223,11 @@ function makeAgent(agentId, agentOptions = {}) {
         async wait() {
           await sleep(700);
           const localTools = agentOptions.local?.customTools;
+          if (/پلن|\bplan\b/i.test(text) && localTools?.chat_plan) {
+            const ref = { get cancelled() { return cancelled; } };
+            await planScenario({ ...options, text }, localTools, ref);
+            return { id: run.id, status: cancelled ? "cancelled" : "finished" };
+          }
           if (/نمودار|chart/i.test(text) && localTools?.visualize) {
             await chartScenario({ ...options, text }, localTools);
             return { id: run.id, status: cancelled ? "cancelled" : "finished" };

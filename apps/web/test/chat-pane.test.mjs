@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { cleanPane, diffRows, emptyPane, missingViews, paneReducer, planSummary, PANE_VIEWS } from "../src/chat-pane.js";
+import { cleanPane, diffRows, emptyPane, missingViews, paneReducer, planLive, planSummary, spanMinutes, taskState, PANE_VIEWS } from "../src/chat-pane.js";
 
 const run = (state, ...actions) => actions.reduce(paneReducer, state);
 
@@ -75,4 +75,32 @@ test("togglePanel opens only the requested panel when closed, stacks panels when
   s = paneReducer(s, { type: "removeTab", id: "terminal" });
   assert.deepEqual(s.tabs, []);
   assert.equal(s.open, false);
+});
+
+test("plan v2 summary: steps, the current one, its state, and when the plan is worth a line", () => {
+  const now = Date.parse("2026-12-22T12:00:00Z");
+  const sub = (id, status) => ({ id, title: id, status });
+  const plan = (extra, ...tasks) => ({ v: 2, state: "active", at: "2026-12-22T11:59:00Z", tasks, ...extra });
+  const task = (id, ...subs) => ({ id, title: id, subs });
+  const running = plan({}, task("a", sub("a1", "done")), task("b", sub("b1", "done"), sub("b2", "doing")), task("c", sub("c1", "pending")));
+  const s = planSummary(running, now);
+  assert.deepEqual([s.steps, s.stepsDone, s.stepIndex, s.current.id, s.done, s.total], [3, 1, 1, "b2", 2, 4]);
+  assert.equal(planLive(running), true);
+  assert.equal(taskState(task("x", sub("x1", "skipped"))), "skipped");
+  assert.equal(taskState(task("x", sub("x1", "done"), sub("x2", "blocked"))), "blocked");
+  assert.equal(taskState({ id: "y", title: "y", status: "doing", subs: [] }), "doing", "a step with no sub-steps is its own unit");
+  // A blocked or half-done (paused) sub-step is where the plan stands.
+  assert.equal(planSummary(plan({}, task("a", sub("a1", "done"), sub("a2", "paused"), sub("a3", "pending"))), now).current.id, "a2");
+  assert.equal(planSummary(plan({}, task("a", sub("a1", "blocked"))), now).blocked, true);
+  // Untouched for over a week: stalled, no longer a line in the chat.
+  const stale = plan({ at: "2026-12-10T00:00:00Z" }, task("a", sub("a1", "pending")));
+  assert.equal(planSummary(stale, now).stale, true);
+  assert.equal(planLive(stale), false);
+  assert.equal(planLive(plan({}, task("a", sub("a1", "done")))), false, "finished");
+  assert.equal(planLive({ ...running, state: "archived" }), false);
+  assert.equal(planLive({ ...running, state: "draft" }), true);
+  assert.equal(planSummary({ state: "proposed", tasks: running.tasks }).draft, true, "a v1 proposal reads as a draft");
+  assert.equal(planSummary({ state: "active", tasks: [task("a", sub("a1", "in_progress"))] }).current.id, "a1", "v1 in_progress reads as doing");
+  assert.equal(spanMinutes("2026-12-22T11:00:00Z", "2026-12-22T11:42:00Z"), 42);
+  assert.equal(spanMinutes(null), null);
 });

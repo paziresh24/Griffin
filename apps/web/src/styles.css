@@ -120,6 +120,11 @@ html.dark[data-agent="nsin-ban"] {
   --color-warn: var(--warn);
   --color-bad: var(--bad);
   --color-destructive: var(--bad);
+  /* Status text on its own tint (small type): darker in light, the status colour itself in dark. */
+  --color-ok-text: var(--ok-text);
+  --color-warn-text: var(--warn-text);
+  --color-bad-text: var(--bad-text);
+  --color-signal-text: var(--signal-text);
   --color-emergency: var(--emergency);
   /* One radius scale, all derived from the skin's --radius (default .75rem, nova .5rem):
      rounded-lg IS the skin radius, as before the overhaul; sm/md/xl keep Tailwind's steps.
@@ -507,8 +512,8 @@ body {
    2026-12-22, direction A, then «اون دایره هم باید بره پایین سمت راست توی سایدبار»). warn/bad are fill colours: text and thin lines take the darker step in
    light (4.5:1 text, 3:1 lines). The bar is one neutral tone (the warn colour only near the limit); the
    colours live in the breakdown. Tracks are --line-strong (3:1 against the surface). */
-:root { --warn-text: oklch(0.52 0.13 65); --bad-text: oklch(0.52 0.2 25); --line-strong: oklch(0.64 0.012 255); --meter-fill: oklch(0.35 0.02 255); }
-.dark { --warn-text: var(--warn); --bad-text: var(--bad); --line-strong: oklch(0.58 0.015 255); --meter-fill: var(--foreground); }
+:root { --warn-text: oklch(0.52 0.13 65); --bad-text: oklch(0.52 0.2 25); --ok-text: oklch(0.48 0.12 155); --signal-text: oklch(0.48 0.18 255); --line-strong: oklch(0.64 0.012 255); --meter-fill: oklch(0.35 0.02 255); }
+.dark { --warn-text: var(--warn); --bad-text: var(--bad); --ok-text: var(--ok); --signal-text: var(--signal); --line-strong: oklch(0.58 0.015 255); --meter-fill: var(--foreground); }
 .kc-composer-usage { display: inline-flex; flex-shrink: 0; align-items: center; gap: 2px; }
 .kc-ctx, .kc-ring { display: inline-flex; flex-shrink: 0; align-items: center; color: var(--muted-foreground); border-radius: var(--r-sm); font-variant-numeric: tabular-nums; }
 .kc-ctx:hover, .kc-ctx[data-state="open"], .kc-ring:hover, .kc-ring[data-state="open"] { background: var(--muted); color: var(--foreground); }
@@ -980,6 +985,13 @@ html[data-look] .g-repo-top:has([data-state="open"]) {
 .chat-plan-progress::-webkit-progress-bar { background: var(--muted); }
 .chat-plan-progress::-webkit-progress-value { background: var(--primary); }
 .chat-plan-progress::-moz-progress-bar { background: var(--primary); }
+/* The plan tracker's progress: one segment per step, filled by its finished share (PlanTracker.jsx). */
+.g-plan-seg { display: flex; gap: 4px; height: 6px; }
+.g-plan-seg > span { position: relative; flex: 1; overflow: hidden; border-radius: 999px; background: var(--line-strong); }
+.g-plan-seg > span > i { position: absolute; inset-block: 0; inset-inline-start: 0; border-radius: inherit; background: var(--ok); }
+.g-plan-seg > span[data-state="doing"] > i, .g-plan-seg > span[data-state="partial"] > i { background: var(--signal); }
+.g-plan-seg > span[data-state="blocked"] > i { background: var(--bad); }
+.g-plan-seg > span[data-state="paused"] > i { background: var(--warn); }
 
 /* Selected text in the brand's colour (owner 2026-11-05: «انتخاب متن رنگشو هم بکن رنگ گریفین»). */
 ::selection {

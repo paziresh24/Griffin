@@ -43,7 +43,8 @@ import { ChatRecord } from "./components/ComposerAssist.jsx";
 import { ChatChildrenContext } from "./components/Tool.jsx";
 import { useSideChats } from "./components/SideChat.jsx";
 import { WorkFloat, WorkPill } from "./components/WorkFloat.jsx";
-import { ChatPane, NovaBottomTerminal, PaneButton, PlanInChat, paneViews, useChatPane, useChatPlan, useNovaWorkspaceLayout } from "./components/ChatPane.jsx";
+import { ChatPane, NovaBottomTerminal, PaneButton, PlanPaneView, paneViews, useChatPane, useChatPlan, useNovaWorkspaceLayout } from "./components/ChatPane.jsx";
+import { PlanDraftBar, PlanFloat, PlanSheet, PlanStrip, planLive } from "./components/PlanBits.jsx";
 import { useBackClose } from "./lib/back-stack.js";
 import { planSummary } from "./chat-pane.js";
 import { BrowserPanel, useChatBrowser } from "./components/BrowserPanel.jsx";
@@ -662,9 +663,10 @@ export default function App() {
   // The chat's work floats beside the thread (WorkFloat.jsx): small while the pane is open or he minimized it.
   const runTodos = useRunTodos(timelineSource);
   const todoDone = (runTodos || []).filter(todoClosed).length;
-  // What waits for him (a proposal, a suggestion) stays above the chat box; only what runs floats.
-  const showPlan = paneChat && planInfo.active && !planInfo.finished;
-  const showTodos = !chatPlan && Boolean(runTodos?.length) && todoDone < runTodos.length;
+  // One list (direction A): while a plan runs, the engine's own steps sit under its current step in the
+  // tracker; only a draft (plan mode) waits above the chat box.
+  const showPlan = paneChat && planLive(chatPlan) && !planInfo.draft;
+  const showTodos = !(paneChat && planLive(chatPlan)) && Boolean(runTodos?.length) && todoDone < runTodos.length;
   const subagents = chat?.mother ? [] : chat?.children || [];
   const runningSubagents = subagents.some((c) => c.runStatus === "running");
   const showSubagents = subagents.length > 0 && (runningSubagents || chat?.runStatus === "running" || showPlan || showTodos);
@@ -676,11 +678,11 @@ export default function App() {
   const restoreWork = useCallback(() => setWorkMin(false), []);
   const workCompact = pane.open || workMin;
   const workPill = [
-    showPlan ? `${t("پلن")} ${num(planInfo.done)}/${num(planInfo.total)}` : null,
+    showPlan ? `${t("پلن")} ${num(planInfo.stepsDone)}/${num(planInfo.steps)}` : null,
     showTodos ? t("{done}/{total} مرحله", { done: num(todoDone), total: num(runTodos.length) }) : null,
     showSubagents ? t("{n} زیرایجنت", { n: num(chat.childCount || subagents.length) }) : null,
   ].filter(Boolean).join(" · ");
-  const workShort = showPlan ? `${num(planInfo.done)}/${num(planInfo.total)}` : showTodos ? `${num(todoDone)}/${num(runTodos.length)}` : num(chat?.childCount || subagents.length);
+  const workShort = showPlan ? `${num(planInfo.stepsDone)}/${num(planInfo.steps)}` : showTodos ? `${num(todoDone)}/${num(runTodos.length)}` : num(chat?.childCount || subagents.length);
   // The sub-agent count beside a plan/steps short (WorkFloat.jsx), instead of hidden behind it.
   const workAgents = showSubagents && (showPlan || showTodos) ? num(chat.childCount || subagents.length) : null;
   // Off with the SIDE_CHAT switch (config.mjs; it rides on the chat list).
@@ -703,12 +705,20 @@ export default function App() {
   useSideChats(sideParent, sideDispatch, pane.tab);
   const paneAvailable = paneViews(Boolean(sideParent)).filter((id) => !member || (id !== "terminal" && id !== "changes"));
   const sendToChat = useCallback((text) => api(`/api/chats/${chatId}/messages`, { method: "POST", body: { text, intent: chat?.runStatus === "running" ? "queue" : "send" } }).catch((e) => toast.error(e.message)), [chatId, chat?.runStatus]);
-  // «ادامهٔ برنامه‌ریزی»: what he wants changed goes in the chat box; a phone's pane sits over that box.
-  const refinePlan = useCallback(() => {
-    if (window.innerWidth < 768) paneDispatch({ type: "close" });
-    setTimeout(() => document.querySelector("main textarea")?.focus(), 0);
-    toast(t("بگویید چه چیزی در پلن عوض شود"));
-  }, [paneDispatch]);
+  // The tracker: the pane's «پلن» view on a wide screen, a bottom sheet on a phone (the strip, the
+  // thread's «پلن ساخته شد» line and the floating list all open it).
+  const [planSheet, setPlanSheet] = useState(false);
+  // A phone shows the plan in its strip under the header; the header's pane button then names no count.
+  const phone = useIsMobile(639);
+  const openPlan = useCallback(() => {
+    if (phone) setPlanSheet(true);
+    else paneDispatch({ type: "tab", id: "plan" });
+  }, [paneDispatch, phone]);
+  useEffect(() => {
+    window.addEventListener("griffin:open-plan", openPlan);
+    return () => window.removeEventListener("griffin:open-plan", openPlan);
+  }, [openPlan]);
+  useEffect(() => setPlanSheet(false), [chatId]);
   useEffect(() => {
     if (!error) return;
     // A message that did not reach the server is back in the box (runtime.jsx sets keptText); say so.
@@ -846,7 +856,7 @@ export default function App() {
               <WorkFloat key={chatId} compact={workCompact} pill={workPill} short={workShort} agents={workAgents} onMinimize={minimizeWork} onRestore={restoreWork}>
                 {showSubagents ? <SubagentsBar chat={chat} /> : null}
                 {showTodos ? <TodoProgress todos={runTodos} /> : null}
-                {showPlan ? <PlanInChat part="running" plan={chatPlan} act={planAct} onOpen={() => paneDispatch({ type: "tab", id: "plan" })} /> : null}
+                {showPlan ? <PlanFloat plan={chatPlan} onOpen={openPlan} /> : null}
               </WorkFloat>
             ) : null}
             <RouteBoundary resetKey={`${page || "chat"}:${page === "m" ? window.location.hash : chatId || ""}`}>
@@ -959,7 +969,7 @@ export default function App() {
                     </div>
                     <span className="g-head-divider mx-0.5 hidden h-5 w-px shrink-0 bg-border sm:block" aria-hidden />
                     <div className="g-head-tools flex shrink-0 items-center gap-1">
-                    {paneChat ? <span className={nova ? "hidden sm:inline-flex" : "inline-flex"}><PaneButton pane={pane} dispatch={paneDispatch} summary={planInfo} available={paneAvailable} counts={{ plan: planInfo.active ? `${num(planInfo.done)}/${num(planInfo.total)}` : "", side: side.sides.length ? num(side.sides.length) : "" }} layout={novaLayout} setLayout={setNovaLayout} terminalOpen={novaTermOpen} onToggleTerminal={nova ? () => setNovaTermOpen((v) => !v) : null} /></span> : null}
+                    {paneChat ? <span className={nova ? "hidden sm:inline-flex" : "inline-flex"}><PaneButton pane={pane} dispatch={paneDispatch} summary={planInfo} available={paneAvailable} counts={{ plan: showPlan && !phone ? `${num(planInfo.stepsDone)}/${num(planInfo.steps)}` : "", side: side.sides.length ? num(side.sides.length) : "" }} layout={novaLayout} setLayout={setNovaLayout} terminalOpen={novaTermOpen} onToggleTerminal={nova ? () => setNovaTermOpen((v) => !v) : null} /></span> : null}
                     {chat?.parentChatId && chat.runStatus === "running" ? <StopChatButton id={chat.id} /> : null}
                     {chatId ? <ModuleChatActions modules={moduleList} chat={chat ? { ...chat, id: chatId } : { id: chatId }} messages={() => timelineSource.get().messages} /> : null}
                     <span className={nova ? "hidden sm:inline-flex" : "inline-flex"}><ShareButton chatId={chatId} privateShare={privateShare} /></span>
@@ -975,6 +985,7 @@ export default function App() {
                     {/* One live region that stays in the page, so a screen reader hears each change once. */}
                     <span className="sr-only" role="status" aria-live="polite">{chatId && notice && notice.tone !== "muted" ? notice.text || "" : ""}</span>
                   </header>
+                  {paneChat ? <PlanStrip plan={chatPlan} running={chat?.runStatus === "running"} onOpen={openPlan} /> : null}
                   {chat?.shared ? <SharedBanner chat={chat} canRun={!viewer} /> : null}
                   {nova ? (
                     <div className="g-nova-notice-dock" role="region" aria-label={t("وضعیت گفتگو")}>
@@ -1003,7 +1014,7 @@ export default function App() {
                   )}
                   </>
                 }
-                runInfo={paneChat ? <PlanInChat part="waiting" plan={chatPlan} act={planAct} onRefine={refinePlan} onOpen={() => paneDispatch({ type: "tab", id: "plan" })} /> : null}
+                runInfo={paneChat ? <PlanDraftBar plan={chatPlan} act={planAct} onOpen={openPlan} /> : null}
                 readOnly={chat?.caller === "task" || Boolean(chat?.parentChatId) || Boolean(chat?.shared) || viewer}
                 canSide={Boolean(sideParent)}
                 agentLabel={agentMeta(settings.agent).label}
@@ -1053,6 +1064,11 @@ export default function App() {
           </RouteBoundary>
           {nova && !page && paneChat && chatId ? <NovaBottomTerminal key={`term-${chatId}`} chatId={chatId} open={novaTermOpen} onClose={() => setNovaTermOpen(false)} onMoveToWorkspace={() => { setNovaTermOpen(false); paneDispatch({ type: "togglePanel", id: "terminal" }); }} /> : null}
           </main>
+          {!page && paneChat && chatId && planSheet ? (
+            <PlanSheet open onOpenChange={setPlanSheet}>
+              <LiveMessages source={timelineSource}>{(messages) => <PlanPaneView plan={chatPlan} act={planAct} messages={messages} todos={runTodos} />}</LiveMessages>
+            </PlanSheet>
+          ) : null}
           {!page && chat?.mother ? <MotherPanel key={chat.id} chat={chat} sheet={panelSheet} onCloseSheet={() => setPanelSheet(false)} /> : null}
           {!page && chat?.global ? <GlobalPanel key={chat.id} chat={chat} sheet={panelSheet} onCloseSheet={() => setPanelSheet(false)} /> : null}
           {!page && paneChat && chatId && pane.open ? (
@@ -1065,7 +1081,7 @@ export default function App() {
               available={paneAvailable}
               plan={chatPlan}
               act={planAct}
-              onRefine={refinePlan}
+              todos={runTodos}
               onSend={sendToChat}
               browserExists={chatBrowser.exists}
               sideProps={{ parentId: sideParent, state: side, dispatch: sideDispatch, settings, agentLabel: agentMeta(settings.agent).label, onError, seed: sideSeed, onSeedConsumed: clearSideSeed }}
