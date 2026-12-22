@@ -204,7 +204,7 @@ export function createOwnerChatToolkit({
   // the server on long chats.
   let firstUserStmt = null;
   function titleFromOwner(chat) {
-    const row = (firstUserStmt ||= store.db.prepare("SELECT id, data FROM events WHERE chat_id = ? AND type = 'user' ORDER BY id LIMIT 1")).get(chat.id);
+    const row = (firstUserStmt ||= store.db.prepare("SELECT id, data FROM chat_events WHERE chat_id = ? AND type = 'user' ORDER BY id LIMIT 1")).get(chat.id);
     if (!row) return true;
     let data = {};
     try {

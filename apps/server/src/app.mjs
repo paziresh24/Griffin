@@ -68,7 +68,7 @@ export function withStartingCall(store, chatId, tasks) {
   const found = new Map();
   if (wanted.size) {
     try {
-      const rows = store.db.prepare("SELECT data FROM events WHERE chat_id = ? AND type = 'tool.started' ORDER BY id DESC LIMIT 200").all(chatId);
+      const rows = store.db.prepare("SELECT data FROM chat_events WHERE chat_id = ? AND type = 'tool.started' ORDER BY id DESC LIMIT 200").all(chatId);
       for (const row of rows) {
         let data = null;
         try {
@@ -918,7 +918,7 @@ export function createApp({ store, runner, heldToDefaults = () => false, modelUn
     const extra = concurrent ? { concurrent } : {};
     if (runner.isActive(chat.id)) return c.json({ spend: null, model: null, ...extra });
     const events = store.db
-      .prepare("SELECT type, run_id AS runId, data FROM events INDEXED BY events_chat WHERE chat_id = ? AND type IN ('run.started','tool.started','usage') ORDER BY id DESC LIMIT 600")
+      .prepare("SELECT type, run_id AS runId, data FROM chat_events WHERE chat_id = ? AND type IN ('run.started','tool.started','usage') ORDER BY id DESC LIMIT 600")
       .all(chat.id)
       .map((e) => {
         try {

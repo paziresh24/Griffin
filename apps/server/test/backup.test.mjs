@@ -27,6 +27,7 @@ test("a backup is a gzipped, checked copy that reopens with the chats", async ()
   const dbFile = path.join(dir, "griffin.sqlite");
   const store = openStore(dbFile);
   store.db.prepare("INSERT INTO chats (id, title, created_at, updated_at) VALUES ('c1', 'hello', 'x', 'x')").run();
+  store.db.prepare("INSERT INTO archive.events (id, chat_id, type, data, at) VALUES (1, 'c1', 'user', '{}', 'x')").run();
   const backups = createBackups({ store, dbFile, dataDir: dir, log: {} });
   assert.equal(backups.due(), true);
   const [a, b] = [backups.run(), backups.run()];
@@ -43,7 +44,40 @@ test("a backup is a gzipped, checked copy that reopens with the chats", async ()
   const copy = new DatabaseSync(out, { readOnly: true });
   assert.equal(copy.prepare("SELECT title FROM chats WHERE id = 'c1'").get().title, "hello");
   copy.close();
-  assert.equal(fs.readdirSync(path.join(dir, "backups")).length, 1, "no .part or temp left");
+  // The archive file (archive-db.mjs) comes along, same stamp, and holds what was moved into it.
+  const archived = files[0].name.replace(".sqlite.gz", ".archive.sqlite.gz");
+  assert.deepEqual(fs.readdirSync(path.join(dir, "backups")).sort(), [archived, files[0].name].sort(), "both halves, no .part or temp left");
+  assert.ok(r.archive?.bytes > 0);
+  const outA = path.join(dir, "restored.archive.sqlite");
+  fs.writeFileSync(outA, gunzipSync(fs.readFileSync(path.join(dir, "backups", archived))));
+  const copyA = new DatabaseSync(outA, { readOnly: true });
+  assert.equal(copyA.prepare("SELECT COUNT(*) AS n FROM events WHERE chat_id = 'c1'").get().n, 1);
+  copyA.close();
+});
+
+test("a backup waits for the archive mover's batch in flight, and prunes both halves together", async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "griffin-backup-"));
+  const dbFile = path.join(dir, "griffin.sqlite");
+  const store = openStore(dbFile);
+  let release;
+  const held = new Promise((resolve) => (release = resolve));
+  let waited = false;
+  const backups = createBackups({ store, dbFile, dataDir: dir, config: () => ({ keep: 1 }), quiesce: () => held.then(() => (waited = true)), log: {} });
+  const run = backups.run();
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  assert.equal(backups.status().running, true);
+  assert.deepEqual(fs.readdirSync(path.join(dir, "backups")).filter((n) => !n.startsWith(".")), [], "no copy before the batch is done");
+  release();
+  assert.equal((await run).ok, true);
+  assert.equal(waited, true);
+  // Eight older nights: the oldest pair is pruned whole; an archive half without its main file goes too.
+  for (let d = 1; d <= 8; d += 1) fs.writeFileSync(path.join(dir, "backups", `griffin-2020010${d}T000000Z.sqlite.gz`), "x");
+  for (const n of ["griffin-20200101T000000Z.archive.sqlite.gz", "griffin-20191231T000000Z.archive.sqlite.gz"]) fs.writeFileSync(path.join(dir, "backups", n), "x");
+  const again = createBackups({ store, dbFile, dataDir: dir, config: () => ({ keep: 1 }), log: {} });
+  assert.equal((await again.run()).ok, true);
+  const left = fs.readdirSync(path.join(dir, "backups"));
+  assert.ok(!left.some((n) => n.startsWith("griffin-20200101") || n.startsWith("griffin-2019")), left.join());
+  assert.ok(left.includes("griffin-20200108T000000Z.sqlite.gz"));
 });
 
 const localTime = (ymd, hm) => {

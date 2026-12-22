@@ -313,7 +313,8 @@ fs.mkdirSync(DATA, { recursive: true });
 prepareAgentWorkspaces(WORKSPACE);
 // Streamed text/thinking pieces of a chat are written as one row per ~120 ms (db.mjs appendEvent);
 // GRIFFIN_EVENT_COALESCE_MS=0 writes every piece as it comes, as before.
-const store = openStore(resolveDbPath(DATA), { coalesceMs: Number(process.env.GRIFFIN_EVENT_COALESCE_MS ?? 120) || 0 });
+// GRIFFIN_ARCHIVE_DB=off at start: no archive file is made (archive-db.mjs); one already there is still read.
+const store = openStore(resolveDbPath(DATA), { coalesceMs: Number(process.env.GRIFFIN_EVENT_COALESCE_MS ?? 120) || 0, archive: genv("ARCHIVE_DB", "on") !== "off" });
 bindPersonaStore(store);
 const secrets = createSecretStore({ dataDir: DATA });
 // Sign-in of the owner's OAuth MCP servers (mcp-oauth.mjs): tokens renewed before a run and every 10 minutes.
@@ -3051,7 +3052,7 @@ const relevantKnowledgeLine = (chatId, text) => {
 let requestStartStmt = null;
 const requestStartedAt = (chatId) => {
   try {
-    return (requestStartStmt ||= store.db.prepare("SELECT at FROM events WHERE chat_id = ? AND type = 'user' ORDER BY id DESC LIMIT 1")).get(chatId)?.at || null;
+    return (requestStartStmt ||= store.db.prepare("SELECT at FROM chat_events WHERE chat_id = ? AND type = 'user' ORDER BY id DESC LIMIT 1")).get(chatId)?.at || null;
   } catch {
     return null;
   }
@@ -4263,6 +4264,72 @@ const compactEvents = () => {
 };
 compactLater(3 * 60_000);
 
+// Archived chats' events move to the archive file and back (archive-db.mjs), one batch at a time on a
+// worker thread (archive-worker.mjs). A chat taken out of the archive comes back at once (a short
+// pause between batches). Into the archive only while nothing runs and the search backfill (if any)
+// is done: at night (00–07 in GRIFFIN_TZ) a pause as long as the batch took, by day nine times it
+// (~10% of the disk's time). Never while a backup copies (backup.mjs quiesce). ARCHIVE_DB off
+// (Settings) stops moves into the archive and brings everything back.
+const ARCHIVE_BOOT_DELAY_MS = 10 * 60_000;
+let archiveWorker = null;
+let archiveStepping = null; // resolves when the batch in flight is done (or its worker is gone)
+let archiveStepDone = () => {};
+let archiveTimer = null;
+const archiveLater = (ms) => {
+  clearTimeout(archiveTimer);
+  archiveTimer = setTimeout(archiveStep, ms);
+  archiveTimer.unref();
+};
+const stopArchiveWorker = () => {
+  const worker = archiveWorker;
+  archiveWorker = null;
+  archiveStepDone();
+  worker?.removeAllListeners();
+  worker?.terminate().catch(() => {});
+};
+const localHourNow = () => Number(new Intl.DateTimeFormat("en-US", { timeZone: DEFAULT_TZ, hour: "2-digit", hourCycle: "h23" }).format(Date.now()));
+const archiveStep = () => {
+  archiveTimer = null;
+  if (!store.archiveAttached()) return;
+  if (backups.status().running) return void archiveLater(60_000);
+  const enabled = genv("ARCHIVE_DB", "on") !== "off";
+  const night = localHourNow() < 7;
+  const quiet = (runner.workingCount?.() ?? runner.activeCount()) === 0 && (!store.searchReady() || store.searchBackfillDone());
+  if (!archiveWorker) {
+    archiveWorker = new Worker(new URL("./archive-worker.mjs", import.meta.url), { workerData: { file: resolveDbPath(DATA) } });
+    archiveWorker.unref();
+    archiveWorker.on("error", (error) => console.error(`[archive] worker: ${error.message}`));
+    archiveWorker.on("exit", (code) => {
+      if (!archiveWorker) return;
+      console.error(`[archive] worker exited ${code}`);
+      archiveWorker = null;
+      archiveStepDone();
+      archiveLater(10 * 60_000);
+    });
+  }
+  archiveStepping = new Promise((resolve) => {
+    archiveStepDone = () => {
+      archiveStepping = null;
+      resolve();
+    };
+    archiveWorker.once("message", ({ more, to, ms = 0, error }) => {
+      archiveStepDone();
+      if (error) {
+        console.error(`[archive] ${error}`);
+        stopArchiveWorker();
+        return void archiveLater(10 * 60_000);
+      }
+      if (!more) {
+        stopArchiveWorker();
+        return void archiveLater(quiet ? 10 * 60_000 : 60_000);
+      }
+      archiveLater(to === "main" ? 100 : Math.max(50, night ? ms : ms * 9));
+    });
+  });
+  archiveWorker.postMessage({ enabled, toArchive: enabled && quiet });
+};
+archiveLater(ARCHIVE_BOOT_DELAY_MS);
+
 // A deleted chat's kept attachments (WORKSPACE/attachments/<chatId>) go with it.
 store.bus.on("chats", (change) => {
   if (change?.type === "deleted" && change.chatId) dropKeptFiles(path.join(WORKSPACE, "attachments"), change.chatId);
@@ -4313,6 +4380,7 @@ const sweepLeftovers = () => {
         blobHashes: msg?.blobHashes || [],
         top: msg?.top || 0,
         startedAt,
+        moves: msg?.moves,
       });
       store.setKv(SWEEP_LAST_AT_KEY, Date.now());
       if (kv || blobs) console.log(`[sweep] removed ${kv} kv rows of deleted chats, ${blobs} unused blobs`);
@@ -4716,6 +4784,7 @@ if (genv("DEMO") !== "1") {
 hookConsoleErrors();
 const backups = createBackups({
   store, dbFile: resolveDbPath(DATA), dataDir: DATA,
+  quiesce: () => archiveStepping || Promise.resolve(), // no move between the two files' copies
   config: () => ({ hour: genv("BACKUP_HOUR", genv("BACKUP_EVERY_HOURS", "") === "0" ? "off" : ""), keep: genv("BACKUP_KEEP", "8"), dir: genv("BACKUP_DIR", "") }),
   offsite: createOffsite({
     store, dataDir: DATA, dbFile: resolveDbPath(DATA),
@@ -4743,6 +4812,7 @@ async function getCapabilities(enginesOverride = null) {
 
 const doctor = createDoctor({
   store, runner, providers, providerKey, providerConfig, integrations, backups,
+  archiveEnabled: () => genv("ARCHIVE_DB", "on") !== "off",
   mcpServers, getCapabilities, engineConnected,
   openaiBaseUrl: () => genv("OPENAI_BASE_URL", ""),
   engineIds: PROVIDERS, dataDir: DATA,

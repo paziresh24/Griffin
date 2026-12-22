@@ -16,13 +16,24 @@ import { pipeline } from "node:stream/promises";
 import { createGzip } from "node:zlib";
 
 // keep: where to leave the checked copy for the off-site run (backup-offsite.mjs); empty = drop it.
-const { src, tmp, dest, keep } = workerData;
-const dropTmp = () => { for (const f of [tmp, `${tmp}-wal`, `${tmp}-shm`, `${tmp}-journal`]) rmSync(f, { force: true }); };
-try {
-  const live = new DatabaseSync(src, { readOnly: true });
+// archive: the same four for the archive file (archive-db.mjs), copied after the main one; null = none.
+// The caller holds the archive mover while this runs, so the two copies agree on where each row is.
+const { src, tmp, dest, keep, archive = null } = workerData;
+const dropTmp = (file) => { for (const f of [file, `${file}-wal`, `${file}-shm`, `${file}-journal`]) rmSync(f, { force: true }); };
+const pageCopy = async (from, to) => {
+  const live = new DatabaseSync(from, { readOnly: true });
   live.exec("PRAGMA busy_timeout = 5000;");
-  await backup(live, tmp, { rate: 2 ** 31 - 1 }); // every page in one step
+  await backup(live, to, { rate: 2 ** 31 - 1 }); // every page in one step
   live.close();
+};
+const gzipTo = (from, to) => pipeline(createReadStream(from), createGzip({ level: 6 }), createWriteStream(to, { mode: 0o600 }));
+const leave = (from, to) => {
+  if (!to) return;
+  mkdirSync(dirname(to), { recursive: true, mode: 0o700 });
+  renameSync(from, to);
+};
+try {
+  await pageCopy(src, tmp);
 
   const copy = new DatabaseSync(tmp);
   // The chats table only: a page copy is exactly what the snapshot held, and a whole-file quick_check
@@ -34,16 +45,29 @@ try {
   copy.close();
   if (verdict !== "ok") throw new Error(`copy failed quick_check: ${verdict}`);
 
-  await pipeline(createReadStream(tmp), createGzip({ level: 6 }), createWriteStream(dest, { mode: 0o600 }));
+  await gzipTo(tmp, dest);
   const rawBytes = statSync(tmp).size;
-  if (keep) {
-    mkdirSync(dirname(keep), { recursive: true, mode: 0o700 });
-    renameSync(tmp, keep);
+  leave(tmp, keep);
+  dropTmp(tmp);
+  let archived = null;
+  if (archive) {
+    await pageCopy(archive.src, archive.tmp);
+    const copyA = new DatabaseSync(archive.tmp);
+    const opens = copyA.prepare("SELECT COUNT(*) AS n FROM sqlite_master WHERE name = 'events'").get().n; // a page copy, like the main one: it opens and has its table
+    copyA.close();
+    if (opens !== 1) throw new Error("archive copy has no events table");
+    await gzipTo(archive.tmp, archive.dest);
+    archived = { bytes: statSync(archive.dest).size, rawBytes: statSync(archive.tmp).size };
+    leave(archive.tmp, archive.keep);
+    dropTmp(archive.tmp);
   }
-  dropTmp();
-  parentPort.postMessage({ ok: true, bytes: statSync(dest).size, rawBytes, chats, events });
+  parentPort.postMessage({ ok: true, bytes: statSync(dest).size, rawBytes, chats, events, ...(archived ? { archive: archived } : {}) });
 } catch (error) {
-  dropTmp();
+  dropTmp(tmp);
   rmSync(dest, { force: true });
+  if (archive) {
+    dropTmp(archive.tmp);
+    rmSync(archive.dest, { force: true });
+  }
   parentPort.postMessage({ ok: false, error: error.message });
 }

@@ -14,12 +14,14 @@
 //   restic snapshots                       # pick one, or use "latest"
 //   restic restore latest --target /tmp/r  # → /tmp/r/data/… (the container's /data)
 //   cp -a /tmp/r/data/. <data dir>/ && mv <data dir>/backups/.offsite/griffin.sqlite <data dir>/griffin.sqlite
-//   (app stopped; no griffin.sqlite-wal/-shm left beside it), then start the app.
+//   and, when the snapshot has one, mv <data dir>/backups/.offsite/griffin.archive.sqlite <data dir>/griffin.archive.sqlite
+//   (app stopped; no -wal/-shm left beside them), then start the app.
 import { spawn } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { tr } from "./i18n.mjs";
+import { archivePathOf } from "./archive-db.mjs";
 
 export const OFFSITE_SECRETS = { accessKey: "backup/s3-access-key", secretKey: "backup/s3-secret-key", password: "backup/password" };
 const DAY = 24 * 3600_000;
@@ -27,8 +29,9 @@ const DAY = 24 * 3600_000;
 // What never goes off the machine: the live database (the checked copy goes instead), the local
 // backups (the copy is in there), caches and leftovers that rebuild themselves.
 export function excludes({ dataDir, dbFile, backupDir }) {
+  const live = [dbFile, archivePathOf(dbFile)].filter(Boolean); // the archive file's checked copy goes instead too
   return [
-    dbFile, `${dbFile}-wal`, `${dbFile}-shm`, `${dbFile}-journal`,
+    ...live.flatMap((f) => [f, `${f}-wal`, `${f}-shm`, `${f}-journal`]),
     path.join(backupDir, "griffin-*"), path.join(backupDir, ".griffin-*"),
     path.join(dataDir, "home", ".npm"), path.join(dataDir, "home", ".cache"),
     path.join(dataDir, "import-upload"), path.join(dataDir, "update"), path.join(dataDir, "uploads"),
@@ -83,7 +86,9 @@ export function createOffsite({ dataDir, dbFile, backupDir = path.join(dataDir, 
     try {
       await r(["unlock"]).catch(() => {}); // stale locks of a run that died; live ones stay
       const paths = [dataDir];
-      if (dbCopy && !path.resolve(dbCopy).startsWith(path.resolve(dataDir) + path.sep)) paths.push(dbCopy);
+      const outside = (f) => !path.resolve(f).startsWith(path.resolve(dataDir) + path.sep);
+      if (dbCopy && outside(dbCopy)) paths.push(dbCopy);
+      if (dbCopy && fs.existsSync(archivePathOf(dbCopy)) && outside(archivePathOf(dbCopy))) paths.push(archivePathOf(dbCopy));
       const args = ["backup", "--json", "--host", host() || "griffin", "--tag", "griffin", ...excludes({ dataDir, dbFile, backupDir: dir }).flatMap((x) => ["--exclude", x]), ...paths];
       let out;
       try {
@@ -187,5 +192,5 @@ export function offsiteCopyPath(backupDir) {
 }
 
 export function dropCopy(file) {
-  for (const f of [file, `${file}-journal`]) fs.rmSync(f, { force: true });
+  for (const f of [file, `${file}-journal`, archivePathOf(file), `${archivePathOf(file)}-journal`]) fs.rmSync(f, { force: true });
 }

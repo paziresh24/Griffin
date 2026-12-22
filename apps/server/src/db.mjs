@@ -8,6 +8,7 @@ import { seedProfilesFromRegistry, unique } from "./agents/profiles.mjs";
 import { normalizeProvider } from "./providers/ids.mjs";
 import { nameOf } from "./profile.mjs";
 import { healRepeatedStream } from "@griffin/timeline";
+import { ARCHIVE_SCHEMA, MOVING_SQL, attachArchive, healMove, keepArchived, movesSoFar, pendingMoves } from "./archive-db.mjs";
 
 // i18n-ignore-start: Persian in SQL comments
 const SCHEMA = `
@@ -332,18 +333,26 @@ export async function findSweepCandidates(
     db.prepare("SELECT hash FROM blobs WHERE created_at < ?").all(String(startedAt)).map((r) => r.hash),
   );
   if (!candidates.size) return { kvKeys, blobHashes: [], top: 0 };
+  // Archived chats' manifests count too (archive-db.mjs); `moves` lets the apply step drop the result
+  // when a batch moved rows meanwhile (a row can move into the part already read).
+  const archive = hasArchive(db);
+  const moves = archive ? movesSoFar(db) : 0;
   const top = db.prepare("SELECT COALESCE(MAX(id), 0) AS id FROM events").get().id;
-  const step = db.prepare(
-    "SELECT json_extract(data, '$.rules.hash') AS hash FROM events WHERE id > ? AND id <= ? AND type = 'manifest'",
-  );
-  for (let from = 0; from < top && candidates.size > 0; from += chunk) {
-    for (const row of step.iterate(from, from + chunk)) {
-      if (row.hash) candidates.delete(row.hash);
+  for (const schema of archive ? ["main", ARCHIVE_SCHEMA] : ["main"]) {
+    const end = schema === "main" ? top : db.prepare(`SELECT COALESCE(MAX(id), 0) AS id FROM ${schema}.events`).get().id;
+    const step = db.prepare(
+      `SELECT json_extract(data, '$.rules.hash') AS hash FROM ${schema}.events WHERE id > ? AND id <= ? AND type = 'manifest'`,
+    );
+    for (let from = 0; from < end && candidates.size > 0; from += chunk) {
+      for (const row of step.iterate(from, from + chunk)) {
+        if (row.hash) candidates.delete(row.hash);
+      }
+      if (pause) await pause();
     }
-    if (pause) await pause();
   }
-  return { kvKeys, blobHashes: [...candidates], top };
+  return { kvKeys, blobHashes: [...candidates], top, ...(archive ? { moves } : {}) };
 }
+const hasArchive = (db) => Boolean(db.prepare("SELECT 1 FROM pragma_database_list WHERE name = ?").get(ARCHIVE_SCHEMA));
 
 // kv: this chat was linked to a Telegram chat at some point (linkChat).
 // kv: the last event id from before runner.send stored ownerText on user events (set once).
@@ -633,7 +642,8 @@ export function compactStreamDone(db) {
 // Longest held text/thinking piece before it is written (see appendEvent).
 const COALESCE_MAX_CHARS = 64 * 1024;
 
-export function openStore(file, { seedProvider, coalesceMs = Number(process.env.GRIFFIN_EVENT_COALESCE_MS) || 0 } = {}) {
+// archive: false keeps one file (no archive file is made; one already there is still read).
+export function openStore(file, { seedProvider, coalesceMs = Number(process.env.GRIFFIN_EVENT_COALESCE_MS) || 0, archive = true } = {}) {
   const db = new DatabaseSync(file);
   // run id -> {model, provider} of its run.started (a run never changes either); see usageRows.
   // ponytail: process-wide memo capped at 50 000 runs, oldest dropped.
@@ -658,6 +668,21 @@ export function openStore(file, { seedProvider, coalesceMs = Number(process.env.
   // and, the server being one thread, the page's requests timed out with 504 (2026-12-17). Partial:
   // only run.started rows, so it is small; building it reads the table once, on the first start.
   db.exec("CREATE INDEX IF NOT EXISTS events_run_started ON events(chat_id, id) WHERE type = 'run.started'");
+  // Cold chats' events in a second file (archive-db.mjs); chats.events_in says where a chat's are.
+  if (!db.prepare("PRAGMA table_info(chats)").all().some((c) => c.name === "events_in")) db.exec("ALTER TABLE chats ADD COLUMN events_in TEXT");
+  db.exec("CREATE INDEX IF NOT EXISTS chats_events_in ON chats(events_in) WHERE events_in IS NOT NULL");
+  const archived = attachArchive(db, file, { create: archive });
+  if (archived) {
+    db.exec(MOVING_SQL);
+    const healed = healMove(db);
+    if (healed) console.log(`[archive] ${healed} rows a stopped move had left in both files: the extra copy dropped`);
+  }
+  // The same SELECT on each file: a chat's events wherever they are, for a query a view cannot carry
+  // (a join, a correlated subquery, another index). Named parameters only ($x): an arm repeats them.
+  // keep(alias) goes into each arm's WHERE: in the archive's, it hides the rows of a batch in flight.
+  const both = (arm) => (archived ? `${arm("main.", () => "1")} UNION ALL ${arm("archive.", keepArchived)}` : arm("main.", () => "1"));
+  // Reads by chat_id with bound values only (archive-db.mjs).
+  db.exec(`CREATE TEMP VIEW IF NOT EXISTS chat_events AS ${both((s, keep) => `SELECT id, chat_id, run_id, type, data, at FROM ${s}events e INDEXED BY events_chat WHERE ${keep("e")}`)}`);
   // Per-run model, tokens, turns and whether it showed anything , kept as events
   // arrive so nothing scans the event log for them. Adding nullable columns is O(1); runs from
   // before have NULL (unknown) and are never backfilled — that would read the whole event log.
@@ -1055,8 +1080,10 @@ export function openStore(file, { seedProvider, coalesceMs = Number(process.env.
       "INSERT INTO events (chat_id, run_id, type, data, at) VALUES (?, ?, ?, ?, ?)",
     ),
     eventsAfter: db.prepare(
-      "SELECT id, run_id, type, data, at FROM events WHERE chat_id = ? AND id > ? ORDER BY id LIMIT ?",
+      "SELECT id, run_id, type, data, at FROM chat_events WHERE chat_id = ? AND id > ? ORDER BY id LIMIT ?",
     ),
+    // A write into a chat whose events are in the archive leaves them in both files (archive-db.mjs).
+    markSplit: db.prepare("UPDATE chats SET events_in = 'split' WHERE id = ? AND events_in = 'archive'"),
     insertRun: db.prepare(
       "INSERT INTO runs (id, chat_id, status, started_at, tokens, turns, shown) VALUES (?, ?, 'running', ?, 0, 0, 0)",
     ),
@@ -1075,6 +1102,7 @@ export function openStore(file, { seedProvider, coalesceMs = Number(process.env.
   };
 
   const tableExists = (name) => Boolean(db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?").get(name));
+  const tableExistsIn = (schema, name) => Boolean(db.prepare(`SELECT 1 FROM ${schema}.sqlite_master WHERE type = 'table' AND name = ?`).get(name));
 
   const RAW_BYTES = Symbol.for("griffin.rawEventBytes");
   const rowToEvent = (row) => {
@@ -1092,7 +1120,7 @@ export function openStore(file, { seedProvider, coalesceMs = Number(process.env.
   // The first event id whose time is at or after iso (n+1 when none): a binary search over the
   // primary key, a few dozen point reads however large the table is.
   const firstIdAtOrAfter = (iso) => {
-    const bounds = db.prepare("SELECT MIN(id) AS lo, MAX(id) AS hi FROM events").get();
+    const bounds = db.prepare("SELECT (SELECT MIN(id) FROM events) AS lo, (SELECT MAX(id) FROM events) AS hi").get(); // both in one SELECT scan the whole index
     if (bounds?.lo == null) return 0;
     const atOf = db.prepare("SELECT id, at FROM events WHERE id >= ? ORDER BY id LIMIT 1");
     let lo = bounds.lo;
@@ -1421,6 +1449,7 @@ export function openStore(file, { seedProvider, coalesceMs = Number(process.env.
         "DELETE FROM media WHERE chat_id = ?",
         "DELETE FROM charts WHERE chat_id = ?",
         "DELETE FROM events WHERE chat_id = ?",
+        ...(archived ? ["DELETE FROM archive.events WHERE chat_id = ?"] : []),
         "DELETE FROM runs WHERE chat_id = ?",
         "DELETE FROM tool_spill WHERE chat_id = ?",
         "DELETE FROM timeline_snaps WHERE chat_id = ?",
@@ -1495,8 +1524,9 @@ export function openStore(file, { seedProvider, coalesceMs = Number(process.env.
         if (pause) await pause();
       }
       if (!candidates.size) return 0;
-      // What was written while it paused, read in the same tick as the delete.
+      // What was written while it paused, and the archive, read in the same tick as the delete.
       for (const row of step.iterate(top, Number.MAX_SAFE_INTEGER)) if (row.hash) candidates.delete(row.hash);
+      if (archived) for (const row of db.prepare("SELECT json_extract(data, '$.rules.hash') AS hash FROM archive.events WHERE type = 'manifest'").iterate()) if (row.hash) candidates.delete(row.hash);
       if (!candidates.size) return 0;
       const del = db.prepare("DELETE FROM blobs WHERE hash = ? AND created_at < ?");
       let removed = 0;
@@ -1509,7 +1539,7 @@ export function openStore(file, { seedProvider, coalesceMs = Number(process.env.
      * main connection: re-verifies missing chats for kv keys (updating kv caches via deleteKv) and
      * checks only manifest events written after `top` before deleting orphan blobs.
      */
-    applySweepCandidates({ kvKeys = [], blobHashes = [], top = 0, startedAt } = {}) {
+    applySweepCandidates({ kvKeys = [], blobHashes = [], top = 0, startedAt, moves } = {}) {
       let kvRemoved = 0;
       for (const key of kvKeys) {
         if (typeof key !== "string") continue;
@@ -1524,7 +1554,8 @@ export function openStore(file, { seedProvider, coalesceMs = Number(process.env.
         }
       }
       let blobsRemoved = 0;
-      if (blobHashes.length && startedAt) {
+      // A batch moved rows between the files during the scan: its blob list may miss one (next sweep).
+      if (blobHashes.length && startedAt && (moves === undefined || (archived && movesSoFar(db) === moves))) {
         const remaining = new Set(blobHashes);
         const tail = db.prepare("SELECT json_extract(data, '$.rules.hash') AS hash FROM events WHERE id > ? AND type = 'manifest'");
         for (const row of tail.iterate(Number(top) || 0)) {
@@ -1742,6 +1773,7 @@ export function openStore(file, { seedProvider, coalesceMs = Number(process.env.
       const chat = store.getChat(chatId);
       if (!chat) return null;
       db.prepare("DELETE FROM events WHERE chat_id = ? AND id >= ?").run(chatId, Number(fromEventId));
+      if (archived) db.prepare("DELETE FROM archive.events WHERE chat_id = ? AND id >= ?").run(chatId, Number(fromEventId));
       db.prepare("UPDATE chats SET agent_id = NULL WHERE id = ?").run(chatId);
       // Anything folded from the dropped rows is stale now (timeline-cache.mjs).
       bus.emit("events.rewritten", chatId);
@@ -1824,6 +1856,7 @@ export function openStore(file, { seedProvider, coalesceMs = Number(process.env.
         return { id: 0, runId, type, data, at };
       }
       onInserted?.();
+      if (archived) q.markSplit.run(chatId);
       const event = { id: Number(info.lastInsertRowid), runId, type, data, at };
       if (runId) {
         if (type === "usage") q.runUsage.run(usageTotal(data), runId);
@@ -1847,7 +1880,7 @@ export function openStore(file, { seedProvider, coalesceMs = Number(process.env.
     putTimelineSnap(chatId, { fold, lastEventId, jsonBytes, body }) {
       // Only while the chat and the event it stops at still exist: a snapshot written late (it is
       // made off the hot path) must not bring back a deleted chat's or a rewound log's fold.
-      db.prepare("INSERT OR REPLACE INTO timeline_snaps (chat_id, fold, last_event_id, json_bytes, body, at) SELECT ?, ?, ?, ?, ?, ? WHERE EXISTS (SELECT 1 FROM events WHERE chat_id = ? AND id = ?)")
+      db.prepare("INSERT OR REPLACE INTO timeline_snaps (chat_id, fold, last_event_id, json_bytes, body, at) SELECT ?, ?, ?, ?, ?, ? WHERE EXISTS (SELECT 1 FROM chat_events WHERE chat_id = ? AND id = ?)")
         .run(chatId, fold, lastEventId, jsonBytes, body, new Date().toISOString(), chatId, Number(lastEventId));
     },
     // One chat's snapshot, or all of them (a bulk rewrite of events names no chat).
@@ -1856,7 +1889,7 @@ export function openStore(file, { seedProvider, coalesceMs = Number(process.env.
       else db.prepare("DELETE FROM timeline_snaps").run();
     },
     hasEvent(chatId, id) {
-      return Boolean(db.prepare("SELECT 1 AS x FROM events WHERE chat_id = ? AND id = ?").get(chatId, Number(id)));
+      return Boolean(db.prepare("SELECT 1 AS x FROM chat_events WHERE chat_id = ? AND id = ?").get(chatId, Number(id)));
     },
 
     eventsAfter(chatId, afterId = 0, limit = 5000) {
@@ -1867,7 +1900,7 @@ export function openStore(file, { seedProvider, coalesceMs = Number(process.env.
     // asks this before loading a huge chat's snapshot or folding a big backlog, 2026-12-17).
     countEventsAfter(chatId, afterId = 0, limit = 2000) {
       const row = db
-        .prepare("SELECT COUNT(*) AS n FROM (SELECT 1 FROM events INDEXED BY events_chat WHERE chat_id = ? AND id > ? LIMIT ?)")
+        .prepare("SELECT COUNT(*) AS n FROM (SELECT 1 FROM chat_events WHERE chat_id = ? AND id > ? LIMIT ?)")
         .get(String(chatId), Number(afterId) || 0, Number(limit) || 2000);
       return Number(row?.n) || 0;
     },
@@ -1887,7 +1920,7 @@ export function openStore(file, { seedProvider, coalesceMs = Number(process.env.
     // back the owner last wrote, without reading the chat's whole history).
     *userEventsDesc(chatId) {
       let before = Number.MAX_SAFE_INTEGER;
-      const page = db.prepare("SELECT id, run_id, type, data, at FROM events INDEXED BY events_chat WHERE chat_id = ? AND id < ? AND type = 'user' ORDER BY id DESC LIMIT 50");
+      const page = db.prepare("SELECT id, run_id, type, data, at FROM chat_events WHERE chat_id = ? AND id < ? AND type = 'user' ORDER BY id DESC LIMIT 50");
       for (;;) {
         const rows = page.all(String(chatId), before);
         for (const row of rows) yield rowToEvent(row);
@@ -1943,9 +1976,9 @@ export function openStore(file, { seedProvider, coalesceMs = Number(process.env.
         .all(afterRowid, ceiling, limit);
       if (!rows.length) return { nextCursor: ceiling, updated: 0 };
       const startOf = db.prepare(
-        `SELECT json_extract(data, '$.model') AS model, json_extract(data, '$.provider') AS provider
-         FROM events INDEXED BY events_run_started
-         WHERE type = 'run.started' AND chat_id = ? AND run_id = ?
+        `${both((s, keep) => `SELECT id, json_extract(data, '$.model') AS model, json_extract(data, '$.provider') AS provider
+         FROM ${s}events e INDEXED BY events_run_started
+         WHERE type = 'run.started' AND chat_id = $chat AND run_id = $run AND ${keep("e")}`)}
          ORDER BY id DESC LIMIT 1`,
       );
       const upd = db.prepare("UPDATE runs SET model = COALESCE(model, ?), provider = COALESCE(provider, ?) WHERE id = ?");
@@ -1953,7 +1986,7 @@ export function openStore(file, { seedProvider, coalesceMs = Number(process.env.
       db.exec("SAVEPOINT backfill_run_models");
       try {
         for (const row of rows) {
-          const started = startOf.get(row.chatId, row.id);
+          const started = startOf.get({ chat: row.chatId, run: row.id });
           const m = row.model || started?.model || null;
           const p = row.provider || started?.provider || null;
           runModels.set(row.id, { model: m, provider: p });
@@ -2109,7 +2142,7 @@ export function openStore(file, { seedProvider, coalesceMs = Number(process.env.
 
     // The engine account the chat's last run was on (its run.started), or null (account-balance.mjs).
     lastRunProvider(chatId) {
-      const row = db.prepare("SELECT json_extract(data, '$.provider') AS provider FROM events WHERE chat_id = ? AND type = 'run.started' ORDER BY id DESC LIMIT 1").get(chatId);
+      const row = db.prepare("SELECT json_extract(data, '$.provider') AS provider FROM chat_events WHERE chat_id = ? AND type = 'run.started' ORDER BY id DESC LIMIT 1").get(chatId);
       return row?.provider || null;
     },
 
@@ -2117,8 +2150,8 @@ export function openStore(file, { seedProvider, coalesceMs = Number(process.env.
     // so GET /api/chats/:id/route reports what an active turn is actually running on.
     lastRunStarted(chatId) {
       const row = db
-        .prepare("SELECT run_id AS runId, data FROM events INDEXED BY events_run_started WHERE chat_id = ? AND type = 'run.started' ORDER BY id DESC LIMIT 1")
-        .get(chatId);
+        .prepare(`${both((s, keep) => `SELECT id, run_id AS runId, data FROM ${s}events e INDEXED BY events_run_started WHERE chat_id = $chat AND type = 'run.started' AND ${keep("e")}`)} ORDER BY id DESC LIMIT 1`)
+        .get({ chat: String(chatId) });
       if (!row) return null;
       try {
         const data = JSON.parse(row.data || "{}");
@@ -2155,7 +2188,7 @@ export function openStore(file, { seedProvider, coalesceMs = Number(process.env.
     },
 
     lastEventId(chatId) {
-      return db.prepare("SELECT COALESCE(MAX(id), 0) AS id FROM events WHERE chat_id = ?").get(chatId).id;
+      return db.prepare("SELECT id FROM chat_events WHERE chat_id = ? ORDER BY id DESC LIMIT 1").get(chatId)?.id ?? 0;
     },
 
     recordApproval({ chatId = null, caller, tool, args, decision, approver = null, detail = null }) {
@@ -2176,9 +2209,9 @@ export function openStore(file, { seedProvider, coalesceMs = Number(process.env.
              COALESCE(SUM(COALESCE(json_extract(data,'$.prompt_tokens'), json_extract(data,'$.inputTokens'), json_extract(data,'$.input_tokens'), 0)), 0) AS input,
              COALESCE(SUM(COALESCE(json_extract(data,'$.completion_tokens'), json_extract(data,'$.outputTokens'), json_extract(data,'$.output_tokens'), 0)), 0) AS output,
              COALESCE(SUM(COALESCE(json_extract(data,'$.prompt_tokens_details.cached_tokens'), json_extract(data,'$.cacheReadTokens'), 0)), 0) AS cached
-           FROM events WHERE type = 'usage' AND at >= ?`,
+           FROM (${both((s, keep) => `SELECT data FROM ${s}events e INDEXED BY events_usage_at WHERE type = 'usage' AND at >= $since AND ${keep("e")}`)})`,
         )
-        .get(String(since));
+        .get({ since: String(since) });
       return { requests: Number(row.requests), input: Number(row.input), output: Number(row.output), cached: Number(row.cached) };
     },
 
@@ -2190,16 +2223,17 @@ export function openStore(file, { seedProvider, coalesceMs = Number(process.env.
           `SELECT r.provider AS provider, COUNT(*) AS requests,
              COALESCE(SUM(COALESCE(json_extract(e.data,'$.prompt_tokens'), json_extract(e.data,'$.inputTokens'), json_extract(e.data,'$.input_tokens'), 0)), 0)
              + COALESCE(SUM(COALESCE(json_extract(e.data,'$.completion_tokens'), json_extract(e.data,'$.outputTokens'), json_extract(e.data,'$.output_tokens'), 0)), 0) AS tokens
-           FROM events e INDEXED BY events_usage_at JOIN runs r ON r.id = e.run_id
-           WHERE e.type = 'usage' AND e.at >= ? AND r.provider IS NOT NULL GROUP BY r.provider`,
+           FROM (${both((s, keep) => `SELECT run_id, data FROM ${s}events e INDEXED BY events_usage_at WHERE type = 'usage' AND at >= $since AND ${keep("e")}`)}) e
+           CROSS JOIN runs r ON r.id = e.run_id
+           WHERE r.provider IS NOT NULL GROUP BY r.provider`,
         )
-        .all(String(since));
+        .all({ since: String(since) });
       return Object.fromEntries(rows.map((r) => [r.provider, { requests: Number(r.requests), tokens: Number(r.tokens) }]));
     },
 
     /** When the first usage record of this install was written (null: none). */
     firstUsageAt() {
-      return db.prepare("SELECT MIN(at) AS at FROM events INDEXED BY events_usage_at WHERE type = 'usage'").get()?.at || null;
+      return db.prepare(`SELECT MIN(at) AS at FROM (${both((s) => `SELECT MIN(at) AS at FROM ${s}events INDEXED BY events_usage_at WHERE type = 'usage'`)})`).get()?.at || null; // a duplicate cannot move a MIN
     },
 
     // Every recorded turn since `sinceIso` with its chat and the model its run used — the rows behind
@@ -2212,17 +2246,17 @@ export function openStore(file, { seedProvider, coalesceMs = Number(process.env.
     usageRows(sinceIso, untilIso = null, { needProvider = true } = {}) {
       const rows = db
         .prepare(
-          `SELECT e.id, e.at, e.chat_id AS chatId, e.run_id AS runId, c.title, e.data,
+          `${both((s, keep) => `SELECT e.id AS id, e.at AS at, e.chat_id AS chatId, e.run_id AS runId, c.title, e.data,
                   r.id AS hasRun, r.model AS runModel, r.provider AS runProvider
-           FROM events e INDEXED BY events_usage_at JOIN chats c ON c.id = e.chat_id
+           FROM ${s}events e INDEXED BY events_usage_at JOIN chats c ON c.id = e.chat_id
            LEFT JOIN runs r ON r.id = e.run_id
-           WHERE e.type = 'usage' AND e.at >= ? ${untilIso ? "AND e.at < ?" : ""} ORDER BY e.at, e.id`,
+           WHERE e.type = 'usage' AND e.at >= $since ${untilIso ? "AND e.at < $until" : ""} AND ${keep("e")}`)} ORDER BY at, id`,
         )
-        .all(String(sinceIso), ...(untilIso ? [String(untilIso)] : []));
+        .all({ since: String(sinceIso), ...(untilIso ? { until: String(untilIso) } : {}) });
       const startOf = db.prepare(
-        `SELECT json_extract(data, '$.model') AS model, json_extract(data, '$.provider') AS provider
-         FROM events INDEXED BY events_run_started
-         WHERE type = 'run.started' AND chat_id = ? AND id < ? AND run_id = ?
+        `${both((s, keep) => `SELECT id, json_extract(data, '$.model') AS model, json_extract(data, '$.provider') AS provider
+         FROM ${s}events e INDEXED BY events_run_started
+         WHERE type = 'run.started' AND chat_id = $chat AND id < $before AND run_id = $run AND ${keep("e")}`)}
          ORDER BY id DESC LIMIT 1`,
       );
       const backfill = new Map();
@@ -2236,7 +2270,7 @@ export function openStore(file, { seedProvider, coalesceMs = Number(process.env.
             if (needProvider && provider == null) provider = cached.provider || null;
           }
           if (model == null || (needProvider && provider == null)) {
-            const started = startOf.get(row.chatId, id, runId);
+            const started = startOf.get({ chat: row.chatId, before: id, run: runId });
             if (model == null) model = started?.model || null;
             if (needProvider && provider == null) provider = started?.provider || null;
             const entry = { model, provider: provider || cached?.provider || null };
@@ -2283,13 +2317,13 @@ export function openStore(file, { seedProvider, coalesceMs = Number(process.env.
       const rows = db
         .prepare(
           `WITH RECURSIVE tree(id) AS (
-             SELECT id FROM chats WHERE caller = ? AND COALESCE(agent, 'griffin') = ? AND parent_chat_id IS NULL
+             SELECT id FROM chats WHERE caller = $caller AND COALESCE(agent, 'griffin') = $agent AND parent_chat_id IS NULL
              UNION SELECT c.id FROM chats c JOIN tree t ON c.parent_chat_id = t.id
            )
-           SELECT e.data, e.at FROM chats c JOIN events e INDEXED BY events_chat ON e.chat_id = c.id
-           WHERE c.id IN (SELECT id FROM tree) AND c.updated_at >= ? AND e.type = 'usage' AND e.at >= ?`,
+           ${both((s, keep) => `SELECT e.data, e.at FROM chats c JOIN ${s}events e INDEXED BY events_chat ON e.chat_id = c.id
+           WHERE c.id IN (SELECT id FROM tree) AND c.updated_at >= $since AND e.type = 'usage' AND e.at >= $since AND ${keep("e")}`)}`,
         )
-        .all(String(caller), String(agent), String(sinceIso), String(sinceIso));
+        .all({ caller: String(caller), agent: String(agent), since: String(sinceIso) });
       let tokens = 0;
       let oldest = null;
       for (const row of rows) {
@@ -2330,6 +2364,22 @@ export function openStore(file, { seedProvider, coalesceMs = Number(process.env.
       return searchIndex;
     },
 
+    // The archive file (archive-db.mjs): attached at all, and for the doctor where chats' events are,
+    // what waits to move and both files' sizes (pages in use and free pages, which only VACUUM returns).
+    archiveAttached() {
+      return archived;
+    },
+    archiveStatus({ enabled = true } = {}) {
+      if (!archived) return null;
+      const size = (schema) => {
+        const pragma = (name) => Number(Object.values(db.prepare(`PRAGMA ${schema}.${name}`).get())[0]);
+        const page = pragma("page_size");
+        return { bytes: pragma("page_count") * page, free: pragma("freelist_count") * page };
+      };
+      const inArchive = db.prepare("SELECT COUNT(*) AS n FROM chats WHERE events_in = 'archive'").get().n;
+      return { inArchive, pending: pendingMoves(db, { enabled }), main: size("main"), archive: size(ARCHIVE_SCHEMA) };
+    },
+
     // Nothing left for the backfill (index.mjs starts no worker then).
     compactStreamDone() {
       return compactStreamDone(db);
@@ -2360,16 +2410,17 @@ export function openStore(file, { seedProvider, coalesceMs = Number(process.env.
     chatDigests(ids, { first = 220, latest = 160, answer = 200 } = {}) {
       const list = [...new Set((ids || []).map(String))].slice(0, 500);
       if (!list.length) return new Map();
-      const rows = db
-        .prepare(
-          `SELECT c.id,
-             (SELECT substr(json_extract(e.data, '$.text'), 1, ?) FROM events e INDEXED BY events_chat WHERE e.chat_id = c.id AND e.type = 'user' ORDER BY e.id LIMIT 1) AS first,
-             (SELECT group_concat(t, ' / ') FROM (SELECT substr(json_extract(e.data, '$.text'), 1, ?) AS t FROM events e INDEXED BY events_chat WHERE e.chat_id = c.id AND e.type = 'user' ORDER BY e.id DESC LIMIT 2)) AS latest,
-             (SELECT substr(json_extract(e.data, '$.text'), -?) FROM events e INDEXED BY events_chat WHERE e.chat_id = c.id AND e.type = 'text' ORDER BY e.id DESC LIMIT 1) AS answer
-           FROM chats c WHERE c.id IN (SELECT value FROM json_each(?))`,
-        )
-        .all(first, latest, answer, JSON.stringify(list));
-      return new Map(rows.map((r) => [r.id, { first: String(r.first || ""), latest: String(r.latest || ""), answer: String(r.answer || "") }]));
+      // Per chat, through chat_events (a correlated subquery through the view would scan it whole).
+      const text = (n) => `substr(json_extract(data, '$.text'), ${n})`;
+      const firstOf = db.prepare(`SELECT ${text("1, ?")} AS t FROM chat_events WHERE chat_id = ? AND type = 'user' ORDER BY id LIMIT 1`);
+      const latestOf = db.prepare(`SELECT ${text("1, ?")} AS t FROM chat_events WHERE chat_id = ? AND type = 'user' ORDER BY id DESC LIMIT 2`);
+      const answerOf = db.prepare(`SELECT ${text("-?")} AS t FROM chat_events WHERE chat_id = ? AND type = 'text' ORDER BY id DESC LIMIT 1`);
+      const known = db.prepare("SELECT id FROM chats WHERE id IN (SELECT value FROM json_each(?))").all(JSON.stringify(list)).map((r) => r.id);
+      return new Map(known.map((id) => [id, {
+        first: String(firstOf.get(first, id)?.t || ""),
+        latest: latestOf.all(latest, id).map((r) => r.t).filter((t) => t != null).join(" / "),
+        answer: String(answerOf.get(answer, id)?.t || ""),
+      }]));
     },
 
     // The chats whose messages hold `query`, newest hit first: the exact phrase first, then chats that
@@ -2386,11 +2437,15 @@ export function openStore(file, { seedProvider, coalesceMs = Number(process.env.
       const built = searchMatch(query);
       if (!built) return [];
       const hits = new Map();
-      const read = db.prepare(`SELECT f.rowid AS id, f.chat_id, c.title, c.updated_at, c.job_id, c.parent_chat_id, c.side_of, e.type, e.run_id FROM events_fts f JOIN chats c ON c.id = f.chat_id JOIN events e ON e.id = f.rowid
-        WHERE events_fts MATCH ? AND c.user_id IS ? ${chatId ? "AND f.chat_id = ?" : ""} ORDER BY f.rowid DESC LIMIT ?`);
+      // Each file's own index (archived chats' messages are in the archive's, archive-db.mjs), newest first across both.
+      const files = archived && tableExistsIn(ARCHIVE_SCHEMA, "events_fts") ? ["main", ARCHIVE_SCHEMA] : ["main"];
+      const reads = files.map((schema) => [schema, db.prepare(`SELECT f.rowid AS id, f.chat_id, c.title, c.updated_at, c.job_id, c.parent_chat_id, c.side_of, e.type, e.run_id FROM ${schema}.events_fts f JOIN chats c ON c.id = f.chat_id JOIN ${schema}.events e ON e.id = f.rowid
+        WHERE events_fts MATCH ? AND c.user_id IS ? ${chatId ? "AND f.chat_id = ?" : ""} ${schema === "main" ? "" : `AND ${keepArchived("e")}`} ORDER BY f.rowid DESC LIMIT ?`)]);
       const collect = (match, isLoose) => {
         const args = chatId ? [match, userId == null ? null : String(userId), String(chatId), scan] : [match, userId == null ? null : String(userId), scan];
-        for (const r of read.iterate(...args)) {
+        const rows = reads.flatMap(([schema, read]) => read.all(...args).map((r) => ({ ...r, schema })));
+        if (reads.length > 1) rows.sort((a, b) => b.id - a.id);
+        for (const r of rows.slice(0, scan)) {
           if (hits.size >= limit) break;
           const key = chatId ? r.id : r.chat_id;
           if (hits.has(key)) continue;
@@ -2399,7 +2454,7 @@ export function openStore(file, { seedProvider, coalesceMs = Number(process.env.
           // A scheduled job's run («job», with its job) or a sub/side chat («sub»): the sidebar groups and
           // labels those apart from the person's own chats.
           const kind = r.job_id ? "job" : r.parent_chat_id || r.side_of ? "sub" : null;
-          hits.set(key, { id: r.chat_id, row: r.id, title: r.title, updatedAt: r.updated_at, kind, jobId: r.job_id, message, match, loose: isLoose });
+          hits.set(key, { id: r.chat_id, row: r.id, schema: r.schema, title: r.title, updatedAt: r.updated_at, kind, jobId: r.job_id, message, match, loose: isLoose });
         }
       };
       try {
@@ -2410,12 +2465,12 @@ export function openStore(file, { seedProvider, coalesceMs = Number(process.env.
       }
       // CAST is required on SQLite bundled with Node 24.22: a bare rowid = ? beside MATCH is
       // ignored while scanning FTS (it returns the first matching row, hence the wrong snippet).
-      const snip = db.prepare("SELECT snippet(events_fts, 1, char(2), char(3), '…', 14) AS s FROM events_fts WHERE events_fts MATCH ? AND rowid = CAST(? AS INTEGER)");
+      const snips = Object.fromEntries(files.map((schema) => [schema, db.prepare(`SELECT snippet(events_fts, 1, char(2), char(3), '…', 14) AS s FROM ${schema}.events_fts WHERE events_fts MATCH ? AND rowid = CAST(? AS INTEGER)`)]));
       return [...hits.values()].map((h, i) => {
         const out = { id: h.id, event: h.row, title: h.title ?? null, updatedAt: h.updatedAt ?? null, ...(h.kind ? { kind: h.kind } : {}), ...(h.kind === "job" ? { jobId: h.jobId } : {}), ...(h.message ? { message: h.message } : {}), ...(h.loose ? { loose: true } : {}) };
         if (i < snippets) {
           try {
-            const s = snip.get(h.match, h.row)?.s;
+            const s = snips[h.schema].get(h.match, h.row)?.s;
             if (s) out.snippet = String(s).replace(/\s+/g, " ").trim().slice(0, 240);
           } catch {
             /* no snippet: the row still matches */
@@ -2700,9 +2755,12 @@ export function openStore(file, { seedProvider, coalesceMs = Number(process.env.
       if (!run) return [];
       const shift = (iso, ms) => new Date(Date.parse(iso) + ms).toISOString();
       const from = firstIdAtOrAfter(shift(run.started_at, -2_000));
-      const to = run.ended_at ? firstIdAtOrAfter(shift(run.ended_at, 2_000)) : Number.MAX_SAFE_INTEGER;
+      // The id window comes from the main file's ids: the end is the next of them (not one past the
+      // last before it), or an archived run's rows in a gap of the main file would fall outside.
+      const end = run.ended_at ? firstIdAtOrAfter(shift(run.ended_at, 2_000)) : null;
+      const to = end == null ? Number.MAX_SAFE_INTEGER : (db.prepare("SELECT id FROM events WHERE id >= ? ORDER BY id LIMIT 1").get(end)?.id ?? Number.MAX_SAFE_INTEGER);
       return db
-        .prepare("SELECT id, run_id, type, data, at FROM events WHERE chat_id = ? AND id >= ? AND id < ? AND run_id = ? ORDER BY id LIMIT ?")
+        .prepare("SELECT id, run_id, type, data, at FROM chat_events WHERE chat_id = ? AND id >= ? AND id < ? AND run_id = ? ORDER BY id LIMIT ?")
         .all(run.chat_id, from, to, runId, limit)
         .map(rowToEvent);
     },
@@ -2712,7 +2770,7 @@ export function openStore(file, { seedProvider, coalesceMs = Number(process.env.
     latestManifestEvent(chatId, beforeEventId = Number.MAX_SAFE_INTEGER) {
       let id = store.getKv(`manifest:${chatId}`);
       for (let hops = 0; id != null && hops < 500; hops += 1) {
-        const row = db.prepare("SELECT id, run_id, type, data, at FROM events WHERE id = ? AND chat_id = ? AND type = 'manifest'").get(id, chatId);
+        const row = db.prepare("SELECT id, run_id, type, data, at FROM chat_events WHERE id = ? AND chat_id = ? AND type = 'manifest'").get(id, chatId);
         if (!row) return null;
         const event = rowToEvent(row);
         if (event.id < beforeEventId) return event;

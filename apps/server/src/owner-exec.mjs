@@ -40,7 +40,7 @@ const OWN_FROM = Object.freeze(["owner_web", "reminder"]);
 const OPS_FROM = Object.freeze([...OWN_FROM, "incident"]);
 
 const taintSql = (ids, tools, from) => `
-  SELECT 1 FROM events
+  SELECT 1 FROM chat_events
   WHERE chat_id IN (${ids.map(() => "?").join(", ")}) AND (
     (type = 'tool.started' AND json_extract(data, '$.name') IN (${tools.map(() => "?").join(", ")}))
     OR (type = 'user' AND json_extract(data, '$.from') IS NOT NULL AND COALESCE(json_extract(data, '$.from.kind'), '') NOT IN (${from.map(() => "?").join(", ")})))
