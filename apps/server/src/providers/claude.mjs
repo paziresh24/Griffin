@@ -38,40 +38,49 @@ import { sortedToolNames } from "../tool-order.mjs";
 
 export const PROVIDER_CLAUDE = "claude";
 
-// Map the short names the picker/env use to a full id the INSTALLED claude-agent-sdk accepts.
-// The Anthropic API does not resolve bare "opus"/"sonnet" (404 "model: opus"), and
-// the bundled CLI rejects a model newer than itself ("does not support this model;
-// version X+ required"), so these must name an id the SDK knows — bump them together with the SDK
-// version (check: grep -roE 'claude-(opus|sonnet)-[0-9-]+' node_modules/@anthropic-ai/claude-agent-sdk).
-// SDK 0.3.322 knows the 5-5 line and Fable 5.2 (CLI 2.1.321: «now the default Fable model»).
-const MODEL_ALIAS = { opus: "claude-opus-5-5", fable: "claude-fable-5-2", sonnet: "claude-sonnet-5-5", haiku: "claude-haiku-5-5" };
+// The short names the picker/env use («opus») and what each runs, from claude-catalog.json — written by
+// scripts/claude-catalog.mjs from the INSTALLED claude-agent-sdk's own CLI, so a new Claude model
+// needs no hand edit here (a daily workflow bumps the SDK and the catalog together). The Anthropic API
+// does not resolve bare "opus" (404 "model: opus"), and the bundled CLI rejects a model newer than
+// itself, so an alias must name an id this SDK knows — which the catalog is by construction.
+const CATALOG = JSON.parse(fs.readFileSync(new URL("./claude-catalog.json", import.meta.url), "utf8"));
+const MODEL_ALIAS = CATALOG.aliases;
 export const resolveModel = (id) => MODEL_ALIAS[String(id || "").toLowerCase()] || id;
 
-// Claude Code's own default effort per model — from the model catalog baked into the bundled CLI
-// (SDK 0.3.322: grep its binary for `default_effort`). It is what a turn uses when Griffin sends no
-// effort, so the effort panel marks it «پیشنهادی». A model missing here falls back to "high", as
-// Claude Code does. Bump with the SDK, like MODEL_ALIAS.
-const DEFAULT_EFFORT = {
-  "claude-opus-5-5": "medium",
-  "claude-sonnet-5-5": "medium",
-  "claude-haiku-5-5": "medium",
-  "claude-fable-5-2": "medium",
-  "claude-fable-5-1": "high",
-  "claude-fable-5": "high",
-  "claude-opus-5": "high",
-  "claude-sonnet-5": "high",
-  "claude-opus-4-8": "high",
-  "claude-opus-4-7": "xhigh",
-  "claude-mythos-5-1": "high",
-};
-export const defaultEffortOf = (id) => DEFAULT_EFFORT[resolveModel(id)] || "high";
+// Claude Code's own default effort per model (the catalog's defaultEffort). It is what a turn uses
+// when Griffin sends no effort, so the effort panel marks it «پیشنهادی». A model missing from the
+// catalog falls back to "high", as Claude Code does.
+export const defaultEffortOf = (id) => CATALOG.models[resolveModel(id)]?.defaultEffort || "high";
 
-// The model and version an alias runs today, as Claude Code's own menu writes it: "Opus 5.5"
-// (from MODEL_ALIAS, so it moves with the SDK bump). The flag modelLabels shows it; otherwise the UI keeps `name`.
+// The model and version an id runs today, as Claude Code's own menu writes it: "Opus 5.6"
+// (an alias through the catalog, so it moves with the SDK bump). The flag modelLabels shows it; otherwise the UI keeps `name`.
 export const versionLabel = (id) => {
   const m = /^claude-([a-z]+)-(\d+)(?:-(\d+))?$/.exec(resolveModel(id));
   return m ? `${m[1][0].toUpperCase()}${m[1].slice(1)} ${m[2]}${m[3] ? `.${m[3]}` : ""}` : null;
 };
+// A menu row for a family alias, running `id` (the catalog's, or what a login's own CLI says).
+const aliasRow = (family, id = resolveModel(family)) => {
+  const { efforts, contextWindow } = CATALOG.models[id] || {};
+  return { id: family, name: `Claude ${family[0].toUpperCase()}${family.slice(1)}`, label: versionLabel(id), defaultEffort: defaultEffortOf(id), ...(efforts ? { efforts } : {}), ...(contextWindow ? { contextWindow } : {}) };
+};
+
+// What a login's own CLI (Query.supportedModels) says each family alias runs: { opus: "claude-opus-5-7" }.
+// A CLI newer than the SDK's (CLAUDE_BIN, or Anthropic moving an alias) names a newer model before
+// the catalog does; the CLI lists it, so it accepts it. Rows carry resolvedModel; an older CLI only
+// names a family's flagship as «claude-fable-5-2[1m]».
+export function cliAliases(list) {
+  const out = {};
+  for (const m of Array.isArray(list) ? list : []) {
+    const value = typeof m?.value === "string" ? m.value.trim().toLowerCase() : "";
+    const resolved = typeof m?.resolvedModel === "string" ? m.resolvedModel.trim() : "";
+    if (MODEL_ALIAS[value] && /^claude-[a-z]+-[\d-]+$/.test(resolved) && resolved.startsWith(`claude-${value}-`)) out[value] = resolved;
+    else {
+      const flagship = /^(claude-([a-z]+)-[\d-]+)\[1m\]$/i.exec(value);
+      if (flagship && MODEL_ALIAS[flagship[2]] && !out[flagship[2]]) out[flagship[2]] = flagship[1];
+    }
+  }
+  return out;
+}
 
 // GRIFFIN_CLAUDE_FABLE=1 (a host whose Claude plan has Fable): Fable is listed after
 // Opus. Off by default, so other installs' menus stay as they are. A live Settings
@@ -79,22 +88,23 @@ export const versionLabel = (id) => {
 export function claudeModelList(env = process.env) {
   const fable = /^(1|true|on|yes)$/i.test(String(genv("CLAUDE_FABLE", "", env)));
   return [
-    { id: "opus", name: "Claude Opus" },
-    ...(fable ? [{ id: "fable", name: "Claude Fable" }] : []),
-    { id: "sonnet", name: "Claude Sonnet" },
-    { id: "haiku", name: "Claude Haiku" },
-  ].map((m) => ({ ...m, label: versionLabel(m.id), defaultEffort: defaultEffortOf(m.id) }));
+    "opus",
+    ...(fable ? ["fable"] : []),
+    "sonnet",
+    "haiku",
+  ].map((family) => aliasRow(family));
 }
 export const CLAUDE_MODELS = claudeModelList();
 
 // The menu with what Claude Code itself offers this login (Query.supportedModels).
-// The aliases come first. A family the CLI
-// offers that the menu lacks joins as its alias — Fable comes as «claude-fable-5-2[1m]» (a [1m] id
+// The aliases come first, labelled with what this login's CLI runs for them (cliAliases). A family the
+// CLI offers that the menu lacks joins as its alias — Fable comes as «claude-fable-5-2[1m]» (a [1m] id
 // is a current flagship), so it shows without CLAUDE_FABLE. Any other model it
 // lists (a dated, older one) is added behind `more`.
 export function withCliModels(base, list) {
+  const live = cliAliases(list);
   const ids = new Set(base.map((m) => m.id));
-  const main = [...base];
+  const main = base.map((m) => (live[m.id] ? { ...m, ...aliasRow(m.id, live[m.id]) } : m));
   const extra = [];
   for (const m of Array.isArray(list) ? list : []) {
     const id = typeof m?.value === "string" ? m.value.trim() : "";
@@ -103,7 +113,7 @@ export function withCliModels(base, list) {
     if (family && MODEL_ALIAS[family]) {
       if (ids.has(family)) continue;
       ids.add(family);
-      main.push({ id: family, name: `Claude ${family[0].toUpperCase()}${family.slice(1)}`, label: versionLabel(family), defaultEffort: defaultEffortOf(family) });
+      main.push(aliasRow(family, live[family]));
       continue;
     }
     if (/\[1m\]$/i.test(id)) continue;
@@ -476,6 +486,8 @@ export function createClaudeProvider({ apiKey, defaultModel = "sonnet", queryImp
   // Claude Code's model list and the login's identity change rarely: asked once an hour / ten minutes.
   const live = { models: null, modelsAt: 0, modelsAsk: null, account: undefined, accountAt: 0 };
   const signedIn = () => Boolean(apiKey) && (isOAuth(apiKey) || apiKey === CLAUDE_CODE_LOGIN || isLoginDirKey(apiKey));
+  // An alias runs what this login's own CLI says it runs, once its model list is in (listModels).
+  const resolveFor = (id) => cliAliases(live.models)[String(id || "").toLowerCase()] || resolveModel(id);
   // A throwaway Claude Code process that is never sent a prompt (like planUsage): no model call.
   async function cliModels(timeoutMs) {
     const abort = new AbortController();
@@ -674,10 +686,10 @@ export function createClaudeProvider({ apiKey, defaultModel = "sonnet", queryImp
       }
     },
     create(options) {
-      return makeAgent(null, options, { apiKey, defaultModel, lastLimits, queryImpl, endpoint, egress, windowOf });
+      return makeAgent(null, options, { apiKey, defaultModel, lastLimits, queryImpl, endpoint, egress, windowOf, resolve: resolveFor });
     },
     resume(sessionId, options) {
-      return makeAgent(sessionId, options, { apiKey, defaultModel, lastLimits, queryImpl, endpoint, egress, windowOf });
+      return makeAgent(sessionId, options, { apiKey, defaultModel, lastLimits, queryImpl, endpoint, egress, windowOf, resolve: resolveFor });
     },
     // A copy of a conversation up to one entry (SDK forkSession), written next to the source in
     // Claude Code's projects folder, so the fork must run in the same folder. Returns the new id.
@@ -809,7 +821,7 @@ export function foreignSession(id, account) {
 export const FOREIGN_SESSION = "گفتگوی Claude این چت روی حساب دیگری باز شده بود؛ روی این حساب گفتگوی تازه با همان تاریخچه شروع می‌شود";
 // i18n-dynamic-end
 
-export function makeAgent(sessionId, options, { apiKey, defaultModel, lastLimits = {}, queryImpl = query, endpoint = null, egress = null, drv = null, windowOf = null, account = drv ? null : sessionAccount({ apiKey, endpoint }) }) {
+export function makeAgent(sessionId, options, { apiKey, defaultModel, lastLimits = {}, queryImpl = query, endpoint = null, egress = null, drv = null, windowOf = null, resolve = resolveModel, account = drv ? null : sessionAccount({ apiKey, endpoint }) }) {
   // Stable id from the start so runner can persist agent_id before the first stream frame.
   let currentSessionId = sessionId || randomUUID();
   let started = Boolean(sessionId);
@@ -1445,7 +1457,7 @@ export function makeAgent(sessionId, options, { apiKey, defaultModel, lastLimits
         ...(checkpoint ? { checkpoint: { sessionId: currentSessionId, userMessageId: checkpoint, cwd: options.cwd } } : {}),
       };
 
-      const modelId = endpoint ? endpointModel(endpoint, sendOptions.model?.id || options.model?.id || defaultModel) : (drv?.resolveModel || resolveModel)(sendOptions.model?.id || options.model?.id || defaultModel);
+      const modelId = endpoint ? endpointModel(endpoint, sendOptions.model?.id || options.model?.id || defaultModel) : (drv?.resolveModel || resolve)(sendOptions.model?.id || options.model?.id || defaultModel);
       // Z.ai's Anthropic endpoint reads Claude Code's effort switch (docs.z.ai/devpack/latest-model,
       // 2026-11: low→low, medium/high→high, xhigh/max→max; the model's own default is max), so the
       // effort panel works on an endpoint account too. Fast mode stays Claude-only, and the
@@ -1603,7 +1615,7 @@ export function makeAgent(sessionId, options, { apiKey, defaultModel, lastLimits
               // options.subagentModel (opt-in, unset = as before): the model Claude Code's own Agent
               // subagents run on when the call names none (43 of 44 did) — a cheaper tier for gathering.
               // Same process, same account: a subagent never moves accounts; that is delegate/run_workers.
-              ...(options.subagentModel && !endpoint ? { CLAUDE_CODE_SUBAGENT_MODEL: (drv?.resolveModel || resolveModel)(options.subagentModel) } : {}),
+              ...(options.subagentModel && !endpoint ? { CLAUDE_CODE_SUBAGENT_MODEL: (drv?.resolveModel || resolve)(options.subagentModel) } : {}),
               ...(extras.onSuggestion ? { CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION: "true" } : {}),
             }, egress), claudeSafetyFlags()),
             ...claudeExecutableOption(),

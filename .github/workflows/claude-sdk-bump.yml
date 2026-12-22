@@ -1,0 +1,96 @@
+name: Claude Agent SDK bump
+
+# Every day: move the Claude Agent SDK to its latest release, rewrite the model catalog from it
+# (scripts/claude-catalog.mjs → apps/server/src/providers/claude-catalog.json), run the CI checks, and
+# open (or update) one pull request with the result. It never merges and never turns on auto-merge:
+# a person reads it and merges it.
+on:
+  schedule:
+    - cron: "23 4 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pull-requests: write
+
+concurrency:
+  group: claude-sdk-bump
+  cancel-in-progress: false
+
+jobs:
+  bump:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      BRANCH: bot/claude-agent-sdk
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - name: Bump the SDK and rewrite the catalog
+        id: bump
+        run: |
+          latest=$(npm view @anthropic-ai/claude-agent-sdk version)
+          current=$(node -p "require('./apps/server/node_modules/@anthropic-ai/claude-agent-sdk/package.json').version" 2>/dev/null || node -p "require('@anthropic-ai/claude-agent-sdk/package.json').version")
+          echo "latest=$latest" >> "$GITHUB_OUTPUT"
+          echo "current=$current latest=$latest"
+          if [ "$latest" != "$current" ]; then
+            npm install "@anthropic-ai/claude-agent-sdk@^$latest" -w apps/server --no-audit --no-fund
+            npm ci
+          fi
+          node scripts/claude-catalog.mjs > /dev/null
+          if git diff --quiet; then echo "changed=0" >> "$GITHUB_OUTPUT"; else echo "changed=1" >> "$GITHUB_OUTPUT"; fi
+          # «Opus 5.7, Sonnet 5.7»: the aliases that now run another model.
+          models=$(node -e '
+            const fs = require("fs"), { execSync } = require("child_process");
+            const file = "apps/server/src/providers/claude-catalog.json";
+            const now = JSON.parse(fs.readFileSync(file, "utf8")).aliases;
+            let before = {};
+            try { before = JSON.parse(execSync(`git show HEAD:${file}`, { encoding: "utf8" })).aliases; } catch {}
+            const label = (id) => id.replace(/^claude-([a-z])([a-z]+)-(\d+)(?:-(\d+))?$/, (_, f, r, a, b) => `${f.toUpperCase()}${r} ${a}${b ? "." + b : ""}`);
+            const moved = Object.keys(now).filter((f) => now[f] !== before[f]).map((f) => label(now[f]));
+            console.log(moved.join(", ") || "no new models");
+          ')
+          echo "models=$models" >> "$GITHUB_OUTPUT"
+      # The same checks as ci.yml's test job, on the bumped tree.
+      - name: Undefined names
+        if: steps.bump.outputs.changed == '1'
+        run: npx --yes oxlint@1.94.0 -c .oxlintrc.json --deny-warnings apps/web/src apps/server/src apps/broker/src packages
+      - name: Leak check
+        if: steps.bump.outputs.changed == '1'
+        run: sh scripts/leak-check.sh
+      - name: Tests
+        if: steps.bump.outputs.changed == '1'
+        run: npm test
+      - name: Build
+        if: steps.bump.outputs.changed == '1'
+        run: npm run build
+      - name: Open or update the pull request
+        if: steps.bump.outputs.changed == '1'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          LATEST: ${{ steps.bump.outputs.latest }}
+          MODELS: ${{ steps.bump.outputs.models }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          TITLE="Claude Agent SDK $LATEST: $MODELS"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git checkout -B "$BRANCH"
+          git add apps/server/package.json package-lock.json apps/server/src/providers/claude-catalog.json
+          git commit -m "$TITLE"
+          git push --force origin "$BRANCH"
+          body=$(printf '%s\n' \
+            "Daily bump by \`.github/workflows/claude-sdk-bump.yml\`: the Claude Agent SDK moves to $LATEST and \`claude-catalog.json\` is rewritten from its own CLI (the id each alias runs, its default effort, efforts and context window)." \
+            "" \
+            "Lint, leak check, tests and build passed in [this run]($RUN_URL). A pull request opened by the workflow token does not start ci.yml by itself: close and reopen it (or push to it) to get its checks here." \
+            "" \
+            "Not merged automatically: read the catalog diff and merge it yourself.")
+          if [ "$(gh pr view "$BRANCH" --json state -q .state 2>/dev/null)" = "OPEN" ]; then
+            gh pr edit "$BRANCH" --title "$TITLE" --body "$body"
+          else
+            gh pr create --base main --head "$BRANCH" --title "$TITLE" --body "$body"
+          fi
