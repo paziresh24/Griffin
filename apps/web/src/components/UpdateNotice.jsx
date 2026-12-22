@@ -9,7 +9,7 @@ import { onNewVersion, reloadNow, reloadWhenFree } from "../new-version.js";
 import { isRtl, locale, t } from "../i18n.js";
 import { isMember } from "../auth-me.js";
 import { useFlag } from "../ui-prefs.js";
-import { laterNotice, useNotices } from "./Notices.jsx";
+import { closeNotice, useNotices } from "./Notices.jsx";
 import { setInstalling } from "../status-banner.js";
 
 // The command that updates an install this app can only tell about (update.manual).
@@ -26,9 +26,9 @@ const GLOWED = "griffin.updateGlowed"; // the release whose arrival the sidebar 
 
 // A newer release, its changes and «ری‌استارت و اعمال» (owner 2026-10-18: «خودکار آپدیت رو اعمال کنه
 // منتظر نمونه، فقط یوزرا دکمه ری‌استارت رو بزنن… توی صفحه آپدیتا جزئیات بیشتری ارائه بده»).
-// One slim line at the foot of the sidebar — bottom right in Persian — with «ببینید» and «بعداً» (owner
-// 2026-12-21: «آپدیتا هم همون پایین سمت راست بیان دوباره»; for a while it was a line in the bell).
-// «بعداً» is the server's (notices.mjs, three days), so every tab and device puts it off together.
+// A small card at the foot of the sidebar — bottom right in Persian — with «آپدیت» (installs now),
+// «چه تغییر کرده؟» and ✕ (owner 2026-12-21: «آپدیتا هم همون پایین سمت راست بیان دوباره»).
+// ✕ is the server's (notices.mjs, two hours), so every tab and device puts it off together.
 // Nothing opens by itself in the middle of work; a new release only lights the line up softly.
 // «آپدیت فقط در تنظیمات» (updateInSettings): the line sits in Settings → سلامت only. «دکمهٔ آپدیت بالای
 // صفحه» (updateTopButton): one icon at the top of the page that lights up with a release; a click applies it.
@@ -111,7 +111,7 @@ function UpdateLine({ place }) {
   }
   if (!state) return null;
   // Put off with «بعداً» (here, in another tab or on another device): the sidebar keeps quiet till then.
-  const putOff = place === "sidebar" && notices.ready && !notices.update && ["offered", "ready", "failed", "download-failed"].includes(state);
+  const putOff = place === "sidebar" && notices.ready && !notices.update && ["offered", "downloading", "ready", "failed", "download-failed"].includes(state);
   if (putOff) return null;
   const changes = update.available.changes || [];
   const working = state === "waiting" || state === "installing";
@@ -128,7 +128,7 @@ function UpdateLine({ place }) {
       const out = await api("/api/update", { method: "POST", body: { commit: update.available.commit } });
       startedOn.current = update.current;
       setPressedAt(Date.now());
-      toast(t("ری‌استارت ثبت شد"), { description: describeUpdate(update, "waiting").sub });
+      toast(t("آپدیت ثبت شد"), { description: describeUpdate(update, "waiting").sub });
     } catch (error) {
       toast.error(t("آپدیت شروع نشد"), { description: String(error?.message || error) });
     } finally {
@@ -152,6 +152,33 @@ function UpdateLine({ place }) {
         {working ? null : <span className="absolute end-1 top-1 size-1.5 rounded-full bg-primary" aria-hidden />}
       </button>
     </Dialog.Trigger>
+  ) : place === "sidebar" ? (
+    // One step (owner 2026-12-22: «این آپدیت رو هم وان استپ کن، چرا دکمه ش شده ببینید؟»): «آپدیت» asks the
+    // host to install now; what changed is the quiet link next to it; ✕ puts the line off for two hours.
+    <div
+      className={`g-update mx-2 mt-1.5 rounded-lg bg-muted/60 px-2.5 py-2 text-[13px] ${state === "failed" ? "text-warn" : "text-muted-foreground"} ${glow ? "g-update-glow" : ""}`}
+      onAnimationEnd={() => setGlow(false)}
+      data-update-line
+    >
+      <div className="flex min-h-6 items-center gap-2">
+        {working || state === "downloading" ? <Loader2 className="size-3.5 shrink-0 animate-spin" /> : state === "ready" ? <RotateCw className="size-3.5 shrink-0" /> : <Download className="size-3.5 shrink-0" />}
+        <span className="min-w-0 flex-1 truncate" title={sub || undefined}>{label}{!working && changes.length ? <span className="opacity-70"> {t("· {toLocaleString} تغییر", { toLocaleString: changes.length.toLocaleString(locale) })}</span> : null}</span>
+        {notices.update && !working ? (
+          <button type="button" onClick={() => closeNotice(notices.update)} className="press -me-1 inline-flex size-6 shrink-0 items-center justify-center rounded-md hover:bg-background/70 hover:text-foreground pointer-coarse:size-11" aria-label={t("بستن")} title={t("تا دو ساعت دیگر نشان داده نمی‌شود")}>
+            <X className="size-3.5" />
+          </button>
+        ) : null}
+      </div>
+      <div className="mt-1.5 flex items-center gap-3">
+        <button type="button" onClick={press} disabled={busy || working} className={`press inline-flex h-7 shrink-0 items-center gap-1.5 rounded-md px-3 text-xs font-medium disabled:opacity-70 pointer-coarse:h-11 ${working ? "bg-background/70 text-muted-foreground" : "bg-primary text-primary-foreground"}`} data-update-install>
+          {busy || working ? <Loader2 className="size-3.5 animate-spin" /> : null}
+          {working ? t("در حال نصب…") : state === "failed" ? t("دوباره امتحان کن") : update.manual ? t("کپی دستور آپدیت") : t("آپدیت")}
+        </button>
+        <Dialog.Trigger asChild>
+          <button type="button" className="press min-w-0 truncate text-xs underline-offset-4 hover:text-foreground hover:underline pointer-coarse:min-h-11">{t("چه تغییر کرده؟")}</button>
+        </Dialog.Trigger>
+      </div>
+    </div>
   ) : (
     <div
       className={`${lineClass} ${state === "failed" ? "text-warn" : "text-muted-foreground"} ${glow ? "g-update-glow" : ""}`}
@@ -163,18 +190,7 @@ function UpdateLine({ place }) {
           <span className="min-w-0 flex-1 truncate">{label}{!working && changes.length ? <span className="opacity-70"> {t("· {toLocaleString} تغییر", { toLocaleString: changes.length.toLocaleString(locale) })}</span> : null}</span>
         </button>
       </Dialog.Trigger>
-      {working ? null : place === "sidebar" ? (
-        <>
-          <Dialog.Trigger asChild>
-            <button type="button" className="press shrink-0 font-medium text-foreground/80 hover:text-foreground">{t("ببینید")}</button>
-          </Dialog.Trigger>
-          {notices.update ? (
-            <button type="button" onClick={() => laterNotice(notices.update)} className="press shrink-0 text-muted-foreground hover:text-foreground" title={t("بعداً دوباره یادآوری می‌شود")}>
-              {t("بعداً")}
-            </button>
-          ) : null}
-        </>
-      ) : (
+      {working ? null : (
         <button type="button" onClick={press} disabled={busy} className="press flex shrink-0 items-center gap-0.5 font-medium text-foreground/80 hover:text-foreground disabled:opacity-60" title={t("ری‌استارت و اعمال نسخهٔ تازه")}>
           {busy ? <Loader2 className="size-3.5 animate-spin" /> : <>{t("اعمال")}<ChevronLeft className="rtl-mirror size-3.5" /></>}
         </button>
@@ -247,9 +263,9 @@ function UpdateLine({ place }) {
               className="press inline-flex items-center gap-2 rounded-xl bg-primary px-4 py-2 text-sm font-medium text-primary-foreground disabled:opacity-60"
             >
               {working ? <Loader2 className="size-4 animate-spin" /> : <RotateCw className="size-4" />}
-              {working ? t("در حال اعمال…") : state === "failed" ? t("دوباره امتحان کن") : update.manual ? t("کپی دستور آپدیت") : t("ری‌استارت و اعمال")}
+              {working ? t("در حال نصب…") : state === "failed" ? t("دوباره امتحان کن") : update.manual ? t("کپی دستور آپدیت") : t("آپدیت")}
             </button>
-            <Dialog.Close className="press rounded-xl px-4 py-2 text-sm hover:bg-muted">{t("بعداً")}</Dialog.Close>
+            <Dialog.Close onClick={() => notices.update && closeNotice(notices.update)} className="press rounded-xl px-4 py-2 text-sm hover:bg-muted" title={t("تا دو ساعت دیگر نشان داده نمی‌شود")}>{t("بعداً")}</Dialog.Close>
           </div>
         </Dialog.Content>
       </Dialog.Portal>

@@ -265,6 +265,14 @@ export function OneList({ chats, archived, groups = [], looseAt = null, loading 
         <ListStatus loading={loading && !chats.length} failed={failed} onRetry={onRetry} empty={!prepared.own.length && !prepared.elsewhere?.length} compact>
           <p className="px-3 py-6 text-center text-sm text-muted-foreground">{t("گفتگویی نیست.")}</p>
         </ListStatus>
+        {/* The archive in one step at the end of the list too (owner 2026-12-22: «بایگانی کجا رفته؟»); the
+            filter menu keeps its own item. */}
+        {!showArchived && archived.length > 0 ? (
+          <button type="button" onClick={() => setShowArchived(true)} className="kc-list-row mt-2 w-full text-xs !text-[var(--kc-muted)]" data-archive-row>
+            <Archive className="size-3.5 shrink-0" aria-hidden />
+            <span className="truncate">{t("بایگانی ({length})", { length: num(archived.length) })}</span>
+          </button>
+        ) : null}
         {showArchived && list.length > 0 ? (
           <button type="button" onClick={() => deleteAllArchived(list.map((c) => c.id))} className="kc-list-row mt-2 w-full text-xs !text-[var(--kc-muted)]">
             <Trash2 className="size-3.5" />

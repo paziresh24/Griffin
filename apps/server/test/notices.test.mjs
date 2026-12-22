@@ -197,7 +197,7 @@ test("roles: a member gets none of the install's items; an admin gets them; each
     const m = await read(member);
     assert.deepEqual(ids(m.items), []);
     assert.equal(m.update, null);
-    // «بعداً» on the release (three days), ✕ on a messenger: the owner's only.
+    // «بعداً» on the release (two hours), ✕ on a messenger: the owner's only.
     await json(owner, "/api/notices/update/later");
     await json(owner, "/api/notices/integration:tg/dismiss");
     assert.equal((await read(owner)).update, null);
@@ -252,5 +252,23 @@ test("a close in one tab reaches every other open page at once (/api/stream «no
     ac.abort();
     store.close();
     fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("the release's ✕ hides it for two hours (every tab), then it comes back while it still waits", async () => {
+  const clock = { t: NOW };
+  const { as, done } = setup({ update: () => ({ available: { commit: "abc" } }) }, { clock });
+  try {
+    const owner = as(null);
+    const read = async () => (await owner.request("/api/notices")).json();
+    const closed = await (await json(owner, "/api/notices/update/dismiss")).json();
+    assert.equal(closed.update, null);
+    assert.equal(closed.dismissed.update.until, NOW + 2 * 60 * 60_000, "the answer carries when it comes back");
+    clock.t = NOW + 2 * 60 * 60_000 - 1;
+    assert.equal((await read()).update, null, "still hidden just before two hours");
+    clock.t = NOW + 2 * 60 * 60_000 + 1;
+    assert.equal((await read()).update?.v, "abc", "back after two hours");
+  } finally {
+    done();
   }
 });

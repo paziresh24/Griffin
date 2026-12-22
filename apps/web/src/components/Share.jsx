@@ -1,34 +1,128 @@
-import { useEffect, useRef, useState } from "react";
-import { Popover } from "radix-ui";
-import { AnimatePresence, motion } from "motion/react";
-import { Check, Copy, Download, Globe, Link2, Loader2, Lock, Search, Send, Share2, UserLock, X } from "lucide-react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { Accordion, Popover } from "radix-ui";
+import { Check, ChevronDown, Copy, Download, FileDown, Globe, Link2, Loader2, Search, Send, Share2, Users, X } from "lucide-react";
 import { toast } from "sonner";
 import { api } from "../api.js";
 import { BRAND } from "../brand.js";
 import { isRtl, locale, num, t } from "../i18n.js";
 import { downloadChatMarkdown } from "../chat-export.js";
+import { telegramLine } from "../share-lines.js";
 import { TeamSharePanel } from "./TeamShare.jsx";
+import { Help } from "./SettingsParts.jsx";
+import { Button, IconButton } from "./form.jsx";
 import { afterRefusal, confirmMatches, failedInviteNotes, needsConfirm, sourceLabel } from "../share-confirm.js";
 
 export function shareUrl(token) {
   return `${window.location.origin}/#/s/${token}`;
 }
 
-// Sharing one chat. First choice: privately with one person — the invite and a code go to their
-// Telegram from the owner's account; they read live and leave notes, never drive the agent.
-// Shown only when the server's PRIVATE_SHARE switch is on.
-// Second: a public read-only link — anyone with it sees the whole conversation, including tool
-// output, files and charts of this chat; revoking kills the link.
+// Sharing one chat, as a short list of sections (owner 2026-12-22: «این منوی شیر رو چند بخشی کن و لیستی»):
+// each row says its state in one line and opens in place. «تیم» only when the install has someone besides
+// the owner; «تلگرام» (privately with one person: the invite and a code go to their Telegram from the
+// owner's account; they read live and leave notes) only with the server's PRIVATE_SHARE switch, or shares
+// left from when it was on; «لینک عمومی» (anyone with it sees the whole conversation, tool output, files
+// and charts included; revoking kills the link); «دانلود مارک‌داون» saves the chat as one .md file.
+// Every section stays mounted (closed ones hidden) so its row can say its state before it is opened.
 export function SharePanel({ chatId, privateShare = false }) {
+  const [lines, setLines] = useState({}); // section → its one-line state; null hides the row, undefined: still reading
+  const [open, setOpen] = useState("");
+  const [saving, setSaving] = useState(false);
+  const report = useCallback((id, line) => setLines((all) => (all[id] === line ? all : { ...all, [id]: line })), []);
+  const onTeam = useCallback((line) => report("team", line), [report]);
+  const onTelegram = useCallback((line) => report("telegram", line), [report]);
+  const onLink = useCallback((line) => report("link", line), [report]);
+
+  // «دانلود مارک‌داون»: the whole timeline (not only the page held in the open chat) as a .md file.
+  const exportMd = async () => {
+    setSaving(true);
+    try {
+      const [{ chat }, tl] = await Promise.all([api(`/api/chats/${chatId}`), api(`/api/chats/${chatId}/timeline`)]);
+      // The timeline route answers { timeline: { messages, … }, rev } (an older build, the timeline itself).
+      const messages = tl?.timeline?.messages || tl?.messages || [];
+      if (!messages.length) throw new Error(t("گفتگو پیامی ندارد"));
+      downloadChatMarkdown(chat?.title, messages);
+    } catch (error) {
+      toast.error(t("خطا: {message}", { message: error.message }));
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  if (!chatId) return null;
+  return (
+    <Accordion.Root type="single" collapsible value={open} onValueChange={setOpen} dir={isRtl ? "rtl" : "ltr"} className="text-sm">
+      <ShareRow id="team" icon={Users} title={t("تیم")} line={lines.team}>
+        <TeamSharePanel chatId={chatId} onState={onTeam} />
+      </ShareRow>
+      <ShareRow id="telegram" icon={Send} title={t("تلگرام")} line={lines.telegram}>
+        <PrivateShares chatId={chatId} canInvite={privateShare} onState={onTelegram} />
+      </ShareRow>
+      <ShareRow id="link" icon={Globe} title={t("لینک عمومی")} line={lines.link}>
+        <PublicLink chatId={chatId} onState={onLink} />
+      </ShareRow>
+      <button type="button" disabled={saving} onClick={exportMd} className={ROW} data-share-row="markdown">
+        <RowIcon icon={FileDown} />
+        <RowText title={t("دانلود مارک‌داون")} line={{ text: t("همهٔ پیام‌ها در یک فایل متنی") }} />
+        {saving ? <Loader2 className="size-4 shrink-0 animate-spin text-muted-foreground" aria-hidden /> : <Download className="size-4 shrink-0 text-muted-foreground" aria-hidden />}
+      </button>
+    </Accordion.Root>
+  );
+}
+
+const ROW = "press flex min-h-14 w-full items-center gap-3 rounded-lg px-2 py-2 text-start transition-colors hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/30 disabled:opacity-60";
+const RowIcon = ({ icon: Icon, on = false }) => (
+  <span className={`flex size-8 shrink-0 items-center justify-center rounded-lg ${on ? "bg-primary/15 text-primary" : "bg-muted text-muted-foreground"}`} aria-hidden>
+    <Icon className="size-4" />
+  </span>
+);
+const RowText = ({ title, line }) => (
+  <span className="min-w-0 flex-1">
+    <span className="block font-medium">{title}</span>
+    {line === undefined ? <span className="mt-1 block h-3 w-24 animate-pulse rounded bg-muted" aria-hidden /> : line ? <span className="block truncate text-xs text-muted-foreground">{line.text}</span> : null}
+  </span>
+);
+
+// One section: a row that opens in place. line: { text, on } from the section itself; null: not offered here.
+function ShareRow({ id, icon, title, line, children }) {
+  return (
+    <Accordion.Item value={id} hidden={line === null} className="rounded-lg data-[state=open]:bg-muted/40">
+      <Accordion.Header asChild>
+        <div>
+          <Accordion.Trigger className={`${ROW} group data-[state=open]:hover:bg-transparent`} data-share-row={id}>
+            <RowIcon icon={icon} on={Boolean(line?.on)} />
+            <RowText title={title} line={line} />
+            <ChevronDown className="size-4 shrink-0 text-muted-foreground transition-transform group-data-[state=open]:rotate-180 motion-reduce:transition-none" aria-hidden />
+          </Accordion.Trigger>
+        </div>
+      </Accordion.Header>
+      <Accordion.Content forceMount className="px-2 pb-3 data-[state=closed]:hidden">{children}</Accordion.Content>
+    </Accordion.Item>
+  );
+}
+
+// The public read-only link: make it (copied at once), copy it, turn it off.
+function PublicLink({ chatId, onState }) {
   const [share, setShare] = useState(undefined);
   const [busy, setBusy] = useState(false);
   const [copied, setCopied] = useState(false);
 
   useEffect(() => {
-    if (!chatId) return;
     api(`/api/chats/${chatId}/share`).then((r) => setShare(r.share), () => setShare(null));
   }, [chatId]);
+  useEffect(() => {
+    if (share !== undefined) onState(share ? { text: t("روشن · هر کس لینک را دارد، بدون ورود می‌بیند"), on: true } : { text: t("خاموش") });
+  }, [share, onState]);
 
+  const copy = async (token) => {
+    try {
+      await navigator.clipboard.writeText(shareUrl(token));
+      setCopied(true);
+      setTimeout(() => setCopied(false), 1600);
+      toast.success(t("لینک کپی شد"));
+    } catch {
+      // clipboard blocked (e.g. plain HTTP): the link is visible in the field to copy by hand
+    }
+  };
   const act = async (method) => {
     setBusy(true);
     try {
@@ -43,77 +137,26 @@ export function SharePanel({ chatId, privateShare = false }) {
     }
   };
 
-  const copy = async (token) => {
-    try {
-      await navigator.clipboard.writeText(shareUrl(token));
-      setCopied(true);
-      setTimeout(() => setCopied(false), 1600);
-      toast.success(t("لینک کپی شد"));
-    } catch {
-      // clipboard blocked (e.g. plain HTTP): the link is visible in the field to copy by hand
-    }
-  };
-
-  // «دانلود به‌صورت Markdown»: the whole timeline (not only the page held in the open chat) as a .md file.
-  const exportMd = async () => {
-    setBusy(true);
-    try {
-      const [{ chat }, tl] = await Promise.all([api(`/api/chats/${chatId}`), api(`/api/chats/${chatId}/timeline`)]);
-      // The timeline route answers { timeline: { messages, … }, rev } (an older build, the timeline itself).
-      const messages = tl?.timeline?.messages || tl?.messages || [];
-      if (!messages.length) throw new Error(t("گفتگو پیامی ندارد"));
-      downloadChatMarkdown(chat?.title, messages);
-    } catch (error) {
-      toast.error(t("خطا: {message}", { message: error.message }));
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  if (!chatId) return null;
-  return (
-    <div className="text-sm">
-      <TeamSharePanel chatId={chatId} />
-      <PrivateShares chatId={chatId} canInvite={privateShare} />
-      <div className="flex items-center gap-2">
-        <span className={`flex size-8 items-center justify-center rounded-lg ${share ? "bg-primary/15 text-primary" : "bg-muted text-muted-foreground"}`}>
-          {share ? <Globe className="size-4" /> : <Lock className="size-4" />}
-        </span>
-        <div className="min-w-0">
-          <p className="font-medium">{share ? t("با لینک عمومی قابل مشاهده است") : privateShare ? t("لینک عمومی") : t("خصوصی")}</p>
-          <p className="text-xs text-muted-foreground">{share ? t("هر کس لینک را دارد، بدون ورود می‌بیند") : privateShare ? t("هر کس لینک را داشته باشد، بدون ورود می‌بیند") : t("فقط شما بعد از ورود می‌بینید")}</p>
-        </div>
+  const help = <Help title={t("لینک عمومی")}><p>{t("هر کس لینک را داشته باشد، بدون ورود می‌بیند")}</p><p>{t("خروجی ابزارها، فایل‌ها و نمودارهای همین گفتگو هم دیده می‌شوند؛ پیام‌های بعدی هم در لینک می‌آیند.")}</p></Help>;
+  if (share === undefined) return <Loader2 className="size-4 animate-spin text-muted-foreground" />;
+  return share ? (
+    <div className="space-y-2">
+      <div className="flex items-center gap-1 rounded-lg border bg-background p-1">
+        <Link2 className="ms-1.5 size-3.5 shrink-0 text-muted-foreground" aria-hidden />
+        <input readOnly value={shareUrl(share.token)} onFocus={(e) => e.target.select()} aria-label={t("لینک عمومی")} className="ltr min-w-0 flex-1 bg-transparent px-1 font-mono text-xs outline-none" />
+        <IconButton label={t("کپی")} onClick={() => copy(share.token)} className="sm:size-7">
+          {copied ? <Check className="size-3.5 text-ok" /> : <Copy className="size-3.5" />}
+        </IconButton>
       </div>
-      <AnimatePresence initial={false}>
-        {share ? (
-          <motion.div key="link" initial={{ height: 0, opacity: 0 }} animate={{ height: "auto", opacity: 1 }} exit={{ height: 0, opacity: 0 }} className="overflow-hidden">
-            <div className="mt-3 flex items-center gap-1 rounded-lg border bg-background p-1">
-              <Link2 className="ms-1.5 size-3.5 shrink-0 text-muted-foreground" />
-              <input readOnly value={shareUrl(share.token)} onFocus={(e) => e.target.select()} className="ltr min-w-0 flex-1 bg-transparent px-1 font-mono text-xs outline-none" />
-              <button type="button" onClick={() => copy(share.token)} className="press flex size-7 items-center justify-center rounded-md hover:bg-muted" aria-label={t("کپی")}>
-                {copied ? <Check className="size-3.5 text-ok" /> : <Copy className="size-3.5" />}
-              </button>
-            </div>
-          </motion.div>
-        ) : null}
-      </AnimatePresence>
-      <p className="mt-3 text-xs leading-5 text-muted-foreground">
-        {t("خروجی ابزارها، فایل‌ها و نمودارهای همین گفتگو هم دیده می‌شوند؛ پیام‌های بعدی هم در لینک می‌آیند.")}
-      </p>
-      <div className="mt-3 flex justify-end gap-2">
-        <button type="button" disabled={busy} onClick={exportMd} className="press me-auto flex items-center gap-1.5 rounded-lg border px-3 py-1.5 hover:bg-muted disabled:opacity-50">
-          <Download className="size-3.5" /> {t("دانلود Markdown")}
-        </button>
-        {share === undefined ? <Loader2 className="size-4 animate-spin text-muted-foreground" /> : share ? (
-          <button type="button" disabled={busy} onClick={() => act("DELETE")} className="press rounded-lg px-3 py-1.5 text-bad hover:bg-bad/10 disabled:opacity-50">
-            {t("غیرفعال کردن لینک")}
-          </button>
-        ) : (
-          <button type="button" disabled={busy} onClick={() => act("POST")} className="press flex items-center gap-1.5 rounded-lg bg-primary px-3 py-1.5 font-medium text-primary-foreground disabled:opacity-50">
-            {busy ? <Loader2 className="size-3.5 animate-spin" /> : <Globe className="size-3.5" />} {t("ساخت لینک عمومی")}
-          </button>
-        )}
+      <div className="flex items-center gap-1">
+        {help}
+        <Button variant="danger" size="sm" disabled={busy} onClick={() => act("DELETE")} className="ms-auto">{t("غیرفعال کردن لینک")}</Button>
       </div>
+    </div>
+  ) : (
+    <div className="flex items-center gap-1">
+      {help}
+      <Button variant="primary" size="sm" icon={Globe} busy={busy} onClick={() => act("POST")} className="ms-auto">{t("ساخت لینک عمومی")}</Button>
     </div>
   );
 }
@@ -129,7 +172,7 @@ export function ShareButton({ chatId, privateShare = false }) {
         </button>
       </Popover.Trigger>
       <Popover.Portal>
-        <Popover.Content align="end" sideOffset={8} className="pop z-50 w-80 max-w-[calc(100vw-1rem)] rounded-xl border bg-card p-3 text-sm shadow-xl">
+        <Popover.Content align="end" sideOffset={8} className="pop z-50 w-80 max-w-[calc(100vw-1rem)] scrollbar-thin overflow-y-auto rounded-xl border bg-card p-1.5 text-sm shadow-xl" collisionPadding={8} style={{ maxHeight: "var(--radix-popover-content-available-height)" }}>
           {open ? <SharePanel chatId={chatId} privateShare={privateShare} /> : null}
         </Popover.Content>
       </Popover.Portal>
@@ -143,7 +186,7 @@ const when = (iso) => (iso ? new Date(iso).toLocaleString(locale, { dateStyle: "
 // Private shares of this chat: invite one person by their Telegram, see who opened it, close it.
 // canInvite: the PRIVATE_SHARE switch. Off, nothing shows — unless shares made while it was on are
 // left, which can still be closed here (off pauses them; it does not close them).
-function PrivateShares({ chatId, canInvite }) {
+function PrivateShares({ chatId, canInvite, onState }) {
   const [shares, setShares] = useState(undefined);
   const [telegram, setTelegram] = useState(true);
   const [query, setQuery] = useState("");
@@ -217,24 +260,19 @@ function PrivateShares({ chatId, canInvite }) {
     }
   };
 
+  useEffect(() => {
+    if (shares !== undefined) onState(telegramLine(shares, canInvite, telegram));
+  }, [shares, canInvite, telegram, onState]);
+
   if (!canInvite && !shares?.length) return null;
   return (
-    <div className="mb-3 border-b pb-3">
-      <div className="flex items-center gap-2">
-        <span className="flex size-8 items-center justify-center rounded-lg bg-primary/15 text-primary">
-          <UserLock className="size-4" />
-        </span>
-        <div className="min-w-0">
-          <p className="font-medium">{t("اشتراکِ خصوصی با یک نفر")}</p>
-          <p className="text-xs text-muted-foreground">{t("فقط او، روی دستگاه خودش؛ می‌خواند و یادداشت می‌گذارد")}</p>
-        </div>
-      </div>
+    <div>
       {shares === undefined ? (
-        <Loader2 className="mt-3 size-4 animate-spin text-muted-foreground" />
+        <Loader2 className="size-4 animate-spin text-muted-foreground" />
       ) : (
         <>
           {shares.length ? (
-            <ul className="mt-3 space-y-1.5">
+            <ul className="space-y-1.5">
               {shares.map((s) => (
                 <li key={s.token} className="flex items-center gap-2 rounded-lg border bg-background px-2 py-1.5">
                   <div className="min-w-0 flex-1">
@@ -243,15 +281,15 @@ function PrivateShares({ chatId, canInvite }) {
                       {s.state === "active" ? t("باز کرده · {n} بار · آخرین بار {when}", { n: fa(s.views), when: when(s.lastSeenAt || s.claimedAt) }) : t("دعوت رفته؛ هنوز باز نکرده")}
                     </p>
                   </div>
-                  <button type="button" onClick={() => close(s.token, s.grantee)} className="press flex size-7 items-center justify-center rounded-md text-bad hover:bg-bad/10" aria-label={t("بستن دسترسی")} title={t("بستن دسترسی")}>
+                  <IconButton label={t("بستن دسترسی")} tone="danger" onClick={() => close(s.token, s.grantee)} className="sm:size-7">
                     <X className="size-3.5" />
-                  </button>
+                  </IconButton>
                 </li>
               ))}
             </ul>
           ) : null}
           {!canInvite ? null : telegram ? (
-            <form onSubmit={invite} className="mt-3">
+            <form onSubmit={invite} className={shares.length ? "mt-2" : ""}>
               {picked ? (
                 <div className="flex items-center gap-1 rounded-lg border bg-background p-1">
                   <span className="flex min-w-0 flex-1 items-center gap-1.5 px-1.5">
@@ -313,7 +351,7 @@ function PrivateShares({ chatId, canInvite }) {
               )}
             </form>
           ) : (
-            <p className="mt-3 text-xs leading-5 text-muted-foreground">{t("برای اشتراکِ خصوصی، اول تلگرامِ خودتان را از تنظیمات به {name} وصل کنید.", { name: BRAND.name })}</p>
+            <p className="text-xs leading-5 text-muted-foreground">{t("برای اشتراکِ خصوصی، اول تلگرامِ خودتان را از تنظیمات به {name} وصل کنید.", { name: BRAND.name })}</p>
           )}
         </>
       )}

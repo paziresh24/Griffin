@@ -536,6 +536,14 @@ function TabList({ section, chats, archived, groups, looseAt, loading, failed, o
               ) : null}
             </div>
           </ListStatus>
+          {/* The archive in one step at the end of the list too (owner 2026-12-22: «بایگانی کجا رفته؟»); the
+              filter menu keeps its own item. */}
+          {!showArchived && archivedHere.length > 0 ? (
+            <button type="button" onClick={() => setShowArchived(true)} className="mt-2 flex w-full items-center gap-2 rounded-lg px-3 py-2 text-xs text-muted-foreground hover:bg-muted hover:text-foreground pointer-coarse:min-h-11" data-archive-row>
+              <Archive className="size-3.5 shrink-0" aria-hidden />
+              <span className="truncate">{t("بایگانی ({length})", { length: num(archivedHere.length) })}</span>
+            </button>
+          ) : null}
           {showArchived && archivedHere.length > 0 ? (
             <button
               type="button"
