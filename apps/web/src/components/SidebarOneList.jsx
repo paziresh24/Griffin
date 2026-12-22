@@ -428,7 +428,7 @@ export function UserMenu({ onNavigate }) {
             align="start"
             sideOffset={8}
             avoidCollisions={false}
-            className="kc-menu pop z-50 w-[var(--radix-popover-trigger-width)] shadow-lg"
+            className="kc-menu pop z-50 w-[max(var(--radix-popover-trigger-width),16rem)] shadow-lg"
           >
             {/* «جای بخش‌ها: منوی کاربر»: the sections first (SectionNav.jsx); nothing otherwise. */}
             <SectionMenuItems onPick={() => { setOpen(false); onNavigate?.(); }} rowClass="kc-row" iconClass="size-4 kc-muted" />
@@ -456,7 +456,7 @@ function MenuRow({ icon: Icon, label, hint = null, onClick, warn = false }) {
   return (
     <button type="button" onClick={onClick} className="kc-row">
       <Icon className="size-4 kc-muted" />
-      <span>{label}</span>
+      <span className="text-start">{label}</span>
       {hint ? <span className="ms-auto text-xs kc-muted" lang={hint === "English" ? "en" : "fa"}>{hint}</span> : null}
       {warn ? <span className="ms-auto size-2 rounded-full bg-warn" aria-hidden /> : null}
     </button>
