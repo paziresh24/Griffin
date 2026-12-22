@@ -188,7 +188,7 @@ test("GET /api/chats/:id/context: the last run's prompt tokens over the window",
   store.appendEvent(chat.id, runId, "usage", { inputTokens: 50_000, outputTokens: 10 });
   store.appendEvent(chat.id, runId, "run.finished", { status: "finished" });
   const got = await (await app.request(`/api/chats/${chat.id}/context`)).json();
-  const { categories, compactAt, estimated, ...gauge } = got;
+  const { categories, compactAt, estimated, provider, ...gauge } = got;
   assert.deepEqual(gauge, { available: true, used: 50_000, window: 1_000_000, percent: 5, model: "sonnet" });
   // No breakdown of what was sent and no compaction known: all of it is messages, the rest is free.
   assert.deepEqual([compactAt, estimated], [null, true]);
@@ -210,6 +210,7 @@ test("GET /api/chats/:id/context: every engine gets the /context breakdown, esti
   const got = await (await app.request(`/api/chats/${chat.id}/context`)).json();
   const rows = Object.fromEntries(got.categories.map((c) => [c.key, c.tokens]));
   assert.equal(got.estimated, true);
+  assert.equal(got.provider, "openai", "the account the last turn ran on: the composer's usage ring follows it");
   assert.equal(got.compactAt, 130_000);
   // 50k of what Griffin sends; the engine counted 80k, so 30k are messages. Above 130k is the reserve.
   assert.deepEqual(rows, { messages: 30_000, system_prompt: 20_000, system_tools: 15_000, mcp_tools: 0, skills: 3_000, memory: 12_000, agents: 0, autocompact_buffer: 70_000, free: 50_000 });
@@ -268,7 +269,7 @@ test("GET /api/chats/:id/context: a model switch moves the window at once, bigge
   store.appendEvent(chat.id, runId, "usage", { inputTokens: 100_000, outputTokens: 10 });
   store.appendEvent(chat.id, runId, "run.finished", { status: "finished" });
   const gauge = async () => {
-    const { categories: _rows, compactAt: _at, estimated: _est, ...got } = await (await app.request(`/api/chats/${chat.id}/context`)).json();
+    const { categories: _rows, compactAt: _at, estimated: _est, provider: _provider, ...got } = await (await app.request(`/api/chats/${chat.id}/context`)).json();
     return got;
   };
   assert.deepEqual(await gauge(), { available: true, used: 100_000, window: 128_000, percent: 78, model: "deepseek-chat" });

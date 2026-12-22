@@ -317,12 +317,7 @@ button.kc-chip:hover, .kc-chip[data-state="open"] { color: var(--kc-text); backg
 /* `.kc-icon-btn` is unlayered, so it beat Tailwind's `md:hidden` and the phone menu button showed on desktop. */
 @media (min-width: 48rem) { .kc-icon-btn.md\:hidden { display: none; } }
 
-/* Usage popover (composer status ring → context window + plan limits), like the desktop app. */
-.kc-usage-trigger { display: inline-flex; height: 24px; flex-shrink: 0; align-items: center; justify-content: center; gap: 4px; padding: 0 7px; border-radius: 999px; font-size: 11px; }
-.kc-usage-trigger:hover { background: var(--kc-chip); }
-.kc-usage-ring { width: 15px; height: 15px; transform: rotate(-90deg); fill: none; stroke-width: 2; }
-.kc-usage-ring circle { stroke: color-mix(in srgb, var(--kc-muted) 45%, transparent); }
-.kc-usage-ring circle[data-fill] { stroke: var(--kc-accent); stroke-linecap: round; }
+/* Usage popover (the server's resources), like the desktop app. */
 .kc-usage { width: min(20rem, calc(100vw - 32px)); padding: 12px 14px; font-size: 13px; }
 .kc-usage section { display: flex; flex-direction: column; gap: 6px; padding: 2px 0; }
 .kc-usage .kc-divider { margin: 10px 0; }
@@ -335,8 +330,6 @@ button.kc-chip:hover, .kc-chip[data-state="open"] { color: var(--kc-text); backg
  * segmented context bar keeps its per-kind colours — level applies to the plain fill bars. */
 .kc-usage-bar:not(.kc-usage-seg)[data-level="warn"] > span { background: var(--kc-warn); }
 .kc-usage-bar:not(.kc-usage-seg)[data-level="danger"] > span { background: var(--kc-bad); }
-.kc-usage-ring[data-level="warn"] circle[data-fill] { stroke: var(--kc-warn); }
-.kc-usage-ring[data-level="danger"] circle[data-fill] { stroke: var(--kc-bad); }
 .kc-usage-seg { gap: 2px; background: transparent; }
 .kc-usage-seg > span { border-radius: 1px; }
 :is(.kc-usage-seg > span, .kc-usage-legend i)[data-kind="messages"] { background: var(--kc-accent); }

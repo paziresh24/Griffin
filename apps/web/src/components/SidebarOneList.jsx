@@ -29,6 +29,7 @@ import { isRtl, locale, num, t } from "../i18n.js";
 import { inboxRow } from "../shell-parts.js";
 import { askAlert, askConfirm, askPrompt } from "../dialog.jsx";
 import { runAction } from "../action.js";
+import { UsageChip } from "./ComposerStats.jsx";
 
 // The sidebar's one list (flag «یک فهرست برای همه», ui-prefs.js), drawn inside the one Sidebar
 // (Sidebar.jsx gives the header, the sections and the footer). The list holds the owner's own chats,
@@ -445,6 +446,7 @@ export function UserMenu({ onNavigate }) {
           </Popover.Content>
         </Popover.Portal>
       </Popover.Root>
+      <UsageChip onNavigate={onNavigate} />
       {member ? null : <FeedbackBarButton className="kc-icon-btn !size-11" />}
     </div>
   );

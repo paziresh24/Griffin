@@ -482,15 +482,7 @@ body {
 @keyframes flash { 0%, 40% { box-shadow: 0 0 0 3px color-mix(in srgb, var(--primary) 55%, transparent); } 100% { box-shadow: 0 0 0 3px transparent; } }
 @media (prefers-reduced-motion: reduce) { .flash { animation: none; outline: 2px solid var(--primary); } }
 
-/* The composer-bar readouts (ComposerStats.jsx): the server's resources as two
-   or three tiny bars with their percents, and a ring for the context window; their popovers. */
-.kc-usage-trigger { display: inline-flex; flex-shrink: 0; align-items: center; justify-content: center; height: 26px; padding: 0 7px; border-radius: 999px; }
-.kc-usage-trigger:hover, .kc-usage-trigger[data-state="open"] { background: var(--kc-chip, var(--muted)); }
-.kc-usage-ring { width: 15px; height: 15px; transform: rotate(-90deg); fill: none; stroke-width: 2; }
-.kc-usage-ring circle { stroke: color-mix(in srgb, var(--muted-foreground) 45%, transparent); transition: stroke-dasharray 400ms cubic-bezier(0.2, 0, 0, 1); }
-.kc-usage-ring circle[data-fill] { stroke: var(--ok); stroke-linecap: round; }
-.kc-usage-ring[data-level="warn"] circle[data-fill] { stroke: var(--warn); }
-.kc-usage-ring[data-level="danger"] circle[data-fill] { stroke: var(--bad); }
+/* The server's resources (ComposerStats.jsx HostDetails): tiny bars with their percents. */
 .kc-usage { width: min(20rem, calc(100vw - 32px)); padding: 12px 14px; font-size: 13px; }
 .kc-usage section { display: flex; flex-direction: column; gap: 6px; }
 .kc-usage-title { font-weight: 600; }
@@ -504,11 +496,101 @@ body {
 .kc-usage-big { font-size: 18px; font-weight: 600; font-variant-numeric: tabular-nums; line-height: 1; }
 .kc-usage-engine { display: flex; flex-direction: column; gap: 2px; padding-top: 4px; }
 .kc-usage-engine + .kc-usage-engine { margin-top: 6px; padding-top: 8px; border-top: 1px dashed var(--border); }
-/* A plan window past 60% shows beside the ring, before anyone opens it. */
-.kc-usage-dot { width: 6px; height: 6px; border-radius: 999px; background: var(--warn); }
-.kc-usage-dot[data-level="danger"] { background: var(--bad); }
 /* Gauges are status colours (host-health.js), never the palette's --primary. */
 .kc-note { color: var(--muted-foreground); font-size: 12px; line-height: 1.5; }
+
+/* The composer's context bar and usage ring, the sidebar's usage chip (ComposerStats.jsx; owner
+   2026-12-22, direction A). warn/bad are fill colours: text and thin lines take the darker step in
+   light (4.5:1 text, 3:1 lines). The bar is one neutral tone (the warn colour only near the limit); the
+   colours live in the breakdown. Tracks are --line-strong (3:1 against the surface). */
+:root { --warn-text: oklch(0.52 0.13 65); --bad-text: oklch(0.52 0.2 25); --line-strong: oklch(0.64 0.012 255); --meter-fill: oklch(0.35 0.02 255); }
+.dark { --warn-text: var(--warn); --bad-text: var(--bad); --line-strong: oklch(0.58 0.015 255); --meter-fill: var(--foreground); }
+.kc-composer-usage { display: inline-flex; flex-shrink: 0; align-items: center; gap: 2px; }
+.kc-ctx, .kc-ring, .kc-uchip { display: inline-flex; flex-shrink: 0; align-items: center; color: var(--muted-foreground); border-radius: var(--r-sm); font-variant-numeric: tabular-nums; }
+.kc-ctx:hover, .kc-ctx[data-state="open"], .kc-ring:hover, .kc-ring[data-state="open"], .kc-uchip:hover, .kc-uchip[data-state="open"] { background: var(--muted); color: var(--foreground); }
+.kc-ctx { gap: 6px; height: 28px; padding: 0 8px; font-size: 12px; }
+.kc-ctx-mini { position: relative; display: block; width: 44px; height: 6px; overflow: hidden; border-radius: var(--r-pill); background: var(--line-strong); }
+.kc-ctx-mini > i { position: absolute; inset-block: 0; inset-inline-start: 0; border-radius: inherit; background: var(--meter-fill); transition: width 400ms cubic-bezier(0.2, 0, 0, 1); }
+.kc-ctx[data-near] .kc-ctx-mini > i { background: var(--warn-text); }
+.kc-ctx-lab { color: var(--warn-text); white-space: nowrap; }
+.kc-ring { gap: 4px; height: 28px; padding: 0 4px; font-size: 12px; }
+.kc-ring-dial { position: relative; display: block; width: 24px; height: 24px; }
+.kc-ring-dial > svg { display: block; width: 100%; height: 100%; transform: rotate(-90deg); fill: none; stroke-width: 2; }
+.kc-ring-dial circle { stroke: var(--line-strong); transition: stroke-dasharray 400ms cubic-bezier(0.2, 0, 0, 1); }
+.kc-ring-dial circle[data-fill] { stroke: var(--meter-fill); stroke-linecap: round; }
+.kc-ring[data-level="warn"] circle[data-fill] { stroke: var(--warn-text); }
+.kc-ring[data-level="bad"] circle[data-fill] { stroke: var(--bad); }
+.kc-ring-center { position: absolute; inset: 5.5px; display: flex; color: var(--foreground); }
+.kc-ring-badge { white-space: nowrap; }
+@media (pointer: coarse) {
+  .kc-ctx, .kc-ring { min-height: 44px; min-width: 44px; justify-content: center; }
+}
+/* A phone keeps the readouts on the bar's one line: a shorter bar, and near the limit the number alone. */
+@media (max-width: 767px) {
+  .kc-composer-usage { gap: 0; }
+  .kc-ctx { padding: 0 6px; }
+  .kc-ctx-mini { width: 32px; }
+  .kc-ctx[data-near] .kc-ctx-mini { display: none; }
+}
+/* «نوا»'s muted text is 3.6:1 in light: these small figures take a darker step (4.5:1). */
+[data-look="nova"] :is(.kc-win-reset, .kc-win-label, .kc-ctx-sub td, .kc-ctx-p, .kc-ctx-foot, .kc-ctx-of) { color: color-mix(in oklch, var(--foreground) 66%, transparent); }
+/* The phone sheet (NovaSheet) outside «نوا»: its bg-popover is a nova-only token, so it was see-through. */
+.g-nova-sheet { background: var(--card); color: var(--foreground); }
+/* The breakdown (popover on a desk, sheet on a phone). */
+.kc-ctx-panel { font-size: 13px; }
+.kc-ctx-head { display: flex; align-items: baseline; gap: 6px; margin-bottom: 8px; }
+.kc-ctx-head strong { font-size: 16px; font-weight: 600; font-variant-numeric: tabular-nums; }
+[data-near] > .kc-ctx-head strong { color: var(--warn-text); }
+.kc-ctx-of { margin-inline-start: auto; color: var(--muted-foreground); font-variant-numeric: tabular-nums; }
+.kc-ctx-seg { display: flex; gap: 1px; height: 8px; margin-bottom: 12px; overflow: hidden; border-radius: var(--r-pill); }
+.kc-ctx-seg > span { display: block; min-width: 2px; }
+:is(.kc-ctx-seg > span, .kc-ctx-dot)[data-key="messages"] { background: var(--series-0); }
+:is(.kc-ctx-seg > span, .kc-ctx-dot)[data-key="mcp_tools"] { background: var(--series-1); }
+:is(.kc-ctx-seg > span, .kc-ctx-dot)[data-key="system_tools"] { background: var(--series-3); }
+:is(.kc-ctx-seg > span, .kc-ctx-dot)[data-key="other"] { background: var(--meter-fill); }
+:is(.kc-ctx-seg > span, .kc-ctx-dot)[data-key="autocompact_buffer"] { background: repeating-linear-gradient(135deg, var(--meter-fill) 0 2px, transparent 2px 5px); }
+:is(.kc-ctx-seg > span, .kc-ctx-dot)[data-key="free"] { background: var(--muted); box-shadow: inset 0 0 0 1px var(--line-strong); }
+.kc-ctx-table { width: 100%; border-collapse: collapse; }
+.kc-ctx-table td { height: 26px; padding: 0; }
+.kc-ctx-n, .kc-ctx-p { text-align: end; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.kc-ctx-n { width: 64px; }
+.kc-ctx-p { width: 60px; color: var(--muted-foreground); }
+.kc-ctx-sub td { height: 22px; font-size: 12px; color: var(--muted-foreground); }
+.kc-ctx-sub td:first-child { padding-inline-start: 18px; }
+.kc-ctx-dot { display: inline-block; width: 10px; height: 10px; margin-inline-end: 8px; border-radius: 3px; vertical-align: -1px; }
+.kc-ctx-foot { position: sticky; bottom: 0; z-index: 1; display: flex; align-items: center; gap: 8px; margin-top: 12px; padding: 12px 16px; border-top: 1px solid var(--border); background: var(--card); font-size: 12px; color: var(--muted-foreground); }
+.kc-ctx-btn { display: inline-flex; flex-shrink: 0; align-items: center; gap: 4px; height: 32px; margin-inline-start: auto; padding: 0 12px; border: 1px solid var(--line-strong); border-radius: var(--r-sm); color: var(--foreground); }
+.kc-ctx-btn:hover:not(:disabled) { background: var(--muted); }
+.kc-ctx-btn:disabled { opacity: 0.5; }
+/* One engine's windows (the ring's panel, the chip's list). */
+.kc-eng { padding: 8px; font-size: 13px; }
+.kc-eng + .kc-eng { border-top: 1px solid var(--border); }
+.kc-eng-head { display: flex; min-width: 0; align-items: center; gap: 8px; margin-bottom: 4px; }
+.kc-eng-logo { width: 20px; height: 20px; border-radius: var(--r-xs); }
+.kc-win { display: grid; grid-template-columns: 56px 1fr 36px 88px; align-items: center; gap: 8px; min-height: 28px; font-size: 12px; }
+.kc-win-label { color: var(--muted-foreground); }
+.kc-win-meter { display: block; height: 4px; overflow: hidden; border-radius: var(--r-pill); background: var(--line-strong); }
+.kc-win-meter > i { display: block; height: 100%; border-radius: inherit; background: var(--meter-fill); }
+.kc-win[data-level="warn"] .kc-win-meter > i { background: var(--warn-text); }
+.kc-win[data-level="bad"] .kc-win-meter > i { background: var(--bad); }
+.kc-win-pct { text-align: end; font-variant-numeric: tabular-nums; }
+.kc-win[data-level="warn"] .kc-win-pct { color: var(--warn-text); }
+.kc-win[data-level="bad"] .kc-win-pct { color: var(--bad-text); }
+.kc-win-reset { font-size: 11px; color: var(--muted-foreground); white-space: nowrap; }
+.kc-eng-trouble { display: flex; align-items: center; gap: 8px; min-height: 28px; font-size: 12px; color: var(--bad-text); }
+.kc-pop-foot { display: flex; align-items: center; justify-content: space-between; gap: 4px; margin-top: 4px; padding: 4px 4px 0; border-top: 1px solid var(--border); }
+.kc-link { display: inline-flex; align-items: center; gap: 4px; min-height: 32px; padding: 0 8px; border-radius: var(--r-sm); font-size: 12px; color: var(--muted-foreground); }
+.kc-link:hover { background: var(--muted); color: var(--foreground); }
+.kc-eng-trouble .kc-link { color: var(--foreground); text-decoration: underline; text-underline-offset: 4px; }
+.kc-iconbtn { display: inline-flex; width: 28px; height: 28px; align-items: center; justify-content: center; border-radius: var(--r-sm); color: var(--muted-foreground); }
+.kc-iconbtn:hover { background: var(--muted); color: var(--foreground); }
+.kc-uchip { position: relative; gap: 6px; height: 44px; padding: 0 10px; font-size: 12px; }
+.kc-uchip[data-level="warn"] { color: var(--warn-text); }
+.kc-uchip[data-level="bad"] { color: var(--bad-text); }
+.kc-uchip-dot { position: absolute; top: 4px; inset-inline-end: 4px; width: 8px; height: 8px; border-radius: 50%; background: var(--bad); box-shadow: 0 0 0 2px var(--card); }
+@media (pointer: coarse) {
+  .kc-link, .kc-iconbtn, .kc-ctx-btn { min-height: 44px; min-width: 44px; justify-content: center; }
+}
 
 /* Effort panel (Controls.jsx EffortPanel), as in Claude: a quiet track that fills up to a white
    thumb, a dot for each level and a tick for the recommended one. --f (0–1, spring-driven) is the
@@ -596,6 +678,7 @@ body {
   .press, .pop, .pop[data-state="closed"], .overlay, .overlay[data-state="closed"], .msg-in, .g-send-state, .row-in, .g-banner-in, .g-page-in { animation: none; transition: none; }
   .composer-box textarea { transition: none; }
   .effort-thumb { transition: none; }
+  .kc-ctx-mini > i, .kc-ring-dial circle { transition: none; }
 }
 
 /* Every composer/assistant-ui button gets the same feel without touching each one. */
@@ -2397,28 +2480,6 @@ html[data-look] .g-repo-top:has([data-state="open"]) {
   font-weight: 400 !important;
   font-size: 12.5px !important;
   padding-inline: 6px !important;
-}
-[data-look="nova"] .g-nova-bar-ctx .kc-usage-trigger {
-  width: auto !important;
-  min-width: auto !important;
-  height: 28px !important;
-  padding: 0 7px !important;
-  gap: 5px !important;
-  border-radius: 8px !important;
-  display: inline-flex !important;
-  align-items: center !important;
-}
-[data-look="nova"] .g-nova-bar-ctx .kc-usage-ring {
-  width: 15px !important;
-  height: 15px !important;
-  flex-shrink: 0 !important;
-}
-[data-look="nova"] .g-nova-bar-ctx .kc-usage-trigger span {
-  width: auto !important;
-  font-size: 12px !important;
-  line-height: 1 !important;
-  font-variant-numeric: tabular-nums;
-  overflow: visible !important;
 }
 [data-look="nova"] .g-nova-hero-bar .g-nova-send {
   width: 30px !important;

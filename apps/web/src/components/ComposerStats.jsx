@@ -1,18 +1,21 @@
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { Popover } from "radix-ui";
-import { AlertCircle, ArrowUpLeft, RefreshCw } from "lucide-react";
+import { AlertCircle, Minimize2, RefreshCw } from "lucide-react";
 import { toast } from "sonner";
 import { api } from "../api.js";
 import { loadLevel } from "../host-health.js";
-import { EngineLogo, engineLogoId, engineIconSrc } from "./EngineLogo.jsx";
-import { isRtl, locale, num, t, tWindow } from "../i18n.js";
+import { EngineLogo } from "./EngineLogo.jsx";
+import { NovaSheet, useIsMobile } from "./NovaSheet.jsx";
+import { isRtl, num, t, tWindow } from "../i18n.js";
 import { clockLabel } from "../elapsed.js";
+import { allEngines, chatEngine, contextNear, contextRows, ringLevel } from "../usage-ring.js";
 
-// The server's live resources (GET /api/host) behind the sidebar's alert line (HostNotice), and the
-// composer's ring for the chat's context window with the plan limits behind it
-// (GET /api/chats/:id/context, GET /api/usage). There is no resources gauge in the composer: the
-// alerts say what matters.
-// Styles: .kc-usage-* in styles.css.
+// The server's live resources (GET /api/host) behind the sidebar's alert line (HostNotice); the
+// composer's context bar with its breakdown and the usage ring of the chat's engine
+// (GET /api/chats/:id/context, GET /api/usage); the sidebar's usage chip with every engine.
+// Owner 2026-12-22 (direction A of the prototype): «نواره هم میتونه کوتاه تر باشه، به جای درصد هم دایره
+// بزاریم که پر میشه … دایره وسطش لوگوی پروایدر باشه». Pure parts: usage-ring.js.
+// Styles: .kc-usage-*, .kc-ctx-*, .kc-ring-* in styles.css.
 
 const fa = (n) => num(Number(n || 0));
 const round1 = (n) => (Number.isFinite(n) ? Math.round(n * 10) / 10 : "—");
@@ -106,16 +109,6 @@ export function HostDetails({ host }) {
   );
 }
 
-function resetIn(at) {
-  const ms = new Date(at).getTime() - Date.now();
-  if (!at || !Number.isFinite(ms) || ms <= 0) return null;
-  const h = Math.floor(ms / 3_600_000);
-  const m = Math.round((ms % 3_600_000) / 60_000);
-  return h >= 24 ? t("{n} روز", { n: fa(Math.floor(h / 24)) }) : h ? t("{h} ساعت و {m} دقیقه", { h: fa(h), m: fa(m) }) : t("{n} دقیقه", { n: fa(m) });
-}
-const windowPercent = (w) => (w.percentage != null ? Math.round(Number(w.percentage)) : w.limit ? Math.round((Number(w.used) / Number(w.limit)) * 100) : null);
-const tokens = (n) => (n >= 1e6 ? `${round1(n / 1e6)}M` : n >= 1e3 ? `${Math.round(n / 1e3)}k` : String(n || 0));
-
 // The plan windows (GET /api/usage), one copy for every ring on the page: read when a ring first
 // shows and again every two minutes while the tab is visible, so a tap opens on numbers already
 // there (a colleague 2026-10-24: it only started reading once opened, and showed nothing quickly).
@@ -162,34 +155,335 @@ function subscribePlan(onChange) {
 }
 const usePlanState = () => useSyncExternalStore(subscribePlan, () => plan.snap, () => plan.snap);
 
-const planWindows = (usage) =>
-  (usage?.providers || []).flatMap((p) =>
-    (p.windows || []).map((w) => ({
-      ...w,
-      pct: windowPercent(w),
-      provider: p.id,
-      engine: p.label || p.id,
-      providerName: p.providerName || "",
-      logo: engineLogoId(p) || p.logo || p.plan || p.kind,
-      iconSrc: engineIconSrc(p),
-    })),
-  );
-// The fullest plan window, for the ring's tooltip and its second colour.
-const worstWindow = (windows) => windows.reduce((worst, w) => (w.pct != null && (!worst || w.pct > worst.pct) ? w : worst), null);
 
-// The ring: how full this chat's context window is, with its number beside it; the popover adds the
-// plan's windows, by engine.
-export function UsageRing({ chatId, running, provider = null, model = "" }) {
+function resetIn(at) {
+  const ms = new Date(at).getTime() - Date.now();
+  if (!at || !Number.isFinite(ms) || ms <= 0) return null;
+  const h = Math.round(ms / 3_600_000);
+  return h >= 24 ? t("{n} روز", { n: fa(Math.round(h / 24)) }) : h >= 1 ? t("{n} ساعت", { n: fa(h) }) : t("{n} دقیقه", { n: fa(Math.max(1, Math.round(ms / 60_000))) });
+}
+const go = (hash) => {
+  window.location.hash = hash;
+};
+// «۱۸۶ هزار», «۱ میلیون»: the header's sizes.
+const sizeWords = (n) => (Math.round(n / 1e3) >= 1e3 ? t("{n} میلیون", { n: num(round1(n / 1e6)) }) : t("{n} هزار", { n: fa(Math.round(n / 1e3)) }));
+const oneDecimal = (n) => num(n, { minimumFractionDigits: 1, maximumFractionDigits: 1 });
+
+// The composer's popovers open above the box, not over it: the readouts sit under the box (griffin) or inside
+// it (nova), so they anchor to the trigger's columns and the box's top edge. Outside a composer: the trigger.
+function useAboveComposer() {
+  const trigger = useRef(null);
+  const anchor = useRef({
+    getBoundingClientRect() {
+      const el = trigger.current;
+      if (!el) return new DOMRect();
+      const r = el.getBoundingClientRect();
+      const bar = el.closest(".g-composer-bar");
+      const box = el.closest(".composer-box") || (bar?.previousElementSibling?.classList.contains("composer-box") ? bar.previousElementSibling : null);
+      const top = box ? Math.min(r.top, box.getBoundingClientRect().top) : r.top;
+      return new DOMRect(r.left, top, r.width, r.bottom - top);
+    },
+  });
+  return [trigger, anchor];
+}
+
+// ── Context: the short bar and its breakdown ───────────────────────────────────────────────────
+
+const ROW_LABEL = {
+  messages: () => t("پیام‌ها"),
+  mcp_tools: () => t("ابزارهای MCP"),
+  system_tools: () => t("ابزارهای داخلی"),
+  other: () => t("سایر"),
+  system_prompt: () => t("دستور سیستم"),
+  skills: () => t("مهارت‌ها"),
+  memory: () => t("فایل‌های حافظه"),
+  agents: () => t("زیرایجنت‌ها"),
+  autocompact_buffer: () => t("ذخیرهٔ فشرده‌سازی"),
+  free: () => t("فضای آزاد"),
+};
+
+function ContextDetails({ chatId, ctx, running, onCompact }) {
+  if (!chatId) return <div className="kc-note p-4">{t("پس از اولین پیام نمایش داده می‌شود")}</div>;
+  if (!ctx)
+    return (
+      <div className="space-y-2 p-4" aria-busy="true">
+        <div className="h-4 w-32 animate-pulse rounded bg-muted" />
+        <div className="h-2 w-full animate-pulse rounded-full bg-muted" />
+      </div>
+    );
+  if (!ctx.available) return <div className="kc-note p-4">{t("پس از پیامِ بعدی نمایش داده می‌شود")}</div>;
+  const { main, segments } = contextRows(ctx.categories);
+  const window = Number(ctx.window) || 1;
+  const share = (n) => t("{n}٪", { n: oneDecimal((n / window) * 100) });
+  const approx = ctx.estimated ? "≈" : "";
+  const row = (r, sub = false) => (
+    <tr key={r.key} className={sub ? "kc-ctx-sub" : ""}>
+      <td>
+        {sub ? null : <span className="kc-ctx-dot" data-key={r.key} aria-hidden />}
+        {ROW_LABEL[r.key]()}
+      </td>
+      <td className="kc-ctx-n">{oneDecimal(r.tokens / 1e3)}</td>
+      <td className="kc-ctx-p">{share(r.tokens)}</td>
+    </tr>
+  );
+  return (
+    <>
+      <div className="px-4 pt-4" data-near={contextNear(ctx) ? "" : undefined}>
+        <div className="kc-ctx-head">
+          <strong>{approx}{t("{n}٪", { n: fa(ctx.percent) })}</strong>
+          <span className="text-muted-foreground">{t("پر")}</span>
+          <span className="kc-ctx-of">{t("{used} از {window}", { used: sizeWords(ctx.used), window: sizeWords(window) })}</span>
+        </div>
+        <div className="kc-ctx-seg" aria-hidden>
+          {segments.map((s) => (
+            <span key={s.key} data-key={s.key} style={{ flexGrow: s.tokens }} />
+          ))}
+        </div>
+        {ctx.compactAt ? <div className="kc-note mb-2">{t("فشرده‌سازی خودکار در {at}", { at: sizeWords(ctx.compactAt) })}</div> : null}
+        <table className="kc-ctx-table">
+          <caption className="sr-only">{t("ریز پنجرهٔ زمینه، به هزار توکن")}</caption>
+          <tbody>{main.flatMap((r) => [row(r), ...(r.parts || []).map((p) => row(p, true))])}</tbody>
+        </table>
+      </div>
+      <div className="kc-ctx-foot">
+        {ctx.estimated ? <span>{t("≈ تخمینی؛ این موتور عدد دقیق نمی‌دهد")}</span> : null}
+        <button
+          type="button"
+          disabled={running}
+          onClick={onCompact}
+          title={running ? t("بعد از تمام شدن کار") : t("گفتگو خلاصه می‌شود تا جای پنجرهٔ زمینه باز شود (/compact)")}
+          className="kc-ctx-btn press"
+        >
+          <Minimize2 className="size-3.5" aria-hidden />
+          {t("فشرده کن")}
+        </button>
+      </div>
+    </>
+  );
+}
+
+function ContextBar({ chatId, ctx, running }) {
   const [open, setOpen] = useState(false);
-  const [context, setContext] = useState(null);
-  const { data: usage, loading: planLoading, error: planError, at: planAt } = usePlanState();
+  const [triggerRef, anchorRef] = useAboveComposer();
+  const mobile = useIsMobile();
+  const has = Boolean(ctx?.available);
+  const pct = has ? Math.max(0, Math.min(100, Number(ctx.percent) || 0)) : 0;
+  const near = has && contextNear(ctx);
+  const label = has ? t("زمینهٔ این گفتگو: {n}٪ پر", { n: `${ctx.estimated ? "≈" : ""}${fa(pct)}` }) : t("زمینهٔ این گفتگو");
+  const compact = () => {
+    setOpen(false);
+    api(`/api/chats/${chatId}/messages`, { method: "POST", body: { text: "/compact", intent: "send" } })
+      .then(() => toast.success(t("خلاصه‌سازی گفتگو شروع شد")))
+      .catch((error) => toast.error(t("خلاصه‌سازی شروع نشد"), { description: String(error?.message || error) }));
+  };
+  const trigger = (
+    <button ref={triggerRef} type="button" className="kc-ctx press" data-near={near ? "" : undefined} aria-label={label} title={label} onClick={mobile ? () => setOpen(true) : undefined}>
+      <span className="kc-ctx-mini" aria-hidden>
+        {/* No fill until there is a reading: a chat switch must not animate up from 0. */}
+        {has ? <i style={{ width: `${pct}%` }} /> : null}
+      </span>
+      {near ? <span className="kc-ctx-lab">{ctx.estimated ? "≈" : ""}{t("{n}٪", { n: fa(pct) })}</span> : null}
+    </button>
+  );
+  const details = <ContextDetails chatId={chatId} ctx={ctx} running={running} onCompact={compact} />;
+  if (mobile)
+    return (
+      <>
+        {trigger}
+        <NovaSheet open={open} onOpenChange={setOpen} title={t("زمینهٔ این گفتگو")}>
+          <div className="kc-ctx-panel -mx-2 -mb-3.5">{details}</div>
+        </NovaSheet>
+      </>
+    );
+  return (
+    <Popover.Root open={open} onOpenChange={setOpen}>
+      <Popover.Anchor virtualRef={anchorRef} />
+      <Popover.Trigger asChild>{trigger}</Popover.Trigger>
+      <Popover.Portal>
+        <Popover.Content
+          side="top"
+          align="end"
+          sideOffset={8}
+          collisionPadding={16}
+          aria-label={t("زمینهٔ این گفتگو")}
+          className="g-menu pop kc-ctx-panel scrollbar-thin z-50 w-96 max-w-[calc(100vw-2rem)] overflow-y-auto overscroll-contain rounded-2xl border bg-card shadow-xl"
+          style={{ maxHeight: "min(36rem, var(--radix-popover-content-available-height))" }}
+          dir={isRtl ? "rtl" : "ltr"}
+        >
+          {details}
+        </Popover.Content>
+      </Popover.Portal>
+    </Popover.Root>
+  );
+}
+
+// ── Usage: the ring, one engine's windows, every engine ────────────────────────────────────────
+
+/** A small circle filling to `pct` with `center` (a logo, a mark) in its middle; `children` is the
+ *  panel it opens on hover (mouse) or tap. The source is the caller's: the chat's engine in public,
+ *  a G-Coin balance where an install has one. */
+export function UsageRing({ pct = null, center, label, children, badge = null }) {
+  const [open, setOpen] = useState(false);
+  const byHover = useRef(false);
+  const isOpen = useRef(open);
+  isOpen.current = open;
+  const timer = useRef(null);
+  useEffect(() => () => clearTimeout(timer.current), []);
+  // The mouse opens it on hover and closes it on leaving; a click pins it open until Escape or a click outside.
+  const hover = (next) => (e) => {
+    if (e.pointerType !== "mouse") return;
+    clearTimeout(timer.current);
+    timer.current = setTimeout(() => {
+      if (next ? isOpen.current : !byHover.current) return;
+      byHover.current = next;
+      setOpen(next);
+    }, next ? 150 : 250);
+  };
+  const [triggerRef, anchorRef] = useAboveComposer();
+  const level = ringLevel(pct);
+  const c = 2 * Math.PI * 10.5;
+  return (
+    <Popover.Root open={open} onOpenChange={(next) => ((byHover.current = false), setOpen(next))}>
+      <Popover.Anchor virtualRef={anchorRef} />
+      <Popover.Trigger asChild>
+        <button
+          ref={triggerRef}
+          type="button"
+          className="kc-ring press"
+          data-level={level}
+          aria-label={label}
+          onPointerEnter={hover(true)}
+          onPointerLeave={hover(false)}
+          // A click on a ring the pointer has already opened pins it (it would toggle it shut).
+          onClick={(e) => {
+            if (byHover.current) {
+              e.preventDefault();
+              byHover.current = false;
+            }
+          }}
+        >
+          <span className="kc-ring-dial">
+            <svg viewBox="0 0 24 24" aria-hidden>
+              <circle cx="12" cy="12" r="10.5" />
+              {pct != null ? <circle cx="12" cy="12" r="10.5" data-fill="" strokeDasharray={`${(Math.max(0, Math.min(100, pct)) / 100) * c} ${c}`} /> : null}
+            </svg>
+            <span className="kc-ring-center">{center}</span>
+          </span>
+          {badge != null ? <span className="kc-ring-badge">{badge}</span> : null}
+        </button>
+      </Popover.Trigger>
+      <Popover.Portal>
+        <Popover.Content
+          side="top"
+          align="end"
+          sideOffset={8}
+          collisionPadding={16}
+          aria-label={label}
+          onOpenAutoFocus={(e) => byHover.current && e.preventDefault()}
+          onPointerEnter={hover(true)}
+          onPointerLeave={hover(false)}
+          className="g-menu pop z-50 w-80 max-w-[calc(100vw-2rem)] rounded-2xl border bg-card p-2 shadow-xl"
+          dir={isRtl ? "rtl" : "ltr"}
+        >
+          {children}
+        </Popover.Content>
+      </Popover.Portal>
+    </Popover.Root>
+  );
+}
+
+const TROUBLE = {
+  auth: () => t("ورود دوباره لازم است"),
+  blocked: () => t("مسدود شده"),
+  license: () => t("مجوز لازم است"),
+  credit: () => t("اعتبار تمام شده"),
+};
+
+/** One engine: its name, each window with its reset time, or the trouble that stops it. */
+function EngineBlock({ engine, onLeave }) {
+  return (
+    <div className="kc-eng">
+      <div className="kc-eng-head">
+        <EngineLogo id={engine.logo} iconSrc={engine.iconSrc} className="kc-eng-logo" />
+        <span className="truncate font-medium" dir="auto">{engine.label}</span>
+        {engine.providerName ? <span className="truncate text-xs text-muted-foreground" dir="auto">{engine.providerName}</span> : null}
+      </div>
+      {engine.windows.map((w, i) => (
+        <div key={`${w.label}-${i}`} className="kc-win" data-level={ringLevel(w.pct)}>
+          <span className="kc-win-label truncate">{tWindow(w.label)}</span>
+          <span className="kc-win-meter" aria-hidden>
+            <i style={{ width: `${Math.max(0, Math.min(100, w.pct || 0))}%` }} />
+          </span>
+          <span className="kc-win-pct">{w.pct == null ? "—" : t("{n}٪", { n: fa(w.pct) })}</span>
+          <span className="kc-win-reset">{resetIn(w.resetAt) ? t("تازه تا {time}", { time: resetIn(w.resetAt) }) : ""}</span>
+        </div>
+      ))}
+      {engine.trouble ? (
+        <div className="kc-eng-trouble">
+          <AlertCircle className="size-3.5 shrink-0" aria-hidden />
+          <span className="flex-1">{TROUBLE[engine.trouble]()}</span>
+          {engine.trouble === "credit" ? null : (
+            <button type="button" className="kc-link press" onClick={() => (onLeave?.(), go("/settings/providers"))}>
+              {engine.trouble === "auth" ? t("ورود") : t("تنظیمات")}
+            </button>
+          )}
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
+function PlanState({ loading, error, empty }) {
+  if (loading)
+    return (
+      <div className="space-y-2 p-2" aria-busy="true">
+        <div className="h-3 w-24 animate-pulse rounded bg-muted" />
+        <div className="h-1.5 w-full animate-pulse rounded-full bg-muted" />
+      </div>
+    );
+  if (error)
+    return (
+      <div className="flex items-center justify-between gap-2 p-2 text-xs text-[var(--bad-text)]">
+        <span className="flex min-w-0 items-center gap-1.5"><AlertCircle className="size-3.5 shrink-0" /> <span className="truncate">{error}</span></span>
+        <button type="button" onClick={() => loadPlan(true)} title={t("تلاش دوباره")} aria-label={t("تلاش دوباره")} className="kc-iconbtn press">
+          <RefreshCw className="size-3.5" />
+        </button>
+      </div>
+    );
+  return empty ? <div className="kc-note p-2">{empty}</div> : null;
+}
+
+/** The ring of the engine this chat runs on: its fullest plan window, its logo in the middle. */
+export function EngineRing({ provider }) {
+  const { data: usage, loading, error } = usePlanState();
+  const engine = chatEngine(usage, provider);
+  if (!engine) return null;
+  const pct = engine.worst?.pct ?? null;
+  const label = pct == null ? t("مصرف {engine}", { engine: engine.label }) : t("مصرف {engine}: {n}٪", { engine: engine.label, n: fa(pct) });
+  return (
+    <UsageRing pct={pct} label={label} center={<EngineLogo id={engine.logo} iconSrc={engine.iconSrc} className="size-full" bare />}>
+      {!usage ? <PlanState loading={loading || !error} error={error} /> : <EngineBlock engine={engine} />}
+      {usage && !engine.windows.length && !engine.trouble ? <PlanState empty={t("این موتور سهمیهٔ پلن گزارش نمی‌دهد.")} /> : null}
+      <div className="kc-pop-foot">
+        <button type="button" className="kc-link press" onClick={() => go("/settings/providers")}>
+          {t("همهٔ موتورها")}
+        </button>
+      </div>
+    </UsageRing>
+  );
+}
+
+/** The composer's readouts: the context bar and the ring of the chat's engine. The context answer names the
+ *  account the next turn runs on; a model pinned in the picker names its own. */
+export function ComposerUsage({ chatId, running, provider = null, model = "" }) {
+  const [ctx, setCtx] = useState(null);
   const sawRun = useRef(false);
   const loadContext = useCallback(() => {
-    if (!chatId) return setContext(null);
-    return api(`/api/chats/${chatId}/context`).then(setContext, () => setContext({ available: false }));
+    if (!chatId) return setCtx(null);
+    return api(`/api/chats/${chatId}/context`).then(setCtx, () => setCtx({ available: false }));
   }, [chatId]);
   useEffect(() => {
-    setContext(null);
+    setCtx(null);
     loadContext();
   }, [loadContext]);
   // A model switch changes the window (DeepSeek's 128k → Neon's 1M) before any turn runs on it.
@@ -207,194 +501,99 @@ export function UsageRing({ chatId, running, provider = null, model = "" }) {
       loadPlan(true);
     }
   }, [running, loadContext]);
-  const onOpenChange = (next) => {
-    setOpen(next);
-    if (next) {
-      loadContext();
-      loadPlan();
-    }
-  };
-  const hasContext = Boolean(context?.available);
-  const percent = hasContext ? context.percent : 0;
-  const circumference = 2 * Math.PI * 6;
-  const windows = planWindows(usage);
-  // Only show the status dot next to the context ring for THIS chat's own active engine (not an unrelated backup engine).
-  const ownWindows = provider ? windows.filter((w) => w.provider === provider) : [];
-  const worst = worstWindow(ownWindows);
-  const engineGroups = [];
-  const seenProviders = new Set();
-  for (const w of windows) {
-    if (seenProviders.has(w.provider)) continue;
-    seenProviders.add(w.provider);
-    engineGroups.push({ id: w.provider, label: w.engine, providerName: w.providerName, logo: w.logo, iconSrc: w.iconSrc });
-  }
-  const troubleProviders = (usage?.providers || []).filter(
-    (p) => !seenProviders.has(p.id) && p.enabled && (p.blocked || p.licenseRequired || p.limitedUntil || ["auth", "credit"].includes(p.state)),
-  );
-  const title = [hasContext ? t("پنجرهٔ زمینه {fa}٪", { fa: fa(percent) }) : t("پنجرهٔ زمینه"), worst ? t("سهمیهٔ موتور این گفتگو ({engine} · {label}): {fa}٪", { engine: worst.engine, label: tWindow(worst.label), fa: fa(worst.pct) }) : null].filter(Boolean).join(" · ");
+  const pinned = String(model || "").includes(":");
+  const engine = pinned ? provider : ctx?.provider || provider;
   return (
-    <Popover.Root open={open} onOpenChange={onOpenChange}>
-      <Popover.Trigger asChild>
-        <button type="button" className="kc-usage-trigger gap-1 text-muted-foreground hover:text-foreground" aria-label={t("مصرف: {n}٪ از پنجرهٔ زمینه", { n: fa(percent) })} title={title}>
-          <svg viewBox="0 0 16 16" className="kc-usage-ring" data-level={level(percent)} aria-hidden>
-            <circle cx="8" cy="8" r="6" />
-            <circle cx="8" cy="8" r="6" data-fill="" strokeDasharray={`${(percent / 100) * circumference} ${circumference}`} />
-          </svg>
-          {chatId ? <span className="inline-block w-7 text-start text-[11px] tabular-nums">{hasContext ? t("{fa}٪", { fa: fa(percent) }) : ""}</span> : null}
-          {worst && level(worst.pct) !== "ok" ? <span className="kc-usage-dot" data-level={level(worst.pct)} aria-hidden /> : null}
+    <span className="kc-composer-usage">
+      {chatId ? <ContextBar chatId={chatId} ctx={ctx} running={running} /> : null}
+      <EngineRing provider={engine} />
+    </span>
+  );
+}
+
+/** Every engine's windows, for the sidebar chip's popover (or sheet on a phone). */
+function EnginesUsage({ onLeave, titled = true }) {
+  const { data: usage, loading, error, at } = usePlanState();
+  const { list } = allEngines(usage);
+  return (
+    <div>
+      <div className="flex items-center justify-between gap-2 px-2 pb-1 pt-1">
+        {/* On a phone the sheet's own title says it. */}
+        <span className="text-[13px] font-semibold">{titled ? t("مصرف موتورها") : null}</span>
+        <span className="flex items-center gap-1">
+          {at ? <span className="text-[11px] text-muted-foreground tabular-nums">{clockLabel(new Date(at).toISOString())}</span> : null}
+          <button type="button" onClick={() => loadPlan(true)} disabled={loading} title={t("به‌روزرسانی سهمیه")} aria-label={t("به‌روزرسانی سهمیه")} className="kc-iconbtn press">
+            <RefreshCw className={`size-3.5 ${loading ? "animate-spin" : ""}`} />
+          </button>
+        </span>
+      </div>
+      {!usage ? (
+        <PlanState loading={loading || !error} error={error} />
+      ) : list.length ? (
+        <div className={loading ? "opacity-65 transition-opacity" : ""}>
+          {list.map((e) => <EngineBlock key={e.id} engine={e} onLeave={onLeave} />)}
+        </div>
+      ) : (
+        <PlanState empty={(usage.providers || []).find((p) => p.error)?.error || t("موتور فعلی سهمیهٔ پلن گزارش نمی‌دهد.")} />
+      )}
+      <div className="kc-pop-foot">
+        <button type="button" className="kc-link press" onClick={() => (onLeave?.(), go("/settings/providers"))}>
+          {t("همهٔ موتورها")}
         </button>
-      </Popover.Trigger>
+        <button type="button" className="kc-link press" onClick={() => (onLeave?.(), go("/settings/tokens"))}>
+          {t("گزارش کامل مصرف")}
+        </button>
+      </div>
+    </div>
+  );
+}
+
+/** Beside the account at the sidebar's foot: the fullest engine's logo and percent, a red dot when an engine
+ *  needs signing in; opens every engine's windows. Nothing when no engine reports a plan or a problem. */
+export function UsageChip({ onNavigate }) {
+  const [open, setOpen] = useState(false);
+  const mobile = useIsMobile();
+  const { data: usage } = usePlanState();
+  const { list, top, signIn } = allEngines(usage);
+  if (!list.length && !signIn) return null;
+  const shown = top || list[0];
+  const pct = top?.worst?.pct ?? null;
+  const label = [pct == null ? t("مصرف موتورها") : t("مصرف موتورها: پرترین {engine} {n}٪", { engine: shown.label, n: fa(pct) }), signIn ? t("یک موتور ورود دوباره می‌خواهد") : null].filter(Boolean).join(" · ");
+  const leave = () => {
+    setOpen(false);
+    onNavigate?.();
+  };
+  const trigger = (
+    <button type="button" className="kc-uchip press" data-level={ringLevel(pct)} aria-label={label} title={label} onClick={mobile ? () => setOpen(true) : undefined}>
+      {shown ? <EngineLogo id={shown.logo} iconSrc={shown.iconSrc} className="size-4" bare /> : null}
+      {pct != null ? <span>{t("{n}٪", { n: fa(pct) })}</span> : null}
+      {signIn ? <span className="kc-uchip-dot" aria-hidden /> : null}
+    </button>
+  );
+  if (mobile)
+    return (
+      <>
+        {trigger}
+        <NovaSheet open={open} onOpenChange={setOpen} title={t("مصرف موتورها")}>
+          <EnginesUsage onLeave={leave} titled={false} />
+        </NovaSheet>
+      </>
+    );
+  return (
+    <Popover.Root open={open} onOpenChange={setOpen}>
+      <Popover.Trigger asChild>{trigger}</Popover.Trigger>
       <Popover.Portal>
         <Popover.Content
-          align="end"
           side="top"
-          sideOffset={6}
-          collisionPadding={16}
-          className="g-menu pop kc-usage scrollbar-thin z-50 w-80 max-w-[calc(100vw-2rem)] overflow-y-auto overscroll-contain rounded-2xl border bg-card p-3.5 shadow-xl"
-          style={{ maxHeight: "min(32rem, var(--radix-popover-content-available-height))" }}
+          align="end"
+          sideOffset={8}
+          collisionPadding={8}
+          aria-label={t("مصرف موتورها")}
+          className="g-menu pop scrollbar-thin z-50 w-[22rem] max-w-[calc(100vw-1rem)] overflow-y-auto overscroll-contain rounded-2xl border bg-card p-2 shadow-xl"
+          style={{ maxHeight: "min(36rem, var(--radix-popover-content-available-height))" }}
           dir={isRtl ? "rtl" : "ltr"}
         >
-          <section>
-            <div className="kc-usage-head">
-              <span className="kc-usage-title">{t("پنجرهٔ زمینه")}</span>
-              {hasContext ? <span className="kc-usage-big ltr">{t("{fa}٪", { fa: fa(context.percent) })}</span> : null}
-            </div>
-            {!chatId ? (
-              <div className="kc-note">{t("پس از اولین پیام نمایش داده می‌شود")}</div>
-            ) : !context ? (
-              <div className="mt-1.5 space-y-1.5" aria-busy="true">
-                <div className="h-2 w-full animate-pulse rounded-full bg-muted" />
-                <div className="ms-auto h-2.5 w-20 animate-pulse rounded bg-muted" />
-              </div>
-            ) : !hasContext ? (
-              <div className="kc-note">{t("پس از پیامِ بعدی نمایش داده می‌شود")}</div>
-            ) : (
-              <>
-                <Bar percent={context.percent} />
-                <div className="flex items-center justify-between gap-2">
-                  {/* «خلاصه‌سازی»: the chat's own /compact, from where the fullness shows (it used to be typed only). */}
-                  <button
-                    type="button"
-                    disabled={running}
-                    onClick={() => {
-                      setOpen(false);
-                      api(`/api/chats/${chatId}/messages`, { method: "POST", body: { text: "/compact", intent: "send" } })
-                        .then(() => toast.success(t("خلاصه‌سازی گفتگو شروع شد")))
-                        .catch((error) => toast.error(t("خلاصه‌سازی شروع نشد"), { description: String(error?.message || error) }));
-                    }}
-                    title={running ? t("بعد از تمام شدن کار") : t("گفتگو خلاصه می‌شود تا جای پنجرهٔ زمینه باز شود (/compact)")}
-                    className="press rounded-md border px-2 py-0.5 text-[11px] text-muted-foreground hover:bg-muted hover:text-foreground disabled:opacity-50"
-                  >
-                    {t("خلاصه‌سازی")}
-                  </button>
-                  <div className="kc-note ltr text-end">
-                    {tokens(context.used)} / {tokens(context.window)}
-                  </div>
-                </div>
-              </>
-            )}
-          </section>
-          <div className="my-3 h-px bg-border/80" />
-          <section>
-            <div className="mb-2 flex items-center justify-between gap-2">
-              <span className="kc-usage-title m-0">{t("سهمیهٔ موتورها")}</span>
-              <div className="flex items-center gap-1">
-                {planAt ? <span className="text-[10px] text-muted-foreground tabular-nums">{clockLabel(new Date(planAt).toISOString())}</span> : null}
-                <button
-                  type="button"
-                  onClick={() => { loadContext(); loadPlan(true); }}
-                  disabled={planLoading}
-                  title={t("به‌روزرسانی سهمیه")}
-                  aria-label={t("به‌روزرسانی سهمیه")}
-                  className="press inline-flex size-6 items-center justify-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground disabled:opacity-50"
-                >
-                  <RefreshCw className={`size-3.5 ${planLoading ? "animate-spin" : ""}`} />
-                </button>
-              </div>
-            </div>
-            {planLoading && !usage ? (
-              <div className="space-y-2.5" aria-busy="true">
-                {[0, 1].map((i) => (
-                  <div key={i} className="space-y-1.5 rounded-xl bg-muted/40 p-2.5">
-                    <div className="flex items-center justify-between gap-2">
-                      <div className="h-3 w-24 animate-pulse rounded bg-muted" />
-                      <div className="h-3 w-10 animate-pulse rounded bg-muted" />
-                    </div>
-                    <div className="h-1.5 w-full animate-pulse rounded-full bg-muted" />
-                  </div>
-                ))}
-              </div>
-            ) : planError && !usage ? (
-              <div className="flex items-center justify-between gap-2 rounded-xl border border-bad/30 bg-bad/5 px-2.5 py-2 text-xs text-bad">
-                <span className="flex items-center gap-1.5 truncate"><AlertCircle className="size-3.5 shrink-0" /> {planError}</span>
-                <button type="button" onClick={() => loadPlan(true)} title={t("تلاش دوباره")} aria-label={t("تلاش دوباره")} className="press inline-flex size-6 shrink-0 items-center justify-center rounded-md hover:bg-bad/10">
-                  <RefreshCw className="size-3.5" />
-                </button>
-              </div>
-            ) : windows.length || troubleProviders.length ? (
-              <div className={`space-y-2.5 transition-opacity ${planLoading ? "opacity-65" : ""}`}>
-                {engineGroups.map((eng) => (
-                  <div key={eng.id} className="kc-usage-engine rounded-xl bg-muted/30 p-2">
-                    <div className="mb-1.5 flex items-center justify-between gap-2">
-                      <span className="flex min-w-0 items-center gap-1.5">
-                        <EngineLogo id={eng.logo} iconSrc={eng.iconSrc} className="size-3.5 shrink-0" bare />
-                        <span className="kc-note truncate font-medium text-foreground" dir="auto">{eng.label}</span>
-                      </span>
-                      {eng.providerName ? (
-                        <span className="shrink-0 rounded-md bg-muted px-1.5 py-0.5 text-[10px] text-muted-foreground">{eng.providerName}</span>
-                      ) : null}
-                    </div>
-                    {windows
-                      .filter((w) => w.provider === eng.id)
-                      .map((w, i) => (
-                        <div key={i} className="kc-usage-limit">
-                          <div className="kc-usage-head">
-                            <span>{tWindow(w.label)}</span>
-                            <span className="ltr kc-usage-num">{w.pct == null ? "—" : t("{fa}٪", { fa: fa(w.pct) })}</span>
-                          </div>
-                          <Bar percent={w.pct} />
-                          {resetIn(w.resetAt) ? <div className="kc-note">{t("تازه می‌شود تا {resetIn}", { resetIn: resetIn(w.resetAt) })}</div> : null}
-                        </div>
-                      ))}
-                  </div>
-                ))}
-                {troubleProviders.map((p) => (
-                  <button
-                    key={p.id}
-                    type="button"
-                    onClick={() => { setOpen(false); window.location.hash = "/settings/providers"; }}
-                    className="press flex w-full items-center justify-between gap-2 rounded-xl border border-warn/30 bg-warn/5 px-2.5 py-1.5 text-start text-[11px] hover:bg-warn/10"
-                  >
-                    <span className="flex min-w-0 items-center gap-1.5">
-                      <EngineLogo id={engineLogoId(p) || p.logo || p.kind} iconSrc={engineIconSrc(p)} className="size-3.5 shrink-0" bare />
-                      <span className="truncate font-medium text-foreground">{p.label || p.id}</span>
-                    </span>
-                    <span className="shrink-0 text-warn">
-                      {p.blocked ? t("مسدود") : p.licenseRequired ? t("مجوز") : p.state === "auth" ? t("ورود دوباره") : p.state === "credit" ? t("اعتبار تمام") : t("سقف پر")}
-                    </span>
-                  </button>
-                ))}
-              </div>
-            ) : (
-              <div className="kc-note">{(usage?.providers || []).find((p) => p.error)?.error || t("موتور فعلی سهمیهٔ پلن گزارش نمی‌دهد.")}</div>
-            )}
-            <div className="mt-2.5 flex items-center justify-between border-t border-border/60 pt-2">
-              <button
-                type="button"
-                onClick={() => { setOpen(false); window.location.hash = "/settings/tokens"; }}
-                className="press inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[11px] font-medium text-primary hover:bg-primary/10"
-              >
-                {t("گزارش کامل مصرف")} <ArrowUpLeft className="size-3" />
-              </button>
-              <button
-                type="button"
-                onClick={() => { setOpen(false); window.location.hash = "/settings/providers"; }}
-                className="press rounded-md px-1.5 py-0.5 text-[11px] text-muted-foreground hover:bg-muted hover:text-foreground"
-              >
-                {t("موتورها")}
-              </button>
-            </div>
-          </section>
+          <EnginesUsage onLeave={leave} />
         </Popover.Content>
       </Popover.Portal>
     </Popover.Root>

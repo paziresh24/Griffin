@@ -842,7 +842,8 @@ export function createApp({ store, runner, heldToDefaults = () => false, modelUn
     return c.json({ chat: { ...publicChat(store, chat, childChatsOf(store, chat.id)), usage, usageBilled }, active: runner.isActive(chat.id) });
   });
 
-  // Context gauge (engine-agnostic): the last run's prompt tokens over the window.
+  // Context gauge (engine-agnostic): the last run's prompt tokens over the window, and the account the next
+  // turn runs on (`provider`: the composer's usage ring follows it).
   // The window is index.mjs windowOf (the owner's number, else what the engine reported or listed for
   // that model), else the model family's window (model-window.mjs), else GRIFFIN_CONTEXT_WINDOW. «خلاصه‌سازی» is the existing /compact command.
   app.get("/api/chats/:id/context", async (c) => {
@@ -872,7 +873,7 @@ export function createApp({ store, runner, heldToDefaults = () => false, modelUn
       const compactAt = ats.length ? Math.min(...ats) : null;
       const sdk = Array.isArray(exact.categories) && exact.categories.length ? exact.categories : null;
       const categories = contextCategories({ window, used, compactAt, ...(sdk ? { sdk } : { parts: contextPartsOf?.(chat.id) }) });
-      return c.json({ available: true, exact: true, used, window, percent: Math.min(100, Math.round((used / window) * 100)), model: exact.model || null, categories, compactAt, estimated: !sdk });
+      return c.json({ available: true, exact: true, used, window, percent: Math.min(100, Math.round((used / window) * 100)), model: exact.model || null, provider: provider || null, categories, compactAt, estimated: !sdk });
     }
     const window = modelContextWindow({ model, configWindow: contextWindowOf?.(provider, model), envWindow: process.env.GRIFFIN_CONTEXT_WINDOW });
     const used = Number(exact?.totalTokens) >= 0 && exact?.model ? Number(exact.totalTokens) : Number(last?.usage?.context) || 0;
@@ -880,8 +881,8 @@ export function createApp({ store, runner, heldToDefaults = () => false, modelUn
     // engine-reported total. compactAt null: the engine compacts by itself, at a point it does not say.
     const compactAt = Number(compactAtOf?.(provider, window)) || null;
     const breakdown = { categories: contextCategories({ window, used, parts: contextPartsOf?.(chat.id), compactAt }), compactAt, estimated: true };
-    if (!last && !exact) return c.json({ available: false, used: 0, window, percent: 0, model: model || null, ...breakdown });
-    return c.json({ available: true, used, window, percent: Math.min(100, Math.round((used / window) * 100)), model: model || null, ...breakdown });
+    if (!last && !exact) return c.json({ available: false, used: 0, window, percent: 0, model: model || null, provider: provider || null, ...breakdown });
+    return c.json({ available: true, used, window, percent: Math.min(100, Math.round((used / window) * 100)), model: model || null, provider: provider || null, ...breakdown });
   });
 
   // The quiet nudges under the composer (usage-advice.mjs): this install's day is far above its usual
