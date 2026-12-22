@@ -132,6 +132,10 @@ export function redactResult(name, result) {
 }
 
 // Free-text masking for places that embed tool args into a string (the guard's approval question).
+// For text that is code (an artifact): secrets known by their shape or already seen, never the
+// `key = value` guess, which rewrote `const token = tokens[i];` into a syntax error.
+export const maskSecretShapes = (value) => maskString(String(value ?? ""));
+
 export function maskText(value) {
   return maskString(String(value ?? ""), { literals: true });
 }

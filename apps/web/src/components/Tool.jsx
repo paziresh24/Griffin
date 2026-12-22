@@ -19,6 +19,7 @@ import { MediaView } from "./Media.jsx";
 import { ChartCard } from "./Chart.jsx";
 import { SettingsSuggestCard } from "./SettingsSuggest.jsx";
 import { PreviewCard } from "./Preview.jsx";
+import { ArtifactCard } from "./Artifact.jsx";
 import { AgentGlyph } from "./Controls.jsx";
 import { useFlag, useLook } from "../ui-prefs.js";
 import { sentStatus } from "../telegram.js";
@@ -68,6 +69,7 @@ const TOOLS = {
   metrics_query: { icon: Search, label: t("کوئری Prometheus"), subtitle: (a) => [a.cluster, a.range, a.promql].filter(Boolean).join(" · "), open: false },
   pg_query: { icon: Database, label: t("کوئری Postgres"), subtitle: (a) => [a.cluster, a.namespace, a.name, a.database].filter(Boolean).join("/") + (a.write ? " ✎" : ""), open: true },
   show_media: { icon: FileText, label: t("نمایش فایل"), subtitle: (a) => a.title || a.path || a.url, open: true },
+  artifact: { icon: AppWindow, label: t("آرتیفکت"), subtitle: (a) => a.title || a.id },
   // preview_start draws its own card (PreviewCard); the rest are plain rows.
   preview_start: { icon: AppWindow, label: t("پیش‌نمایش اپ"), subtitle: (a) => a.title || a.command, open: true },
   preview_restart: { icon: AppWindow, label: t("اجرای دوبارهٔ پیش‌نمایش"), subtitle: (a) => a.id },
@@ -442,6 +444,7 @@ export function ToolCard(props) {
   // A settings card the owner applies with their own click (settings-suggest.mjs); the agent changed nothing.
   if (props.toolName === "settings_suggest") return <SettingsSuggestCard {...props} />;
   if (props.toolName === "preview_start") return <PreviewCard {...props} />;
+  if (props.toolName === "artifact" && !props.isError && !props.result?.cancelled) return <ArtifactCard {...props} />;
   if (props.toolName === "ask_agent") return <PeerCard {...props} />;
   // Cursor's `task` and Claude Code's `Agent` (older `Task`): a sub-agent with its own subchat.
   if (props.toolName === "task" || props.toolName === "Agent" || props.toolName === "Task") return <TaskCard {...props} />;

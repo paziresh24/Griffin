@@ -115,7 +115,7 @@ function isViewerAllowedRoute(method, path) {
     ["/api/health", "/api/version", "/api/brand", "/api/public/brand/info", "/api/announcement", "/api/stream", "/api/models", "/api/providers", "/api/agents", "/api/commands", "/api/chats", "/api/chats/search", "/api/team/me", "/api/team/people", "/api/team/notices", "/api/me/assistant"].includes(path) ||
     path.startsWith("/api/chats/") ||
     /^\/api\/agents\/[^/]+$/.test(path) ||
-    /^\/api\/(media|charts)\/[^/]+$/.test(path)
+    /^\/api\/(charts\/[^/]+|media\/[^/]+(\/page)?)$/.test(path)
   )) return true;
   if (["/api/profile", "/api/ui-prefs", "/api/list-prefs", "/api/seen", "/api/notices"].includes(path) && ["GET", "PUT"].includes(method)) return true;
   if (/^\/api\/notices\/(presence|[^/]+\/(dismiss|later))$/.test(path) && method === "POST") return true;
@@ -174,7 +174,7 @@ function isMemberAllowedRoute(method, path) {
   if (/^\/api\/notices\/(presence|[^/]+\/(dismiss|later))$/.test(path) && method === "POST") return true;
   if (path === "/api/uploads" && method === "POST") return true;
   if (/^\/api\/uploads\/[^/]+$/.test(path) && (method === "PUT" || method === "DELETE")) return true;
-  if (/^\/api\/(media|charts)\/[^/]+$/.test(path) && method === "GET") return true;
+  if (/^\/api\/(charts\/[^/]+|media\/[^/]+(\/page)?)$/.test(path) && method === "GET") return true;
   if (path === "/api/groups" && (method === "GET" || method === "POST")) return true;
   if (path === "/api/groups/order" && method === "PUT") return true;
   if (/^\/api\/groups\/[^/]+$/.test(path) && (method === "PATCH" || method === "DELETE")) return true;

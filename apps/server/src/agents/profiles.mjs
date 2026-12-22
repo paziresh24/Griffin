@@ -113,7 +113,7 @@ const USER_NEVER_TOOLS = [
 export const MEMBER_TOOL_NAMES = [
   ...TEAM_TOOL_NAMES,
   "ask_owner", "ask_requester", "ask_agent", "delegate", "subtasks",
-  "visualize", "show_media",
+  "visualize", "show_media", "artifact",
   "web_search", "web_fetch", "dns_lookup", "tls_check",
   ...BROWSER_TOOL_NAMES,
   // Their own notes (member-space.mjs swaps in the member's store).
@@ -133,6 +133,7 @@ export const APP_TOOL_NAMES = [
   "peer_connection",
   "visualize",
   "show_media",
+  "artifact",
   // Run an app in the sandbox and show it live in the chat (previews.mjs), owner chats only.
   "preview_start",
   "preview_restart",

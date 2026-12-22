@@ -37,6 +37,7 @@ const FAMILIES = [
   { names: ["chrome_tabs", "chrome_snapshot", "chrome_act", "chrome_eval", "chrome_screenshot", "chrome_devtools", "chrome_cdp"], line: "chrome_* — the OWNER'S OWN Chrome, with his logins (needs his extension connected): when he says «مرورگرم» or a page needs his session; console/network for debugging. Your tabs go in the «گریفین» group." },
   { names: ["web_search", "web_fetch"], line: "web_search · web_fetch (readable text of a public page; JS-heavy or logged-in pages → browser_*/chrome_*)." },
   { names: ["show_media", "visualize"], line: "show_media (put an image/PDF/video in the chat) · visualize (a chart from Prometheus or rows)." },
+  { names: ["artifact"], line: "artifact — publish a self-contained page (report, dashboard, mockup, interactive demo, diagram, document) the person opens from the chat; update makes a new version. Use it when a page says it better than chat text." },
   { names: ["preview_start", "preview_restart", "preview_logs", "preview_list", "preview_stop"], line: "preview_* — run an app/folder in the sandbox and show it live in the chat." },
   // design
   { names: ["design_check", "design_critique"], line: "design_check (render a page you built at desktop/tablet/phone in light+dark and measure it: overflow, clipped text, covered controls, tap targets, contrast, off-token values, RTL; plus a lint of changed files) · design_critique (a reviewer on another model scores the screenshots against the owner's task). After any UI change: check → fix every FAIL → critique → fix → check again." },
