@@ -293,6 +293,18 @@ test("gitlab_mr close/reopen sends state_event and keeps the branch", async () =
   await assert.rejects(() => blocked.gitlab_mr.execute({ project: "shop/shop-front", iid: 190, action: "close" }), /not enabled/);
 });
 
+test("gitlab_mr merge that GitLab refuses (bare 405) says why from the MR's detailed_merge_status", async () => {
+  const fetchImpl = async (url, init = {}) => {
+    if (new URL(url).pathname.endsWith("/merge") && init.method === "PUT") return Response.json({ message: "405 Method Not Allowed" }, { status: 405 });
+    return Response.json({ state: "opened", detailed_merge_status: "ci_must_pass", head_pipeline: { status: "running" } });
+  };
+  const tools = createGitlabTools({ vault: { item: async () => "tok" }, fetchImpl, host: "https://gitlab.example.com" });
+  await assert.rejects(
+    () => tools.gitlab_mr.execute({ project: "g/p", iid: 12, action: "merge" }),
+    /GitLab will not merge !12 now \(http_405\): detailed_merge_status=ci_must_pass, pipeline=running\. .*retrying the same merge will not help/,
+  );
+});
+
 // 2026-11-17: an MR's description said «۴ ساعت»; there was no way to fix it, so the MR was closed and remade.
 test("gitlab_mr edit rewrites title/description only, keeps Draft, and needs mutate rights", async () => {
   const sent = [];

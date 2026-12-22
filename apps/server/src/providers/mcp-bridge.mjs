@@ -5,6 +5,7 @@ import path from "node:path";
 import { redactForModel } from "./isolation.mjs";
 import { maskText } from "../redact.mjs";
 import { toolReadOnly } from "../worker-tools.mjs";
+import { BASH_BACKGROUND_HINT } from "./local-tools.mjs";
 
 // A resuming agent may keep its original argv. The lease path stays bound to its session;
 // its port and token live only as long as one turn.
@@ -119,11 +120,27 @@ export function geminiSafeSchema(schema) {
 }
 
 const PERSON_WAIT_TOOLS = new Set(["ask_owner", "ask_requester"]);
+export const stillRunning = (name, ms) =>
+  `${name} is still running after ${Math.round(ms / 1000)} s, and this engine ends a tool call before it can finish, so its result will not reach you. It keeps running: check what it changes before you run it again.`;
 export const PERSON_WAIT_EARLY =
   "The question is shown to the person and stays open. Their answer will come to you as the next message in this chat. Do not ask it again: say in one line what you are waiting for and end this turn now.";
 
 export async function startIsolatedMcpServer(isolatedTools, { proxy = null, schema = null, waitLimitMs = 0 } = {}) {
   const shapeSchema = schema === "gemini" ? geminiSafeSchema : (s) => s;
+  // An agent whose MCP client cuts a call at a fixed time (Kimi: 60 s) answered a third of its Bash calls
+  // with a bare «MCP error -32001: Request timed out» (90/270, 2026-12-21): Bash's own limit is 120 s and
+  // the agent was told so. There Bash stops before the cut and says why, and its listing names the limit.
+  const bashCapMs = waitLimitMs > 0 ? Math.max(1_000, waitLimitMs - 5_000) : 0;
+  const listedDef = (name, def) => {
+    if (!bashCapMs || name.replace(/^griffin_/, "") !== "Bash") return def;
+    const inputSchema = def.inputSchema || { type: "object", properties: {} };
+    const timeout = { type: "integer", description: `Timeout in milliseconds (at most ${bashCapMs} on this engine)` };
+    return {
+      ...def,
+      description: `${def.description || name} On this engine a command stops after ${bashCapMs / 1000} s: ${BASH_BACKGROUND_HINT}`,
+      inputSchema: { ...inputSchema, properties: { ...inputSchema.properties, timeout } },
+    };
+  };
   const waits = []; // person-waiting calls answered early: { name, question, answer: Promise }
   const token = randomBytes(24).toString("hex");
   let active = true;
@@ -135,13 +152,14 @@ export async function startIsolatedMcpServer(isolatedTools, { proxy = null, sche
     const def = isolatedTools?.[rawName] || isolatedTools?.[rawName.replace(/^griffin_/, "")];
     if (!def || typeof def.execute !== "function") return text(`Unknown or withheld tool: ${rawName}`, true);
     try {
+      const name = rawName.replace(/^griffin_/, "");
+      if (bashCapMs && name === "Bash") args = { ...args, timeout: Math.min(Number(args?.timeout) || bashCapMs, bashCapMs) };
       const call = Promise.resolve(def.execute(args || {}));
       let running = call;
       // An agent whose own MCP client kills a call after a fixed time (Kimi: 60 s) never sees a person's
       // answer to ask_owner: the call is cut and the answer lands in a dead call. Answer it before then; the
       // question stays open (the run stays blocked on it) and the provider hands the answer to the agent as
       // its next prompt once its turn is over (takeWaits, acp-core.mjs).
-      const name = rawName.replace(/^griffin_/, "");
       if (waitLimitMs > 0 && PERSON_WAIT_TOOLS.has(name)) {
         let timer;
         let early = false;
@@ -153,6 +171,11 @@ export async function startIsolatedMcpServer(isolatedTools, { proxy = null, sche
         running.then(() => {
           if (early) waits.push({ name, question: String(args?.question || ""), answer: call.catch((error) => ({ error: String(error?.message || error) })) });
         }, () => {});
+      } else if (waitLimitMs > 0) {
+        // Any other tool still running near the cut: say so, instead of the client's bare timeout.
+        let timer;
+        const cut = new Promise((resolve) => (timer = setTimeout(() => resolve(text(stillRunning(name, waitLimitMs), true)), waitLimitMs)));
+        running = Promise.race([call, cut]).finally(() => clearTimeout(timer));
       }
       const redacted = redactForModel(await running, maskText);
       if (redacted && typeof redacted === "object" && Array.isArray(redacted.content)) return redacted;
@@ -199,7 +222,7 @@ export async function startIsolatedMcpServer(isolatedTools, { proxy = null, sche
       });
     }
     if (msg.method === "tools/list") {
-      const listed = core ? toolEntries.filter(([name]) => core.has(name)) : toolEntries;
+      const listed = (core ? toolEntries.filter(([name]) => core.has(name)) : toolEntries).map(([name, def]) => [name, listedDef(name, def)]);
       const tools = listed.map(([name, def]) => ({
         name,
         description: def.description || name,

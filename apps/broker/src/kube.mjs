@@ -134,7 +134,7 @@ export function createKube({ vault, sshRun, clusters = DEFAULT_CLUSTERS, fetchIm
     const { stdout, stderr } = await sshRun(target, command, { ...options, binary: true });
     const text = stdout.length ? gunzipSync(stdout).toString("utf8") : "";
     // the pipe hides kubectl's exit code: empty output plus stderr means it failed
-    if (!text.trim() && stderr.trim()) throw new Error(`kubectl on ${target.host}: ${stderr.trim().slice(-400)}`);
+    if (!text.trim() && stderr.trim()) throw commandFailure(new Error(`kubectl on ${target.host}: ${stderr.trim().slice(-400)}`), /command terminated with exit code \d+/.test(stderr));
     return text;
   }
 
@@ -209,7 +209,7 @@ export function createKube({ vault, sshRun, clusters = DEFAULT_CLUSTERS, fetchIm
         const stdout = Buffer.concat(out).toString("utf8");
         const stderr = Buffer.concat(err).toString("utf8");
         if (status && status.status !== "Success") {
-          return finish(new Error((stderr.trim() || String(status.message || "command failed")).slice(-400)));
+          return finish(commandFailure(new Error((stderr.trim() || String(status.message || "command failed")).slice(-400)), status.reason === "NonZeroExitCode"));
         }
         if (!status && !stdout && !stderr) return finish(new Error("exec websocket closed without output (no pods/exec permission?)"));
         finish(null, stdout);
@@ -249,6 +249,7 @@ export function createKube({ vault, sshRun, clusters = DEFAULT_CLUSTERS, fetchIm
         return { value, source: `emergency-ssh ${host}:${port}`, attempts: [...attempts, { path: "emergency-ssh", ok: true }] };
       } catch (error) {
         attempts.push({ path: "emergency-ssh", ok: false, error: errorText(error) });
+        if (error?.commandFailed) throw Object.assign(error, { attempts });
       }
     } else if (viaSsh) {
       attempts.push({ path: "emergency-ssh", ok: false, error: `no emergency path configured for ${cluster}` });
@@ -259,6 +260,7 @@ export function createKube({ vault, sshRun, clusters = DEFAULT_CLUSTERS, fetchIm
         return { value, source: `public-api exec ${config.api}`, attempts: [...attempts, { path: "public-api-exec", ok: true }] };
       } catch (error) {
         attempts.push({ path: "public-api-exec", ok: false, error: errorText(error) });
+        if (error?.commandFailed) throw Object.assign(error, { attempts });
       }
     }
     const failure = new Error(`all paths failed for ${cluster}`);
@@ -276,6 +278,14 @@ export function createKube({ vault, sshRun, clusters = DEFAULT_CLUSTERS, fetchIm
   }
 
   return { clusterConfig, publicRequest, publicWrite, emergency, withFallback, homeNamespace, apiExec, exec };
+}
+
+// The command itself ran and exited non-zero inside the pod: its own error, not a broken path. Trying the next
+// path would run it a second time (a failed write twice), and «all paths failed» sent the agent to report the
+// cluster unreachable (80 of one chat's 346 tool errors, 2026-12-21).
+function commandFailure(error, ranInPod) {
+  if (ranInPod) error.commandFailed = true;
+  return error;
 }
 
 function errorText(error) {

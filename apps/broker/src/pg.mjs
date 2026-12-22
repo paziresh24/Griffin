@@ -130,7 +130,7 @@ export function createPgTools({ kube }) {
         const timeout = Math.min(Math.max(Number(args.timeoutSeconds) || 60, 1), 600);
         const write = Boolean(args.write);
         // psql runs a -c string that starts with a backslash as its own command (\\! is a shell in the pod).
-        if (/^\s*\\/.test(sql)) throw new ToolInputError("psql backslash commands are not allowed");
+        if (/^\s*\\/.test(sql)) throw new ToolInputError("psql backslash commands (\\d, \\dt, \\l…) are not allowed — query the catalog instead: information_schema.tables / information_schema.columns (table_name, column_name, data_type), pg_database for databases");
         if (!write) {
           const refusal = readOnlyRefusal(sql);
           if (refusal) throw new ToolInputError(`${refusal} — a read runs one plain statement; for anything else rerun with write=true after the owner approves`);
