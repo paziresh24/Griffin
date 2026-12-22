@@ -87,7 +87,7 @@ import { linkSharedMemory, ownerClaudeInstructions, projectSlug, repoMemoryRules
 import { createWorkspaceTools } from "./workspace-tools.mjs";
 import { createLocalTools } from "./providers/local-tools.mjs";
 import { canUserAccessChat, userIdFromCaller } from "./users.mjs";
-import { gateRunner, narrowTools, openTeam, policyOf } from "./team.mjs";
+import { gateRunner, narrowTools, openTeam, policyOf, roleOf } from "./team.mjs";
 import { createTeamAsk } from "./team-ask.mjs";
 import { createMemberSpaces, memberEngines, memberAgentView, memberPersona, memberRepos, networkMemberFor, networkMembers } from "./member-space.mjs";
 import { createMcpClientManager } from "./mcp-client-tools.mjs";
@@ -181,6 +181,7 @@ import { createPlanUsageCache } from "./plan-usage.mjs";
 import { claimReset, fetchResets, readLogin } from "./claude-resets.mjs";
 import { setupChecksRoutes } from "./setup-checks.mjs";
 import { createMcpServers } from "./mcp-servers.mjs";
+import { mcpSharing, skillSharing } from "./sharing.mjs";
 import { createMcpServerTools } from "./mcp-server-tools.mjs";
 import { createAppSettingsTools } from "./app-settings-tools.mjs";
 import { callbackUrl, createMcpOauth, registerMcpOauthCallback } from "./mcp-oauth.mjs";
@@ -3612,7 +3613,12 @@ const runner = createRunner({
     if (offersPlan(chat, { rootCaller, unattended })) filtered[PLAN_TOOL] = chatPlanTool({ store, chatId: chat.id });
     filtered.later = laterTool({ store, chatId: chat.id });
     // Skills for every engine (skills.mjs): the owner's own Claude skills only in his chains, the bundled ones everywhere.
-    filtered[SKILL_TOOL] = skillTool({ userDir: access.asOwner ? USER_SKILLS_DIR : null });
+    // His installed skills: all of them in his own chains; in a member's own chain the ones shared with their role
+    // (Settings → MCP servers, sharing.mjs), on every engine — a member's Claude run reads them through this tool
+    // too (it loads no user-scope skills of its own); nobody else gets any.
+    const sharedSkills = memberOwnChain && memberRowNow ? new Set(skillSharing(store).forRole(roleOf(memberRowNow), listSkills({ userDir: USER_SKILLS_DIR }).filter((s) => s.source === "user")).map((s) => s.name)) : null;
+    const skillScope = access.asOwner ? { userDir: USER_SKILLS_DIR } : sharedSkills?.size ? { userDir: USER_SKILLS_DIR, allow: (name) => sharedSkills.has(name) } : { userDir: null };
+    filtered[SKILL_TOOL] = skillTool(skillScope);
     // The design process (design-check.mjs, design-critique.mjs): where someone builds UI — the owner's chains and
     // a member's own chat, which opens only the member's files. The page runs in the sandbox's browser (browser_*'s,
     // with its isolation); an install with no sandbox renders in the app, so there only for the owner.
@@ -3881,6 +3887,20 @@ const runner = createRunner({
       }
     }
 
+    // The owner's MCP servers shared with this member's role (Settings → MCP servers, sharing.mjs), on every
+    // engine, Claude included: as Griffin tools, so Griffin's own process makes each call and the owner's header and
+    // env values never reach the member's engine, a sandbox or a file. Not in an isolated run (an account trusted
+    // with no data; the owner's own isolated runs get none either). The call stays in the member's chat log.
+    if (memberOwnChain && memberRowNow && !isIsolatedRun) {
+      const shared = mcpSharing(store).forRole(roleOf(memberRowNow), createMcpServers().listRaw());
+      if (shared.length) {
+        const viaBridge = nativeClaude ? { maxName: 64 - `mcp__${agentSlug()}__`.length } : {};
+        for (const [name, def] of Object.entries(await mcpClientManager.toolsFor(shared, viaBridge))) {
+          if (!(name in filtered)) filtered[name] = def;
+        }
+      }
+    }
+
     if (isIsolatedRun) {
       filtered = applyIsolatedToolPolicy(filtered);
     }
@@ -3935,7 +3955,7 @@ const runner = createRunner({
     // branch, its folder, its open work elsewhere, live phone/Chrome state), and last the mode notes
     // that override every rule above («بدون پرسیدن», a full-access grant).
     // Claude Code lists its skills by itself; every other engine reads them through `skill`.
-    const skillsBlock = !usingClaudeCode && SKILL_TOOL in filtered ? skillsPromptBlock(listSkills({ userDir: access.asOwner ? USER_SKILLS_DIR : null })) : "";
+    const skillsBlock = !usingClaudeCode && SKILL_TOOL in filtered ? skillsPromptBlock(listSkills(skillScope)) : "";
     const knowledgeText = knowledgeBlock(ruleOptions);
     const rules =
       buildRules({ ...ruleOptions, knowledgeRoot: null }) +
@@ -6092,17 +6112,39 @@ const app = createApp({
         return c.json({ error: error.message }, 400);
       }
     };
-    api.get("/api/mcp-servers", (c) => mcpReply(c, () => ({ servers: mcpServers.list().map((s) => ({ ...s, ...(s.type === "stdio" ? {} : { login: mcpOauth.status(s.name) }) })), file: mcpServers.file, claudeCode: genv("CLAUDE_CODE", "on") === "on" })));
+    // `share` (sharing.mjs): who besides the owner may use the server; owner-only route like the rest here.
+    const mcpShare = mcpSharing(store);
+    api.get("/api/mcp-servers", (c) => mcpReply(c, () => ({ servers: mcpServers.list().map((s) => ({ ...s, share: mcpShare.levelOf(s.name), ...(s.type === "stdio" ? {} : { login: mcpOauth.status(s.name) }) })), file: mcpServers.file, claudeCode: genv("CLAUDE_CODE", "on") === "on" })));
     api.put("/api/mcp-servers", async (c) => {
       const body = await c.req.json().catch(() => ({}));
       return mcpReply(c, () => {
         const server = mcpServers.save(body);
-        if (body.previous && body.previous !== server.name) mcpOauth.rename(body.previous, server.name);
+        if (body.previous && body.previous !== server.name) {
+          mcpOauth.rename(body.previous, server.name);
+          mcpShare.drop(body.previous);
+        }
         return { server };
       });
     });
+    api.put("/api/mcp-servers/:name/share", async (c) => {
+      const body = await c.req.json().catch(() => ({}));
+      const name = c.req.param("name");
+      if (!mcpServers.get(name)) return c.json({ error: "not found" }, 404);
+      return mcpReply(c, () => ({ share: mcpShare.set(name, body.share) }));
+    });
+    // His installed skills (not the bundled ones) and who besides him may read each; shown under MCP servers.
+    const skillShare = skillSharing(store);
+    const ownSkills = () => listSkills({ userDir: USER_SKILLS_DIR }).filter((s) => s.source === "user");
+    api.get("/api/skills", (c) => mcpReply(c, () => ({ skills: ownSkills().map(({ name, description }) => ({ name, description, share: skillShare.levelOf(name) })) })));
+    api.put("/api/skills/:name/share", async (c) => {
+      const body = await c.req.json().catch(() => ({}));
+      const name = c.req.param("name");
+      if (!ownSkills().some((s) => s.name === name)) return c.json({ error: "not found" }, 404);
+      return mcpReply(c, () => ({ share: skillShare.set(name, body.share) }));
+    });
     api.delete("/api/mcp-servers/:name", (c) => mcpReply(c, () => {
       mcpOauth.forget(c.req.param("name"));
+      mcpShare.drop(c.req.param("name"));
       return { ok: mcpServers.remove(c.req.param("name")) };
     }));
     // «ورود» of an OAuth server: the page sends its own origin; the browser comes back to the callback.

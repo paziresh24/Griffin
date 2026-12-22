@@ -8,6 +8,7 @@
 // own config folder; claude.mjs copies it there before each run (syncMcpServers).
 import { callbackUrl } from "./mcp-oauth.mjs";
 import { createMcpServers, MCP_NAME } from "./mcp-servers.mjs";
+import { mcpSharing } from "./sharing.mjs";
 import { isOwnerChat } from "./owner-chat-tools.mjs";
 
 const ok = (value) => ({ content: [{ type: "text", text: JSON.stringify(value) }] });
@@ -122,7 +123,9 @@ export function createMcpServerTools({ store, chatId, mcp = createMcpServers(), 
       async execute(args) {
         try {
           const name = String(args?.name || "").trim();
-          return ok({ removed: mcp.remove(name), name });
+          const removed = mcp.remove(name);
+          if (removed && store?.getKv) mcpSharing(store).drop(name);
+          return ok({ removed, name });
         } catch (error) {
           return fail(error);
         }

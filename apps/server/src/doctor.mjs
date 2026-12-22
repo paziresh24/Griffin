@@ -7,6 +7,7 @@ import { resetFromText } from "./plan-fallback.mjs";
 import { maskText } from "./redact.mjs";
 import { normalizeProvider } from "./providers/ids.mjs";
 import { tr } from "./i18n.mjs";
+import { mcpSharing } from "./sharing.mjs";
 
 // Self-check and self-repair (owner 2026-10-12: «اصلاح خودش توسط خودش»; a colleague's fresh
 // install «درست کار نمیکنه»: a Claude subscription token went in as an API key, health said ok,
@@ -493,6 +494,7 @@ export function createDoctor({ store, runner, providers, providerKey, providerCo
     }
     if (kind === "remove_mcp" && a && mcpServers?.remove) {
       if (!mcpServers.remove(a)) throw new Error(`MCP server "${a}" not found`);
+      if (store?.getKv) mcpSharing(store).drop(a);
       return { ok: true, done: tr("سرور MCP «{name}» حذف شد", { name: a }) };
     }
     throw new Error(`unknown fix: ${fixId}`);

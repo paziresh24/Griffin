@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { Switch } from "radix-ui";
-import { Globe, Loader2, LogIn, Plus, Plug, RefreshCw, Terminal, Trash2 } from "lucide-react";
+import { BookOpen, Globe, Loader2, LogIn, Plus, Plug, RefreshCw, Terminal, Trash2 } from "lucide-react";
 import { mcpCheckLine } from "../mcp.js";
 import { MCP_PRESETS, mcpSourceLine, mcpStatus, missingPresets, presetForm, presetKeyMissing } from "../mcp.js";
 import { toast } from "sonner";
@@ -67,7 +67,7 @@ export function McpServersSection() {
   return (
     <div className="space-y-6">
       <p className={`rounded-xl border px-3 py-2 text-xs leading-6 ${data.claudeCode ? "text-muted-foreground" : "border-warn/40 bg-warn/10"}`}>
-        {t("این سرورها فقط وقتی «Claude Code کامل» (CLAUDE_CODE) در پیکربندی روشن است، در گفتگوهای خود شما با موتور Claude بار می‌شوند؛ گفتگوی همکاران و جاب‌ها هرگز.{v} تغییر از گفتگوی بعدی اثر می‌کند.", { v: data.claudeCode ? "" : t(" الان خاموش است.") })}
+        {t("این سرورها فقط وقتی «Claude Code کامل» (CLAUDE_CODE) در پیکربندی روشن است، در گفتگوهای خود شما با موتور Claude بار می‌شوند؛ اعضای تیم فقط سرورهایی را که با آن‌ها شریک شده‌اید، و همکاران و جاب‌ها هیچ‌کدام را.{v} تغییر از گفتگوی بعدی اثر می‌کند.", { v: data.claudeCode ? "" : t(" الان خاموش است.") })}
       </p>
       {form ? <McpForm initial={form} onDone={() => { setForm(null); load(); }} /> : null}
       <McpLive />
@@ -94,9 +94,12 @@ export function McpServersSection() {
                 <button type="button" onClick={() => remove(s.name)} className="press rounded-lg p-1.5 text-muted-foreground hover:bg-bad/10 hover:text-bad" aria-label={t("حذف")}><Trash2 className="size-4" /></button>
               </>
             }
-          />
+          >
+            <ShareSwitch name={s.name} value={s.share} url={`/api/mcp-servers/${encodeURIComponent(s.name)}/share`} onSaved={load} />
+          </Item>
         )) : <Item title={data.error ? t("فایل خوانده نشد") : t("هنوز سروری نیست")} subtitle={data.error || t("با «افزودن» یک سرور MCP بگذارید.")} />}
       </Group>
+      <SkillsShare />
       {missingPresets(data.servers).length ? (
         <Group title={t("پیشنهادی")}>
           {missingPresets(data.servers).map((p) => (
@@ -168,6 +171,66 @@ function McpForm({ initial, onDone }) {
         <button type="button" onClick={onDone} className="press rounded-lg border px-3 py-2 text-sm">{t("انصراف")}</button>
       </div>
     </div>
+  );
+}
+
+// «چه کسی استفاده کند» (PUT …/:name/share, sharing.mjs): the owner alone, the team's admins too, or every
+// member; viewers never. Members use a server through Griffin with the owner's own key and never see the key.
+const SHARE = [
+  ["owner", () => t("فقط من")],
+  ["admins", () => t("مدیرها")],
+  ["members", () => t("همهٔ اعضا")],
+];
+function ShareSwitch({ name, value: initial, url, onSaved, hint = true }) {
+  const [value, setValue] = useState(initial || "owner");
+  const [busy, setBusy] = useState(false);
+  const pick = async (share) => {
+    if (share === value || busy) return;
+    setBusy(true);
+    const before = value;
+    setValue(share);
+    try {
+      await api(url, { method: "PUT", body: { share } });
+      onSaved?.();
+    } catch (e) {
+      setValue(before);
+      toast.error(e.message);
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 px-4 pb-3 sm:ps-15">
+      <div role="radiogroup" aria-label={t("چه کسی از «{name}» استفاده کند", { name })} className="grid grid-cols-3 rounded-lg border bg-muted/40 p-0.5">
+        {SHARE.map(([id, label]) => (
+          <button key={id} type="button" role="radio" aria-checked={value === id} disabled={busy} onClick={() => pick(id)} className={`press h-7 rounded-md px-2.5 text-xs transition-colors disabled:opacity-60 ${value === id ? "bg-background font-medium text-foreground shadow-xs ring-1 ring-border" : "text-muted-foreground hover:text-foreground"}`}>
+            {label()}
+          </button>
+        ))}
+      </div>
+      {hint ? (
+        <p className="text-[11px] leading-5 text-muted-foreground">
+          {value === "owner" ? t("فقط در گفتگوهای خود شما.") : t("با کلید و دسترسی شما، روی همهٔ موتورها؛ کلید را نمی‌بینند.")}
+        </p>
+      ) : null}
+    </div>
+  );
+}
+
+// The skills he installed in his Claude skills folder (not Griffin's bundled ones), each with the same switch:
+// a shared skill is offered to that role's chats through the `skill` tool, on every engine.
+function SkillsShare() {
+  const [skills, setSkills] = useState(null);
+  useEffect(() => { api("/api/skills").then((d) => setSkills(d.skills || []), () => setSkills([])); }, []);
+  if (!skills?.length) return null;
+  return (
+    <Group title={t("مهارت‌های نصب‌شده")}>
+      {skills.map((s) => (
+        <Item key={s.name} icon={BookOpen} title={<span dir="ltr">{s.name}</span>} subtitle={s.description}>
+          <ShareSwitch name={s.name} value={s.share} url={`/api/skills/${encodeURIComponent(s.name)}/share`} hint={false} />
+        </Item>
+      ))}
+    </Group>
   );
 }
 

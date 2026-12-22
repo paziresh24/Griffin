@@ -179,7 +179,29 @@ These configuration keys stay the owner's own and are hidden from an admin, who 
 `OWNER_CHAT_TOOLS`, `PLAN_APPROVAL`, the `NETWORK*` keys, `PEER_SELF_SERVE`, `KNOWLEDGE_AUTO_APPROVE`,
 `TELEGRAM_DM_MODE`, `MODULES`, and every `*_GUARD`. The secrets vault, other admins, the owner's
 account and the owner's Telegram stay with the owner. Messengers, MCP, agents, knowledge and the
-health page are the owner's too.
+health page are the owner's too (an MCP server can be shared for use, below, never shown).
+
+## Sharing an MCP server or a skill with the team
+
+MCP servers are the owner's (Settings → MCP servers). Each one has a **Who may use it** switch:
+*Only me* (the default), *Admins* or *All members*. Viewers never get one. The setting lives in
+Griffin's own store, not in `~/.claude.json`, and goes away when the server is removed or renamed.
+
+A shared server reaches the members' and admins' own chats on every engine, Claude included, as
+Griffin tools. Griffin's own process makes each call with the owner's stored headers or env, so the
+key never goes to the member's engine, a sandbox or a file, and a value the server echoes back is
+masked. An isolated run gets none. Members still cannot open the server list or read its values
+(`/api/mcp-servers` is owner-only), and each call stays in the member's chat with its arguments.
+
+Sharing means trust: members act on that service **with the owner's account and permissions**. Share
+read-only credentials where the service has them (a read-only database user, a read-only API key),
+and keep a server with write access to *Only me* or *Admins*.
+
+The skills the owner installed in the Claude skills folder (not Griffin's bundled ones, which everyone
+has) are listed under **Installed skills** on the same page, with the same switch. A shared skill is
+offered to that role's chats through the `skill` tool, on every engine; an unshared one stays out of
+their list and cannot be read. A skill that explains how to use a shared server safely is worth
+sharing along with it.
 
 ## Messengers are separate per person
 
@@ -235,3 +257,4 @@ continues. Each entry shows who did it, to whom and when. Names are kept as they
 | `/api/providers*`, `/api/config`, `/api/usage*`, `PUT /api/engine-switch`, `POST /api/admin/restart` | owner, admin (answers scrubbed) |
 | `GET/PUT /api/integrations/telegram-account/app` | owner, admin |
 | `/api/me/telegram-account*` (login, PATCH, DELETE, people) | that person only |
+| `GET/PUT/DELETE /api/mcp-servers*`, `PUT /api/mcp-servers/:name/share`, `GET /api/skills`, `PUT /api/skills/:name/share` `{ share: owner\|admins\|members }` | owner |
