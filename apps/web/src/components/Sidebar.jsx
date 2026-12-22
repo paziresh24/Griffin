@@ -39,6 +39,7 @@ import { Collapse } from "./MotionPrimitives.jsx";
 import { askConfirm, askPrompt } from "../dialog.jsx";
 import { goHash } from "../lib/back-stack.js";
 import { runAction } from "../action.js";
+import { UsageChip } from "./ComposerStats.jsx";
 
 const isUnread = (chat) => isUnreadChat(chat, seenOf(chat.id));
 
@@ -985,6 +986,7 @@ function UserBar({ onNavigate, nova = false, theme = "dark", onTheme = null }) {
           <NovaChevronDown size={13} className="text-muted-foreground" />
           <span className="flex-1" />
         </button>
+        <UsageChip onNavigate={onNavigate} />
         <NovaSheet open={menu} onOpenChange={setMenu} title={owner.name}>
           <div className="space-y-1">
             {/* «جای بخش‌ها: منوی کاربر» on a phone too: without them here the sections had no way in
@@ -1096,6 +1098,7 @@ function UserBar({ onNavigate, nova = false, theme = "dark", onTheme = null }) {
           </Popover.Content>
         </Popover.Portal>
       </Popover.Root>
+      <UsageChip onNavigate={onNavigate} />
       {nova ? null : (
       <button type="button" onClick={() => openSettings()} className={button} title={t("تنظیمات")} aria-label={t("تنظیمات")}>
         <Settings2 className="size-4" />

@@ -45,7 +45,7 @@ import { QueuePeek } from "./QueuePeek.jsx";
 import { TasksPeek } from "./TasksPeek.jsx";
 import { inPeek, queueDropped, queueLabel, queueRemoved } from "../queue-peek.js";
 import { UsageAdvice } from "./UsageAdvice.jsx";
-import { UsageRing } from "./ComposerStats.jsx";
+import { ComposerUsage } from "./ComposerStats.jsx";
 import { WhyButton, WhyPanel } from "./Why.jsx";
 import { phaseLabel } from "../run-phase.js";
 import { answerItems, chapterAnchor } from "../chat-tools.js";
@@ -1851,7 +1851,7 @@ function Composer({ agentLabel, variant = "dock", mode = "agent", model = "", ag
   const barEnd = (
     <>
       {flags.fastChip ? <FastToggle /> : null}
-      {flags.composerStats ? <UsageRing chatId={chatId} running={running} provider={runAccount || null} model={model} /> : null}
+      {flags.composerStats ? <ComposerUsage chatId={chatId} running={running} provider={runAccount || null} model={model} /> : null}
     </>
   );
   const fastInMenu = flags.fastChip ? null : <FastSwitch />;
