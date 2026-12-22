@@ -98,6 +98,11 @@ export function artifactTool({ store, chatId }) {
 
 const attribute = (html) => html.replace(/&/g, "&amp;").replace(/"/g, "&quot;");
 
+// The card sizes itself to what the page draws: the page's lowest drawn edge, told to the outer page,
+// which passes on only that number (and only from its own frame) to the chat.
+const MEASURE = `<script>addEventListener("load",function(){var s=function(){var b=0,e=document.body.querySelectorAll("*");for(var i=0;i<e.length;i++)b=Math.max(b,e[i].getBoundingClientRect().bottom);if(b)parent.postMessage({griffinArtifactHeight:b+scrollY+(parseFloat(getComputedStyle(document.body).marginBottom)||0)},"*")};s();new ResizeObserver(s).observe(document.body)})</script>`;
+const RELAY = `<script>addEventListener("message",function(e){if(e.source===document.querySelector("iframe").contentWindow)parent.postMessage({griffinArtifactHeight:Number(e.data&&e.data.griffinArtifactHeight)||0},"*")})</script>`;
+
 /**
  * The page an HTML artifact is served as. Agent-written script runs in a sandboxed (opaque-origin)
  * frame inside a sandboxed outer page: no cookies, no app API, no requests (default-src 'none'), and
@@ -114,6 +119,6 @@ export function artifactPage(html) {
       "referrer-policy": "no-referrer",
       "cache-control": "private, max-age=86400",
     },
-    body: `<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><style>html,body{margin:0;height:100%;background:#fff}iframe{display:block;border:0;width:100%;height:100%}</style><iframe sandbox="allow-scripts allow-modals" srcdoc="${attribute(html)}"></iframe>`,
+    body: `<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><style>html,body{margin:0;height:100%;background:#fff}iframe{display:block;border:0;width:100%;height:100%}</style>${RELAY}<iframe sandbox="allow-scripts allow-modals" srcdoc="${attribute(html + MEASURE)}"></iframe>`,
   };
 }

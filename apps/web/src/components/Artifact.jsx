@@ -1,13 +1,14 @@
 // An artifact (server artifacts.mjs): a page the agent published, shown in the chat as its own card.
 // Each call is one version. HTML runs in a sandboxed frame (/media/:id/page); Markdown and SVG are
 // drawn like any file of theirs.
-import { useEffect, useState } from "react";
-import { createPortal } from "react-dom";
+import { useEffect, useRef, useState } from "react";
+import { Dialog } from "radix-ui";
 import { AppWindow, Code2, Download, Eye, Loader2, Maximize2, X } from "lucide-react";
 import { useApiBase } from "../base.js";
 import { textDir } from "../dir.js";
+import { useBackClose } from "../lib/back-stack.js";
 import { holdLayout } from "../layout-hold.js";
-import { num, t } from "../i18n.js";
+import { isRtl, num, t } from "../i18n.js";
 import { Markdown } from "./Markdown.jsx";
 
 const KINDS = { html: () => t("صفحه"), markdown: () => t("سند"), svg: () => t("طرح") };
@@ -42,6 +43,29 @@ function useSource(url, wanted) {
   return { text, error };
 }
 
+const heights = new Map(); // url -> drawn height, so a card opened again does not jump
+
+// An HTML page in its card is as tall as what it draws (the served page reports it), up to the card's
+// cap; it only grows after the first report, so a page sized in viewport units cannot shrink itself.
+function HtmlFrame({ url, title, full }) {
+  const frame = useRef(null);
+  const [height, setHeight] = useState(() => heights.get(url) ?? null);
+  useEffect(() => {
+    if (full) return undefined;
+    const onMessage = (event) => {
+      if (event.source !== frame.current?.contentWindow) return;
+      const drawn = Number(event.data?.griffinArtifactHeight);
+      if (!(drawn > 0)) return;
+      const next = Math.max(heights.get(url) || 0, Math.min(384, Math.max(96, Math.ceil(drawn))));
+      heights.set(url, next);
+      setHeight(next);
+    };
+    window.addEventListener("message", onMessage);
+    return () => window.removeEventListener("message", onMessage);
+  }, [url, full]);
+  return <iframe ref={frame} src={`${url}/page`} title={title} sandbox="allow-scripts allow-modals" style={!full && height ? { height } : undefined} className={`block w-full bg-white ${full ? "h-full" : "h-96"}`} />;
+}
+
 function Body({ artifact, url, code, full }) {
   const { text, error } = useSource(url, code || artifact.type === "markdown");
   const height = full ? "h-full" : "h-96";
@@ -51,13 +75,15 @@ function Body({ artifact, url, code, full }) {
     if (code) return <pre dir="ltr" className={`scrollbar-thin overflow-auto bg-muted/50 px-3 py-2 font-mono text-xs leading-5 ${full ? "h-full" : "max-h-96"}`}>{text}</pre>;
     const dir = textDir(text) === "ltr" ? "ltr" : "rtl";
     return (
-      <div className={`scrollbar-thin sd-block overflow-auto px-4 py-3 text-sm ${full ? "h-full" : "max-h-96"}`} dir={dir}>
-        <Markdown dir={dir}>{text}</Markdown>
+      <div className={`scrollbar-thin sd-block overflow-auto px-4 py-3 text-sm [&_:is(h1,h2,h3):first-child]:mt-0 ${full ? "h-full" : "max-h-96"}`} dir={dir}>
+        <div className={full ? "mx-auto max-w-3xl sm:py-4" : ""}>
+          <Markdown dir={dir}>{text}</Markdown>
+        </div>
       </div>
     );
   }
   if (artifact.type === "svg") return <img src={url} alt={artifact.title} className={`w-full bg-white object-contain ${full ? "h-full" : "max-h-96"}`} />;
-  return <iframe key={url} src={`${url}/page`} title={artifact.title} sandbox="allow-scripts allow-modals" className={`block w-full bg-white ${height}`} />;
+  return <HtmlFrame key={url} url={url} title={artifact.title} full={full} />;
 }
 
 const BUTTON = "press flex size-8 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground pointer-coarse:size-11";
@@ -68,17 +94,8 @@ export function ArtifactCard({ args = {}, result }) {
   const [full, setFull] = useState(false);
   const artifact = result?.artifact;
 
-  useEffect(() => {
-    if (!full) return undefined;
-    const close = (event) => event.key === "Escape" && setFull(false);
-    const prev = document.body.style.overflow;
-    document.body.style.overflow = "hidden";
-    window.addEventListener("keydown", close);
-    return () => {
-      document.body.style.overflow = prev;
-      window.removeEventListener("keydown", close);
-    };
-  }, [full]);
+  // The phone's back button closes the full-screen page, as it closes the image viewer.
+  useBackClose(full, () => setFull(false));
 
   if (!artifact) {
     const title = args.title || t("آرتیفکت");
@@ -92,7 +109,8 @@ export function ArtifactCard({ args = {}, result }) {
 
   const url = `${base}/media/${artifact.mediaId}`;
   const name = `${artifact.title.replace(/[\\/:*?"<>|]+/g, " ").trim() || artifact.id}.${EXTENSION[artifact.type]}`;
-  const header = (
+  // `toggle` is the header's last button: it opens the full-screen page from the card, closes it there.
+  const header = (toggle) => (
     <div className="flex items-center gap-2 border-b px-3 py-1.5">
       <AppWindow className="size-4 shrink-0 text-muted-foreground" />
       <div className="min-w-0 flex-1">
@@ -105,33 +123,39 @@ export function ArtifactCard({ args = {}, result }) {
       <a className={BUTTON} href={url} download={name} title={t("دانلود")} aria-label={t("دانلود")}>
         <Download className="size-4" />
       </a>
-      <button type="button" className={BUTTON} onClick={() => setFull(!full)} title={full ? t("بستن") : t("نمایش تمام‌صفحه")} aria-label={full ? t("بستن") : t("نمایش تمام‌صفحه")}>
-        {full ? <X className="size-5" /> : <Maximize2 className="size-4" />}
-      </button>
+      {toggle}
     </div>
   );
 
-  if (full) {
-    return (
-      <>
-        <div className="my-2 rounded-lg border bg-card px-3 py-2 text-sm text-muted-foreground">{t("{title} — تمام‌صفحه باز است", { title: artifact.title })}</div>
-        {createPortal(
-          <div className="fixed inset-0 z-50 flex flex-col bg-background/95 p-2 backdrop-blur sm:p-4" role="dialog" aria-modal="true" aria-label={artifact.title}>
-            <div className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-xl border bg-card shadow-2xl">
-              {header}
-              <div className="min-h-0 flex-1"><Body artifact={artifact} url={url} code={code} full /></div>
-            </div>
-          </div>,
-          document.body,
-        )}
-      </>
-    );
-  }
-
   return (
-    <div className="my-2 overflow-hidden rounded-lg border bg-card">
-      {header}
-      <Body artifact={artifact} url={url} code={code} />
-    </div>
+    <Dialog.Root open={full} onOpenChange={setFull}>
+      <div className="my-2 overflow-hidden rounded-lg border bg-card">
+        {header(
+          <Dialog.Trigger asChild>
+            <button type="button" className={BUTTON} title={t("نمایش تمام‌صفحه")} aria-label={t("نمایش تمام‌صفحه")}>
+              <Maximize2 className="size-4" />
+            </button>
+          </Dialog.Trigger>,
+        )}
+        {/* One running copy of the page: the card's stops while the full-screen one is open. */}
+        {full ? <p className="px-3 py-2 text-sm text-muted-foreground">{t("{title} — تمام‌صفحه باز است", { title: artifact.title })}</p> : <Body artifact={artifact} url={url} code={code} />}
+      </div>
+      <Dialog.Portal>
+        <Dialog.Overlay className="fixed inset-0 z-[70] bg-background/95 backdrop-blur overlay" />
+        <Dialog.Content dir={isRtl ? "rtl" : "ltr"} aria-describedby={undefined} className="fixed inset-0 z-[71] flex flex-col p-2 outline-none sm:p-4">
+          <Dialog.Title className="sr-only">{artifact.title}</Dialog.Title>
+          <div className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-xl border bg-card shadow-2xl">
+            {header(
+              <Dialog.Close asChild>
+                <button type="button" className={BUTTON} title={t("بستن")} aria-label={t("بستن")}>
+                  <X className="size-5" />
+                </button>
+              </Dialog.Close>,
+            )}
+            <div className="min-h-0 flex-1"><Body artifact={artifact} url={url} code={code} full /></div>
+          </div>
+        </Dialog.Content>
+      </Dialog.Portal>
+    </Dialog.Root>
   );
 }
