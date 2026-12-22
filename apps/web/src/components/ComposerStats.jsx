@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { Popover } from "radix-ui";
-import { AlertCircle, Minimize2, RefreshCw } from "lucide-react";
+import { AlertCircle, ChevronDown, Minimize2, RefreshCw } from "lucide-react";
 import { toast } from "sonner";
 import { api } from "../api.js";
 import { loadLevel } from "../host-health.js";
@@ -414,12 +414,16 @@ const TROUBLE = {
   credit: () => t("اعتبار تمام شده"),
 };
 
+// A reading's failure in the product's words when it is a known one; the engine's own line stays in the title.
+const errorWords = (error) =>
+  /not currently available in your location|not eligible for Antigravity/i.test(error) ? t("از موقعیت این سرور، سهمیهٔ این حساب در Antigravity خوانده نمی‌شود") : error.replace(/^error:\s*/i, "");
+
 /** One engine: its name, each window with its reset time, or the trouble that stops it. */
 function EngineBlock({ engine, onLeave }) {
   return (
     <div className="kc-eng">
       <div className="kc-eng-head">
-        <EngineLogo id={engine.logo} iconSrc={engine.iconSrc} className="kc-eng-logo" />
+        <EngineLogo id={engine.logo} iconSrc={engine.iconSrc} name={engine.label} className="kc-eng-logo" />
         <span className="truncate font-medium" dir="auto">{engine.label}</span>
         {engine.providerName ? <span className="truncate text-xs text-muted-foreground" dir="auto">{engine.providerName}</span> : null}
       </div>
@@ -434,7 +438,14 @@ function EngineBlock({ engine, onLeave }) {
         </div>
       ))}
       {/* The chat's engine may report no plan at all (an API key): say so rather than show a bare name. */}
-      {!engine.windows.length && !engine.trouble ? <div className="kc-note">{t("این موتور سهمیهٔ پلن گزارش نمی‌دهد.")}</div> : null}
+      {!engine.windows.length && !engine.trouble && !engine.error ? <div className="kc-note">{t("این موتور سهمیهٔ پلن گزارش نمی‌دهد.")}</div> : null}
+      {/* Its reading failed: say so on its own row, in the engine's own words. */}
+      {engine.error && !engine.trouble ? (
+        <div className="kc-eng-error">
+          <span>{t("سهمیه خوانده نشد")}</span>
+          <span className="kc-eng-why" dir="auto" title={engine.error}>{errorWords(engine.error)}</span>
+        </div>
+      ) : null}
       {engine.trouble ? (
         <div className="kc-eng-trouble">
           <AlertCircle className="size-3.5 shrink-0" aria-hidden />
@@ -519,10 +530,30 @@ export function ComposerUsage({ chatId, running, provider = null, model = "", ba
   ) : null;
 }
 
-/** Every engine's windows, the ring's (`provider`'s) at the top: the ring's popover, or its sheet on a phone. */
+// «موتورهای دیگر» stays open or shut as this browser's person last left it.
+const OTHERS_KEY = "griffin.usage-ring.others.v1";
+const readOthers = () => {
+  try {
+    return localStorage.getItem(OTHERS_KEY) === "1";
+  } catch {
+    return false;
+  }
+};
+
+/** The ring's engine (`provider`'s: its windows, resets, sign-in row), the other engines folded under «موتورهای دیگر (N)»:
+ *  the ring's popover, or its sheet on a phone. Owner 2026-12-22: «فقط پروایدری که مدلش فعاله رو نمایش بدیم و بعد در
+ *  صورت نیاز بشه بقیه پروایدر ها رو دید». */
 function EnginesUsage({ provider = null, onLeave, titled = true }) {
   const { data: usage, loading, error, at } = usePlanState();
-  const { shown } = footRing(usage, provider);
+  const { engine, others } = footRing(usage, provider);
+  const [showOthers, setShowOthers] = useState(readOthers);
+  const toggleOthers = () => {
+    const next = !showOthers;
+    setShowOthers(next);
+    try {
+      localStorage.setItem(OTHERS_KEY, next ? "1" : "0");
+    } catch {}
+  };
   return (
     <div>
       <div className="flex items-center justify-between gap-2 px-2 pb-1 pt-1">
@@ -537,9 +568,29 @@ function EnginesUsage({ provider = null, onLeave, titled = true }) {
       </div>
       {!usage ? (
         <PlanState loading={loading || !error} error={error} />
-      ) : shown.length ? (
+      ) : engine ? (
         <div className={loading ? "opacity-65 transition-opacity" : ""}>
-          {shown.map((e) => <EngineBlock key={e.id} engine={e} onLeave={onLeave} />)}
+          <EngineBlock engine={engine} onLeave={onLeave} />
+          {others.length ? (
+            <>
+              <button type="button" className="kc-others press" aria-expanded={showOthers} aria-controls="kc-others-list" onClick={toggleOthers}>
+                <span>{t("موتورهای دیگر ({n})", { n: fa(others.length) })}</span>
+                {/* The ring's red dot may stand for a folded engine: say so on the fold. */}
+                {!showOthers && others.some((e) => e.trouble && e.trouble !== "credit") ? (
+                  <span className="kc-others-alert">
+                    <AlertCircle className="size-3.5 shrink-0" aria-hidden />
+                    {t("{n} موتور ورود می‌خواهد", { n: fa(others.filter((e) => e.trouble && e.trouble !== "credit").length) })}
+                  </span>
+                ) : null}
+                <ChevronDown className="size-3.5 shrink-0" data-open={showOthers ? "" : undefined} aria-hidden />
+              </button>
+              {showOthers ? (
+                <div id="kc-others-list">
+                  {others.map((e) => <EngineBlock key={e.id} engine={e} onLeave={onLeave} />)}
+                </div>
+              ) : null}
+            </>
+          ) : null}
         </div>
       ) : (
         <PlanState empty={(usage.providers || []).find((p) => p.error)?.error || t("موتور فعلی سهمیهٔ پلن گزارش نمی‌دهد.")} />
@@ -569,7 +620,7 @@ export function UsageFoot({ onNavigate, side = "top", align = "end", className =
   const pct = engine.worst?.pct ?? null;
   const label = [pct == null ? t("مصرف {engine}", { engine: engine.label }) : t("مصرف {engine}: {n}٪", { engine: engine.label, n: fa(pct) }), signIn ? t("یک موتور ورود دوباره می‌خواهد") : null].filter(Boolean).join(" · ");
   return (
-    <UsageRing pct={pct} label={label} title={t("مصرف موتورها")} dot={signIn} side={side} align={align} className={className} center={<EngineLogo id={engine.logo} iconSrc={engine.iconSrc} className="size-full" bare />}>
+    <UsageRing pct={pct} label={label} title={t("مصرف موتورها")} dot={signIn} side={side} align={align} className={className} center={<EngineLogo id={engine.logo} iconSrc={engine.iconSrc} name={engine.label} className="size-full" bare />}>
       {(close) => <EnginesUsage provider={provider} titled={!mobile} onLeave={() => (close(), onNavigate?.())} />}
     </UsageRing>
   );

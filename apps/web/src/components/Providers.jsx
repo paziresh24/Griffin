@@ -637,6 +637,17 @@ function EngineCard({ p, groupSiblings = 0, presets, claudeEndpoints, editing, o
 
   useEffect(() => { setDraftLabel(p.label || ""); }, [p.label]);
   useEffect(() => { if (p.usage) setUsage(p.usage); }, [p.usage]);
+  // A custom endpoint's site icon (GET /api/engines/:id/icon), asked for again on demand; `iconRev` busts the browser's copy.
+  const [iconRev, setIconRev] = useState(0);
+  const [iconBusy, setIconBusy] = useState(false);
+  const siteIcon = engineLogoId(p) ? null : engineIconSrc(p)?.startsWith("/api/engines/") ? `${engineIconSrc(p)}${iconRev ? `?r=${iconRev}` : ""}` : null;
+  const refetchIcon = () => {
+    setIconBusy(true);
+    api(`/api/providers/${encodeURIComponent(p.id)}/icon`, { method: "POST" })
+      .then((r) => (r?.ok ? toast.success(t("آیکون تازه شد")) : toast.message(t("سایت این موتور آیکونی نداد"))))
+      .catch((error) => toast.error(t("سایت این موتور آیکونی نداد"), { description: String(error?.message || error) }))
+      .finally(() => (setIconBusy(false), setIconRev(Date.now())));
+  };
 
   // Run the live doctor check on mount / when key or enabled changes, WITH an explicit loading state
   // so status or errors never pop in out of nowhere after looking green.
@@ -771,9 +782,17 @@ function EngineCard({ p, groupSiblings = 0, presets, claudeEndpoints, editing, o
       {/* Header row */}
       <div className="flex flex-wrap items-start justify-between gap-3 p-4 pb-3">
         <div className="flex min-w-0 flex-1 items-start gap-3">
-          <div className="mt-0.5 flex size-9 shrink-0 items-center justify-center rounded-xl border bg-muted/40">
-            <EngineLogo id={engineLogoId(p)} iconSrc={engineIconSrc(p)} fallbackId={p.plan || p.kind} className="size-5" bare />
-          </div>
+          {siteIcon ? (
+            // A custom endpoint wears its site's icon: a click asks the site again («آیکون را دوباره بگیر»).
+            <button type="button" onClick={refetchIcon} disabled={iconBusy} title={t("آیکون را دوباره بگیر")} aria-label={t("آیکون را دوباره بگیر")}
+              className="mt-0.5 flex size-9 shrink-0 items-center justify-center rounded-xl border bg-muted/40 hover:bg-muted disabled:opacity-60 pointer-coarse:size-11">
+              <EngineLogo key={siteIcon} id={null} iconSrc={siteIcon} name={accountLabel(p)} className="size-5" bare />
+            </button>
+          ) : (
+            <div className="mt-0.5 flex size-9 shrink-0 items-center justify-center rounded-xl border bg-muted/40">
+              <EngineLogo id={engineLogoId(p)} iconSrc={engineIconSrc(p)} fallbackId={p.plan || p.kind} name={accountLabel(p)} className="size-5" bare />
+            </div>
+          )}
           <div className="min-w-0 flex-1">
             <div className="flex flex-wrap items-center gap-2">
               {renaming ? (

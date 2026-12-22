@@ -22,7 +22,7 @@ export function declaredIcon(html) {
   return null;
 }
 
-/** The origins to ask: the endpoint's own, then its site's when the endpoint is its api. subdomain. */
+/** The origins to ask: the endpoint's own, then its site's (llm.example.com, api.example.com → example.com). */
 export function iconOrigins(baseUrl) {
   let url;
   try {
@@ -31,9 +31,13 @@ export function iconOrigins(baseUrl) {
     return [];
   }
   if (url.protocol !== "http:" && url.protocol !== "https:") return [];
-  const [first, ...rest] = url.hostname.split(".");
-  const site = first === "api" && rest.length >= 2 ? [`${url.protocol}//${rest.join(".")}`] : [];
-  return [...new Set([url.origin, ...site])];
+  const labels = url.hostname.split(".");
+  const ip = /^\d+(\.\d+){3}$/.test(url.hostname) || url.hostname.includes(":");
+  const sites = [];
+  if (!ip && labels[0] === "api" && labels.length >= 3) sites.push(labels.slice(1).join("."));
+  // ponytail: the last two labels as the registrable domain; a public-suffix list if a co.uk-style host needs it.
+  if (!ip && labels.length >= 3) sites.push(labels.slice(-2).join("."));
+  return [...new Set([url.origin, ...sites.map((host) => `${url.protocol}//${host}`)])];
 }
 
 export function createEngineIcon({ store, fetchImpl = fetch, lookup, timeoutMs = 5000, budgetMs = 12_000, now = () => Date.now(), ttlMs = 6 * 3600_000, missTtlMs = 10 * 60_000 } = {}) {
@@ -97,6 +101,12 @@ export function createEngineIcon({ store, fetchImpl = fetch, lookup, timeoutMs =
     return null;
   }
   return {
+    /** Drops the remembered icon (or miss) of an endpoint's site: the next of() asks again. */
+    forget(baseUrl) {
+      const key = iconOrigins(baseUrl).join(" ");
+      cache.delete(key);
+      store?.deleteKv?.(`engine-icon:${key}`);
+    },
     async of(baseUrl) {
       const key = iconOrigins(baseUrl).join(" ");
       if (!key) return null;

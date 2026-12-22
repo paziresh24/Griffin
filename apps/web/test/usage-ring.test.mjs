@@ -39,18 +39,38 @@ test("the foot ring's fallback and panel: the fullest engine of all, every engin
   assert.deepEqual(allEngines(null), { list: [], top: null, signIn: false });
 });
 
-test("the foot ring shows the chat's engine, else the fullest; its panel lists that one first, then the rest", () => {
+test("the foot ring shows the chat's engine, else the fullest; the rest of its panel is the other engines", () => {
   const onClaude = footRing(usage, "claude");
   assert.equal(onClaude.engine.id, "claude");
-  assert.deepEqual(onClaude.shown.map((e) => e.id), ["claude", "codex", "gemini-2"]);
+  assert.deepEqual(onClaude.others.map((e) => e.id), ["codex", "gemini-2"]);
   assert.equal(onClaude.signIn, true, "the red dot whatever the chat's engine");
-  assert.deepEqual(footRing(usage, "gemini-2").shown.map((e) => e.id), ["gemini-2", "claude", "codex"]);
+  assert.deepEqual(footRing(usage, "gemini-2").others.map((e) => e.id), ["claude", "codex"]);
   // No chat open: the fullest engine. An engine with no plan row (an API key) still leads, bare.
   assert.equal(footRing(usage, null).engine.id, "codex");
-  assert.deepEqual(footRing(usage, "openrouter").shown.map((e) => e.id), ["openrouter", "claude", "codex", "gemini-2"]);
+  assert.deepEqual(footRing(usage, "openrouter").others.map((e) => e.id), ["claude", "codex", "gemini-2"]);
   // Nothing reported and no chat: no ring.
-  assert.deepEqual(footRing(null, null), { engine: null, shown: [], signIn: false });
+  assert.deepEqual(footRing(null, null), { engine: null, others: [], signIn: false });
   assert.equal(footRing(null, "claude").engine.logo, "claude", "before /api/usage answers: the chat's engine, no number");
+});
+
+// Owner 2026-12-22: three Antigravity accounts in use whose `agy -p /usage` failed were dropped from the panel, and a
+// switched-off, blocked login was the one Antigravity row shown («هنوز اون اکانتیه که اصلا تو گریفین اکانتش نیست»).
+test("the panel lists every account that is on, a failed reading with its reason, and no switched-off account", () => {
+  const why = "error: Eligibility check failed: Your current account is not eligible for Antigravity";
+  const live = {
+    providers: [
+      { id: "openai-antigravity2", label: "a2", plan: "antigravity", logo: "antigravity", enabled: true, state: "ok", windows: [], error: why },
+      { id: "openai-antigravity6", label: "a6", plan: "antigravity", logo: "antigravity", enabled: true, state: "ok", windows: [], error: why },
+      { id: "openai-antigravity3", label: "off", plan: "antigravity", logo: "antigravity", enabled: false, state: "off", blocked: true, windows: [{ label: "Gemini · هفتگی", percentage: 0 }] },
+      { id: "openai-kimicode", label: "Kimi Code", plan: "acp", logo: "kimi-code", enabled: true, state: "ok", windows: [{ label: "ماهانه", percentage: 84 }] },
+    ],
+  };
+  const { list } = allEngines(live);
+  assert.deepEqual(list.map((e) => e.id), ["openai-antigravity2", "openai-antigravity6", "openai-kimicode"]);
+  assert.equal(list[0].error, why);
+  assert.equal(list[2].error, null, "a reading with windows carries no error");
+  assert.equal(footRing(live, null).engine.id, "openai-kimicode", "the fullest engine that is on");
+  assert.equal(chatEngine(live, "openai-kimicode").logo, "kimi", "Kimi Code wears Kimi's mark, not a chip");
 });
 
 test("ring colours: warn near full, bad at the limit, none without a reading", () => {

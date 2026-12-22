@@ -1099,7 +1099,7 @@ export function EnginePicker({ data, onAdded, onClose = null, heading = true, Ti
       className={`flex flex-col justify-between gap-3 rounded-2xl border bg-card p-3.5 transition-colors ${agent.usable ? "hover:border-primary/40" : "opacity-65"}`}
     >
       <div className="flex items-start gap-3">
-        <EngineLogo id={ACP_LOGO[agent.id]} iconSrc={agent.icon} className="size-10 shrink-0" />
+        <EngineLogo id={ACP_LOGO[agent.id]} iconSrc={agent.icon} name={agent.name || agent.id} className="size-10 shrink-0" />
         <div className="min-w-0 flex-1">
           <div className="flex flex-wrap items-center gap-1.5">
             <span className="text-sm font-semibold text-foreground" dir="auto">{agent.name}</span>

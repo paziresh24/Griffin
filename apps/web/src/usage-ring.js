@@ -27,6 +27,8 @@ export function engineView(p) {
     windows,
     worst: fullest(windows),
     trouble: troubleOf(p),
+    // Why its plan could not be read (agy's «Eligibility check failed …»): shown on its row, never a silent gap.
+    error: windows.length ? null : String(p.error || "").trim() || null,
   };
 }
 
@@ -44,22 +46,26 @@ export function logoOfId(id) {
 export function chatEngine(usage, provider) {
   if (!provider) return null;
   const p = (usage?.providers || []).find((x) => x.id === provider);
-  return p ? engineView(p) : { id: provider, label: provider, providerName: "", logo: logoOfId(provider), iconSrc: null, windows: [], worst: null, trouble: null };
+  return p ? engineView(p) : { id: provider, label: provider, providerName: "", logo: logoOfId(provider), iconSrc: null, windows: [], worst: null, trouble: null, error: null };
 }
 
-/** Every engine for the foot ring's panel: those with a window or a trouble, the fullest of all, and whether any needs sign-in. */
+/** Every engine for the foot ring's panel: the accounts that are on, each with a window, a trouble or the error that
+ *  kept its plan unread; the fullest of all, and whether any needs sign-in. A switched-off account is not in use, so it
+ *  is not here (the usage page still lists it): on an install a switched-off, blocked Antigravity login was the one row
+ *  shown while the three in use, whose reading failed, were dropped (owner 2026-12-22). */
 export function allEngines(usage) {
-  const list = (usage?.providers || []).map(engineView).filter((e) => e.windows.length || e.trouble);
+  const list = (usage?.providers || []).filter((p) => p.enabled !== false).map(engineView).filter((e) => e.windows.length || e.trouble || e.error);
   const top = list.reduce((best, e) => (e.worst && (!best || e.worst.pct > best.worst.pct) ? e : best), null);
   return { list, top, signIn: (usage?.providers || []).some(needsSignIn) };
 }
 
-/** The foot ring: the chat's engine (`provider`), else the fullest of all, else the first listed; its panel's engines
- *  with that one first; whether any needs signing in. engine is null while there is nothing to show. */
+/** The foot ring: the chat's engine (`provider`), else the fullest of all, else the first listed; the other engines
+ *  of its panel (folded under «موتورهای دیگر» until asked for); whether any needs signing in. engine is null while
+ *  there is nothing to show. */
 export function footRing(usage, provider) {
   const { list, top, signIn } = allEngines(usage);
   const engine = chatEngine(usage, provider) || top || list[0] || null;
-  return { engine, shown: engine ? [engine, ...list.filter((e) => e.id !== engine.id)] : list, signIn };
+  return { engine, others: engine ? list.filter((e) => e.id !== engine.id) : list, signIn };
 }
 
 /** Ring colour: warn near full, bad at the limit. */

@@ -29,15 +29,30 @@ const PLAN_LOGO = {
   "trae-cn": "trae",
 };
 
+// The server's presets (index.mjs OPENAI_PRESETS) whose brand is another mark. The API gateways with no mark here
+// (kilo-free, groq, nvidia-nim, mistral-free) wear their own site's icon (engineIconSrc), never OpenAI's.
+const PRESET_LOGO = {
+  bigmodel: "zai",
+  "stepcode-oversea": "stepcode",
+  "opencode-go": "opencode",
+  "openrouter-free": "openrouter",
+  "gemini-aistudio": "gemini",
+  "gemini-web": "gemini",
+  "gemini-web2api": "gemini",
+  "gemini-web3": "gemini",
+  "github-models": "copilot",
+};
+
 /** Which brand an engine account is: its plan, its vendor endpoint, its base URL, else its kind. */
 export function engineLogoId(p) {
   if (!p) return null;
-  if (p.logo && Object.hasOwn(ENGINE_LOGOS, p.logo)) return p.logo;
   if (p.acpAgent) return ACP_LOGO[p.acpAgent] || null; // an agent of the ACP registry
+  // GET /api/usage names an ACP account's agent in `logo` («kimi-code»): Kimi Code drew a chip in the ring (owner 2026-12-22).
+  if (p.plan === "acp" && p.logo) return ACP_LOGO[p.logo] || null;
+  if (p.logo && Object.hasOwn(ENGINE_LOGOS, p.logo)) return p.logo;
   if (p.plan) return PLAN_LOGO[p.plan] || (Object.hasOwn(ENGINE_LOGOS, p.plan) ? p.plan : null);
   if (p.preset && p.preset !== "openai") {
-    if (p.preset === "bigmodel") return "zai";
-    if (p.preset === "stepcode-oversea") return "stepcode";
+    if (Object.hasOwn(PRESET_LOGO, p.preset)) return PRESET_LOGO[p.preset];
     if (Object.hasOwn(ENGINE_LOGOS, p.preset)) return p.preset;
   }
   if (p.kind === "cursor") return "cursor";
@@ -127,3 +142,28 @@ export const ENGINE_LOGOS = {
     svg: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2l3 6 6 3-6 3-3 6-3-6-6-3 6-3 3-6z"/></svg>',
   },
 };
+
+// Where each mark's ink sits off the middle of its 24×24 box, in box units ([dx, dy]; measured by rendering, see
+// test/engine-logo-center.test.mjs, which prints the new table when a mark changes). Kimi's dot sits top-right, so its
+// mark drew 0.8 px right and 1 px high in the 13 px middle of the usage ring (owner 2026-12-22: «این وسط نیست»).
+export const LOGO_INK_OFFSET = {
+  kimi: [1.4, -2],
+  openrouter: [0, 0.35],
+  qoder: [-0.3, 0],
+  qwen: [-0.2, 0],
+  stepcode: [0, 1],
+  synthetic: [0, -1],
+  workbuddy: [0, -1.75],
+  xai: [0.25, 0],
+};
+
+/** A mark's SVG sized to fill its box (only the root tag's own width/height go: opencode's <rect> keeps its size) and its
+ *  ink moved to the middle by shifting the viewBox. */
+export function centeredLogoSvg(svg, id = null) {
+  const [dx, dy] = (id && LOGO_INK_OFFSET[id]) || [0, 0];
+  return String(svg).replace(/^<svg\b[^>]*>/, (tag) => {
+    let t = tag.replace(/\s(?:width|height)="[^"]*"/g, "").replace("<svg ", '<svg width="100%" height="100%" ');
+    if (dx || dy) t = t.replace(/viewBox="0 0 24 24"/, `viewBox="${dx} ${dy} 24 24"`);
+    return t;
+  });
+}
