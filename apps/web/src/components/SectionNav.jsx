@@ -11,7 +11,7 @@ import { useBackClose } from "../lib/back-stack.js";
 import { useEffect, useRef, useState } from "react";
 import { Dialog, Popover } from "radix-ui";
 import { Command } from "cmdk";
-import { AlarmClock, ChevronUp, Command as CommandIcon, Grip, Loader2, MessageCircle, MessageSquare, Moon, PanelLeftClose, Pin, PinOff, Plus, Radar, Search, Settings2, Sparkles, Store, Sun, TerminalSquare, Users } from "lucide-react";
+import { AlarmClock, ChevronUp, Command as CommandIcon, Grip, Loader2, MessageCircle, MessageSquare, Moon, PanelLeftClose, Pin, PinOff, Plus, Radar, Search, Settings, Sparkles, Store, Sun, TerminalSquare, Users } from "lucide-react";
 import { orderNav } from "../drag.js";
 import { moduleNavItems, sectionOn } from "../modules.js";
 import { isMember } from "../auth-me.js";
@@ -470,7 +470,7 @@ export function SectionsPalette({ chats = [], onNewChat = null, theme = "dark", 
               <Command.Group heading={t("کارها")}>
                 {matches(t("گفتگوی جدید"), "new chat") ? item("new", "new", Plus, t("گفتگوی جدید"), t("کار", { ctx: "action" }), () => (onNewChat ? onNewChat() : navigate(null))) : null}
                 {onTheme && matches(t("تم روشن"), t("تم تیره"), "theme dark light") ? item("theme", "theme", theme === "dark" ? Sun : Moon, theme === "dark" ? t("تغییر به تم روشن") : t("تغییر به تم تیره"), t("ظاهر"), () => onTheme(theme === "dark" ? "light" : "dark")) : null}
-                {matches(t("تنظیمات"), "settings") ? item("settings", "settings", Settings2, t("تنظیمات"), t("کار", { ctx: "action" }), () => goTo("/settings")) : null}
+                {matches(t("تنظیمات"), "settings") ? item("settings", "settings", Settings, t("تنظیمات"), t("کار", { ctx: "action" }), () => goTo("/settings")) : null}
               </Command.Group>
               <Command.Group heading={t("بخش‌ها")}>
                 {items.filter((s) => matches(s.label, s.id)).map((s) => item(s.id, `section:${s.id}`, s.icon, s.label, t("بخش"), () => goTo(s.path)))}

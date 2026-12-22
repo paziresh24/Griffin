@@ -38,7 +38,6 @@ export const NovaTrashIcon = make("\ue101", 15);
 export const NovaCheckIcon = make("\ue03b", 15);
 export const NovaSunIcon = make("\ue0ee", 15);
 export const NovaMoonIcon = make("\ue0b0", 15);
-export const NovaSettingsIcon = make("\ue0f1", 16);
 export const NovaLogoutIcon = make("\ue0a4", 16);
 export const NovaUserIcon = make("\ue104", 16);
 export const NovaInfoIcon = make("\ue08f", 16);

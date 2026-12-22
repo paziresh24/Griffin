@@ -3,9 +3,9 @@ import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useGradual } from "../gradual.js";
 import { readProfileCache, writeProfileCache } from "../profile.js";
 import { DropdownMenu, Popover } from "radix-ui";
-import { AlarmClock, Archive, BellRing, ArchiveRestore, ArrowDownAZ, ArrowRight, ArrowUpDown, Bot, Check, ChevronDown, ChevronUp, ChevronRight, ExternalLink, Filter, FolderInput, FolderPlus, FolderTree, Inbox, LogOut, Mail, MailOpen, MoreHorizontal, Pencil, Pin, PinOff, Search, CircleHelp, Hourglass, PanelRightClose, Plus, Settings2, Trash2, Users, X, Zap } from "lucide-react";
+import { AlarmClock, Archive, BellRing, ArchiveRestore, ArrowDownAZ, ArrowRight, ArrowUpDown, Bot, Check, ChevronDown, ChevronUp, ChevronRight, ExternalLink, Filter, FolderInput, FolderPlus, FolderTree, Inbox, LogOut, Mail, MailOpen, MoreHorizontal, Pencil, Pin, PinOff, Search, CircleHelp, Hourglass, PanelRightClose, Plus, Settings, Trash2, Users, X, Zap } from "lucide-react";
 import { api, navigate, usePolling } from "../api.js";
-import { FeedbackBarButton, PROFILE_ITEMS, profileAction } from "./Feedback.jsx";
+import { PROFILE_ITEMS, profileAction } from "./Feedback.jsx";
 import { peoplePath } from "../inbox-people.js";
 import { isUnreadChat, markSeen, markUnread, seenOf, useSeenOf, useSeenVersion } from "../seen.js";
 import { agentMeta, readSetting, writeSetting } from "../brand.js";
@@ -29,7 +29,7 @@ import { isRtl, locale, num, t } from "../i18n.js";
 import { inboxRow } from "../shell-parts.js";
 import { askAlert, askConfirm, askPrompt } from "../dialog.jsx";
 import { runAction } from "../action.js";
-import { UsageChip } from "./ComposerStats.jsx";
+import { UsageFoot } from "./ComposerStats.jsx";
 
 // The sidebar's one list (flag «یک فهرست برای همه», ui-prefs.js), drawn inside the one Sidebar
 // (Sidebar.jsx gives the header, the sections and the footer). The list holds the owner's own chats,
@@ -439,15 +439,15 @@ export function UserMenu({ onNavigate }) {
             {member ? null : <MenuRow icon={Bot} label={t("ایجنت‌ها")} onClick={() => go("/agents")} />}
             {/* Griffin keeps token usage in Settings: «مصرف توکن» opens that section. */}
             {member ? null : <MenuRow icon={Zap} label={t("مصرف توکن")} onClick={() => go("/settings", "tokens")} />}
-            <MenuRow icon={Settings2} label={t("تنظیمات")} onClick={() => go("/settings")} />
+            <MenuRow icon={Settings} label={t("تنظیمات")} onClick={() => go("/settings")} />
             <SectionMenuFoot />
             <div className="my-1 border-t" />
             <MenuRow icon={LogOut} label={t("خروج")} onClick={() => { setOpen(false); profileAction("logout", {}); }} />
           </Popover.Content>
         </Popover.Portal>
       </Popover.Root>
-      <UsageChip onNavigate={onNavigate} />
-      {member ? null : <FeedbackBarButton className="kc-icon-btn !size-11" />}
+      {/* The engines' usage where «ارسال باگ» was (owner 2026-12-22); the bug report is a menu row (PROFILE_ITEMS). */}
+      <UsageFoot onNavigate={onNavigate} />
     </div>
   );
 }

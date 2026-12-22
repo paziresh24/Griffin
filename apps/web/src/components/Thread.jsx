@@ -1845,13 +1845,14 @@ function Composer({ agentLabel, variant = "dock", mode = "agent", model = "", ag
     );
   // «هشدار موتور غیر Claude»: a line under the box when the chat runs on anything but its plain Claude login.
   const nonClaude = flags.nonClaudeHint && runAccount && runAccount.split("-")[0] !== "claude" ? <div className="kc-note px-3 pb-2">{t("ابزارها و تصویر ممکن است کامل کار نکنند")}</div> : null;
-  // «حالت سریع کنار مدل» / «حلقهٔ مصرف»: readouts at the end of the bar under the box (the
-  // server-resources gauge that sat here is gone: its alerts are at the bottom of the sidebar).
+  // «حالت سریع کنار مدل» / «نوار زمینه»: readouts at the end of the bar under the box (the
+  // server-resources gauge that sat here is gone: its alerts are at the bottom of the sidebar). ComposerUsage
+  // stays mounted without its bar: it tells the usage ring at the sidebar's foot which engine this chat runs on.
   const advice = !compact ? <UsageAdvice chatId={chatId} running={running} onModelChange={onModelChange} /> : null;
   const barEnd = (
     <>
       {flags.fastChip ? <FastToggle /> : null}
-      {flags.composerStats ? <ComposerUsage chatId={chatId} running={running} provider={runAccount || null} model={model} /> : null}
+      <ComposerUsage chatId={chatId} running={running} provider={runAccount || null} model={model} bar={Boolean(flags.composerStats)} />
     </>
   );
   const fastInMenu = flags.fastChip ? null : <FastSwitch />;

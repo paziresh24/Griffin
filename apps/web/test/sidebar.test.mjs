@@ -43,13 +43,21 @@ test("only «فضای کار» and the search stay fixed; the pages scroll with 
   for (const label of ["تلگرام", "جاب", "حادثه‌ها", "ایجنت‌های همکاران", "میز کار"]) assert.match(nav, new RegExp(`label: t\\("${label}"\\)`));
 });
 
-test("the foot holds the profile menu, Settings and feedback; log out is in the profile menu; agents and token usage live in Settings, no «همتا»", () => {
+test("the foot holds the profile menu, Settings (a gear) and the usage ring; feedback and log out are in the profile menu; agents and token usage live in Settings, no «همتا»", () => {
   const side = src("components/Sidebar.jsx");
   const foot = side.slice(side.indexOf("function UserBar"));
   const aria = (label) => new RegExp(`aria-label=(\\{t\\()?"${label}"`);
   assert.match(foot, aria("تنظیمات"));
-  // a colleague 2026-10-24: nobody used «خروج» there; its place is «ارسال بازخورد» (a bug icon).
-  assert.match(foot, /<FeedbackBarButton /);
+  // Owner 2026-12-22: «لوگوی تنظیمات رو هم اصلاح کن. مثلا چرخدنده ش کن» — lucide Settings, wherever Settings opens.
+  for (const file of ["components/Sidebar.jsx", "components/SidebarOneList.jsx", "components/SectionNav.jsx"]) assert.doesNotMatch(src(file), /Settings2/, file);
+  assert.match(foot, /<Settings className=/);
+  // Owner 2026-12-22: «اون دایره هم باید بره پایین سمت راست توی سایدبار، مثلا جای دکمه ارسال باگ»: the ring takes the
+  // bug button's place (the foot's far end), in both sidebars; the bug report is a profile-menu row.
+  const end = foot.slice(foot.lastIndexOf('aria-label={t("تنظیمات")}'), foot.indexOf("function SidebarNav"));
+  assert.match(end, /<UsageFoot onNavigate=\{onNavigate\} \/>\s*<\/div>/, "the ring is the foot's last control");
+  assert.match(src("components/SidebarOneList.jsx"), /<UsageFoot onNavigate=\{onNavigate\} \/>/);
+  for (const file of ["components/Sidebar.jsx", "components/SidebarOneList.jsx"]) assert.doesNotMatch(src(file), /FeedbackBarButton|UsageChip/, file);
+  assert.match(src("components/Feedback.jsx"), /\{ id: "feedback", icon: Bug, label: t\("ارسال بازخورد یا گزارش مشکل"\) \}/);
   assert.doesNotMatch(foot, aria("خروج"));
   assert.match(src("components/Feedback.jsx"), /\{ id: "logout", icon: LogOut, label: (t\()?"خروج"/);
   // Owner 2026-10-18: the profile opens its own menu (edit profile, about, support, feedback), not Settings.

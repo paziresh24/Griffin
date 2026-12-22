@@ -163,10 +163,12 @@ function AboutDialog({ open, onOpenChange }) {
 
 /** The profile menu's rows (UserBar, UserMenu): its own place, not Settings. */
 // «خروج» is the menu's last row (a colleague 2026-10-24: nobody had used the logout button at the foot
-// of the list; its place went to «ارسال بازخورد», FeedbackBarButton).
+// of the list; its place went to «ارسال بازخورد»). The bug report is a row here since that place went to the
+// usage ring (owner 2026-12-22: «اون دایره هم باید بره پایین سمت راست توی سایدبار، مثلا جای دکمه ارسال باگ»).
 export const PROFILE_ITEMS = [
   { id: "profile", icon: UserRound, label: t("ویرایش پروفایل") },
   { id: "about", icon: Info, label: t("درباره") },
+  { id: "feedback", icon: Bug, label: t("ارسال بازخورد یا گزارش مشکل") },
   { id: "support", icon: LifeBuoy, label: t("پشتیبانی") },
   // The other language, named in itself: whoever cannot read this one still finds it.
   { id: "language", icon: Languages, label: lang === "fa" ? "English" : "فارسی" }, // i18n-ignore (language names)
@@ -190,15 +192,6 @@ export function profileAction(id, { editProfile }) {
   if (id === "language") return setLang(lang === "fa" ? "en" : "fa");
   if (id === "logout") return logout();
   return openFeedback(id);
-}
-
-/** The foot of the sidebar, where «خروج» was: feedback or a bug report, one tap away. */
-export function FeedbackBarButton({ className }) {
-  return (
-    <button type="button" onClick={() => openFeedback("feedback")} className={className} title={t("ارسال بازخورد یا گزارش مشکل")} aria-label={t("ارسال بازخورد یا گزارش مشکل")}>
-      <Bug className="size-4" />
-    </button>
-  );
 }
 
 /** The page's bottom-left corner, small and out of the way, still plainly «feedback». */

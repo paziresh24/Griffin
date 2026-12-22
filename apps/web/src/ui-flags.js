@@ -62,7 +62,7 @@ export const FLAGS = [
   { key: "nextGhost", area: t("کادر پیام"), label: t("پیشنهاد پیام بعدی داخل کادر"), hint: t("کم‌رنگ داخل کادر خالی (با Tab). خاموش: یک ردیف بالای کادر."), griffin: false },
   { key: "nonClaudeHint", area: t("کادر پیام"), label: t("هشدار موتور غیر Claude"), hint: t("«ابزارها و تصویر ممکن است کامل کار نکنند» زیر کادر، وقتی گفتگو روی موتوری جز ورود Claude است."), griffin: false },
   { key: "fastChip", area: t("کادر پیام"), label: t("حالت سریع کنار مدل"), hint: t("خاموش: داخل منوی مدل."), griffin: false },
-  { key: "composerStats", area: t("کادر پیام"), label: t("حلقهٔ مصرف"), hint: t("نشانگر کوچک پنجرهٔ زمینه و سهمیهٔ پلن زیر کادر."), griffin: true },
+  { key: "composerStats", area: t("کادر پیام"), label: t("نوار زمینه"), hint: t("نوار کوتاه پنجرهٔ زمینهٔ گفتگو زیر کادر؛ سهمیهٔ پلن در حلقهٔ پایین فهرست است."), griffin: true },
   { key: "effortSimple", area: t("کادر پیام"), label: t("تلاش: فهرست ساده، فقط برای Claude"), hint: t("خاموش: لغزنده برای هر موتوری که تلاش دارد."), griffin: false },
   { key: "modeSimple", area: t("کادر پیام"), label: t("حالت اجرا: فقط Bypass و Plan"), hint: t("فقط دو حالت با همین نام‌ها. خاموش: پنج حالت (خودکار، دستی، پذیرش ویرایش‌ها، برنامه‌ریزی، بدون پرسیدن)."), griffin: false },
   { key: "modelLabels", area: t("کادر پیام"), label: t("نام نسخهٔ مدل‌ها"), hint: t("مثل «Opus 5.5»، و مدلی که اجرا می‌شود به‌جای «خودکار»."), griffin: true },

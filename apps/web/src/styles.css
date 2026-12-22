@@ -499,21 +499,27 @@ body {
 /* Gauges are status colours (host-health.js), never the palette's --primary. */
 .kc-note { color: var(--muted-foreground); font-size: 12px; line-height: 1.5; }
 
-/* The composer's context bar and usage ring, the sidebar's usage chip (ComposerStats.jsx; owner
-   2026-12-22, direction A). warn/bad are fill colours: text and thin lines take the darker step in
+/* The composer's context bar and the usage ring at the sidebar's foot (ComposerStats.jsx; owner
+   2026-12-22, direction A, then «اون دایره هم باید بره پایین سمت راست توی سایدبار»). warn/bad are fill colours: text and thin lines take the darker step in
    light (4.5:1 text, 3:1 lines). The bar is one neutral tone (the warn colour only near the limit); the
    colours live in the breakdown. Tracks are --line-strong (3:1 against the surface). */
 :root { --warn-text: oklch(0.52 0.13 65); --bad-text: oklch(0.52 0.2 25); --line-strong: oklch(0.64 0.012 255); --meter-fill: oklch(0.35 0.02 255); }
 .dark { --warn-text: var(--warn); --bad-text: var(--bad); --line-strong: oklch(0.58 0.015 255); --meter-fill: var(--foreground); }
 .kc-composer-usage { display: inline-flex; flex-shrink: 0; align-items: center; gap: 2px; }
-.kc-ctx, .kc-ring, .kc-uchip { display: inline-flex; flex-shrink: 0; align-items: center; color: var(--muted-foreground); border-radius: var(--r-sm); font-variant-numeric: tabular-nums; }
-.kc-ctx:hover, .kc-ctx[data-state="open"], .kc-ring:hover, .kc-ring[data-state="open"], .kc-uchip:hover, .kc-uchip[data-state="open"] { background: var(--muted); color: var(--foreground); }
+.kc-ctx, .kc-ring { display: inline-flex; flex-shrink: 0; align-items: center; color: var(--muted-foreground); border-radius: var(--r-sm); font-variant-numeric: tabular-nums; }
+.kc-ctx:hover, .kc-ctx[data-state="open"], .kc-ring:hover, .kc-ring[data-state="open"] { background: var(--muted); color: var(--foreground); }
 .kc-ctx { gap: 6px; height: 28px; padding: 0 8px; font-size: 12px; }
 .kc-ctx-mini { position: relative; display: block; width: 44px; height: 6px; overflow: hidden; border-radius: var(--r-pill); background: var(--line-strong); }
 .kc-ctx-mini > i { position: absolute; inset-block: 0; inset-inline-start: 0; border-radius: inherit; background: var(--meter-fill); transition: width 400ms cubic-bezier(0.2, 0, 0, 1); }
 .kc-ctx[data-near] .kc-ctx-mini > i { background: var(--warn-text); }
 .kc-ctx-lab { color: var(--warn-text); white-space: nowrap; }
-.kc-ring { gap: 4px; height: 28px; padding: 0 4px; font-size: 12px; }
+.kc-ring { position: relative; gap: 4px; height: 28px; padding: 0 4px; font-size: 12px; }
+/* At the sidebar's foot: the 44px square of its neighbours (Settings, the profile). */
+.kc-ring-foot { width: 44px; height: 44px; justify-content: center; padding: 0; border-radius: var(--radius-xl); }
+.kc-ring-foot .kc-ring-dot { top: 6px; right: 6px; }
+/* Physical right: the dial fills clockwise from twelve in both directions, so the dot sits over the first stretch
+   (1–2 o'clock), never over the warning band near full. */
+.kc-ring-dot { position: absolute; top: 0; right: 0; width: 8px; height: 8px; border-radius: 50%; background: var(--bad); box-shadow: 0 0 0 2px var(--card); }
 .kc-ring-dial { position: relative; display: block; width: 24px; height: 24px; }
 .kc-ring-dial > svg { display: block; width: 100%; height: 100%; transform: rotate(-90deg); fill: none; stroke-width: 2; }
 .kc-ring-dial circle { stroke: var(--line-strong); transition: stroke-dasharray 400ms cubic-bezier(0.2, 0, 0, 1); }
@@ -584,10 +590,6 @@ body {
 .kc-eng-trouble .kc-link { color: var(--foreground); text-decoration: underline; text-underline-offset: 4px; }
 .kc-iconbtn { display: inline-flex; width: 28px; height: 28px; align-items: center; justify-content: center; border-radius: var(--r-sm); color: var(--muted-foreground); }
 .kc-iconbtn:hover { background: var(--muted); color: var(--foreground); }
-.kc-uchip { position: relative; gap: 6px; height: 44px; padding: 0 10px; font-size: 12px; }
-.kc-uchip[data-level="warn"] { color: var(--warn-text); }
-.kc-uchip[data-level="bad"] { color: var(--bad-text); }
-.kc-uchip-dot { position: absolute; top: 4px; inset-inline-end: 4px; width: 8px; height: 8px; border-radius: 50%; background: var(--bad); box-shadow: 0 0 0 2px var(--card); }
 @media (pointer: coarse) {
   .kc-link, .kc-iconbtn, .kc-ctx-btn { min-height: 44px; min-width: 44px; justify-content: center; }
 }
