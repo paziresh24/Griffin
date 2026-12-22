@@ -4,7 +4,7 @@ import { mkdtempSync, readFileSync, writeFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
-import { normalizeKey } from "../src/ssh.mjs";
+import { createSsh, normalizeKey } from "../src/ssh.mjs";
 
 // A real key, so "ssh can read it" is checked by ssh-keygen itself, not by our own parser.
 function realKey() {
@@ -63,4 +63,16 @@ test("normalizeKey: non-PEM text and legacy encrypted PEM are only trimmed", () 
   const enc = "-----BEGIN RSA PRIVATE KEY-----\nProc-Type: 4,ENCRYPTED\nDEK-Info: AES-128-CBC,ABC\n\nQUJD\n-----END RSA PRIVATE KEY-----";
   assert.equal(normalizeKey(enc), `${enc}\n`);
   assert.equal(normalizeKey(undefined), "\n");
+});
+
+test("a failed remote command keeps the end of its stdout in the error (a script that prints its failure there)", async () => {
+  const dir = mkdtempSync(path.join(tmpdir(), "sshbin-"));
+  try {
+    const bin = path.join(dir, "ssh");
+    writeFileSync(bin, "#!/bin/sh\necho 'FAIL www: locator timeout'\nexit 1\n", { mode: 0o755 });
+    const run = createSsh({ vault: { item: async () => "k" }, knownHosts: path.join(dir, "kh"), sshBin: bin });
+    await assert.rejects(run({ host: "127.0.0.1", port: 22, user: "u", loopback: true }, "true"), /^Error: ssh 127\.0\.0\.1: exit 1: \n--- stdout ---\nFAIL www: locator timeout$/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });

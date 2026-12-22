@@ -136,6 +136,22 @@ test("createLocalTools: Bash aborts cleanly via AbortSignal", async () => {
   });
 });
 
+test("createLocalTools: a Bash timeout says how to run it in the background, and that way returns at once", async () => {
+  await withTmpDir(async (dir) => {
+    const tools = createLocalTools({
+      cwd: dir,
+      fileAccess: { read: ["/"], write: ["/"], deny: [], unrestricted: true },
+    });
+    const slow = await tools.Bash.execute({ command: "echo started; sleep 5", timeout: 1000 });
+    assert.equal(slow.isError, true);
+    assert.match(slow.content[0].text, /^Command timed out after 1000ms: .*nohup … > \/tmp\/job\.log 2>&1 &.*\nstarted/s);
+    const t0 = Date.now();
+    const bg = await tools.Bash.execute({ command: `nohup sleep 5 > ${dir}/job.log 2>&1 &`, timeout: 3000 });
+    assert.equal(Boolean(bg.isError), false);
+    assert.ok(Date.now() - t0 < 2500, "the redirected background job does not hold the call");
+  });
+});
+
 test("openai provider runs local Bash tool and enforces plan mode", async () => {
   await withTmpDir(async (dir) => {
     const customTools = createLocalTools({

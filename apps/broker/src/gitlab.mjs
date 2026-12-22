@@ -332,8 +332,18 @@ export function createGitlabTools({ vault, fetchImpl = fetch, canMutate = () => 
         const method = args.mergeMethod || "merge";
         if (!MR_MERGE_STATES.has(method)) throw new ToolInputError("invalid merge method");
         const json = { merge_when_pipeline_succeeds: false, should_remove_source_branch: false, merge_method: method, ...(args.sha ? { sha: String(args.sha) } : {}) };
-        const { body } = await api(`${path}/merge`, { method: "PUT", json });
-        return { iid, project: args.project, state: body.state, merged: Boolean(body.state === "merged" || body.merged_at), webUrl: body.web_url, source: "gitlab api" };
+        let merged;
+        try {
+          merged = (await api(`${path}/merge`, { method: "PUT", json })).body;
+        } catch (error) {
+          // GitLab answers a merge it will not do now with a bare 405/406/422 («405 Method Not Allowed»); its
+          // detailed_merge_status says why (draft, ci_must_pass, not_approved, conflict, discussions_not_resolved…).
+          if (![405, 406, 409, 422].includes(error?.status)) throw error;
+          const { body: mr } = await api(path).catch(() => ({ body: {} }));
+          const why = [mr.detailed_merge_status && `detailed_merge_status=${mr.detailed_merge_status}`, mr.state && mr.state !== "opened" && `state=${mr.state}`, mr.draft && "draft", mr.head_pipeline?.status && `pipeline=${mr.head_pipeline.status}`, mr.has_conflicts && "has conflicts"].filter(Boolean).join(", ");
+          throw new ToolInputError(`GitLab will not merge !${iid} now (http_${error.status})${why ? `: ${why}` : ""}. Resolve that (wait for the pipeline, approvals, a rebase) or leave the merge to the owner; retrying the same merge will not help.`);
+        }
+        return { iid, project: args.project, state: merged.state, merged: Boolean(merged.state === "merged" || merged.merged_at), webUrl: merged.web_url, source: "gitlab api" };
       },
     },
 

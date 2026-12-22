@@ -47,6 +47,8 @@ function permissionDetail(name, input = {}) {
 const MAX_BASH_OUTPUT = 32_000;
 const DEFAULT_BASH_TIMEOUT = 120_000;
 const MAX_BASH_TIMEOUT = 600_000;
+// The output redirect matters: a background job that keeps the pipes open holds the call until its timeout.
+export const BASH_BACKGROUND_HINT = "narrow the command, or start it in the background (nohup … > /tmp/job.log 2>&1 &) and read the log in a later call.";
 const MAX_READ_LINES = 500;
 const MAX_READ_CHARS = 40_000;
 const MAX_GLOB_RESULTS = 200;
@@ -525,7 +527,7 @@ export function createLocalTools({
       });
       const clipped = clipText(res.output || "");
       if (res.aborted) return err(`Command aborted.\n${clipped}`.trim());
-      if (res.timedOut) return err(`Command timed out after ${timeoutMs}ms.\n${clipped}`.trim());
+      if (res.timedOut) return err(`Command timed out after ${timeoutMs}ms: ${BASH_BACKGROUND_HINT}\n${clipped}`.trim());
       if (res.errorMsg) return err(`${res.errorMsg}\n${clipped}`.trim());
       if (res.code !== 0) return err(`Exit code ${res.code}${clipped ? `\n${clipped}` : ""}`);
       return ok(clipped || "(no output)");

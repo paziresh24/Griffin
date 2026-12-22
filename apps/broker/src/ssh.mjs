@@ -118,7 +118,9 @@ export function createSsh({ vault, knownHosts, keySlug = "ssh-bastion__owner-key
           if (code === 0) resolve({ stdout: binary ? buffer : buffer.toString("utf8"), stderr });
           else {
             const reason = signal ? `killed (${size > maxBytes ? "output too large" : "timeout"})` : `exit ${code}`;
-            reject(new Error(`ssh ${target.host}: ${reason}: ${stderr.trim().slice(-400)}`));
+            // A script that prints its failure on stdout left only «exit 1: » (debug_exec, 2026-12-21).
+            const out = binary ? "" : buffer.toString("utf8").trim().slice(-2000);
+            reject(new Error(`ssh ${target.host}: ${reason}: ${stderr.trim().slice(-400)}${out ? `\n--- stdout ---\n${out}` : ""}`));
           }
         });
       });

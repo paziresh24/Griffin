@@ -40,6 +40,8 @@ describe("harness helpers", () => {
     assert.match(errorHint('Arvan /domains/x.example.com/caching http_404: {"message": "Domain not found."}'), /zone apex/);
     assert.match(errorHint("GitLab /projects/a/repository/files/b/raw http_404: 404 File Not Found"), /filenames/);
     assert.match(errorHint("all paths failed for cluster-a"), /unreachable/);
+    // A command's own failure in the pod (psql: permission denied for table) is not an access refusal.
+    assert.match(errorHint("kubectl on 203.0.113.10: ERROR: permission denied for table t\ncommand terminated with exit code 1"), /ran inside the pod/);
     assert.equal(errorHint("something new"), "");
   });
 });

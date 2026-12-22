@@ -7,7 +7,7 @@ import { after, describe, it } from "node:test";
 import { fileURLToPath } from "node:url";
 import { bareProxyCall, createAcpProvider, nativeAccessOf, nativeAccessSessions, permissionOutcome, stopConnection, toolView } from "../src/providers/acp-core.mjs";
 import { kimiUsage, KIMI_QUIRKS } from "../src/providers/kimi-acp.mjs";
-import { geminiSafeSchema, PERSON_WAIT_EARLY, startIsolatedMcpServer, toolAnnotations } from "../src/providers/mcp-bridge.mjs";
+import { geminiSafeSchema, PERSON_WAIT_EARLY, startIsolatedMcpServer, stillRunning, toolAnnotations } from "../src/providers/mcp-bridge.mjs";
 import { SECURITY_TRUSTED } from "../src/providers/ids.mjs";
 import { AGY_FLAVOR } from "../src/providers/agy-acp.mjs";
 
@@ -154,6 +154,41 @@ describe("mcp bridge", () => {
       assert.equal(AGY_FLAVOR.restartLegacyMcp, true);
     } finally {
       await srv.close();
+    }
+  });
+
+  it("under a client cut, Bash stops before it and says its limit; other tools say they are still running", async () => {
+    const seen = [];
+    const tools = {
+      Bash: { description: "Run.", inputSchema: { type: "object", properties: { command: { type: "string" }, timeout: { type: "integer", description: "max 600000" } } }, execute: async (a) => (seen.push(a.timeout), "ok") },
+      kube_delete: { description: "del", execute: () => new Promise(() => {}) },
+    };
+    const srv = await startIsolatedMcpServer(tools, { waitLimitMs: 6_050 });
+    try {
+      const bash = (await call(srv, { method: "tools/list" })).tools.find((t) => t.name === "Bash");
+      assert.match(bash.description, /stops after 1\.05 s: .*nohup/);
+      assert.match(bash.inputSchema.properties.timeout.description, /at most 1050/);
+      assert.equal(bash.inputSchema.properties.command.type, "string");
+      await call(srv, { method: "tools/call", params: { name: "Bash", arguments: { command: "x" } } });
+      await call(srv, { method: "tools/call", params: { name: "Bash", arguments: { command: "x", timeout: 300_000 } } });
+      await call(srv, { method: "tools/call", params: { name: "Bash", arguments: { command: "x", timeout: 500 } } });
+      assert.deepEqual(seen, [1050, 1050, 500]);
+    } finally {
+      await srv.close();
+    }
+    const quick = await startIsolatedMcpServer(tools, { waitLimitMs: 30 });
+    try {
+      const result = await call(quick, { method: "tools/call", params: { name: "kube_delete", arguments: {} } });
+      assert.equal(result.isError, true);
+      assert.equal(result.content[0].text, stillRunning("kube_delete", 30));
+    } finally {
+      await quick.close();
+    }
+    const plain = await startIsolatedMcpServer(tools);
+    try {
+      assert.equal((await call(plain, { method: "tools/list" })).tools.find((t) => t.name === "Bash").description, "Run.");
+    } finally {
+      await plain.close();
     }
   });
 

@@ -131,6 +131,7 @@ function errorResult(message, attempts) {
 // include instructions"). Each line is a recurring wasted-round class from 7 days of runs
 // (2026-10-08): the model retried the same guess instead of changing approach.
 const HINTS = [
+  [/command terminated with (?:exit code|non-zero exit code)/i, "The command ran inside the pod and failed with its own error (above); the cluster is reachable. Fix the command, not the access path."],
   [/all paths failed/i, "Every access path to this cluster failed (see attempts). Retrying the same call will not help: report the cluster as unreachable with the attempt errors, or answer from another source."],
   [/domain not found/i, "Pass the zone apex registered in the CDN account (example.com, not api.example.com). arvan_domains / nsin_domains list the real zones."],
   [/file not found|commit not found/i, "Wrong path or ref. Find the real path with gitlab_search {scope:\"filenames\"} (or the project's default branch) instead of guessing another path."],
