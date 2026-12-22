@@ -58,11 +58,20 @@ export const versionLabel = (id) => {
   const m = /^claude-([a-z]+)-(\d+)(?:-(\d+))?$/.exec(resolveModel(id));
   return m ? `${m[1][0].toUpperCase()}${m[1].slice(1)} ${m[2]}${m[3] ? `.${m[3]}` : ""}` : null;
 };
-// A menu row for a family alias, running `id` (the catalog's, or what a login's own CLI says).
-const aliasRow = (family, id = resolveModel(family)) => {
+// A menu row `rowId` that runs `id`: its label, default effort, efforts and window from the catalog.
+const menuRow = (rowId, name, id) => {
   const { efforts, contextWindow } = CATALOG.models[id] || {};
-  return { id: family, name: `Claude ${family[0].toUpperCase()}${family.slice(1)}`, label: versionLabel(id), defaultEffort: defaultEffortOf(id), ...(efforts ? { efforts } : {}), ...(contextWindow ? { contextWindow } : {}) };
+  return { id: rowId, name, label: versionLabel(id), defaultEffort: defaultEffortOf(id), ...(efforts ? { efforts } : {}), ...(contextWindow ? { contextWindow } : {}) };
 };
+// A menu row for a family alias, running `id` (the catalog's, or what a login's own CLI says).
+const aliasRow = (family, id = resolveModel(family)) => menuRow(family, `Claude ${family[0].toUpperCase()}${family.slice(1)}`, id);
+// What each family ran before its alias moved (catalog `previous`: { sonnet: "claude-sonnet-5-5" }).
+// The alias stays the default and follows the SDK; the previous model is offered below the families
+// under its full id, so a chat or job that picks it stays on it (owner 2026-12-22, after every
+// «sonnet» chat moved to 5.6 with the SDK bump). A full id is never an alias: it routes, prices and
+// sizes its window as itself, and a login's own CLI naming never rewrites it (resolveFor).
+const PINNED = CATALOG.previous || {};
+const pinnedRow = (id) => menuRow(id, `Claude ${versionLabel(id)}`, id);
 
 // What a login's own CLI (Query.supportedModels) says each family alias runs: { opus: "claude-opus-5-7" }.
 // A CLI newer than the SDK's (CLAUDE_BIN, or Anthropic moving an alias) names a newer model before
@@ -87,24 +96,21 @@ export function cliAliases(list) {
 // key (CLAUDE_FABLE): built on every ask, so a change shows without a restart.
 export function claudeModelList(env = process.env) {
   const fable = /^(1|true|on|yes)$/i.test(String(genv("CLAUDE_FABLE", "", env)));
-  return [
-    "opus",
-    ...(fable ? ["fable"] : []),
-    "sonnet",
-    "haiku",
-  ].map((family) => aliasRow(family));
+  const families = ["opus", ...(fable ? ["fable"] : []), "sonnet", "haiku"];
+  return [...families.map((family) => aliasRow(family)), ...families.filter((f) => PINNED[f]).map((f) => pinnedRow(PINNED[f]))];
 }
 export const CLAUDE_MODELS = claudeModelList();
 
 // The menu with what Claude Code itself offers this login (Query.supportedModels).
-// The aliases come first, labelled with what this login's CLI runs for them (cliAliases). A family the
+// The aliases come first, then the pinned previous models, labelled with what this login's CLI runs for them (cliAliases). A family the
 // CLI offers that the menu lacks joins as its alias — Fable comes as «claude-fable-5-2[1m]» (a [1m] id
 // is a current flagship), so it shows without CLAUDE_FABLE. Any other model it
 // lists (a dated, older one) is added behind `more`.
 export function withCliModels(base, list) {
   const live = cliAliases(list);
   const ids = new Set(base.map((m) => m.id));
-  const main = base.map((m) => (live[m.id] ? { ...m, ...aliasRow(m.id, live[m.id]) } : m));
+  // A pinned row this login's CLI runs for its alias anyway (an older CLI) would be the same model twice.
+  const main = base.filter((m) => !Object.values(live).includes(m.id)).map((m) => (live[m.id] ? { ...m, ...aliasRow(m.id, live[m.id]) } : m));
   const extra = [];
   for (const m of Array.isArray(list) ? list : []) {
     const id = typeof m?.value === "string" ? m.value.trim() : "";

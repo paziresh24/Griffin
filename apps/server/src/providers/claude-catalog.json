@@ -6,6 +6,10 @@
     "opus": "claude-opus-5-6",
     "sonnet": "claude-sonnet-5-6"
   },
+  "previous": {
+    "opus": "claude-opus-5-5",
+    "sonnet": "claude-sonnet-5-5"
+  },
   "models": {
     "claude-fable-5": {
       "defaultEffort": "high"
@@ -48,7 +52,15 @@
       "defaultEffort": "high"
     },
     "claude-opus-5-5": {
-      "defaultEffort": "medium"
+      "contextWindow": 1000000,
+      "defaultEffort": "medium",
+      "efforts": [
+        "low",
+        "medium",
+        "high",
+        "xhigh",
+        "max"
+      ]
     },
     "claude-opus-5-6": {
       "contextWindow": 1000000,
@@ -65,7 +77,15 @@
       "defaultEffort": "high"
     },
     "claude-sonnet-5-5": {
-      "defaultEffort": "medium"
+      "contextWindow": 1000000,
+      "defaultEffort": "medium",
+      "efforts": [
+        "low",
+        "medium",
+        "high",
+        "xhigh",
+        "max"
+      ]
     },
     "claude-sonnet-5-6": {
       "contextWindow": 1000000,

@@ -122,7 +122,7 @@ test("a plain Claude account is unchanged: its own login, no endpoint, Claude id
   assert.equal(o.env.ANTHROPIC_API_KEY, "sk-ant-api-test");
   assert.notEqual(o.env.ANTHROPIC_BASE_URL, "https://api.z.ai/api/anthropic");
   assert.equal(o.env.ANTHROPIC_MODEL, process.env.ANTHROPIC_MODEL);
-  assert.deepEqual((await provider.listModels()).map((m) => m.id), ["opus", "sonnet", "haiku"]);
+  assert.deepEqual((await provider.listModels()).map((m) => m.id).filter((id) => !id.startsWith("claude-")), ["opus", "sonnet", "haiku"]);
   assert.ok(!provider.endpoint);
   // No suggestion asked: Claude Code's own default stands, and Z.ai-only env vars are absent.
   assert.equal(o.env.CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION, undefined);

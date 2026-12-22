@@ -6,7 +6,10 @@
 // each family alias runs (resolvedModel) and its efforts; a session on that id reports its default
 // effort (getSettings().applied.effort) and its context window (getContextUsage().rawMaxTokens).
 // A family the CLI does not list keeps its previous value, and models seen before stay: the catalog
-// only grows, it is never empty. `--check` exits 1 when the committed file is not what this SDK says.
+// only grows, it is never empty. When a family's alias moves to a new model, the one it ran before is
+// kept in `previous` ({ sonnet: "claude-sonnet-5-5" }) and read like the others: the model menu offers
+// it below the families, so a chat or job that picks it stays on it. It leaves once the CLI no longer
+// lists it, or the alias runs it again. `--check` exits 1 when the committed file is not what this SDK says.
 import fs from "node:fs";
 import path from "node:path";
 import { createRequire } from "node:module";
@@ -68,9 +71,26 @@ export async function buildCatalog({ previous = null, query, version } = {}) {
       aliases[family] = id;
       models[id] = { ...(row.supportedEffortLevels?.length ? { efforts: [...row.supportedEffortLevels] } : {}) };
     }
-    for (const id of Object.values(aliases)) {
+    const allAliases = { ...(previous?.aliases || {}), ...aliases };
+    const pinned = { ...(previous?.previous || {}) };
+    for (const [family, id] of Object.entries(aliases)) {
+      const was = previous?.aliases?.[family];
+      if (was && was !== id) pinned[family] = was;
+    }
+    for (const [family, id] of Object.entries(pinned)) if (allAliases[family] === id) delete pinned[family];
+    for (const id of [...Object.values(aliases), ...Object.values(pinned)]) {
       const s = openSession(query, home, id);
       try {
+        if (!models[id]) {
+          // A pinned id is listed only by a session that runs it («Sonnet 5.5 · Newer version available»);
+          // one the CLI no longer lists can not run, so it leaves the menu.
+          const own = ((await s.q.supportedModels()) || []).find((r) => r?.value === id);
+          if (!own && rows.length) {
+            for (const f of Object.keys(pinned)) if (pinned[f] === id) delete pinned[f];
+            continue;
+          }
+          models[id] = own?.supportedEffortLevels?.length ? { efforts: [...own.supportedEffortLevels] } : {};
+        }
         const effort = (await s.q.getSettings())?.applied?.effort;
         const window = Number((await s.q.getContextUsage())?.rawMaxTokens);
         if (typeof effort === "string" && effort) models[id].defaultEffort = effort;
@@ -81,7 +101,8 @@ export async function buildCatalog({ previous = null, query, version } = {}) {
     }
     return {
       sdk: version || previous?.sdk || null,
-      aliases: sortKeys({ ...(previous?.aliases || {}), ...aliases }),
+      aliases: sortKeys(allAliases),
+      ...(Object.keys(pinned).length ? { previous: sortKeys(pinned) } : {}),
       models: sortKeys({ ...(previous?.models || {}), ...Object.fromEntries(Object.entries(models).map(([id, m]) => [id, sortKeys({ ...(previous?.models?.[id] || {}), ...m })])) }),
     };
   } finally {
