@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { activateDraft, applyEdit, buildPlan, chatPlanRoutes, chatPlanTool, draftFromMarkdown, getPlan, migratePlans, normalize, pauseDoing, planDone, planLine, planStale, STALE_MS, tasksFromMarkdown, watchPlans } from "../src/chat-plan.mjs";
+import { activateDraft, applyEdit, buildPlan, chatPlanRoutes, chatPlanTool, draftFromMarkdown, editPlan, getPlan, migratePlans, normalize, pauseDoing, planDone, planLine, planStale, rejectDraft, STALE_MS, tasksFromMarkdown, watchPlans } from "../src/chat-plan.mjs";
 import { EventEmitter } from "node:events";
 import { chatChanges, chatFileDiff, chatTerminalRun } from "../src/chat-changes.mjs";
 import { execFileSync } from "node:child_process";
@@ -84,7 +84,7 @@ test("v1 plans read as v2: proposed is a draft, in_progress is doing, suggestion
   assert.equal(normalize(null), null);
 });
 
-test("migration: an old proposal is closed, a new one runs unless the chat is in plan mode", () => {
+test("migration: an old proposal is closed, a new one waits for «ادامه», nothing stays doing", () => {
   const now = Date.parse("2026-12-22T12:00:00Z");
   const store = memStore({ a: { mode: "auto" }, b: { mode: "plan" }, c: { mode: "agent" }, d: { mode: "agent" } });
   const v1 = (state, at) => ({ state, at, seq: 2, tasks: [{ id: "t1", title: "یک", subs: [{ id: "s2", title: "الف", status: "pending" }] }], suggestions: [] });
@@ -93,7 +93,11 @@ test("migration: an old proposal is closed, a new one runs unless the chat is in
   store.setKv("chatplan:c", v1("proposed", "2026-11-09T06:43:39.007Z"));
   store.setKv("chatplan:d", v1("active", "2026-11-01T00:00:00Z"));
   assert.equal(migratePlans(store, now), 4);
-  assert.deepEqual(["a", "b", "c", "d"].map((id) => store.getKv(`chatplan:${id}`).state), ["active", "draft", "archived", "active"]);
+  assert.deepEqual(["a", "b", "c", "d"].map((id) => store.getKv(`chatplan:${id}`).state), ["paused", "draft", "archived", "active"]);
+  const e = memStore({ e: { mode: "agent" } });
+  e.setKv("chatplan:e", { state: "active", at: "2026-12-22T10:00:00Z", tasks: [{ id: "t1", title: "یک", subs: [{ id: "s2", title: "الف", status: "in_progress" }] }] });
+  migratePlans(e, now);
+  assert.equal(e.getKv("chatplan:e").tasks[0].subs[0].status, "paused");
   assert.equal(migratePlans(store, now), 0, "once");
   // Untouched for a week and not finished: stale («متوقف‌شده»), and «ادامه» brings it back.
   const d = getPlan(store, "d");
@@ -181,8 +185,68 @@ test("Claude's markdown plan becomes a draft tracker", () => {
   const store = memStore();
   assert.equal(draftFromMarkdown(store, "c", md).state, "draft");
   assert.equal(getPlan(store, "c").tasks.length, 2);
-  store.setKv("chatplan:c", { ...getPlan(store, "c"), state: "active" });
-  assert.equal(draftFromMarkdown(store, "c", "## other\n- x"), null, "a running plan is not replaced");
+  // «Keep planning»: the next text replaces the draft, so his yes never runs the one he sent back.
+  assert.deepEqual(draftFromMarkdown(store, "c", "## تازه\n- پشتیبان").tasks.map((t) => t.title), ["تازه"]);
+  assert.equal(activateDraft(store, "c").tasks[0].title, "تازه");
+  // Over a running plan: the draft keeps it aside; no brings it back, yes drops it.
+  const running = getPlan(store, "c");
+  assert.equal(draftFromMarkdown(store, "c", "## other\n- x").replaces.tasks[0].title, "تازه");
+  assert.equal(draftFromMarkdown(store, "c", "## third\n- y").replaces.tasks[0].title, "تازه");
+  assert.deepEqual(rejectDraft(store, "c").tasks, running.tasks);
+  assert.equal(getPlan(store, "c").state, "active");
+  draftFromMarkdown(store, "c", "## other\n- x");
+  assert.equal(draftFromMarkdown(store, "c", "no steps here"), null);
+  assert.deepEqual(getPlan(store, "c").tasks, running.tasks, "a text with no steps leaves no older draft to approve");
+  draftFromMarkdown(store, "c", "## other\n- x");
+  assert.equal(activateDraft(store, "c").replaces, undefined);
+});
+
+test("set in plan mode over a running plan keeps it; emptying the draft restores it", async () => {
+  const store = memStore();
+  let planMode = false;
+  const tool = chatPlanTool({ store, chatId: "c", planMode: () => planMode });
+  await call(tool, { action: "set", tasks: TASKS });
+  await call(tool, { action: "update", updates: [{ id: getPlan(store, "c").tasks[0].subs[0].id, status: "done" }] });
+  planMode = true;
+  await call(tool, { action: "set", tasks: [{ title: "دیگر" }] });
+  assert.equal(getPlan(store, "c").state, "draft");
+  editPlan(store, "c", { op: "remove-task", id: getPlan(store, "c").tasks[0].id });
+  assert.deepEqual([getPlan(store, "c").state, getPlan(store, "c").tasks[0].subs[0].status], ["active", "done"]);
+});
+
+test("a new plan after a finished one starts clean; a repeated title is its own item", async () => {
+  const store = memStore();
+  const tool = chatPlanTool({ store, chatId: "c" });
+  await call(tool, { action: "set", tasks: [{ title: "انتشار", subtasks: ["تست", "استقرار"] }] });
+  const first = getPlan(store, "c").tasks[0].subs.map((s) => s.id);
+  await call(tool, { action: "update", updates: first.map((id) => ({ id, status: "done" })) });
+  await call(tool, { action: "set", tasks: [{ title: "انتشار", subtasks: ["تست", "استقرار"] }] });
+  const next = getPlan(store, "c").tasks[0].subs;
+  assert.deepEqual(next.map((s) => s.status), ["pending", "pending"]);
+  assert.ok(next.every((s) => !first.includes(s.id)), "ids are not reused");
+  await call(tool, { action: "update", updates: [{ id: next[0].id, status: "done" }] });
+  await call(tool, { action: "set", tasks: [{ title: "فرانت", subtasks: ["تست", "تست"] }, { title: "انتشار", subtasks: ["تست"] }] });
+  const plan = getPlan(store, "c");
+  const ids = plan.tasks.flatMap((t) => [t.id, ...t.subs.map((s) => s.id)]);
+  assert.equal(new Set(ids).size, ids.length, "no id twice");
+  assert.deepEqual(plan.tasks.map((t) => t.subs.map((s) => s.status)), [["pending", "pending"], ["done"]]);
+  const refused = await call(tool, { action: "update", updates: [{ id: plan.tasks[0].id, status: "skipped" }] });
+  assert.equal(refused.error, true);
+  assert.match(refused.text, /has sub-steps/);
+});
+
+test("«رد» also answers Claude's open plan card, and sends no second message then", async () => {
+  const store = memStore({ c: { mode: "plan" } });
+  const sent = [];
+  const cards = [];
+  const routes = {};
+  const api = { get: () => {}, post: (p, h) => (routes[p] = h) };
+  chatPlanRoutes(api, { store, send: async (...a) => sent.push(a), asks: { keepPlanning: (chatId, note) => (cards.push([chatId, note]), true) } });
+  store.setKv("chatplan:c", buildPlan(TASKS, "draft"));
+  await routes["/api/chats/:id/plan/reject"]({ req: { param: () => "c", json: async () => ({}) }, json: (v, status = 200) => ({ v, status }) });
+  assert.equal(cards.length, 1);
+  assert.equal(sent.length, 0);
+  assert.equal(getPlan(store, "c"), null);
 });
 
 test("edits: a hand-written plan is active at once; ids stay unique; the last task gone is no plan", () => {

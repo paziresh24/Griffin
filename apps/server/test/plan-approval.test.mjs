@@ -162,6 +162,23 @@ test("asks: an approval word settles this chat's one plan card, never an ordinar
   }
 });
 
+test("asks: «رد» on the draft bar answers this chat's plan card with the note, and nothing else", async () => {
+  const { store, done } = setupStore();
+  try {
+    const asks = createAsks({ store, log: {} });
+    const chat = store.createChat({ title: "p" });
+    const card = asks.plan(chat.id, { question: "Approve this plan?\n\nA", options: [{ label: PLAN_APPROVE }, { label: PLAN_KEEP }] });
+    await tick();
+    assert.equal(asks.keepPlanning(chat.id, "رد شد"), true);
+    const answer = await card;
+    assert.deepEqual([answer.answered, answer.answer, answer.selected], [true, "رد شد", []]);
+    assert.equal(isPlanApprovalText(answer.answer), false);
+    assert.equal(asks.keepPlanning(chat.id, "رد شد"), false);
+  } finally {
+    done();
+  }
+});
+
 test("asks: «برو» typed in the root chat never approves a child's plan card", async () => {
   const { store, done } = setupStore();
   try {

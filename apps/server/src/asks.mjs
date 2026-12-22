@@ -473,6 +473,12 @@ export function createAsks({ store = null, onSettled = () => {}, log = console, 
       return settle(chatId, { answered: true, answer: label, selected: [label] }, { by: OWNER, askId: card.id });
     },
 
+    // «رد» on a draft plan (chat-plan.mjs): every plan card open in this chat gets the no, with his note.
+    keepPlanning(chatId, note) {
+      const cards = (pending.get(targetOf(chatId)) || []).filter((item) => item.via === "plan" && item.sourceChatId === chatId);
+      return cards.map((card) => settle(chatId, { answered: true, answer: String(note), selected: [] }, { by: OWNER, askId: card.id })).some(Boolean);
+    },
+
     // Returns true when a waiting tool call received the answer. `by` says who answered: the
     // owner (UI or their Telegram) or the requester (a peer agent replying to its own task).
     answer(chatId, { answer, selected = [], by = OWNER, askId = null, question = null }) {

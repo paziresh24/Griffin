@@ -68,23 +68,35 @@ export const planDone = (plan) => {
 
 export const planStale = (plan, now = Date.now()) => plan?.state === "active" && !planDone(plan) && now - Date.parse(plan.at || 0) > STALE_MS;
 
-/** Agent's or owner's whole list -> a plan; no valid task means null. `prev` keeps ids, statuses and times by title. */
-export function buildPlan(tasks, state, { prev = null, goal = "", by = "agent" } = {}) {
-  const plan = { v: 2, state, tasks: [], seq: prev?.seq || 0, rev: prev?.rev || 0, ...(goal ? { goal: clean(goal) } : prev?.goal ? { goal: prev.goal } : {}), ...(prev?.startedAt ? { startedAt: prev.startedAt } : {}) };
+/**
+ * Agent's or owner's whole list -> a plan; no valid task means null. `prev` keeps ids, statuses and times
+ * by title, each old item once (a repeated title is a new item, not a copy of a finished one). `seq`: where
+ * new ids start when there is no `prev`, so an id is not reused for another item.
+ */
+export function buildPlan(tasks, state, { prev = null, goal = "", by = "agent", seq = 0 } = {}) {
+  const plan = { v: 2, state, tasks: [], seq: prev?.seq || seq, rev: prev?.rev || 0, ...(goal ? { goal: clean(goal) } : prev?.goal ? { goal: prev.goal } : {}), ...(prev?.startedAt ? { startedAt: prev.startedAt } : {}) };
   const oldTasks = prev?.tasks || [];
   const oldSubs = oldTasks.flatMap((t) => t.subs);
-  for (const task of Array.isArray(tasks) ? tasks.slice(0, MAX_TASKS) : []) {
-    const title = clean(task?.title);
-    if (!title) continue;
-    const old = oldTasks.find((t) => t.title === title);
-    const subs = (Array.isArray(task?.subtasks) ? task.subtasks : []).slice(0, MAX_SUBS).map(clean).filter(Boolean);
-    const next = old ? { ...old, subs: [] } : { id: nextId(plan, "t"), title, ...(by !== "agent" ? { by } : {}), subs: [] };
-    for (const sub of subs) {
-      const was = (old?.subs || []).find((s) => s.title === sub) || oldSubs.find((s) => s.title === sub);
-      next.subs.push(was ? { ...was } : { id: nextId(plan, "s"), title: sub, status: "pending" });
-    }
+  const used = new Set();
+  const take = (items, title) => {
+    const hit = items.find((item) => item.title === title && !used.has(item.id));
+    if (hit) used.add(hit.id);
+    return hit;
+  };
+  const wanted = (Array.isArray(tasks) ? tasks.slice(0, MAX_TASKS) : [])
+    .map((task) => ({ title: clean(task?.title), subs: (Array.isArray(task?.subtasks) ? task.subtasks : []).slice(0, MAX_SUBS).map(clean).filter(Boolean) }))
+    .filter((task) => task.title)
+    .map((task) => ({ ...task, old: take(oldTasks, task.title) }));
+  // Under the same step first; only what is left over is matched across steps (a sub-step that moved).
+  const own = wanted.map((task) => task.subs.map((title) => take(task.old?.subs || [], title)));
+  wanted.forEach((task, i) => {
+    const next = task.old ? { ...task.old, subs: [] } : { id: nextId(plan, "t"), title: task.title, ...(by !== "agent" ? { by } : {}), subs: [] };
+    task.subs.forEach((title, j) => {
+      const was = own[i][j] || take(oldSubs, title);
+      next.subs.push(was ? { ...was } : { id: nextId(plan, "s"), title, status: "pending" });
+    });
     plan.tasks.push(next);
-  }
+  });
   return plan.tasks.length ? plan : null;
 }
 
@@ -161,6 +173,8 @@ export function applyEdit(current, edit, now = new Date().toISOString()) {
     if (!(by === "agent" ? AGENT_STATUSES : STATUSES).has(status)) return { error: `status must be one of ${[...(by === "agent" ? AGENT_STATUSES : STATUSES)].join(", ")}` };
     if (by === "agent" && plan.state === "draft") return { error: "this plan is a draft (plan mode): nothing of it runs until the owner approves it" };
     if (!hasSub(plan, edit.id) && !hasTask(plan, edit.id)) return { error: `no subtask ${edit.id}` };
+    const whole = plan.tasks.find((t) => t.id === edit.id && t.subs.length);
+    if (whole) return { error: `${edit.id} has sub-steps: set their status instead (${whole.subs.map((s) => s.id).join(", ")})` };
     const tasks = plan.tasks.map((t) => {
       if (t.id === edit.id && !t.subs.length) return stamp(t, status, now);
       return { ...t, subs: t.subs.map((s) => (s.id === edit.id ? stamp(s, status, now) : s)) };
@@ -197,29 +211,59 @@ export function applyEdit(current, edit, now = new Date().toISOString()) {
 }
 
 export function editPlan(store, chatId, edit) {
-  const result = applyEdit(getPlan(store, chatId), edit);
+  const current = getPlan(store, chatId);
+  const result = applyEdit(current, edit);
   if (result.error) return result;
   if (result.plan) return { plan: savePlan(store, chatId, result.plan) };
+  // A draft emptied by hand is a rejected draft: the plan it was written over stays.
+  if (current?.state === "draft") return { plan: rejectDraft(store, chatId) };
   dropPlan(store, chatId);
   return { plan: null };
 }
 
 export const offersPlan = (chat, { rootCaller, unattended }) => !unattended && rootCaller === "owner" && !chat.parent_chat_id && !chat.side_of;
 
-/** A draft from Claude Code's ExitPlanMode text (plan mode), unless the chat already has one. */
+/** A plan still worth keeping: not closed, not finished. */
+const unfinished = (plan) => (plan && plan.state !== "archived" && !planDone(plan) ? plan : null);
+
+/** A draft written over a running plan keeps it aside (`replaces`): «رد» brings it back. */
+const aside = (current) => {
+  const replaced = current?.state === "draft" ? current.replaces : unfinished(current);
+  return replaced ? { replaces: replaced } : {};
+};
+
+/** No sub-step stays «doing» where nothing is working on it. */
+const paused = (plan) => {
+  const doing = (s) => s.status === "doing";
+  const tasks = plan.tasks.map((t) => (t.subs.length ? { ...t, subs: t.subs.map((s) => (doing(s) ? { ...s, status: "paused" } : s)) } : doing(t) ? { ...t, status: "paused" } : t));
+  return { ...plan, tasks };
+};
+
+/** A draft from Claude Code's ExitPlanMode text (plan mode). Each new text replaces the draft before it. */
 export function draftFromMarkdown(store, chatId, text) {
   const current = getPlan(store, chatId);
-  if (current && current.state !== "archived" && !planDone(current)) return current.state === "draft" ? current : null;
-  const plan = buildPlan(tasksFromMarkdown(text), "draft", { prev: current?.state === "archived" ? null : current });
-  return plan ? savePlan(store, chatId, { ...plan, source: "exit-plan" }) : null;
+  const plan = buildPlan(tasksFromMarkdown(text), "draft", { prev: unfinished(current), seq: current?.seq });
+  if (plan) return savePlan(store, chatId, { ...plan, source: "exit-plan", ...aside(current) });
+  // A text with no steps: an older draft must not be what his yes activates.
+  if (current?.state === "draft" && current.source === "exit-plan") rejectDraft(store, chatId);
+  return null;
 }
 
 /** The draft becomes the running plan (his yes: a button, or Claude's plan card). */
 export function activateDraft(store, chatId) {
   const plan = getPlan(store, chatId);
   if (plan?.state !== "draft") return null;
-  const { source: _source, ...rest } = plan;
+  const { source: _source, replaces: _replaces, ...rest } = plan;
   return savePlan(store, chatId, { ...rest, state: "active" });
+}
+
+/** His no: the draft goes, and a plan it was written over is back as it was. Returns that plan or null. */
+export function rejectDraft(store, chatId) {
+  const plan = getPlan(store, chatId);
+  if (plan?.state !== "draft") return null;
+  if (plan.replaces) return savePlan(store, chatId, paused(plan.replaces));
+  dropPlan(store, chatId);
+  return null;
 }
 
 // i18n-ignore-start: tool text for the model
@@ -276,10 +320,11 @@ export function chatPlanTool({ store, chatId, planMode = () => false }) {
       const current = getPlan(store, chatId);
       if (action === "set") {
         const draft = Boolean(planMode());
-        const keep = current && current.state !== "archived" ? current : null;
-        const plan = buildPlan(args?.tasks, draft ? "draft" : keep?.state === "paused" ? "paused" : "active", { prev: keep, goal: args?.goal });
+        // A closed or finished plan is over: the new list starts clean, even with the same titles.
+        const keep = unfinished(current);
+        const plan = buildPlan(args?.tasks, draft ? "draft" : keep?.state === "paused" ? "paused" : "active", { prev: keep, goal: args?.goal, seq: current?.seq });
         if (!plan) return reply("tasks is empty", true);
-        const saved = savePlan(store, chatId, draft ? plan : { ...plan, startedAt: plan.startedAt || new Date().toISOString() });
+        const saved = savePlan(store, chatId, draft ? { ...plan, ...aside(current) } : { ...plan, startedAt: plan.startedAt || new Date().toISOString() });
         const placed = draft
           ? "پیش‌نویس پلن به Owner نشان داده شد (حالت برنامه‌ریزی). تا تأیید نکند کاری از آن را اجرا نکن؛ نوبتت را تمام کن."
           : "پلن کنار گفتگو نشان داده شد و در جریان است. بدون منتظر ماندن شروع کن و وضعیت هر زیرگام را به‌روز نگه دار.";
@@ -337,11 +382,9 @@ export function planLine(store, chatId) {
 export function pauseDoing(store, chatId) {
   const plan = getPlan(store, chatId);
   if (!plan || plan.state === "draft" || plan.state === "archived") return null;
-  const doing = (s) => s.status === "doing";
-  if (!plan.tasks.some((t) => (t.subs.length ? t.subs.some(doing) : doing(t)))) return null;
-  const tasks = plan.tasks.map((t) => (t.subs.length ? { ...t, subs: t.subs.map((s) => (doing(s) ? { ...s, status: "paused" } : s)) } : doing(t) ? { ...t, status: "paused" } : t));
+  if (!units(plan).some((s) => s.status === "doing")) return null;
   // Not savePlan: the plan's «at» is when it was last worked on, which the staleness reads.
-  const next = { ...plan, tasks };
+  const next = paused(plan);
   store.setKv(key(chatId), next);
   return next;
 }
@@ -361,7 +404,9 @@ export function watchPlans(store) {
 
 /**
  * Once at boot: every v1 plan rewritten as v2. A proposal older than STALE_MS is closed; a newer one is
- * a draft only where the chat is still in plan mode, otherwise it runs — nothing waits for a yes now.
+ * a draft where the chat is still in plan mode, otherwise it is paused: he never said yes to it, so it
+ * waits for his «ادامه» instead of running on the chat's next turn. No run survives a boot, so nothing
+ * stays «doing».
  */
 export function migratePlans(store, now = Date.now()) {
   let moved = 0;
@@ -373,9 +418,9 @@ export function migratePlans(store, now = Date.now()) {
     if (raw.state === "proposed") {
       const old = now - Date.parse(raw.at || 0) > STALE_MS;
       const planMode = store.getChat?.(chatId)?.mode === "plan";
-      plan.state = old ? "archived" : planMode ? "draft" : "active";
+      plan.state = old ? "archived" : planMode ? "draft" : "paused";
     }
-    store.setKv(k, plan);
+    store.setKv(k, paused(plan));
     moved += 1;
   }
   return moved;
@@ -413,8 +458,11 @@ export function chatPlanRoutes(api, { store, send, asks = null, setMode = () => 
     if (!chatOf(c)) return c.json({ error: "not found" }, 404);
     const chatId = c.req.param("id");
     if (getPlan(store, chatId)?.state !== "draft") return c.json({ error: "no plan is waiting for approval" }, 409);
-    dropPlan(store, chatId);
-    await send(chatId, tr("پلن را رد کردم. چیزی از آن را شروع نکن و بپرس به‌جایش چه کار کنی."));
-    return c.json({ plan: null });
+    const note = tr("پلن را رد کردم. چیزی از آن را شروع نکن و بپرس به‌جایش چه کار کنی.");
+    // A Claude plan card still open in this chat is what the run waits on: it gets the no itself.
+    const answered = asks?.keepPlanning?.(chatId, note);
+    const plan = rejectDraft(store, chatId);
+    if (!answered) await send(chatId, note);
+    return c.json({ plan });
   });
 }
