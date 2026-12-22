@@ -1775,19 +1775,28 @@ const clearEngineMarks = (id, { keepLock = false } = {}) => {
 };
 // The chat's own model choice: «account:model» from the picker, or a bare id («opus», from the API or
 // another chat), which names a model and no account. A bare one was read as no choice and ran the
-// engine's default (a chat set to «opus» ran Sonnet). It goes to the chat's own account when that one
-// has the model, else the first usable account that does.
+// engine's default (a chat set to «opus» ran Sonnet). Claude's names go to the signed-in Claude
+// account; any other id to the first usable account that lists it, the chat's own first.
+const CLAUDE_NAME = /^(?:(?:opus|sonnet|haiku|fable)(?:\[1m\])?$|claude-[\w.-]*(?:opus|sonnet|haiku|fable))/i;
 function pinOf(chat) {
   const split = splitModel(chat?.model);
   const model = String(chat?.model || "");
   // «engine:model» of an engine that is gone stays as it was: no account to give it to.
   if (split || !model || model === "auto" || accountModel(model)) return split;
-  const claudeName = /^(claude-|opus$|sonnet$|haiku$|fable$)/i.test(model);
+  const claudeName = CLAUDE_NAME.test(model);
   const serves = (id) => Boolean(id && kindOf(id)) && accountEnabled(id) && keyedAccount(id) && (claudeName
     ? kindOf(id) === PROVIDER_CLAUDE && !claudeEndpoint(id)
     : (modelCache.byProvider[id] || []).some((m) => m.id === model));
-  const provider = [chat.provider, defaultEngine(), ...engineOrder().map((a) => a.id)].find(serves);
+  const provider = [claudeName ? activeClaude() : null, chat.provider, defaultEngine(), ...engineOrder().map((a) => a.id)].find(serves);
   return provider ? { provider, model } : null;
+}
+// What a writer asked for, as it is stored on a chat (db.mjs setModelResolver): «account:model», an
+// account alone as its default model, «auto»; a bare id gets its account here; null = nobody serves it.
+function storedModel(model, provider = null) {
+  if (!model || model === "auto" || accountModel(model)) return model;
+  if (kindOf(model)) return `${model}:${providers[model]?.defaultModel || "auto"}`;
+  const pin = pinOf({ model, provider });
+  return pin ? `${pin.provider}:${pin.model}` : null;
 }
 // Candidates in order; the first USABLE one runs (enabled, has a key, not at its plan limit):
 //   1. a model the chat pinned in the picker ("claude-2:sonnet")
@@ -3021,7 +3030,7 @@ const modelChoices = async (chat) => {
     seenModel.set(`${kindOf(c.provider)}::${alias}`, entry);
     ordered.push(entry);
   }
-  const pinned = splitModel(chat?.model);
+  const pinned = pinOf(chat);
   const running = chat?.model || null;
   const labelOf = (e) => `${e.name === "auto" ? tr("انتخاب خودکار") : e.name}${e.accounts.length > 1 ? ` (${e.accounts.join(tr("، "))})` : ""}`;
   for (const e of ordered) e.label = labelOf(e);
@@ -5401,6 +5410,7 @@ const signIn = AUTH_OFF
   : createAuth({ dataDir: DATA, store, secrets, requireTwoStep: () => genv("REQUIRE_2FA", "off"), secureCookie: genv("SECURE_COOKIE") === "1", publicUrl: genv("PUBLIC_URL", ""), trustedProxies: trustedProxies(), onEvent: (event) => integrations.notifyOwner(authNotice(event)).catch(() => false) });
 // The status sidecar (apps/status): its sign-in hash and its bearer in the shared status folder.
 const statusFiles = genv("DEMO") === "1" ? null : startStatusFiles({ dir: statusDirOf(DATA), tokenFile: path.join(DATA, "owner.token") });
+store.setModelResolver(storedModel);
 const app = createApp({
   watchdog: statusFiles?.key() ? { key: statusFiles.key, activity: createActivity() } : null,
   engineName: (id) => engineLabel(id),

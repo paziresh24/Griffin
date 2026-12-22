@@ -568,6 +568,18 @@ export function createApp({ store, runner, heldToDefaults = () => false, modelUn
   };
   // A member works only in the repos the owner gave them (member-space.mjs); the owner in any.
   const repoAllowed = (repo, userId = null) => isValidRepo(repo) && (!userId || memberRepos(store.getAppUser?.(userId)).includes(repo));
+  const unknownModel = (model) => tr("مدلی به نام «{model}» در هیچ موتوری نیست", { model: String(model).slice(0, 80) });
+  // An engine's model list is read when first asked for: a bare name not found yet gets one read
+  // before it is refused.
+  const readModelsFor = async (model) => {
+    if (typeof model !== "string" || !model || store.chatModel(model)) return;
+    let timer;
+    await Promise.race([
+      Promise.resolve(models()).catch(() => {}),
+      new Promise((resolve) => { timer = setTimeout(resolve, 8_000); }),
+    ]);
+    clearTimeout(timer);
+  };
   // A new chat's settings as the composer sent them: { error } or what createChatWith takes.
   // Shared by POST /api/chats and a note («بعداً») that starts a new chat.
   const newChatSettings = (body, { userId = null } = {}) => {
@@ -587,9 +599,12 @@ export function createApp({ store, runner, heldToDefaults = () => false, modelUn
     if (!groupId && folder && typeof body.module === "string" && /^[a-z][a-z0-9-]{1,31}$/.test(body.module)) {
       groupId = (store.listGroups({ userId }).find((g) => g.name === folder) || store.createGroup(folder, { userId })).id;
     }
+    // A bare model («opus») is written with its account; one no account serves is refused, not dropped.
+    const named = typeof body.model === "string" && body.model ? body.model : null;
+    const asked = named ? store.chatModel(named, profile?.provider) : null;
+    if (named && !asked) return { error: unknownModel(named) };
     // A stronger model or a higher effort starts a chat only when the owner confirmed it by hand
     // (model-policy.mjs); otherwise the chat opens on the default, Sonnet at «medium».
-    const asked = typeof body.model === "string" && body.model ? body.model : null;
     if (asked && !engineAllowed(asked, userId)) return { error: tr("این موتور برای شما باز نیست") };
     const heavyOk = body.confirm === true;
     const picked = asked && (heavyOk || !isHeavyModel(asked)) ? asked : isHeavyModel(profile?.model) ? null : profile?.model || null;
@@ -606,7 +621,7 @@ export function createApp({ store, runner, heldToDefaults = () => false, modelUn
         // Default «خودکار» (owner 2026-10-21): «بدون پرسیدن» now really has no limits, so it is a choice.
         mode: CHAT_MODES.has(body.mode) ? body.mode : "auto",
         agent,
-        provider: normalizeProvider((unavailable ? null : splitModel(body.model)?.provider) || profile?.provider),
+        provider: normalizeProvider((unavailable ? null : splitModel(asked)?.provider) || profile?.provider),
         sim,
         caller: userId ? userCaller(userId) : sim && body.caller === COVERAGE_CALLER ? COVERAGE_CALLER : "owner",
         ...(userId ? { userId } : {}),
@@ -638,6 +653,7 @@ export function createApp({ store, runner, heldToDefaults = () => false, modelUn
     const body = await readJson(c);
     const input = parseMessage(body, uploads);
     if (input.error) return c.json({ error: input.error }, 400);
+    await readModelsFor(body.model);
     const settings = newChatSettings(body, { userId: authUser?.id || null });
     if (settings.error) return c.json({ error: settings.error }, 400);
     // Over a cap: refused before an empty chat is made (the send below checks it again, team.mjs).
@@ -762,6 +778,7 @@ export function createApp({ store, runner, heldToDefaults = () => false, modelUn
     let options = null;
     if (!chatId) {
       options = noteOptions(body.options);
+      await readModelsFor(options.model);
       const settings = newChatSettings(options, { userId });
       if (settings.error) return c.json({ error: settings.error }, 400);
     }
@@ -1027,6 +1044,13 @@ export function createApp({ store, runner, heldToDefaults = () => false, modelUn
       if (chat.worktree_path) return c.json({ error: "this chat already works in its own worktree; move it with /folder" }, 409);
       if (body.repo && !repoAllowed(body.repo, c.get?.("authUser")?.id || null)) return c.json({ error: "unknown repo" }, 400);
       patch.repo = body.repo || null;
+    }
+    // From here the model is «account:model»; a bare one no account serves is refused.
+    if (typeof body.model === "string" && body.model) {
+      await readModelsFor(body.model);
+      const written = store.chatModel(body.model, chat.provider);
+      if (!written) return c.json({ error: unknownModel(body.model) }, 400);
+      body.model = written;
     }
     // A stronger model or a higher effort is a second, explicit confirmation (model-policy.mjs).
     if (body.confirm !== true && modelHoldOn(genv("MODEL_HOLD", "off"))) {
@@ -2091,8 +2115,10 @@ function publicChat(store, chat, children = null) {
   if (!chat) return null;
   const agentId = chat.agent || DEFAULT_AGENT;
   const profile = store.getAgentProfile?.(agentId);
-  const provider = splitModel(chat.model)?.provider || profile?.provider || chat.provider || DEFAULT_PROVIDER;
-  const stored = { model: chat.model ?? profile?.model ?? null, effort: chat.effort || null };
+  // A row from before with a bare model shows as what it runs.
+  const model = chat.model ? store.chatModel?.(chat.model, chat.provider) ?? null : null;
+  const provider = splitModel(model)?.provider || profile?.provider || chat.provider || DEFAULT_PROVIDER;
+  const stored = { model: chat.model ? model : profile?.model ?? null, effort: chat.effort || null };
   const shown = live?.heldToDefaults?.(chat, provider) ? shownChoice(stored, (needsConfirm(stored).length && store.getKv(heavyKey(chat.id))) || {}) : stored;
   const kept = keptIds(store, chat.id);
   return {

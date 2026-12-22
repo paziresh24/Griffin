@@ -83,6 +83,7 @@
   "enabled باید true یا false باشد.": "enabled must be true or false.",
   "این سؤال دیگر باز نیست": "This question is no longer open",
   "این موتور برای شما باز نیست": "This engine isn't available to you",
+  "مدلی به نام «{model}» در هیچ موتوری نیست": "No engine has a model named “{model}”",
   "این نصب آپدیت از داخل برنامه ندارد": "This install doesn't support in-app updates",
   "این پیام دیگر در فهرست ارسال‌نشده‌ها نیست؛ صفحه را تازه کنید.": "This message is no longer in the unsent list; refresh the page.",
   "این گفتگو بعد از آن پیام به ریپوی دیگری رفته؛ برگشت به قبل از آن ممکن نیست": "This chat moved to another repo after that message; it can't be rewound to before it",

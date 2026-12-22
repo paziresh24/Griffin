@@ -5,7 +5,7 @@ import { EventEmitter } from "node:events";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { AGENTS, DEFAULT_AGENT, MAX_INSTRUCTIONS, SPECIALIST_AGENTS, registerAgent, specialistsOff, unregisterAgent } from "./agents/registry.mjs";
 import { seedProfilesFromRegistry, unique } from "./agents/profiles.mjs";
-import { normalizeProvider } from "./providers/ids.mjs";
+import { normalizeProvider, splitModel } from "./providers/ids.mjs";
 import { nameOf } from "./profile.mjs";
 import { healRepeatedStream } from "@griffin/timeline";
 import { ARCHIVE_SCHEMA, DEFAULT_COLD_DAYS, MOVING_SQL, attachArchive, healMove, keepArchived, movesSoFar, pendingMoves } from "./archive-db.mjs";
@@ -1231,9 +1231,25 @@ export function openStore(file, { seedProvider, coalesceMs = Number(process.env.
     return true;
   };
   const HELD_UNWRITTEN = "an earlier streamed piece of this chat could not be written yet";
+  // The server says how a chat's model is written (setModelResolver); without one it is kept as given.
+  let resolveModel = (model) => model;
+  // A model as it is stored on a chat, with the account it moves the chat to when a bare one got its account.
+  const modelToWrite = (model, provider) => {
+    const written = model ? resolveModel(model, provider) : model;
+    const account = written !== model ? splitModel(written)?.provider : null;
+    return { model: written, provider: account ? normalizeProvider(account) : null };
+  };
   const store = {
     db,
     bus,
+
+    setModelResolver(resolve) {
+      resolveModel = resolve;
+    },
+    // A model as the router reads it: «account:model» for a bare one, null when no account serves it.
+    chatModel(model, provider = null) {
+      return model ? resolveModel(model, provider) : model;
+    },
 
     createChat({
       title,
@@ -1250,10 +1266,11 @@ export function openStore(file, { seedProvider, coalesceMs = Number(process.env.
       sideOf = null,
       userId = null,
     }) {
+      const written = modelToWrite(model, provider);
       const chat = {
         id: randomUUID(),
         title: title.slice(0, 120),
-        model,
+        model: written.model,
         mode,
         jobId,
         caller: caller || "owner",
@@ -1261,7 +1278,7 @@ export function openStore(file, { seedProvider, coalesceMs = Number(process.env.
         parentChatId: parentChatId || null,
         callChain: callChain == null ? null : (typeof callChain === "string" ? callChain : JSON.stringify(callChain)),
         personId: personId || null,
-        provider: normalizeProvider(provider),
+        provider: written.provider || normalizeProvider(provider),
         sim: sim ? 1 : 0,
         sideOf: sideOf || null,
         userId: userId || null,
@@ -1718,6 +1735,10 @@ export function openStore(file, { seedProvider, coalesceMs = Number(process.env.
     updateChat(id, patch) {
       const current = store.getChat(id);
       if (!current) return null;
+      if (patch.model) {
+        const written = modelToWrite(patch.model, patch.provider || current.provider);
+        patch = { ...patch, model: written.model, ...(written.provider ? { provider: written.provider } : {}) };
+      }
       const allowed = { title: "title", pinned: "pinned", archived: "archived", model: "model", mode: "mode", personId: "person_id", agent: "agent", provider: "provider", effort: "effort", runsOn: "runs_on", repo: "repo", worktreePath: "worktree_path", groupId: "group_id", module: "module" };
       const sets = [];
       const values = [];
