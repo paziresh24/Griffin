@@ -3,6 +3,7 @@ import { Loader2, RotateCw, WifiOff, X } from "lucide-react";
 import { BRAND } from "../brand.js";
 import { isRtl, locale, t } from "../i18n.js";
 import { createDownWatch } from "../server-down.js";
+import { DOWN_AFTER_MS, statusHref } from "../status-banner.js";
 import { useAction } from "../action.js";
 
 // Covers the page while the server is away (server-down.js); distinguishes browser offline from
@@ -87,6 +88,12 @@ export function ServerDown() {
               ? t("بیش از دو دقیقه است که سرور در دسترس نیست. اتصال شبکه یا VPN را بررسی کنید؛ اگر درست است، خود سرور مشکل دارد. گفتگوها محفوظ است و صفحه خودش برمی‌گردد.")
               : t("معمولاً کمتر از یک دقیقه طول می‌کشد. گفتگوها و پیام‌هایتان سر جایشان می‌مانند؛ این صفحه خودش برمی‌گردد.")}
         </p>
+        {/* After 20 s: the status page (apps/status) says why, and comes back here by itself. */}
+        {!offline && BRAND.statusUrl && elapsed * 1000 >= DOWN_AFTER_MS ? (
+          <a href={statusHref(BRAND.statusUrl)} className="press mt-4 inline-flex min-h-11 items-center justify-center rounded-lg bg-primary px-4 text-sm font-medium text-primary-foreground hover:opacity-90">
+            {t("وضعیت سرور و دلیلش را ببینید")}
+          </a>
+        ) : null}
         <div className="mt-4 flex items-center justify-center gap-2 text-xs text-muted-foreground">
           {elapsed > 0 ? <span className="tabular-nums">{t("{n} ثانیه", { n: elapsed.toLocaleString(locale) })}</span> : null}
           <button

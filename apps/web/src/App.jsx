@@ -26,6 +26,7 @@ import { useAction } from "./action.js";
 import { PageStage } from "./components/MotionPrimitives.jsx";
 import { Sidebar } from "./components/Sidebar.jsx";
 import { ServerDown } from "./components/ServerDown.jsx";
+import { StatusBanner } from "./components/StatusBanner.jsx";
 import { useNotices } from "./components/Notices.jsx";
 import { PageSkeleton } from "./components/Skeleton.jsx";
 import { AgentGlyph, ThemeToggle, familyOf } from "./components/Controls.jsx";
@@ -1105,6 +1106,7 @@ export default function App() {
       <Toaster position="top-center" theme={theme} dir={isRtl ? "rtl" : "ltr"} containerAriaLabel={t("اعلان‌ها")} closeButton toastOptions={{ className: "font-sans" }} />
       <PageConnectionNotice show={Boolean(page) || !chatId} />
       <ServerDown />
+      <StatusBanner />
       <FeedbackDialogs />
       {/* The sidebar foot has «ارسال بازخورد»; this corner one only while the list is hidden. */}
       {chatId && !page && listHidden ? <FeedbackButton /> : null}

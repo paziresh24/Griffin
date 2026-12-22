@@ -1,4 +1,5 @@
 import { stallMiddleware } from "./stall.mjs";
+import { registerWatchdog } from "./watchdog.mjs";
 import { langMiddleware, tr } from "./i18n.mjs";
 import { SCORE_ABOVE, SCORE_BELOW, resolveScore, scoreCeiling, scoreRows } from "./model-tier.mjs";
 import { canUserAccessChat, memberApiGuard, registerUserRoutes, userCaller } from "./users.mjs";
@@ -126,7 +127,7 @@ const runningCommit = () => (bootCommit === undefined ? (bootCommit = readBuildC
 // compactedTurns): all but Claude Code (its own compaction) and Cursor (its SDK takes no seed).
 const griffinCompacts = (engine) => Boolean(engine) && engine !== "claude" && engine !== "cursor";
 
-export function createApp({ store, runner, heldToDefaults = () => false, modelUnavailable = () => false, concurrentAdvice = () => null, describeSearch = null, timelines = createTimelineCache({ store }), isValidRepo = () => false, defaultRepo = () => null, folderSwitch = null, asks, models = async () => [], usage = async () => ({ providers: [] }), contextWindowOf = () => null, contextPartsOf = () => null, compactAtOf = () => null, extraRoutes, auth, version = "dev", uploadsDir = join(tmpdir(), `griffin-uploads-${process.pid}`), movedHosts = [], publicUrl = "", onNoteRun = null, sideChat = () => true, privateShare = () => false, guestTelegram = null, onGuestActivity = null, nextStepReturns = () => false, enterKey = () => "enter", searchMessages = () => false, iconVersion = () => "", buildCommit = runningCommit(), sessionRecheckMs = 60_000, updates = null, previews = null, mentionNote = () => "", repoDirOf = null, memberSpaces = null, onModeChosen = () => {}, onClientError = () => {}, engineName = (id) => id }) {
+export function createApp({ store, runner, heldToDefaults = () => false, modelUnavailable = () => false, concurrentAdvice = () => null, describeSearch = null, timelines = createTimelineCache({ store }), isValidRepo = () => false, defaultRepo = () => null, folderSwitch = null, asks, models = async () => [], usage = async () => ({ providers: [] }), contextWindowOf = () => null, contextPartsOf = () => null, compactAtOf = () => null, extraRoutes, auth, version = "dev", uploadsDir = join(tmpdir(), `griffin-uploads-${process.pid}`), movedHosts = [], publicUrl = "", onNoteRun = null, sideChat = () => true, privateShare = () => false, guestTelegram = null, onGuestActivity = null, nextStepReturns = () => false, enterKey = () => "enter", searchMessages = () => false, iconVersion = () => "", buildCommit = runningCommit(), sessionRecheckMs = 60_000, updates = null, previews = null, mentionNote = () => "", repoDirOf = null, memberSpaces = null, onModeChosen = () => {}, onClientError = () => {}, engineName = (id) => id, watchdog = null }) {
   const app = new Hono();
   const sendingByClientId = new Map(); // "<chatId>:<clientId>" -> the send still in flight
   const uploads = createUploads(uploadsDir);
@@ -245,7 +246,7 @@ export function createApp({ store, runner, heldToDefaults = () => false, modelUn
   // needs them before auth, and a fresh browser takes the product's skin. No owner name here.
   app.get("/api/public/brand/info", (c) => {
     const product = currentProduct();
-    return c.json({ name: PERSONA.name, latin: PERSONA.latin, product: product.name, productLatin: product.latin, productId: product.id, skin: product.skin, iconV: iconVersion(), modelHold: modelHoldOn(genv("MODEL_HOLD", "off")) });
+    return c.json({ name: PERSONA.name, latin: PERSONA.latin, product: product.name, productLatin: product.latin, productId: product.id, skin: product.skin, iconV: iconVersion(), modelHold: modelHoldOn(genv("MODEL_HOLD", "off")), statusUrl: genv("STATUS_URL", "") || null });
   });
 
   // The model score table (model-scores.mjs), for every other Griffin install: they read it from here when they have no
@@ -316,6 +317,12 @@ export function createApp({ store, runner, heldToDefaults = () => false, modelUn
 
   // Private shares: one chat for one named person, behind a code sent to their Telegram.
   registerGuestRoutes(app, { store, timelines, sendMedia, guestTelegram, publicUrl, onGuestActivity, enabled: privateShare });
+
+  // The status sidecar's own door (watchdog.mjs), before the login: its bearer is watchdog.key.
+  if (watchdog) {
+    app.use("/api/*", watchdog.activity.middleware);
+    registerWatchdog(app, { store, runner, updates, ...watchdog });
+  }
 
   if (auth) {
     auth.routes(app);

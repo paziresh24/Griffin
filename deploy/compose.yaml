@@ -71,6 +71,29 @@ services:
     mem_limit: 2g
     pids_limit: 512
 
+  # The status page (apps/status): up when the app is not — down, hung or updating — with the reason.
+  # It shares <data>/status with the app (the owner token's hash for its sign-in, the watchdog key) and
+  # writes hung.json and window.json there for a host watcher (see docs/install.sh --watch).
+  status:
+    build: { <<: *build, target: status }
+    image: griffin-status:local
+    network_mode: host
+    restart: unless-stopped
+    user: *user
+    read_only: true
+    mem_limit: 128m
+    pids_limit: 64
+    environment:
+      STATUS_PORT: ${GRIFFIN_STATUS_PORT:-3199}
+      STATUS_HOST: ${GRIFFIN_STATUS_HOST:-127.0.0.1}
+      STATUS_APP_URL: http://127.0.0.1:${GRIFFIN_PORT:-3100}
+      STATUS_APP_PUBLIC_URL: ${GRIFFIN_PUBLIC_URL:-http://127.0.0.1:3100}
+      # The app's update folder (a host agent's available/request/status.json), read-only.
+      STATUS_UPDATE_DIR: /update
+    volumes:
+      - ${GRIFFIN_DATA:-./data}/status:/data
+      - ${GRIFFIN_DATA:-./data}/update:/update:ro
+
   app:
     build: { <<: *build, target: app }
     image: griffin-app:local
@@ -115,6 +138,9 @@ services:
       GRIFFIN_PEER_SELF_SERVE: ${PEER_SELF_SERVE:-}
       # Links in messenger replies (charts, files) point here.
       GRIFFIN_PUBLIC_URL: ${GRIFFIN_PUBLIC_URL:-http://127.0.0.1:3100}
+      # The status page the web links to when the app does not answer (the status service below, or
+      # /_status/ behind a proxy that routes it); empty = no link.
+      GRIFFIN_STATUS_URL: ${GRIFFIN_STATUS_URL:-}
       # Old public host names: browser GETs get a 301 to PUBLIC_URL; POSTs (MCP, webhooks) still served.
       GRIFFIN_OLD_HOSTS: ${OLD_HOSTS:-}
       # Owner chats idle this many days go to the archive (0 = never).

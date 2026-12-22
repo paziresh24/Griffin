@@ -117,7 +117,8 @@ test("a turn cut by our own stop continues after the boot, then what queued behi
   await until(() => first.sent.length === 1);
   await runner.send(chat.id, { text: "بعدی", intent: "queue" });
   await runner.shutdown({ timeoutMs: 1000 });
-  assert.deepEqual(store.getKv("resume:pending"), [{ chatId: chat.id, cont: true }]);
+  assert.deepEqual(store.getKv("resume:pending").map(({ chatId, cont }) => ({ chatId, cont })), [{ chatId: chat.id, cont: true }]);
+  assert.ok(store.getKv("resume:pending")[0].at > 0, "when it began waiting (the status sidecar's watchdog counts from it)");
   assert.equal(first.sent.length, 1, "nothing starts while stopping");
   const cut = store.eventsAfter(chat.id).filter((e) => e.type === "run.finished").at(-1);
   assert.equal(cut.data.status, "cancelled");
@@ -208,6 +209,35 @@ test("the owner's Stop during the stop wins: the turn does not continue", async 
   createRunner({ store: reopened, sdk: second.sdk, agentOptions: async () => ({}), log, resumeGapMs: 0 });
   await new Promise((r) => setTimeout(r, 100));
   assert.equal(second.sent.length, 0);
+  reopened.close();
+  fs.rmSync(dir, { recursive: true, force: true });
+});
+
+test("the status sidecar's watchdog: a chat still waiting to continue is listed, and resumeStale continues it", async () => {
+  const { dir, file, store } = setup();
+  const first = makeSdk();
+  const runner = createRunner({ store, sdk: first.sdk, agentOptions: async () => ({}), log });
+  const chat = store.createChat({ title: "t" });
+  await runner.send(chat.id, { text: "hold long work" });
+  await until(() => first.sent.length === 1);
+  await runner.shutdown({ timeoutMs: 1000 });
+  store.close();
+
+  const reopened = openStore(file);
+  const second = makeSdk();
+  // The boot's own resume loop is far behind (another chat first, then a long gap): ours waits.
+  const other = reopened.createChat({ title: "first in line" });
+  reopened.setKv("resume:pending", [{ chatId: other.id, cont: false }, ...reopened.getKv("resume:pending")]);
+  const booted = createRunner({ store: reopened, sdk: second.sdk, agentOptions: async () => ({}), log, resumeGapMs: 60_000 });
+  await new Promise((r) => setTimeout(r, 30));
+  const listed = booted.interrupted();
+  assert.ok(listed.some((i) => i.chatId === chat.id && i.cont && i.since > 1), "its wait counts from this boot");
+  assert.deepEqual(await booted.resumeStale(60_000), [], "younger than the threshold: left to the boot's loop");
+  const out = await booted.resumeStale(0);
+  assert.deepEqual(out.find((x) => x.chatId === chat.id), { chatId: chat.id, resumed: true });
+  await until(() => second.sent.some((t) => /ادامه پس از ری‌استارت/.test(t)));
+  assert.ok(!booted.interrupted().some((i) => i.chatId === chat.id), "off the list once continued");
+  await booted.shutdown({ timeoutMs: 1000 });
   reopened.close();
   fs.rmSync(dir, { recursive: true, force: true });
 });
