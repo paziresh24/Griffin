@@ -26,12 +26,62 @@ export function textDir(value) {
   return "auto";
 }
 
+// CommonMark reads a line that opens with <div dir="rtl"> as raw HTML up to the first blank line, so
+// **bold** and [links](url) on it stayed literal. normalizeRtlWrappers puts blank lines around the
+// wrapper's tags. Only a tag that opens its own line is touched: behind an indent, a ">" or a list
+// marker it belongs to that list item or quote, and a blank line there would cut it in two.
+// Fenced code (an unclosed fence too, while streaming) and inline code spans stay as they are.
+const CODE_SPAN = /^ {0,3}(`{3,}|~{3,})[\s\S]*?(?:^ {0,3}\1[`~]*[ \t]*$|(?![\s\S]))|`[^`\n]*`/gm;
+const DIV_TAG = /<div\b([^>]*)>|<\/div\s*>/gi;
+const CONTAINER_PREFIX = /^(?:[ \t>]|(?:[-*+]|\d{1,9}[.)])(?=[ \t]))*$/;
+const BLANK_BEFORE = /\n[ \t]*\n[ \t]*$/;
+const BREAK_BEFORE = /\n[ \t]*$/;
+const BLANK_AFTER = /^[ \t]*\n[ \t]*\n/;
+const BREAK_AFTER = /^[ \t]*\n/;
+
+function isRtlDivAttrs(attrs) {
+  return /\bdir\s*=\s*(?:"rtl"|'rtl'|rtl)(?=[\s>]|$)/i.test(attrs || "");
+}
+
+export function normalizeRtlWrappers(value) {
+  const text = String(value ?? "");
+  if (!/<div\b/i.test(text)) return text;
+  const code = [...text.matchAll(CODE_SPAN)].map((m) => [m.index, m.index + m[0].length]);
+  const open = []; // for each open <div>: did we separate it (only then is its </div> separated)
+  let span = 0;
+  let out = "";
+  let last = 0;
+  for (const m of text.matchAll(DIV_TAG)) {
+    const start = m.index;
+    const end = start + m[0].length;
+    while (span < code.length && code[span][1] <= start) span += 1;
+    if (span < code.length && code[span][0] <= start) continue;
+    const before = text.slice(text.lastIndexOf("\n", start - 1) + 1, start);
+    let separate;
+    if (m[0][1] !== "/") {
+      separate = !before && isRtlDivAttrs(m[1]);
+      open.push(separate);
+    } else {
+      // A </div> ending a list item's text still closes the wrapper; one behind a bare prefix does not.
+      separate = open.pop() === true && (!before || !CONTAINER_PREFIX.test(before));
+    }
+    if (!separate) continue;
+    out += text.slice(last, start);
+    const after = text.slice(end);
+    const lead = out && !BLANK_BEFORE.test(out) ? (BREAK_BEFORE.test(out) ? "\n" : "\n\n") : "";
+    const trail = after && !BLANK_AFTER.test(after) ? (BREAK_AFTER.test(after) ? "\n" : "\n\n") : "";
+    out += lead + m[0] + trail;
+    last = end;
+  }
+  return out + text.slice(last);
+}
+
 /**
  * Collapses exact back-to-back whole-message or chunk-by-chunk repeats (e.g. a CLI transport or
- * writePending re-entrancy emitting chunks hundreds of times in one run).
+ * writePending re-entrancy emitting chunks hundreds of times in one run), then separates RTL wrappers.
  */
 export function cleanMarkdownText(value) {
-  return healRepeatedStream(value);
+  return normalizeRtlWrappers(healRepeatedStream(value));
 }
 
 // A tool row's short target (flat rows): paths, commands, URLs and patterns stay LTR monospace;

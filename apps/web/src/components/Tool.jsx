@@ -3,6 +3,7 @@ import { DotsSpinner } from "./Spinner.jsx";
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import { agentMeta, BRAND } from "../brand.js";
 import { targetLook, textDir } from "../dir.js";
+import { formatToolQuery, isolateBidi, resolveToolMeta } from "../tool-names.js";
 import { Markdown } from "./Markdown.jsx";
 import { api, navigate, useRoute } from "../api.js";
 import { AskCard } from "./Ask.jsx";
@@ -57,7 +58,7 @@ const TOOLS = {
   owner_task: { icon: ListChecks, label: t("دسترسی لازم"), subtitle: (a) => a.access || a.title, open: true },
   webSearch: { icon: Globe, label: t("جستجوی وب"), subtitle: (a) => a.searchTerm || a.query },
   webFetch: { icon: Globe, label: t("خواندن صفحهٔ وب"), subtitle: (a) => a.url },
-  task: { icon: Workflow, label: t("زیرایجنت"), subtitle: (a) => a.description },
+  task: { icon: Workflow, label: t("زیرایجنت"), subtitle: (a) => a.description, open: false },
   gitlab_version: { icon: GitBranch, label: t("نسخهٔ GitLab") },
   kube_status: { icon: Boxes, label: t("وضعیت کلاستر"), subtitle: (a) => [a.cluster, a.namespace, a.prefix].filter(Boolean).join(" / "), open: true },
   kube_get: { icon: Database, label: t("خواندن منابع کلاستر"), subtitle: (a) => [a.cluster, a.kind, a.namespace, a.name].filter(Boolean).join(" / ") },
@@ -183,7 +184,6 @@ const TOOLS = {
   nsin_uptime_incidents: { icon: Network, label: t("قطع‌های NSIN"), subtitle: (a) => a.domain },
   nsin_recommendations: { icon: FileText, label: t("پیشنهادهای NSIN"), subtitle: (a) => a.domain, open: true },
   ask_agent: { icon: Workflow, label: t("درخواست از ایجنت همتا"), subtitle: (a) => a.agent, open: true },
-  task: { icon: Workflow, label: t("زیرایجنت"), subtitle: (a) => a.description, open: false },
   knowledge_write: { icon: FileText, label: t("یادداشت دانش"), subtitle: (a) => a.title, open: true },
   knowledge_list: { icon: FolderTree, label: t("فهرست دانش"), subtitle: (a) => a.agent },
   knowledge_edit: { icon: FileText, label: t("ویرایش یادداشت"), subtitle: (a) => a.file },
@@ -216,7 +216,7 @@ const TOOLS = {
   Artifact: { icon: Globe, label: t("صفحهٔ claude.ai"), subtitle: (a) => [a.action || "publish", a.url || a.file_path].filter(Boolean).join(" · ") },
   Workflow: { icon: Workflow, label: t("گردش‌کار"), subtitle: (a) => a.description },
   Skill: { icon: BookOpen, label: t("مهارت"), subtitle: (a) => a.skill },
-  ToolSearch: { icon: Search, label: t("یافتن ابزار"), subtitle: (a) => a.query },
+  ToolSearch: { icon: Search, label: t("یافتن ابزار"), subtitle: (a) => formatToolQuery(a.query, TOOLS, t("، ")) },
   ExitPlanMode: { icon: ListChecks, label: t("پایان نقشه"), open: true },
   // Claude Code's built-in question; its ask_owner twin, when there is one, is dropped (Work.jsx).
   AskUserQuestion: { icon: CircleHelp, label: t("پرسش از شما"), subtitle: (a) => a.questions?.[0]?.question },
@@ -302,7 +302,7 @@ const TOOLS = {
     icon: CalendarClock,
     label: t("یادآوری برای بعد"),
     // action list/cancel (owner's ask 2026-12-05): label stays a string — it is rendered raw in three places.
-    subtitle: (a) => (a?.action === "list" ? t("فهرست یادآورهای در انتظار همین چت") : a?.action === "cancel" ? t("لغو یادآور {id}", { id: String(a.id || "").trim() }) : [a.in || a.at, String(a.text || "").slice(0, 60)].filter(Boolean).join(" — ")),
+    subtitle: (a) => (a?.action === "list" ? t("فهرست یادآورهای در انتظار همین چت") : a?.action === "cancel" ? t("لغو یادآور {id}", { id: isolateBidi(a.id) }) : [a.in || a.at, String(a.text || "").slice(0, 60)].filter(Boolean).join(" — ")),
   },
   kube_copy_secret: { icon: KeyRound, label: t("کپی Secret بین کلاسترها"), subtitle: (a) => [a.fromCluster, a.toCluster, a.namespace, a.name].filter(Boolean).join(" / "), open: true },
   cnpg_retry_bootstrap: { icon: Database, label: t("تلاش دوباره برای ساخت دیتابیس"), subtitle: (a) => [a.cluster, a.namespace, a.name].filter(Boolean).join(" / "), open: true },
@@ -332,6 +332,31 @@ const TOOLS = {
   vcenter_vm_get: { icon: Server, label: t("وضعیت یک ماشین مجازی"), subtitle: (a) => a.vm },
   vcenter_vm_create: { icon: Server, label: t("ساخت ماشین مجازی"), subtitle: (a) => a.name, open: true },
   vcenter_customization_specs: { icon: Server, label: t("قالب‌های شخصی‌سازی vCenter") },
+  // Design, skills, model upgrade, workspace, business docs, cases, CDN and GitLab extras.
+  design_check: { icon: Eye, label: t("بررسی طراحی صفحه"), subtitle: (a) => a.target },
+  design_critique: { icon: Eye, label: t("نقد مستقل طراحی"), subtitle: (a) => a.task },
+  skill: { icon: BookOpen, label: t("مهارت"), subtitle: (a) => a.name },
+  upgrade_model: { icon: Activity, label: t("ارتقای مدل"), subtitle: (a) => a.reason },
+  arvan_dns_create: { icon: Globe, label: t("ساخت رکورد DNS آروان"), subtitle: (a) => [a.domain, a.type, a.name].filter(Boolean).join(" / "), open: true },
+  arvan_dns_delete: { icon: Trash2, label: t("حذف رکورد DNS آروان"), subtitle: (a) => [a.domain, a.name || (Array.isArray(a.records) ? t("{n} رکورد", { n: a.records.length.toLocaleString(locale) }) : "")].filter(Boolean).join(" / "), open: true },
+  arvan_reports: { icon: Activity, label: t("گزارش‌های CDN آروان"), subtitle: (a) => a.domain },
+  arvan_page_rules: { icon: FolderTree, label: t("قوانین صفحهٔ آروان"), subtitle: (a) => [a.domain, a.search || a.host].filter(Boolean).join(" / ") },
+  arvan_page_rule_create: { icon: FolderTree, label: t("ساخت قانون صفحهٔ آروان"), subtitle: (a) => [a.domain, a.url].filter(Boolean).join(" / "), open: true },
+  gitlab_protected_branches: { icon: Lock, label: t("شاخه‌های محافظت‌شدهٔ GitLab"), subtitle: (a) => a.project },
+  workspace_list: { icon: FolderTree, label: t("فهرست فایل‌های فضای کار"), subtitle: (a) => a.path },
+  workspace_read: { icon: FileText, label: t("خواندن فایل فضای کار"), subtitle: (a) => a.path },
+  workspace_search: { icon: Search, label: t("جستجو در فضای کار"), subtitle: (a) => a.pattern },
+  business_docs_search: { icon: BookOpen, label: t("جستجو در مستندات کسب‌وکار"), subtitle: (a) => a.query },
+  business_docs_read: { icon: BookOpen, label: t("خواندن مستندات کسب‌وکار"), subtitle: (a) => a.path },
+  case_link: { icon: Workflow, label: t("پیوند به پروندهٔ کار"), subtitle: (a) => a.caseId },
+  case_post: { icon: FileText, label: t("ثبت گزارش در پروندهٔ کار"), subtitle: (a) => a.summary || a.kind, open: true },
+  case_unlink: { icon: X, label: t("جداسازی از پروندهٔ کار") },
+  forward_to_chat: { icon: Send, label: t("فرستادن به چت دیگر"), subtitle: (a) => a.chatId },
+  handoff_to_owner: { icon: Users, label: t("ارجاع به چت مالک"), subtitle: (a) => a.title, open: true },
+  request_shell: { icon: Terminal, label: t("درخواست دسترسی شل"), subtitle: (a) => a.why, open: true },
+  tool_output_read: { icon: ScrollText, label: t("خواندن ادامهٔ خروجی ابزار"), subtitle: (a) => a.grep || a.id },
+  tool_search: { icon: Search, label: t("یافتن ابزار"), subtitle: (a) => formatToolQuery(a.query, TOOLS, t("، ")) },
+  tool_call: { icon: Server, label: t("اجرای ابزار"), subtitle: (a) => resolveToolMeta(a.name, TOOLS, Server).label },
 };
 
 // A running step in a flat row: a thin spinning ring instead of a spinner icon.
@@ -591,7 +616,7 @@ function PeerFacts({ facts, color }) {
             <ul className="space-y-2 border-t px-2.5 py-2" style={{ borderColor: `${color}22` }}>
               {facts.map((fact, i) => {
                 const name = fact?.tool || "tool";
-                const meta = TOOLS[name] || { label: name, icon: Server };
+                const meta = resolveToolMeta(name, TOOLS, Server);
                 const Icon = meta.icon || Server;
                 const payload = unwrapPeerFact(fact?.result);
                 return (
@@ -824,7 +849,7 @@ export function stepTitle(toolName, args) {
 export function stepLine(toolName, args) {
   const own = stepTitle(toolName, args);
   if (own) return own;
-  const meta = TOOLS[toolName];
+  const meta = TOOLS[toolName] || (toolName?.startsWith?.("mcp__") ? resolveToolMeta(toolName, TOOLS, Server) : null);
   if (!meta) return null;
   let target = "";
   try {
@@ -836,7 +861,7 @@ export function stepLine(toolName, args) {
 }
 
 function GenericToolCard({ toolName, args = {}, result, isError, status, callId }) {
-  const meta = TOOLS[toolName] || { icon: Server, label: toolName };
+  const meta = resolveToolMeta(toolName, TOOLS, Server);
   const running = status?.type === "running" || result === undefined;
   const [open, setOpen] = useState(null);
   const expanded = open ?? (!result?.cancelled && (isError || (!running && Boolean(meta.open))));
@@ -915,7 +940,7 @@ function GenericToolCard({ toolName, args = {}, result, isError, status, callId 
         ) : (
           <span className={`shrink-0 font-medium ${running ? "shimmer" : ""}`}>{meta.label}</span>
         )}
-        {subtitle ? <span className="ltr min-w-0 truncate font-mono text-xs text-muted-foreground">{subtitle}</span> : null}
+        {subtitle ? <span dir={targetLook(subtitle).dir} className={`${targetLook(subtitle).className} text-muted-foreground`}>{subtitle}</span> : null}
         <span className="ms-auto flex shrink-0 items-center gap-2">
           {result?.source ? <SourceBadge source={result.source} attempts={result.attempts} /> : null}
           <StatusMark running={running} cancelled={Boolean(result?.cancelled)} isError={isError} />
