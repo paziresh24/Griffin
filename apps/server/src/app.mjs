@@ -265,6 +265,7 @@ export function createApp({ store, runner, heldToDefaults = () => false, modelUn
     if (!chat) return c.json({ error: "not found" }, 404);
     c.header("cache-control", "no-store");
     c.header("x-robots-tag", "noindex");
+    store.chatOpened?.(chat.id);
     const { timeline } = await timelines.get(chat.id);
     return c.json({ chat: { title: chat.title, createdAt: chat.created_at }, timeline });
   });
@@ -1682,6 +1683,7 @@ export function createApp({ store, runner, heldToDefaults = () => false, modelUn
   app.get("/api/chats/:id/timeline", async (c) => {
     const chat = store.getChat(c.req.param("id"));
     if (!chat) return c.json({ error: "not found" }, 404);
+    store.chatOpened?.(chat.id); // warm for another week; a cold chat's rows come back (archive-db.mjs)
     let entry = await timelines.get(chat.id);
     const tail = entry.timeline.messages.findLast((m) => m.role === "assistant");
     if (tail?.status === "running" && tail.runId && !runner?.isActive?.(chat.id)) {

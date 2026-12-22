@@ -78,17 +78,22 @@ and the database copy are put back. Nightly updates (asked once; `--auto-update 
 systemd timer (`griffin-update.timer`, around 03:00) running a saved copy of the installer with
 `--auto`: it updates only when there is a new image and nobody is mid-conversation.
 
-### Archived chats in a second file
+### Cold chats in a second file
 
-The events of archived chats, and of sub chats, side chats and job runs nobody touched for a week,
-move a batch at a time from `griffin.sqlite` into `griffin.archive.sqlite` next to it, so the file
-every request reads stays small (nothing is deleted; a chat taken out of the archive or touched again
-comes back). Moves into the archive run on a worker thread only while no
-chat is working: at night (00–07 in `GRIFFIN_TZ`) at about half the disk's time, by day at about a
-tenth; never while a backup copies. Search, timelines, token usage and exports read both files.
-Settings → Configuration → `ARCHIVE_DB` = `off` stops moves into the archive and brings everything back;
-`GRIFFIN_ARCHIVE_DB=off` before the first start never makes the file. The doctor shows how many chats
-moved, how many wait and both files' sizes.
+The events of every chat with no activity for 7 days (no event, no run, nobody opened its page or a
+share of it; archived or not, sub chats and job runs too) move a batch at a time from
+`griffin.sqlite` into `griffin.archive.sqlite` next to it, so the file every request reads stays
+small. Nothing is deleted. Opening a cold chat never waits: its reads come from both files, and its
+rows move back at once in the background, before any other move and even while chats work (a
+50 000-event chat: about a second). A new message into a cold chat is written to the main file and
+the rest follows. Moves into the archive run on a worker thread only while no chat is working: at
+night (00–07 in `GRIFFIN_TZ`) at about half the disk's time, by day at about a tenth; never while a
+backup copies, never for a chat with a run going. Each batch is sized to about 40 ms so the server's
+own writes never wait long. Search, timelines, token usage and exports read both files.
+`GRIFFIN_ARCHIVE_COLD_DAYS` (default 7) sets the idle days. Settings → Configuration → `ARCHIVE_DB` =
+`off` stops moves into the archive and brings everything back; `GRIFFIN_ARCHIVE_DB=off` before the
+first start never makes the file. The doctor shows how many chats moved, how many wait and both
+files' sizes.
 
 The main file keeps the pages the moved rows left (new writes reuse them). To give them back to the
 disk, with the app stopped and about twice the file's used size free next to it:

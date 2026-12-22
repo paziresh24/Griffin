@@ -1,5 +1,5 @@
-// Archived chats' events in a second file (src/archive-db.mjs): moved, never lost or doubled, and read
-// back the same by every reader (timeline, search, usage, run events, the blob sweep).
+// Cold chats' events in a second file (src/archive-db.mjs): moved, never lost or doubled, read back
+// the same by every reader (timeline, search, usage, run events, the blob sweep), warm again on open.
 import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
@@ -7,15 +7,18 @@ import os from "node:os";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { openStore, findSweepCandidates } from "../src/db.mjs";
-import { archivePathOf, attachArchive, moveBatch, moveStep, pendingMoves, COLD_AFTER_MS, HIDDEN_IDLE_MS } from "../src/archive-db.mjs";
+import { archivePathOf, attachArchive, moveBatch, moveStep, pendingMoves } from "../src/archive-db.mjs";
 
-const later = Date.now() + COLD_AFTER_MS + 60_000; // past the wait after a chat's last change
+const DAY = 86_400_000;
+const ago = (ms) => new Date(Date.now() - ms).toISOString();
+/** No activity on the chat for `days` (its last event, run and open that long ago). */
+const idle = (store, chatId, days = 8) => store.db.prepare("UPDATE chats SET updated_at = ?, active_at = NULL WHERE id = ?").run(ago(days * DAY), chatId);
 const tmp = () => path.join(fs.mkdtempSync(path.join(os.tmpdir(), "griffin-archive-")), "griffin.sqlite");
 const count = (store, schema, chatId) => store.db.prepare(`SELECT COUNT(*) AS n FROM ${schema}.events WHERE chat_id = ?`).get(chatId).n;
 const where = (store, chatId) => store.db.prepare("SELECT events_in FROM chats WHERE id = ?").get(chatId).events_in;
 const drain = (db, options = {}) => {
   let steps = 0;
-  while (moveStep(db, { now: later, toArchive: true, ...options }).more) steps += 1;
+  while (moveStep(db, { toArchive: true, ...options }).more) steps += 1;
   return steps;
 };
 function chatWith(store, n = 30, title = "a") {
@@ -26,17 +29,16 @@ function chatWith(store, n = 30, title = "a") {
   return chat;
 }
 
-test("an archived chat's events move to the archive file and read back the same", () => {
+test("a chat idle for a week: its events move to the archive file and read back the same", () => {
   const file = tmp();
   const store = openStore(file);
   assert.ok(fs.existsSync(archivePathOf(file)), "griffin.archive.sqlite next to griffin.sqlite");
   const chat = chatWith(store, 25);
   const live = chatWith(store, 5, "live");
   const before = [...store.allEvents(chat.id)];
-  assert.equal(drain(store.db), 0, "nothing archived, nothing moves");
-  store.updateChat(chat.id, { archived: true });
-  assert.equal(drain(store.db, { now: Date.now() }), 0, "a chat archived just now waits");
-  assert.deepEqual(pendingMoves(store.db, { now: later }), { back: 0, out: 1 });
+  assert.equal(drain(store.db), 0, "nothing idle, nothing moves");
+  idle(store, chat.id);
+  assert.deepEqual(pendingMoves(store.db), { back: 0, out: 1 });
   drain(store.db);
   assert.equal(count(store, "main", chat.id), 0);
   assert.equal(count(store, "archive", chat.id), 25);
@@ -51,46 +53,74 @@ test("an archived chat's events move to the archive file and read back the same"
   assert.match(store.chatDigests([chat.id]).get(chat.id).first, /message 0/);
 });
 
-test("an agent's sub chat nobody touched for a week moves too (under a live chat), and comes back when touched", () => {
+test("cold is idle for the set days, whatever the chat: top-level, archived or not, a sub chat; an archived chat opened yesterday stays", () => {
   const store = openStore(tmp());
-  const parent = chatWith(store, 3, "parent");
-  const sub = store.createChat({ title: "sub", parentChatId: parent.id });
+  const top = chatWith(store, 3, "top");
+  const archived = chatWith(store, 3, "archived");
+  store.updateChat(archived.id, { archived: true });
+  const sub = store.createChat({ title: "sub", parentChatId: top.id });
   store.appendEvent(sub.id, "r1", "text", { text: "work" });
+  const seen = chatWith(store, 3, "seen");
+  store.updateChat(seen.id, { archived: true });
+  for (const chat of [top, archived, sub, seen]) idle(store, chat.id, 6);
+  store.db.prepare("UPDATE chats SET updated_at = ?, active_at = ? WHERE id = ?").run(ago(30 * DAY), ago(DAY), seen.id);
+  assert.equal(drain(store.db), 0, "six days: all stay");
+  assert.equal(drain(store.db, { coldDays: 5 }) > 0, true, "the days are a setting");
+  for (const chat of [top, archived, sub]) assert.equal(where(store, chat.id), "archive", chat.title);
+  assert.equal(where(store, seen.id), null, "opened a day ago: warm for six more days");
+  assert.equal(drain(store.db, { now: Date.now() + 6.5 * DAY }) > 0, true);
+  assert.equal(where(store, seen.id), "archive", "a week after it was opened");
+  // A run going holds a chat in the main file, however old.
+  const busy = chatWith(store, 2, "busy");
+  store.startRun(busy.id);
+  idle(store, busy.id);
   drain(store.db);
-  assert.equal(where(store, sub.id), null, "a few days idle: stays");
-  drain(store.db, { now: Date.now() + HIDDEN_IDLE_MS + 60_000 });
-  assert.equal(where(store, sub.id), "archive");
-  assert.equal(where(store, parent.id), null, "a chat in the list stays, however old");
-  assert.equal([...store.allEvents(sub.id)].length, 1);
-  drain(store.db, { now: Date.now(), toArchive: false }); // seen from today it was touched this week
-  assert.equal(where(store, sub.id), null);
-  assert.equal(count(store, "main", sub.id), 1);
+  assert.equal(where(store, busy.id), null);
 });
 
 test("a batch at a time: the mover yields after each one, and moves into the archive only when asked", () => {
   const store = openStore(tmp());
   const chat = chatWith(store, 10);
-  store.updateChat(chat.id, { archived: true });
-  assert.deepEqual(moveStep(store.db, { now: later, toArchive: false }), { more: false }, "not a quiet time: nothing goes out");
-  const step = moveStep(store.db, { now: later, batch: 4 });
+  idle(store, chat.id);
+  assert.deepEqual(moveStep(store.db, { toArchive: false }), { more: false }, "not a quiet time: nothing goes out");
+  const { ms, ...step } = moveStep(store.db, { batch: 4 });
   assert.deepEqual(step, { more: true, chat: chat.id, to: "archive", moved: 4 });
+  assert.equal(typeof ms, "number", "how long the batch took, for the worker to size the next");
   assert.equal(count(store, "main", chat.id), 6);
   assert.equal([...store.allEvents(chat.id)].length, 10, "half moved reads whole");
-  assert.equal(moveStep(store.db, { now: later, batch: 4 }).moved, 4);
-  assert.equal(moveStep(store.db, { now: later, batch: 4 }).moved, 2);
-  assert.equal(moveStep(store.db, { now: later, batch: 4 }).moved, 0, "then the chat is marked done");
+  assert.equal(moveStep(store.db, { batch: 4 }).moved, 4);
+  assert.equal(moveStep(store.db, { batch: 4 }).moved, 2);
+  assert.equal(moveStep(store.db, { batch: 4 }).moved, 0, "then the chat is marked done");
   assert.equal(where(store, chat.id), "archive");
-  assert.deepEqual(moveStep(store.db, { now: later }), { more: false });
+  assert.deepEqual(moveStep(store.db), { more: false });
 });
 
-test("taken out of the archive, a chat comes back, even when it is not a quiet time", () => {
-  const store = openStore(tmp());
+test("opened: warm for another week at once (one write per 10 minutes), and its rows come back first, even when it is not a quiet time", () => {
+  const file = tmp();
+  let store = openStore(file);
   const chat = chatWith(store, 12);
+  const other = chatWith(store, 4, "other");
   const before = [...store.allEvents(chat.id)];
-  store.updateChat(chat.id, { archived: true });
+  idle(store, chat.id);
   drain(store.db);
-  store.updateChat(chat.id, { archived: false });
-  assert.deepEqual(pendingMoves(store.db, { now: later }), { back: 1, out: 0 });
+  idle(store, other.id);
+  store.db.close();
+  store = openStore(file); // a later start: this process has not written the chat's activity yet
+  const warm = [];
+  store.bus.on("archive:warm", (id) => warm.push(id));
+  assert.deepEqual([...store.allEvents(chat.id)], before, "read from the archive before anything moves");
+  assert.equal(store.chatOpened(chat.id), true);
+  const at = store.db.prepare("SELECT active_at FROM chats WHERE id = ?").get(chat.id).active_at;
+  assert.ok(Date.now() - Date.parse(at) < 5_000);
+  assert.deepEqual(warm, [chat.id], "the mover is asked to bring it back now");
+  assert.equal(store.chatOpened(chat.id), false, "opened again within 10 minutes: no write");
+  assert.equal(store.chatOpened(other.id), false, "a chat in the main file: its activity written, nothing to move");
+  assert.ok(store.db.prepare("SELECT active_at FROM chats WHERE id = ?").get(other.id).active_at);
+  assert.deepEqual(pendingMoves(store.db), { back: 1, out: 0 }, "the other one is warm too now");
+  const first = moveStep(store.db, { toArchive: false, batch: 5 });
+  assert.equal(first.to, "main");
+  const next = moveStep(store.db, { toArchive: false, batch: 5, keep: { chat: chat.id, to: "main" } });
+  assert.deepEqual([next.to, next.moved], ["main", 5], "a move back under way goes on without a new pick");
   drain(store.db, { toArchive: false });
   assert.equal(count(store, "archive", chat.id), 0);
   assert.equal(count(store, "main", chat.id), 12);
@@ -98,28 +128,65 @@ test("taken out of the archive, a chat comes back, even when it is not a quiet t
   assert.deepEqual([...store.allEvents(chat.id)], before);
 });
 
-test("a new message into an archived chat: written to the main file, read in order, moved later", () => {
+test("moves back go before moves out", () => {
   const store = openStore(tmp());
-  const chat = chatWith(store, 6);
-  store.updateChat(chat.id, { archived: true });
+  const back = chatWith(store, 3, "back");
+  idle(store, back.id);
   drain(store.db);
+  const out = chatWith(store, 3, "out");
+  idle(store, out.id);
+  store.db.prepare("UPDATE chats SET active_at = ? WHERE id = ?").run(new Date().toISOString(), back.id);
+  assert.deepEqual(pendingMoves(store.db), { back: 1, out: 1 });
+  const step = moveStep(store.db);
+  assert.deepEqual([step.chat, step.to], [back.id, "main"]);
+  drain(store.db, { toArchive: false });
+  store.db.prepare("UPDATE chats SET active_at = ? WHERE id = ?").run(new Date().toISOString(), out.id);
+  // A move out under way gives way the moment a chat is opened, and stops for a chat warm again.
+  const big = chatWith(store, 6, "big");
+  idle(store, big.id);
+  const first = moveStep(store.db, { batch: 2 });
+  assert.deepEqual([first.chat, first.to], [big.id, "archive"]);
+  const keep = { chat: big.id, to: "archive" };
+  assert.equal(moveStep(store.db, { batch: 2, keep }).chat, big.id, "goes on with it");
+  store.db.prepare("UPDATE chats SET active_at = ? WHERE id = ?").run(new Date().toISOString(), big.id);
+  const opened = moveStep(store.db, { batch: 2, keep, warmAsked: true });
+  assert.deepEqual([opened.to, opened.chat], ["main", big.id], "warm again: its rows come back, the move out stops");
+  assert.equal(moveStep(store.db, { batch: 2, keep }).to, "main", "no new move out for a warm chat");
+});
+
+test("a new message into a cold chat: written to the main file, read in order, and the rest comes back", () => {
+  const file = tmp();
+  let store = openStore(file);
+  const chat = chatWith(store, 6);
+  idle(store, chat.id);
+  drain(store.db);
+  store.db.close();
+  store = openStore(file);
+  const warm = [];
+  store.bus.on("archive:warm", (id) => warm.push(id));
   const added = store.appendEvent(chat.id, "r2", "user", { text: "one more" });
+  assert.deepEqual(warm, [chat.id], "the mover is asked at once");
   assert.equal(where(store, chat.id), "split");
   const all = [...store.allEvents(chat.id)];
   assert.equal(all.length, 7);
   assert.equal(all.at(-1).id, added.id);
   assert.deepEqual(all.map((e) => e.id), [...all.map((e) => e.id)].sort((a, b) => a - b));
-  drain(store.db, { now: Date.now() + 10 * COLD_AFTER_MS });
-  assert.equal(count(store, "main", chat.id), 0);
+  assert.deepEqual(pendingMoves(store.db), { back: 1, out: 0 }, "the message is activity");
+  drain(store.db, { toArchive: false });
+  assert.equal(count(store, "archive", chat.id), 0);
+  assert.equal(where(store, chat.id), null);
+  drain(store.db, { now: Date.now() + 8 * DAY });
+  assert.equal(count(store, "main", chat.id), 0, "a week later it goes again");
   assert.equal(where(store, chat.id), "archive");
 });
 
-test("the message search finds an archived chat, with its snippet, and again after it comes back", () => {
+test("the message search finds a cold chat, with its snippet, and again after it comes back", () => {
   const store = openStore(tmp());
   assert.equal(store.enableSearch(), true);
   const chat = store.createChat({ title: "t" });
   const user = store.appendEvent(chat.id, "r1", "user", { text: "سرور بانک پرداخت کند شد" });
   store.updateChat(chat.id, { archived: true });
+  idle(store, chat.id);
   drain(store.db);
   assert.equal(count(store, "archive", chat.id), 1);
   assert.equal(store.db.prepare("SELECT COUNT(*) AS n FROM main.events_fts WHERE rowid = ?").get(user.id).n, 0, "the main index lets go of it");
@@ -128,7 +195,7 @@ test("the message search finds an archived chat, with its snippet, and again aft
   assert.equal(hits[0].id, chat.id);
   assert.equal(hits[0].event, user.id);
   assert.match(hits[0].snippet, /\u0002پرداخت\u0003/);
-  store.updateChat(chat.id, { archived: false });
+  store.db.prepare("UPDATE chats SET active_at = ? WHERE id = ?").run(new Date().toISOString(), chat.id);
   drain(store.db, { toArchive: false });
   assert.equal(store.searchChatHits("پرداخت")[0]?.id, chat.id, "indexed again by the main file's trigger");
   assert.equal(store.db.prepare("SELECT COUNT(*) AS n FROM archive.events_fts").get().n, 0);
@@ -139,7 +206,7 @@ test("a stop between a batch's copy and its delete loses nothing and doubles not
   let store = openStore(file);
   const chat = chatWith(store, 9);
   const before = [...store.allEvents(chat.id)];
-  store.updateChat(chat.id, { archived: true });
+  idle(store, chat.id);
   // The delete fails as if the process died there: the copy is committed, the source still whole.
   const dying = new Proxy(store.db, {
     get(target, key) {
@@ -172,9 +239,9 @@ test("moving back, stopped after the copy: read once meanwhile, and the archive'
   let store = openStore(file);
   const chat = chatWith(store, 7);
   const before = [...store.allEvents(chat.id)];
-  store.updateChat(chat.id, { archived: true });
+  idle(store, chat.id);
   drain(store.db);
-  store.updateChat(chat.id, { archived: false });
+  store.db.prepare("UPDATE chats SET active_at = ? WHERE id = ?").run(new Date().toISOString(), chat.id);
   const dying = new Proxy(store.db, {
     get(target, key) {
       if (key === "prepare") return (sql) => {
@@ -206,7 +273,7 @@ test("usage, run events, the run's start, rewind and delete reach the archived r
   const since = new Date(Date.now() - 3600_000).toISOString();
   const usage = store.usageSince(since);
   const rows = store.usageRows(since);
-  store.updateChat(chat.id, { archived: true });
+  idle(store, chat.id);
   drain(store.db);
   assert.equal(count(store, "main", chat.id), 0);
   assert.deepEqual(store.usageSince(since), usage);
@@ -227,7 +294,7 @@ test("the blob sweep counts archived manifests, and skips its deletes when rows 
   const chat = store.createChat({ title: "m" });
   store.db.prepare("INSERT INTO blobs (hash, content, created_at) VALUES ('h1', 'rules', '2020-01-01')").run();
   store.appendEvent(chat.id, null, "manifest", { rules: { hash: "h1" } });
-  store.updateChat(chat.id, { archived: true });
+  idle(store, chat.id);
   drain(store.db);
   const reader = new DatabaseSync(file, { readOnly: true });
   attachArchive(reader, file, { create: false });
@@ -237,7 +304,7 @@ test("the blob sweep counts archived manifests, and skips its deletes when rows 
   store.db.prepare("INSERT INTO blobs (hash, content, created_at) VALUES ('h2', 'old', '2020-01-01')").run();
   const scan = await findSweepCandidates(reader, { startedAt: new Date().toISOString(), pause: null });
   assert.deepEqual(scan.blobHashes, ["h2"]);
-  store.updateChat(chat.id, { archived: false });
+  store.db.prepare("UPDATE chats SET active_at = ? WHERE id = ?").run(new Date().toISOString(), chat.id);
   drain(store.db, { toArchive: false });
   assert.equal(store.applySweepCandidates({ ...scan, startedAt: new Date().toISOString() }).blobs, 0);
   const again = await findSweepCandidates(reader, { startedAt: new Date().toISOString(), pause: null });
@@ -252,7 +319,8 @@ test("off: no archive file, one file as before", () => {
   assert.equal(store.archiveAttached(), false);
   assert.equal(store.archiveStatus(), null);
   const chat = chatWith(store, 4);
-  store.updateChat(chat.id, { archived: true });
+  idle(store, chat.id);
+  assert.equal(store.chatOpened(chat.id), false);
   assert.equal([...store.allEvents(chat.id)].length, 4);
   assert.equal(where(store, chat.id), null);
   store.deleteChat(chat.id);
@@ -263,7 +331,7 @@ test("switched off with chats already in the archive: still read, and every chat
   const file = tmp();
   let store = openStore(file);
   const chat = chatWith(store, 5);
-  store.updateChat(chat.id, { archived: true });
+  idle(store, chat.id);
   drain(store.db);
   store.db.close();
   store = openStore(file, { archive: false });

@@ -8,7 +8,7 @@ import { seedProfilesFromRegistry, unique } from "./agents/profiles.mjs";
 import { normalizeProvider } from "./providers/ids.mjs";
 import { nameOf } from "./profile.mjs";
 import { healRepeatedStream } from "@griffin/timeline";
-import { ARCHIVE_SCHEMA, MOVING_SQL, attachArchive, healMove, keepArchived, movesSoFar, pendingMoves } from "./archive-db.mjs";
+import { ARCHIVE_SCHEMA, DEFAULT_COLD_DAYS, MOVING_SQL, attachArchive, healMove, keepArchived, movesSoFar, pendingMoves } from "./archive-db.mjs";
 
 // i18n-ignore-start: Persian in SQL comments
 const SCHEMA = `
@@ -671,6 +671,9 @@ export function openStore(file, { seedProvider, coalesceMs = Number(process.env.
   // Cold chats' events in a second file (archive-db.mjs); chats.events_in says where a chat's are.
   if (!db.prepare("PRAGMA table_info(chats)").all().some((c) => c.name === "events_in")) db.exec("ALTER TABLE chats ADD COLUMN events_in TEXT");
   db.exec("CREATE INDEX IF NOT EXISTS chats_events_in ON chats(events_in) WHERE events_in IS NOT NULL");
+  // A chat's last activity, an event or someone opening it (archive-db.mjs ACTIVITY): at most one write
+  // per chat every ACTIVE_EVERY_MS (touchActive).
+  if (!db.prepare("PRAGMA table_info(chats)").all().some((c) => c.name === "active_at")) db.exec("ALTER TABLE chats ADD COLUMN active_at TEXT");
   const archived = attachArchive(db, file, { create: archive });
   if (archived) {
     db.exec(MOVING_SQL);
@@ -1084,6 +1087,8 @@ export function openStore(file, { seedProvider, coalesceMs = Number(process.env.
     ),
     // A write into a chat whose events are in the archive leaves them in both files (archive-db.mjs).
     markSplit: db.prepare("UPDATE chats SET events_in = 'split' WHERE id = ? AND events_in = 'archive'"),
+    touchActive: db.prepare("UPDATE chats SET active_at = ? WHERE id = ?"),
+    eventsIn: db.prepare("SELECT events_in FROM chats WHERE id = ?"),
     insertRun: db.prepare(
       "INSERT INTO runs (id, chat_id, status, started_at, tokens, turns, shown) VALUES (?, ?, 'running', ?, 0, 0, 0)",
     ),
@@ -1102,6 +1107,19 @@ export function openStore(file, { seedProvider, coalesceMs = Number(process.env.
   };
 
   const tableExists = (name) => Boolean(db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?").get(name));
+  // chats.active_at, at most once per chat every ACTIVE_EVERY_MS (an open or an event; the archive
+  // mover needs days, not minutes). ponytail: process-wide memo capped at 50 000 chats, oldest dropped.
+  const ACTIVE_EVERY_MS = 10 * 60_000;
+  const activeWritten = new Map();
+  const touchActive = (chatId) => {
+    const t = Date.now();
+    if (t - (activeWritten.get(chatId) || 0) < ACTIVE_EVERY_MS) return false;
+    activeWritten.delete(chatId);
+    activeWritten.set(chatId, t);
+    if (activeWritten.size > 50_000) activeWritten.delete(activeWritten.keys().next().value);
+    q.touchActive.run(new Date(t).toISOString(), chatId);
+    return true;
+  };
   const tableExistsIn = (schema, name) => Boolean(db.prepare(`SELECT 1 FROM ${schema}.sqlite_master WHERE type = 'table' AND name = ?`).get(name));
 
   const RAW_BYTES = Symbol.for("griffin.rawEventBytes");
@@ -1856,7 +1874,10 @@ export function openStore(file, { seedProvider, coalesceMs = Number(process.env.
         return { id: 0, runId, type, data, at };
       }
       onInserted?.();
-      if (archived) q.markSplit.run(chatId);
+      if (archived) {
+        touchActive(chatId);
+        if (q.markSplit.run(chatId).changes) bus.emit("archive:warm", chatId); // the rest comes back now
+      }
       const event = { id: Number(info.lastInsertRowid), runId, type, data, at };
       if (runId) {
         if (type === "usage") q.runUsage.run(usageTotal(data), runId);
@@ -2369,7 +2390,16 @@ export function openStore(file, { seedProvider, coalesceMs = Number(process.env.
     archiveAttached() {
       return archived;
     },
-    archiveStatus({ enabled = true } = {}) {
+    // Someone opened the chat (its page, a share): it is warm for the next cold-days, and when its
+    // events are in the archive, "archive:warm" asks the mover to bring them back now (index.mjs).
+    // Its reads never wait for that: they read both files.
+    chatOpened(chatId) {
+      if (!archived || !touchActive(chatId)) return false;
+      if (!q.eventsIn.get(chatId)?.events_in) return false;
+      bus.emit("archive:warm", chatId);
+      return true;
+    },
+    archiveStatus({ enabled = true, coldDays = DEFAULT_COLD_DAYS } = {}) {
       if (!archived) return null;
       const size = (schema) => {
         const pragma = (name) => Number(Object.values(db.prepare(`PRAGMA ${schema}.${name}`).get())[0]);
@@ -2377,7 +2407,7 @@ export function openStore(file, { seedProvider, coalesceMs = Number(process.env.
         return { bytes: pragma("page_count") * page, free: pragma("freelist_count") * page };
       };
       const inArchive = db.prepare("SELECT COUNT(*) AS n FROM chats WHERE events_in = 'archive'").get().n;
-      return { inArchive, pending: pendingMoves(db, { enabled }), main: size("main"), archive: size(ARCHIVE_SCHEMA) };
+      return { inArchive, pending: pendingMoves(db, { enabled, coldDays }), main: size("main"), archive: size(ARCHIVE_SCHEMA) };
     },
 
     // Nothing left for the backfill (index.mjs starts no worker then).

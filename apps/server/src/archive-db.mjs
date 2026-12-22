@@ -1,9 +1,10 @@
-// Cold chats' events (archived ones, and sub/side chats and job runs nobody touched for a week: COLD
-// below) live in a second SQLite file next to the main one (<name>.archive.sqlite), so the file every
-// request reads stays small enough for the page cache (a busy install: 13 GB, 84% of its chats
-// archived, every read waiting on the disk; owner 2026-12-22). Nothing is deleted: rows are moved, a
-// batch at a time, by a worker thread with its own connection (archive-worker.mjs); a chat that is
-// touched again, or taken out of the archive, comes back.
+// Cold chats' events — any chat with no activity (an event, or someone opening it) for a week: COLD
+// below — live in a second SQLite file next to the main one (<name>.archive.sqlite), so the file every
+// request reads stays small enough for the page cache (a busy install: 13 GB, every read waiting on
+// the disk; owner 2026-12-22: «چت های بیشتر از 7 روز به فضای سرد منتقل بشن… وقتی باز شدن، بیان به گرم
+// دوباره تا هفت روز، خیلی هم باید سریع باشه»). Nothing is deleted: rows are moved, a batch at a time, by
+// a worker thread with its own connection (archive-worker.mjs). A chat opened or written to is warm
+// again at once (its reads never waited: they read both files) and its rows come back first.
 //
 // - Reads: every connection that reads a chat's events ATTACHes the file as `archive`; the temp view
 //   chat_events is both files (UNION ALL, forced onto events_chat), for reads constrained by chat_id
@@ -25,9 +26,8 @@ import path from "node:path";
 import { SEARCH_TYPES } from "./db.mjs";
 
 export const ARCHIVE_SCHEMA = "archive";
-// Moves to the archive wait this long after a chat's last change (archiving one and taking it back
-// the same day moves nothing).
-export const COLD_AFTER_MS = 3 * 24 * 3600_000;
+// Days without activity after which a chat is cold (config ARCHIVE_COLD_DAYS).
+export const DEFAULT_COLD_DAYS = 7;
 export const MOVE_BATCH = 2000;
 const MOVES_KEY = "archive:batches"; // main kv: batches so far (the blob sweep's "did anything move?")
 
@@ -89,38 +89,41 @@ export function healMove(db) {
   return healed;
 }
 
-// Cold: archived, under an archived chat (a sub or side chat, one level), or a chat nobody sees in the
-// list — a sub or side chat, a job's run — untouched for HIDDEN_IDLE_MS. Measured on a busy install
-// (2026-12-22, 2000 sampled events): archived chats held 10% of the events (16% of the bytes); with
-// the hidden idle ones 35% (47%) — the bulk sits in agents' sub chats under chats that stay open.
-const COLD = `(c.archived = 1 OR COALESCE(p.archived, 0) = 1
-  OR ((c.parent_chat_id IS NOT NULL OR c.side_of IS NOT NULL OR c.job_id IS NOT NULL) AND c.updated_at < $idle))`;
-const PARENT = "LEFT JOIN main.chats p ON p.id = COALESCE(c.parent_chat_id, c.side_of)";
-export const HIDDEN_IDLE_MS = 7 * 24 * 3600_000;
-const BACK = `FROM main.chats c ${PARENT} WHERE c.events_in IS NOT NULL AND NOT ($on AND ${COLD})`;
-const OUT = `FROM main.chats c ${PARENT} WHERE (c.events_in IS NULL OR c.events_in = 'split') AND ${COLD} AND c.updated_at < $before`;
-const when = (now, enabled) => ({ on: enabled ? 1 : 0, idle: new Date(now - HIDDEN_IDLE_MS).toISOString(), before: new Date(now - COLD_AFTER_MS).toISOString() });
+// Cold: no activity for `coldDays` — archived or not, in the list or not (sub and side chats, job
+// runs), pinned too (reads are the same from either file). Activity is chats.active_at (an event or an
+// open, written at most every ACTIVE_EVERY_MS: db.mjs) or, for a chat from before it, updated_at.
+// Measured on a busy install (2026-12-22, 2000 sampled events): chats idle 7 days held 51% of the
+// events, 72% of their bytes (archived ones alone: 10%, 16%).
+export const ACTIVITY = "max(COALESCE(c.active_at, ''), c.updated_at)";
+const BACK = `FROM main.chats c WHERE c.events_in IS NOT NULL AND NOT ($on AND ${ACTIVITY} < $idle)`;
+const OUT = `FROM main.chats c WHERE (c.events_in IS NULL OR c.events_in = 'split') AND ${ACTIVITY} < $idle`;
+const when = (now, enabled, coldDays) => ({ on: enabled ? 1 : 0, idle: new Date(now - (Number(coldDays) > 0 ? Number(coldDays) : DEFAULT_COLD_DAYS) * 86_400_000).toISOString() });
 
 /**
  * The chats whose events sit in the wrong file: { back, out } — back: in the archive (or split) but
- * not cold any more (or the feature is off); out: cold, still in the main file, untouched for
- * COLD_AFTER_MS.
+ * warm again (or the feature is off); out: cold, still in the main file.
  */
-export function pendingMoves(db, { enabled = true, now = Date.now() } = {}) {
-  const { on, idle, before } = when(now, enabled);
+export function pendingMoves(db, { enabled = true, coldDays = DEFAULT_COLD_DAYS, now = Date.now() } = {}) {
+  const { on, idle } = when(now, enabled, coldDays);
   const back = db.prepare(`SELECT COUNT(*) AS n ${BACK}`).get({ on, idle }).n;
-  const out = enabled ? db.prepare(`SELECT COUNT(*) AS n ${OUT}`).get({ idle, before }).n : 0;
+  const out = enabled ? db.prepare(`SELECT COUNT(*) AS n ${OUT}`).get({ idle }).n : 0;
   return { back, out };
 }
 
-function pick(db, { enabled, toArchive, now }) {
-  const { on, idle, before } = when(now, enabled);
-  const back = db.prepare(`SELECT c.id ${BACK} LIMIT 1`).get({ on, idle });
+const IDLE_RUNS = "NOT EXISTS (SELECT 1 FROM main.runs r WHERE r.chat_id = c.id AND r.status = 'running')";
+
+// Back first, the chat touched last first (the one just opened); then out, the oldest first, never a
+// chat with a run going. `keep`: the chat of the last batch, { chat, to } — a move back goes on as
+// long as nothing else asked; a move out while the chat is still cold, idle and nothing waits to come
+// back (each pick reads all of chats; a busy install's backlog is tens of thousands of batches).
+function pick(db, { enabled, toArchive, coldDays, now, keep, warmAsked }) {
+  const { on, idle } = when(now, enabled, coldDays);
+  if (keep?.to === "main" && !warmAsked) return keep;
+  const back = db.prepare(`SELECT c.id ${BACK} ORDER BY ${ACTIVITY} DESC LIMIT 1`).get({ on, idle });
   if (back) return { chat: back.id, to: "main" };
   if (!enabled || !toArchive) return null;
-  const out = db
-    .prepare(`SELECT c.id ${OUT} AND NOT EXISTS (SELECT 1 FROM main.runs r WHERE r.chat_id = c.id AND r.status = 'running') ORDER BY c.updated_at LIMIT 1`)
-    .get({ idle, before });
+  if (keep?.to === "archive" && db.prepare(`SELECT 1 ${OUT} AND c.id = $id AND ${IDLE_RUNS}`).get({ idle, id: keep.chat })) return keep;
+  const out = db.prepare(`SELECT c.id ${OUT} AND ${IDLE_RUNS} ORDER BY ${ACTIVITY} LIMIT 1`).get({ idle });
   return out ? { chat: out.id, to: "archive" } : null;
 }
 
@@ -170,7 +173,9 @@ export function moveBatch(db, chat, to, { batch = MOVE_BATCH } = {}) {
     }
   };
   if (to === "archive") {
-    tx(db, () => (unmark(), mark())); // main: the range is hidden in the archive from now on
+    // main: the range is hidden in the archive from now on, and the chat is split until its last batch
+    // (warm again half way, it comes back: BACK)
+    tx(db, () => (unmark(), mark(), db.prepare("UPDATE main.chats SET events_in = 'split' WHERE id = ? AND events_in IS NULL").run(chat)));
     tx(db, copy); // archive
     tx(db, () => (dropCopied(db, src, dst, ...range), unmark(), bump(db))); // main: rows gone and range shown, at once
   } else {
@@ -183,15 +188,19 @@ export function moveBatch(db, chat, to, { batch = MOVE_BATCH } = {}) {
 
 /**
  * One step of the mover (archive-worker.mjs): a batch of the first chat in the wrong file — moves back
- * first (a chat taken out of the archive), into the archive only when `toArchive` (the scheduler's
- * quiet time). { more, chat, to, moved }; more is false when nothing is left to do now.
+ * first (a chat warm again), into the archive only when `toArchive` (the scheduler's quiet time).
+ * `keep`: the last batch's { chat, to }, to go on with it without a full pick (pick); `warmAsked`: a
+ * chat was opened since, look again. { more, chat, to, moved, ms } — ms: the batch alone (its
+ * transactions), for the worker to size the next one.
  */
-export function moveStep(db, { enabled = true, toArchive = true, batch = MOVE_BATCH, now = Date.now() } = {}) {
-  const next = pick(db, { enabled, toArchive, now });
+export function moveStep(db, { enabled = true, toArchive = true, coldDays = DEFAULT_COLD_DAYS, batch = MOVE_BATCH, keep = null, warmAsked = false, now = Date.now() } = {}) {
+  const next = pick(db, { enabled, toArchive, coldDays, now, keep, warmAsked });
   if (!next) return { more: false };
+  const started = performance.now();
   const moved = moveBatch(db, next.chat, next.to, { batch });
+  const ms = performance.now() - started;
   db.exec("PRAGMA main.wal_checkpoint(PASSIVE); PRAGMA archive.wal_checkpoint(PASSIVE);");
-  return { more: true, ...next, moved };
+  return { more: true, ...next, moved, ms };
 }
 
 /** The blob sweep's guard: changes whenever a batch moved rows. */

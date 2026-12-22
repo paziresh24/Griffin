@@ -5,7 +5,7 @@
 // SQLite's backup API, checks it, and writes <dir>/griffin-<UTC stamp>.sqlite.gz (0600).
 // <dir> = BACKUP_DIR, default <data>/backups — point it at another disk/mount to survive this one.
 // Kept: the newest BACKUP_KEEP (default 8) plus the newest of each of the last 7 days.
-// With the archive file (archive-db.mjs: archived chats' events), each backup has a second file,
+// With the archive file (archive-db.mjs: cold chats' events), each backup has a second file,
 // griffin-<same stamp>.archive.sqlite.gz, copied in the same run with the mover held: the two belong
 // together and are kept and pruned together.
 // Restore: stop the app, keep the old files aside, `gunzip -c <backup> > <data>/griffin.sqlite` and

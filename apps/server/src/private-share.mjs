@@ -217,6 +217,7 @@ export function registerGuestRoutes(app, { store, timelines, sendMedia, guestTel
     const chat = store.getChat(row.chat_id);
     if (!chat) return gone(c);
     store.touchPrivateShare(row.token);
+    store.chatOpened?.(chat.id);
     // The cached fold (timeline-cache.mjs); a poll that already holds this revision gets one line.
     const { timeline, rev } = await timelines.get(chat.id);
     if (rev && c.req.query("rev") === rev && Number(c.req.query("have")) === timeline.lastEventId) return c.json({ state: "open", unchanged: true, rev });

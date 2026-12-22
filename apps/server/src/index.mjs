@@ -4277,17 +4277,20 @@ const compactEvents = () => {
 };
 compactLater(3 * 60_000);
 
-// Archived chats' events move to the archive file and back (archive-db.mjs), one batch at a time on a
-// worker thread (archive-worker.mjs). A chat taken out of the archive comes back at once (a short
-// pause between batches). Into the archive only while nothing runs and the search backfill (if any)
-// is done: at night (00–07 in GRIFFIN_TZ) a pause as long as the batch took, by day nine times it
-// (~10% of the disk's time). Never while a backup copies (backup.mjs quiesce). ARCHIVE_DB off
-// (Settings) stops moves into the archive and brings everything back.
+// Cold chats' events (no activity for ARCHIVE_COLD_DAYS) move to the archive file and back
+// (archive-db.mjs), one batch of ~40 ms at a time on a worker thread (archive-worker.mjs). A chat
+// opened or written to comes back first, at once, while runs work too (10 ms between its batches).
+// Into the archive only while nothing runs and the search backfill (if any) is done: at night (00–07
+// in GRIFFIN_TZ) a pause as long as the batch took, by day nine times it (~10% of the disk's time).
+// Never while a backup copies (backup.mjs quiesce). ARCHIVE_DB off (Settings) stops moves into the
+// archive and brings everything back.
 const ARCHIVE_BOOT_DELAY_MS = 10 * 60_000;
 let archiveWorker = null;
 let archiveStepping = null; // resolves when the batch in flight is done (or its worker is gone)
 let archiveStepDone = () => {};
 let archiveTimer = null;
+let archiveWarmAsked = false; // a chat whose events are in the archive was opened or written to since the last batch
+const archiveColdDays = () => Number(genv("ARCHIVE_COLD_DAYS", "7")) || 7;
 const archiveLater = (ms) => {
   clearTimeout(archiveTimer);
   archiveTimer = setTimeout(archiveStep, ms);
@@ -4336,12 +4339,18 @@ const archiveStep = () => {
         stopArchiveWorker();
         return void archiveLater(quiet ? 10 * 60_000 : 60_000);
       }
-      archiveLater(to === "main" ? 100 : Math.max(50, night ? ms : ms * 9));
+      archiveLater(to === "main" || archiveWarmAsked ? 10 : Math.max(50, night ? ms : ms * 9));
     });
   });
-  archiveWorker.postMessage({ enabled, toArchive: enabled && quiet });
+  const warmAsked = archiveWarmAsked; // the worker looks again for the chat opened last
+  archiveWarmAsked = false;
+  archiveWorker.postMessage({ enabled, toArchive: enabled && quiet, coldDays: archiveColdDays(), warmAsked });
 };
 archiveLater(ARCHIVE_BOOT_DELAY_MS);
+store.bus.on("archive:warm", () => {
+  archiveWarmAsked = true;
+  if (!archiveStepping) archiveLater(0);
+});
 
 // A deleted chat's kept attachments (WORKSPACE/attachments/<chatId>) go with it.
 store.bus.on("chats", (change) => {
@@ -4828,6 +4837,7 @@ async function getCapabilities(enginesOverride = null) {
 const doctor = createDoctor({
   store, runner, providers, providerKey, providerConfig, integrations, backups,
   archiveEnabled: () => genv("ARCHIVE_DB", "on") !== "off",
+  archiveColdDays,
   mcpServers, getCapabilities, engineConnected,
   openaiBaseUrl: () => genv("OPENAI_BASE_URL", ""),
   engineIds: PROVIDERS, dataDir: DATA,
