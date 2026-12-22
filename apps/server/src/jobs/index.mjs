@@ -49,6 +49,9 @@ export function createJobs({
   // { model, effort } a run would get now, shown by jobs_list and the jobs page (index.mjs).
   runChoice = () => null,
   runsWith = () => null,
+  // spentNote(chat): one line for the run chat when its pinned engine is spent and the run goes to
+  // another engine (index.mjs spentPinNote), else null.
+  spentNote = () => null,
 }) {
   const running = new Map(); // jobId (or jobId#key for an event run) -> { chatId, jobRunId }
   const events = new Map(); // jobId -> { active:Set, queue:[], again:Map } for webhook jobs
@@ -127,6 +130,11 @@ export function createJobs({
     const jobRunId = store.startJobRun({ jobId: job.id, chatId: chat.id, trigger });
     running.set(runKey, { chatId: chat.id, jobRunId });
     try {
+      let note = null;
+      try {
+        note = spentNote(store.getChat?.(chat.id) || chat);
+      } catch {}
+      if (note) store.appendEvent?.(chat.id, null, "note", { text: note });
       await runner.send(chat.id, { text: jobMessage(job, payload), images: [] });
       const outcome = await waitForRun(chat.id, timeoutFor(job));
       const notify = job.delivery.notify || "always";
