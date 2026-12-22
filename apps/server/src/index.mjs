@@ -1911,6 +1911,21 @@ function isBackgroundChat(chat) {
   if (chat.job_id || chat.jobId) return true;
   return ["scheduler", "job", "subagent"].includes(String(chat.caller || ""));
 }
+// Nobody waits on this chat's pinned model: a job's run, a side chat, a subtask. When every account of
+// that model is spent it moves to the next usable engine instead of waiting (pickRoute moveOn). A
+// consult keeps its model; the owner's own chat keeps today's wait / card.
+const unattendedChat = (chat) => Boolean(chat) && !consultOf(store, chat.id) && (isBackgroundChat(chat) || Boolean(chat.parent_chat_id || chat.side_of));
+// One line in a job's run chat when its pinned engine is spent and the run goes elsewhere (jobs/index.mjs).
+function spentPinNote(chat) {
+  const pin = splitModel(chat?.model);
+  const until = pin ? limitedUntil(pin.provider, pin.model) : 0;
+  if (!(until > Date.now())) return null;
+  const run = routeModel(chat);
+  if (!run?.provider || run.provider === pin.provider) return null;
+  const date = new Intl.DateTimeFormat(currentLang() === "en" ? "en-US" : "fa-IR", { timeZone: DEFAULT_TZ, month: "long", day: "numeric", hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).format(until);
+  const other = run.model && run.model !== "auto" ? `${run.model} (${accountName(run.provider)})` : accountName(run.provider);
+  return tr("موتور {engine} تا {date} سهمیه ندارد؛ این اجرا با {other} انجام شد.", { engine: accountName(pin.provider), date, other });
+}
 // Plain Claude logins run Sonnet at «medium» unless the owner confirmed a stronger model or effort
 // for this chat by hand (model-policy.mjs). A consult asks for its model explicitly and keeps it.
 function modelCandidates(chat) {
@@ -2182,6 +2197,7 @@ function routeModel(chat) {
     broken: (id) => stateOf(id).state === "auth",
     pinnedModel: pinnedId,
     equivalent: equalSwitchOff() ? null : (c, targetModel) => equivalentModel(targetModel, c.model, effortOf(chat?.effort) || DEFAULT_EFFORT),
+    moveOn: unattendedChat(chat),
   });
   return picked || { provider: DEFAULT_PROVIDER, model: "auto", effort: null };
 }
@@ -4824,6 +4840,7 @@ const jobs = createJobs({
   // A job the owner wrote in a chat where he confirmed a stronger model or effort runs with that
   // chat's choice, as a side chat does (jobs/owner-jobs.mjs runChoice); every other job: Sonnet/medium.
   runChoice: (job, by) => ownerJobs.runChoice(job, by),
+  spentNote: (chat) => spentPinNote(chat),
   runsWith: (job) => {
     const choice = ownerJobs.runChoice(job);
     const chat = { agent: job.agent, caller: "scheduler", model: job.model || choice?.model || null, effort: choice?.effort || null };

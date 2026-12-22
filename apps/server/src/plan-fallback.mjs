@@ -213,7 +213,7 @@ export const saidWait = (selected) => Array.isArray(selected) && inEither(waitIn
 // the chat stays on its own engine (and hits the limit again, which asks again) until the owner
 // says yes on the card, which pins the chat to the engine he chose.
 // broken(id): the account's login was refused — no waiting brings it back, so even ask mode moves on.
-export function pickRoute(list, { usable, enabled, keyed = () => true, ask = false, kindOf = (id) => id, sameGroup = null, broken = () => false, pinnedModel = null, equivalent = null }) {
+export function pickRoute(list, { usable, enabled, keyed = () => true, ask = false, kindOf = (id) => id, sameGroup = null, broken = () => false, pinnedModel = null, equivalent = null, moveOn = false }) {
   if (ask) {
     const home = list.find((c) => enabled(c.provider) && keyed(c.provider));
     // The same model on another usable account of the same pool is not a switch: taken without asking.
@@ -244,7 +244,11 @@ export function pickRoute(list, { usable, enabled, keyed = () => true, ask = fal
     // quota reached»): a free account running a model of the SAME tier (model-tier.mjs) takes the run
     // before the chat waits for a reset. Never a weaker or a heavier model.
     const twin = equivalent && list.find((c) => !same.includes(c) && usable(c.provider, c) && equivalent(c, pinnedModelId));
-    return twin || waiting[0];
+    // moveOn: a chat nobody types into (a scheduled job, a side chat, a subtask) does not wait for the
+    // reset (2026-12-22: every job pinned on a monthly plan spent for 11 more days failed, 21 of 24 runs):
+    // the next usable engine in the chat's own order runs it.
+    const next = moveOn && list.find((c) => usable(c.provider, c));
+    return twin || next || waiting[0];
   }
   return list.find((c) => usable(c.provider, c)) || list.find((c) => enabled(c.provider)) || list[0] || null;
 }
