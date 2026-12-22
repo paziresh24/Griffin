@@ -1,9 +1,11 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
+import { spawn } from "node:child_process";
+import { fileURLToPath } from "node:url";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { agyExhausted, agyFamilyOf, agyUsageError, agyUsageRows, agyUsageWindows, parseAgyUsage, readAgyUsage } from "../src/agy-quota.mjs";
+import { agyExhausted, agyFamilyOf, agyUsageError, agyUsageRows, agyUsageWindows, parseAgyQuotaSummary, parseAgyUsage, readAgyUsage } from "../src/agy-quota.mjs";
 import { agyDirs, agyPoolOfBanner, createAgyAcpProvider } from "../src/providers/agy-acp.mjs";
 import { pickRoute } from "../src/plan-fallback.mjs";
 
@@ -108,6 +110,69 @@ describe("an account's usage on its card", () => {
       p.forgetUsage();
       signIn("old@example.com");
       assert.equal((await p.usage({ peek: true })).quotaUnavailable, true);
+    } finally {
+      fs.rmSync(dataDir, { recursive: true, force: true });
+    }
+  });
+});
+
+// Shape recorded from agy 1.5.21 on 2026-12-22 (RetrieveUserQuotaSummary), numbers shortened.
+const SUMMARY = JSON.stringify({
+  response: {
+    groups: [
+      { displayName: "Gemini Models", buckets: [
+        { bucketId: "gemini-weekly", window: "weekly", remainingFraction: 0.5253976, resetTime: "2026-12-28T19:22:29Z" },
+        { bucketId: "gemini-5h", window: "5h", remainingFraction: 0.59, resetTime: "2026-12-22T21:40:42Z" },
+      ] },
+      { displayName: "Claude and GPT models", buckets: [
+        { bucketId: "3p-weekly", window: "weekly", remainingFraction: 0, resetTime: "2026-12-27T04:35:37Z" },
+        { bucketId: "3p-5h", window: "5h", remainingFraction: 1, disabled: true },
+      ] },
+    ],
+  },
+});
+const REFUSAL = "error: Eligibility check failed: Your current account is not eligible for Antigravity, because it is not currently available in your location.\n";
+const refused = (_b, _a, _o, cb) => { cb(Object.assign(new Error("Command failed"), { code: 1 }), "", REFUSAL); return {}; };
+
+describe("an account Google refuses the one-shot read for", () => {
+  it("parses the ACP server's quota summary into the same pools, leaving a disabled window out", () => {
+    const u = parseAgyQuotaSummary(SUMMARY);
+    assert.ok(Math.abs(u.gemini.weekly.remaining - 52.53976) < 1e-9);
+    assert.equal(u.gemini.fiveHour.resetsAt, Date.parse("2026-12-22T21:40:42Z"));
+    assert.deepEqual(Object.keys(u.claude), ["weekly"]);
+    assert.deepEqual(agyExhausted(u, Date.parse("2026-12-22T17:00:00Z")), { claude: Date.parse("2026-12-27T04:35:37Z") });
+    assert.equal(parseAgyQuotaSummary("not json"), null);
+    assert.equal(parseAgyQuotaSummary("{}"), null);
+  });
+
+  it("asks the fallback only on an eligibility refusal", async () => {
+    let asked = 0;
+    const fallback = async () => { asked += 1; return parseAgyQuotaSummary(SUMMARY); };
+    const other = (_b, _a, _o, cb) => { cb(new Error("x"), "", "error: not signed in"); return {}; };
+    assert.equal(await readAgyUsage({ bin: "agy", run: other, fallback }), null);
+    assert.equal(asked, 0);
+    assert.ok((await readAgyUsage({ bin: "agy", run: refused, fallback, key: "t-acp" })).gemini);
+    assert.equal(asked, 1);
+    assert.equal(agyUsageError("t-acp"), null);
+    // the fallback failing too keeps agy's own line
+    assert.equal(await readAgyUsage({ bin: "agy", run: refused, fallback: async () => { throw new Error("no"); }, key: "t-acp2" }), null);
+    assert.match(agyUsageError("t-acp2"), /Eligibility check failed/);
+  });
+
+  it("reads the pools from the language server of its own `agy acp`", async () => {
+    const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), "agy-usage-acp-"));
+    const env = { ...process.env, GRIFFIN_DATA: dataDir };
+    const id = "openai-antigravity8";
+    const tokenFile = path.join(agyDirs(id, env).home, ".gemini", "antigravity-cli", "antigravity-oauth-token");
+    fs.mkdirSync(path.dirname(tokenFile), { recursive: true });
+    fs.writeFileSync(tokenFile, JSON.stringify({ id_token_email: "a@example.com" }));
+    const fake = fileURLToPath(new URL("./fixtures/fake-agy-acp.js", import.meta.url));
+    const spawnImpl = (_bin, args, opts) => spawn(process.execPath, [fake, ...args], { ...opts, env: { ...opts.env, FAKE_SIGNED_IN: "1", FAKE_QUOTA: SUMMARY } });
+    try {
+      const u = await createAgyAcpProvider({ id, dataDir, env, runUsage: refused, spawnImpl }).usage({ fresh: true });
+      assert.equal(u.rows.length, 3);
+      assert.equal(u.rows.find((r) => r.family === "claude").percent, 100);
+      assert.deepEqual(u.windows.filter((w) => w.family === "gemini").map((w) => w.percentage), [41, 47.5]);
     } finally {
       fs.rmSync(dataDir, { recursive: true, force: true });
     }

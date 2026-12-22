@@ -1,9 +1,10 @@
 import { genv } from "../env.mjs";
 import { AGY_ACCESS_BLOCKED, AGY_LICENSE_TEXT, AGY_VERIFY_TEXT } from "../engine-state.mjs";
-import { agyUsageError, agyUsageRows, agyUsageSeenAt, agyUsageWindows, forgetAgyUsage, readAgyUsage } from "../agy-quota.mjs";
+import { agyUsageError, agyUsageRows, agyUsageSeenAt, agyUsageWindows, forgetAgyUsage, parseAgyQuotaSummary, readAgyUsage } from "../agy-quota.mjs";
 import { execFileSync } from "node:child_process";
 import fsSync from "node:fs";
 import fs from "node:fs/promises";
+import http from "node:http";
 import os from "node:os";
 import path from "node:path";
 import {
@@ -193,6 +194,55 @@ export const connectionFor = (id, opts) => coreConnectionFor(AGY_FLAVOR, id, opt
 export const stopConnection = (id) => coreStopConnection(AGY_FLAVOR, id);
 export const removeAgyState = (id, env = process.env) => removeAcpState(AGY_FLAVOR, id, env);
 export const createAgyAuth = (opts) => createAcpAuth(AGY_FLAVOR, opts);
+// The ACP server only logs a failed eligibility check and keeps serving. Its process runs agy's language server
+// on 127.0.0.1, and RetrieveUserQuotaSummary there answers the two quota pools without a session or a model call
+// (measured 2026-12-22, agy 1.5.21). The port is random; the server names it in its log.
+const AGY_HTTP_PORT = /Language server listening on random port at (\d+) for HTTP[ \t\r]*$/m;
+const AGY_QUOTA_PATH = "/exa.language_server_pb.LanguageServerService/RetrieveUserQuotaSummary";
+
+// Its own agent: the default one would send this through HTTP_PROXY (NODE_USE_ENV_PROXY).
+const postLocal = (port, urlPath, timeoutMs) =>
+  new Promise((resolve, reject) => {
+    const req = http.request(
+      { host: "127.0.0.1", port, path: urlPath, method: "POST", agent: new http.Agent(), headers: { "content-type": "application/json", "connect-protocol-version": "1" }, signal: AbortSignal.timeout(timeoutMs) },
+      (res) => {
+        let body = "";
+        res.setEncoding("utf8");
+        res.on("data", (c) => (body += c));
+        res.on("end", () => (res.statusCode === 200 ? resolve(body) : reject(new Error(`agy quota: HTTP ${res.statusCode}`))));
+        res.on("error", reject);
+      },
+    );
+    req.on("error", reject);
+    req.end("{}");
+  });
+
+/** One account's pools through a short-lived `agy acp` of its own (never a chat's connection); null when unread. */
+export async function readAgyUsageViaAcp({ bin, env, spawnImpl, timeoutMs = 30_000 }) {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), "griffin-agy-usage-"));
+  const log = path.join(dir, "acp.log");
+  const conn = createAcpConnection({
+    flavor: AGY_FLAVOR,
+    bin,
+    env,
+    args: agyArgs(null, ["--log-file", log]),
+    spawnImpl,
+    requestTimeoutMs: timeoutMs,
+    onRequest: () => ({ outcome: { outcome: "cancelled" } }),
+  });
+  try {
+    await conn.ensure();
+    await conn.request("authenticate", { methodId: AGY_FLAVOR.authMethodId });
+    const port = AGY_HTTP_PORT.exec(await fs.readFile(log, "utf8"))?.[1];
+    return port ? parseAgyQuotaSummary(await postLocal(Number(port), AGY_QUOTA_PATH, timeoutMs)) : null;
+  } catch {
+    return null;
+  } finally {
+    conn.stop();
+    await fs.rm(dir, { recursive: true, force: true }).catch(() => {});
+  }
+}
+
 export function createAgyAcpProvider(opts) {
   const provider = createAcpProvider(AGY_FLAVOR, opts);
   return {
@@ -203,8 +253,9 @@ export function createAgyAcpProvider(opts) {
     },
     async usage({ fresh = false, peek = false } = {}) {
       // ACP token counts describe a turn or its context; the pools (Gemini / Claude and GPT, five-hour and weekly)
-      // come from `agy -p "/usage"`, which answers without calling a model (agy-quota.mjs).
-      const { id, dataDir, egress, binary, env = process.env, runUsage } = opts;
+      // come from `agy -p "/usage"`, which answers without calling a model (agy-quota.mjs); when Google refuses that
+      // one-shot as not eligible, from the ACP server's process (readAgyUsageViaAcp).
+      const { id, dataDir, egress, binary, spawnImpl, env = process.env, runUsage } = opts;
       const runEnv = { ...env, ...(dataDir ? { GRIFFIN_DATA: dataDir } : {}) };
       let bin;
       try {
@@ -217,7 +268,9 @@ export function createAgyAcpProvider(opts) {
       const email = readAgyIdentity(id, runEnv)?.email;
       if (!email) return { quotaUnavailable: true, windows: [] };
       const key = `${dataDir || ""}:${id}:${email}`;
-      const parsed = await readAgyUsage({ bin, env: agyEnv(id, egress, runEnv), cwd: os.tmpdir(), key, peek, ...(fresh ? { cacheMs: 0 } : {}), ...(runUsage ? { run: runUsage } : {}) });
+      const usageEnv = agyEnv(id, egress, runEnv);
+      const fallback = () => readAgyUsageViaAcp({ bin, env: usageEnv, spawnImpl });
+      const parsed = await readAgyUsage({ bin, env: usageEnv, cwd: os.tmpdir(), key, peek, fallback, ...(fresh ? { cacheMs: 0 } : {}), ...(runUsage ? { run: runUsage } : {}) });
       if (!parsed) return { quotaUnavailable: true, windows: [], error: agyUsageError(key) };
       const seenAt = new Date(agyUsageSeenAt(key) || Date.now()).toISOString();
       // `rows`/`updatedAt` are the Claude card's shape (Providers.jsx), `windows` the usage ring's.

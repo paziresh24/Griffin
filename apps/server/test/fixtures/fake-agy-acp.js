@@ -1,5 +1,6 @@
 // A stand-in for `agy acp`: just the ACP methods agy-acp.mjs uses.
 import fs from "node:fs";
+import http from "node:http";
 import readline from "node:readline";
 const argv = process.argv.slice(2);
 const licenseError = "You do not have a valid license of this product. Please contact your administrator to request a license. (#3501)";
@@ -18,6 +19,22 @@ if (argv.includes("--login") && process.env.FAKE_ALREADY_IN) {
   const upd = (sessionId, update) => out({ method: "session/update", params: { sessionId, update } });
 // agy hands out a fresh id per session; a fixed one would collide in the per-session MCP binding.
 let sessions = 0;
+  // The language server inside `agy acp`: a random port named in --log-file, answering the quota summary.
+  const logAt = argv.indexOf("--log-file");
+  if (logAt >= 0 && process.env.FAKE_QUOTA) {
+    const server = http.createServer((req, res) => {
+      const known = req.method === "POST" && req.url === "/exa.language_server_pb.LanguageServerService/RetrieveUserQuotaSummary";
+      res.writeHead(known ? 200 : 404, { "content-type": "application/json" });
+      res.end(known ? process.env.FAKE_QUOTA : "");
+    });
+    server.listen(0, "127.0.0.1", () => {
+      const port = server.address().port;
+      fs.writeFileSync(argv[logAt + 1], `I1222 server.go:1360] Language server listening on random port at 1 for HTTPS (gRPC)\nI1222 server.go:1368] Language server listening on random port at ${port} for HTTP\n`);
+      start();
+    });
+    process.stdin.on("end", () => process.exit(0));
+  } else start();
+  function start() {
   readline.createInterface({ input: process.stdin }).on("line", (line) => {
     const m = JSON.parse(line);
     if (m.id === undefined) return;
@@ -135,4 +152,5 @@ let sessions = 0;
       default: return no(`unknown ${m.method}`);
     }
   });
+  }
 }
