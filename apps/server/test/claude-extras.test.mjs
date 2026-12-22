@@ -10,6 +10,7 @@ import { createApp } from "../src/app.mjs";
 import { createRunner, LIMIT_RESUME_TEXT, MAX_LIMIT_RESUMES, setFastWanted } from "../src/runner.mjs";
 import { createClaudeEventBridge } from "../src/providers/claude-events.mjs";
 import { eventsFromUpdate } from "../src/updates.mjs";
+import { compactedTurns } from "../src/fork.mjs";
 
 const until = async (check, ms = 2000) => {
   const end = Date.now() + ms;
@@ -231,6 +232,52 @@ test("«/» list: Claude's commands plus /clear; on the OpenAI engine /clear and
   assert.equal(glm.sent.length, 0);
   assert.deepEqual(glm.cancelled, [g.id], "an owner message ends the auto-continue wait");
   glm.done();
+});
+
+// Owner 2026-12-22: «/کامپکت کار نمیکنه» — the answer said «فشرده شد» but the gauge kept the old number,
+// OpenCode got «/compact» as a plain prompt, and the fresh session came back with the last 40 turns whole.
+test("/compact: every engine without its own compaction resets the session; the gauge waits for the next turn", async () => {
+  for (const engine of ["openai", "opencode", "qoder"]) {
+    const a = appSetup({ engine });
+    const chat = a.store.createChat({ title: "t" });
+    a.store.setAgentId(chat.id, "session-1");
+    assert.ok((await (await a.app.request(`/api/commands?chat=${chat.id}`)).json()).commands.some((c) => c.name === "compact"), engine);
+    const runId = a.store.startRun(chat.id);
+    a.store.appendEvent(chat.id, runId, "run.started", { model: "glm-5.3" });
+    a.store.appendEvent(chat.id, runId, "usage", { inputTokens: 90_000, outputTokens: 10 });
+    a.store.appendEvent(chat.id, runId, "run.finished", { status: "finished" });
+    a.store.finishRun(chat.id, runId, "finished");
+    assert.equal((await (await a.app.request(`/api/chats/${chat.id}/context`)).json()).used, 90_000);
+    assert.deepEqual(await (await post(a.app, `/api/chats/${chat.id}/messages`, { text: "/compact" })).json(), { delivered: "compacted" }, engine);
+    assert.equal(a.store.getChat(chat.id).agent_id, null, engine);
+    assert.equal(a.sent.length, 0, `${engine}: not sent to the engine as a prompt`);
+    const gauge = await (await a.app.request(`/api/chats/${chat.id}/context`)).json();
+    assert.deepEqual([gauge.available, gauge.used, gauge.compacted], [false, 0, true], `${engine}: not the old session's 90k`);
+    a.done();
+  }
+  for (const engine of ["claude", "cursor"]) {
+    const a = appSetup({ engine });
+    const chat = a.store.createChat({ title: "t" });
+    a.store.setAgentId(chat.id, "session-1");
+    await post(a.app, `/api/chats/${chat.id}/messages`, { text: "/compact" });
+    assert.equal(a.store.getChat(chat.id).agent_id, "session-1", `${engine}: its own session`);
+    assert.equal(a.sent.length, 1, `${engine}: goes to the engine`);
+    a.done();
+  }
+});
+
+test("/compact seed: what came before is one short recap, what came after stays whole", () => {
+  const long = "x".repeat(10_000);
+  const before = Array.from({ length: 40 }, (_, i) => ({ role: i % 2 ? "assistant" : "user", content: `${i} ${long}` }));
+  const turns = [...before, { role: "user", content: "/compact" }, { role: "assistant", content: "گفتگو فشرده شد" }, { role: "user", content: "ادامه" }, { role: "assistant", content: "باشه" }];
+  const seed = compactedTurns(turns);
+  assert.equal(seed.length, 4);
+  assert.equal(seed[0].role, "user");
+  assert.ok(seed[0].content.length < 26_000, `recap ${seed[0].content.length} chars, was ${JSON.stringify(before).length}`);
+  assert.match(seed[0].content, /39 x+ …\[cut\]/, "newest turns kept first, each cut");
+  assert.doesNotMatch(seed[0].content, /\b0 x/, "the oldest drop out");
+  assert.deepEqual(seed.slice(1).map((t) => t.content), ["گفتگو فشرده شد", "ادامه", "باشه"]);
+  assert.equal(compactedTurns(before), before, "no /compact: unchanged");
 });
 
 test("fork: a new chat with the turns up to that reply, in the same folder, on a forked Claude session", async () => {

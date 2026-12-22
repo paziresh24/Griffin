@@ -36,7 +36,7 @@ import { branchName, branchOfTree } from "./worktrees.mjs";
 import { publicCommands, repoCommands } from "./slash-commands.mjs";
 import { deliverPeer, thirdPartyKey } from "./related.mjs";
 import { proposalKey, routeKey } from "./proposals.mjs";
-import { addTurn, forkChat } from "./fork.mjs";
+import { COMPACT_COMMAND, addTurn, forkChat } from "./fork.mjs";
 import { isOwnersMessage } from "./owner-chat-tools.mjs";
 import { materializeTaskChat } from "./tasks.mjs";
 import { buildInbox, removeOwnerTask } from "./inbox.mjs";
@@ -121,6 +121,10 @@ let live = null;
 // The commit this build came from (build-commit.mjs): read once per process, on first use.
 let bootCommit;
 const runningCommit = () => (bootCommit === undefined ? (bootCommit = readBuildCommit()) : bootCommit);
+
+// Engines whose «/compact» Griffin does itself (a fresh session seeded with a short recap, fork.mjs
+// compactedTurns): all but Claude Code (its own compaction) and Cursor (its SDK takes no seed).
+const griffinCompacts = (engine) => Boolean(engine) && engine !== "claude" && engine !== "cursor";
 
 export function createApp({ store, runner, heldToDefaults = () => false, modelUnavailable = () => false, concurrentAdvice = () => null, describeSearch = null, timelines = createTimelineCache({ store }), isValidRepo = () => false, defaultRepo = () => null, folderSwitch = null, asks, models = async () => [], usage = async () => ({ providers: [] }), contextWindowOf = () => null, contextPartsOf = () => null, compactAtOf = () => null, extraRoutes, auth, version = "dev", uploadsDir = join(tmpdir(), `griffin-uploads-${process.pid}`), movedHosts = [], publicUrl = "", onNoteRun = null, sideChat = () => true, privateShare = () => false, guestTelegram = null, onGuestActivity = null, nextStepReturns = () => false, enterKey = () => "enter", searchMessages = () => false, iconVersion = () => "", buildCommit = runningCommit(), sessionRecheckMs = 60_000, updates = null, previews = null, mentionNote = () => "", repoDirOf = null, memberSpaces = null, onModeChosen = () => {}, onClientError = () => {}, engineName = (id) => id }) {
   const app = new Hono();
@@ -849,7 +853,11 @@ export function createApp({ store, runner, heldToDefaults = () => false, modelUn
   app.get("/api/chats/:id/context", async (c) => {
     const chat = store.getChat(c.req.param("id"));
     if (!chat) return c.json({ error: "not found" }, 404);
-    const last = (await timelines.get(chat.id)).timeline.messages.findLast((m) => m.role === "assistant" && m.usage?.context);
+    const messages = (await timelines.get(chat.id)).timeline.messages;
+    const lastAt = messages.findLastIndex((m) => m.role === "assistant" && m.usage?.context);
+    const last = messages[lastAt];
+    // A «/compact» after the last measured turn: that number is the old session's, not the next one's.
+    const compacted = messages.findLastIndex((m) => m.role === "user" && COMPACT_COMMAND.test(m.text || "")) > lastAt;
     // The window is the one of the model the next turn runs on: the chat's pinned model (a switch counts at
     // once, owner 2026-12-21: chats moved off DeepSeek kept its 128k), else the model the last turn was
     // routed to. «auto» is no model.
@@ -881,7 +889,7 @@ export function createApp({ store, runner, heldToDefaults = () => false, modelUn
     // engine-reported total. compactAt null: the engine compacts by itself, at a point it does not say.
     const compactAt = Number(compactAtOf?.(provider, window)) || null;
     const breakdown = { categories: contextCategories({ window, used, parts: contextPartsOf?.(chat.id), compactAt }), compactAt, estimated: true };
-    if (!last && !exact) return c.json({ available: false, used: 0, window, percent: 0, model: model || null, provider: provider || null, ...breakdown });
+    if ((!last && !exact) || compacted) return c.json({ available: false, used: 0, window, percent: 0, model: model || null, provider: provider || null, ...breakdown, ...(compacted ? { compacted: true } : {}) });
     return c.json({ available: true, used, window, percent: Math.min(100, Math.round((used / window) * 100)), model: model || null, provider: provider || null, ...breakdown });
   });
 
@@ -1115,9 +1123,10 @@ export function createApp({ store, runner, heldToDefaults = () => false, modelUn
     if (chat.archived) store.updateChat(chat.id, { archived: false });
     // The owner moved on: the chat no longer continues by itself after the plan limit resets.
     runner.cancelLimitResume?.(chat.id);
-    // «/compact» on the OpenAI-compatible engine (Claude Code has its own): the next run starts a
-    // fresh session seeded with the conversation's text only — tool calls and results drop out.
-    if (/^\s*\/compact\s*$/.test(input.text || "") && !input.images?.length && !input.files?.length && runner.engineOf?.(chat) === "openai") {
+    // «/compact» on every engine without its own (griffinCompacts): the next run starts a fresh session
+    // seeded with a short text recap (fork.mjs compactedTurns) — tool calls and results drop out.
+    // Before (2026-12-22) only the «openai» kind: OpenCode got «/compact» as a plain prompt.
+    if (COMPACT_COMMAND.test(input.text || "") && !input.images?.length && !input.files?.length && griffinCompacts(runner.engineOf?.(chat))) {
       if (runner.isActive(chat.id)) return c.json({ error: "busy" }, 409);
       store.setAgentId(chat.id, null);
       addTurn(store, chat.id, input.text.trim(), tr("گفتگو فشرده شد: نوبت بعد با متن گفتگو (بدون ابزارها و نتیجه‌هایشان) از نو شروع می‌شود."));
@@ -1613,7 +1622,7 @@ export function createApp({ store, runner, heldToDefaults = () => false, modelUn
     const engine = runner.engineOf?.(chat) ?? null;
     const local = [
       { name: "clear", description: tr("گفتگوی تازه"), argumentHint: "", local: true },
-      ...(engine === "openai" ? [{ name: "compact", description: tr("فشرده کردن گفتگو: نوبت بعد فقط با متن گفتگو شروع می‌شود"), argumentHint: "", local: true }] : []),
+      ...(griffinCompacts(engine) ? [{ name: "compact", description: tr("فشرده کردن گفتگو: نوبت بعد فقط با متن گفتگو شروع می‌شود"), argumentHint: "", local: true }] : []),
     ];
     // Claude: the live session list (runner.commandsFor, cached from onCommands). Every other
     // engine: the repo's own command files, read from disk (slash-commands.mjs) — a chat without

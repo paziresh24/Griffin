@@ -323,6 +323,36 @@ describe("securityProfile isolation & OpenCode provider", () => {
     for (const run of runs) assert.equal((await run.wait()).status, "finished");
   });
 
+  // After /compact (or a rewind / account move) the runner opens a fresh session with seedMessages; OpenCode
+  // ignored them and started blank (2026-12-22).
+  it("a fresh OpenCode session gets the chat so far with its first turn only; a resumed one does not", async (t) => {
+    const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), "griffin-oc-seed-"));
+    t.after(() => fs.rmSync(dataDir, { recursive: true, force: true }));
+    const prompts = [];
+    const spawnImpl = (_bin, args) => {
+      prompts.push(args.at(-1));
+      const child = new EventEmitter();
+      child.stdout = new PassThrough();
+      child.stderr = new PassThrough();
+      child.exitCode = null;
+      child.kill = () => {};
+      setImmediate(() => {
+        child.stdout.end(JSON.stringify({ type: "step_start", sessionID: "ses_seed" }) + "\n");
+        child.exitCode = 0;
+        child.emit("close", 0);
+      });
+      return child;
+    };
+    const provider = createOpenCodeProvider({ id: "opencode", dataDir, binary: "/bin/opencode-mock", spawnImpl });
+    const seedMessages = [{ role: "user", content: "پیام قدیمی" }, { role: "assistant", content: "جواب قدیمی" }];
+    const fresh = provider.create({ chatId: "c", seedMessages });
+    await (await fresh.send("تازه")).wait();
+    await (await fresh.send("بعدی")).wait();
+    await (await provider.resume("ses_old", { chatId: "c", seedMessages }).send("ادامه")).wait();
+    assert.match(prompts[0], /پیام قدیمی[\s\S]*جواب قدیمی[\s\S]*تازه$/);
+    assert.deepEqual(prompts.slice(1), ["بعدی", "ادامه"]);
+  });
+
   it("isolated MCP server withholds secret tools, blocks .env paths, and redacts tool outputs over JSON-RPC", async () => {
     const isolated = applyIsolatedToolPolicy({
       infisical_get: { description: "secret", inputSchema: { type: "object" }, execute: async () => "secret" },

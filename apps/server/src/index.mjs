@@ -104,6 +104,7 @@ import { readBuildCommit } from "./build-commit.mjs";
 import { initSentry, installSentryHandlers, sentry } from "./sentry.mjs";
 import { BUILD_TOOL, createToolBuilder, guardGriffinMerge } from "./tool-builder.mjs";
 import { OWNER_CHAT_TOOLS_CONFIG, createOwnerChatToolkit, isOwnerChat, offersOwnerChatTools } from "./owner-chat-tools.mjs";
+import { compactedTurns } from "./fork.mjs";
 import { TELEGRAM_LEDGER_CONFIG, ledgerRecorder, ledgerTools } from "./telegram-ledger.mjs";
 import { watchListTools } from "./integrations/telegram-watch-list.mjs";
 import { INBOX_PROMPT, createInbox, createInboxTools, dmMode, inboxRoutes, restrictForInbox } from "./telegram-inbox.mjs";
@@ -4480,7 +4481,7 @@ async function ownerGitAuthor() {
 }
 
 function seedTurns(chat) {
-  const own = store.priorTurns(chat.id);
+  const own = compactedTurns(store.priorTurns(chat.id));
   while (own.at(-1)?.role === "user") own.pop();
   if (!chat.side_of) return own;
   const main = store.getChat(chat.side_of);
