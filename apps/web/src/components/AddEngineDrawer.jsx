@@ -25,6 +25,9 @@ import { Dialog } from "radix-ui";
 import { ACP_LOGO, EngineLogo } from "./EngineLogo.jsx";
 import { ProbeResult, ProxyStep } from "./Setup.jsx";
 import { ClaudeSignin, OAuthMintSignin, PlanSignin } from "./Providers.jsx";
+import { Help } from "./SettingsParts.jsx";
+import { Button, Combobox, EnvList, Field, IconButton, KeyList, Section, Segmented, TextInput, Wide, buttonClass, contextOptions, timeZoneOptions } from "./form.jsx";
+import { PROXY_SCHEMES, parseTokenSize, validTimeZone, validUrl } from "../form-values.js";
 
 const OAUTH_SAFE_ITEMS = [
   {
@@ -794,8 +797,9 @@ export function EnginePicker({ data, onAdded, onClose = null, heading = true, Ti
   const [model, setModel] = useState("");
   const [smallModel, setSmallModel] = useState("");
   const [contextWindow, setContextWindow] = useState("");
-  const [apiKey, setApiKey] = useState("");
-  const [multiKey, setMultiKey] = useState(false);
+  // The keys typed (one row, or one per row for an engine that rotates keys at its limit).
+  const [keys, setKeys] = useState([""]);
+  const apiKey = keys.map((k) => k.trim()).filter(Boolean).join("\n");
   const [acpEnvRows, setAcpEnvRows] = useState([]);
   const [probedModels, setProbedModels] = useState([]);
   const [probing, setProbing] = useState(false);
@@ -834,8 +838,7 @@ export function EnginePicker({ data, onAdded, onClose = null, heading = true, Ti
     setModel(item?.defaultModel || presetObj?.defaultModel || "");
     setSmallModel("");
     setContextWindow("");
-    setApiKey("");
-    setMultiKey(Boolean(item?.multiKeyDefault || presetObj?.multiKey));
+    setKeys([""]);
     setAcpEnvRows([]);
     setProbedModels(Array.isArray(presetObj?.models) ? presetObj.models.map((m) => (typeof m === "string" ? { id: m, name: m } : m)) : []);
     setProbeResult(null);
@@ -910,7 +913,7 @@ export function EnginePicker({ data, onAdded, onClose = null, heading = true, Ti
         baseUrl: baseUrl.trim(),
         model: model.trim(),
         ...(smallModel.trim() ? { smallModel: smallModel.trim() } : {}),
-        ...(Number(contextWindow) > 0 ? { contextWindow: Number(contextWindow) } : {}),
+        ...(parseTokenSize(contextWindow) > 0 ? { contextWindow: parseTokenSize(contextWindow) } : {}),
         ...(finalKey ? { apiKey: finalKey } : {}),
         ...common,
       };
@@ -991,6 +994,10 @@ export function EnginePicker({ data, onAdded, onClose = null, heading = true, Ti
       toast.error(t("نام مدل اصلی را وارد کنید."));
       return;
     }
+    if (!validUrl(baseUrl) || !validUrl(proxyUrl, PROXY_SCHEMES) || !validTimeZone(timezone) || Number.isNaN(parseTokenSize(contextWindow))) {
+      toast.error(t("یکی از فیلدها درست نیست؛ متن قرمز زیر آن را ببینید."));
+      return;
+    }
     setSaving(true);
     setProbeResult(null);
     try {
@@ -1039,8 +1046,8 @@ export function EnginePicker({ data, onAdded, onClose = null, heading = true, Ti
   }, [acpList, query]);
 
   const hasAcpEnvFilled = acpEnvRows.some((r) => String(r.key || "").trim() && String(r.value || "").trim());
-  const field = "w-full rounded-xl border bg-background px-3 py-2 text-sm";
-  const labelCls = "mb-1 block text-xs font-medium text-muted-foreground";
+  const isCookie = selected?.preset === "gemini-web" || selected?.preset === "gemini-web3";
+  const multiKey = selected?.kind === "openai" && !isCookie && !selected?.codexCli;
 
   // One row: logo, name, a short line, a tag. Unofficial sign-ins carry a small warning mark; what
   // the warning says is on the next step.
@@ -1164,33 +1171,26 @@ export function EnginePicker({ data, onAdded, onClose = null, heading = true, Ti
                 type="button"
                 onClick={() => (selected ? setSelected(null) : setBrowseAcp(false))}
                 disabled={saving}
-                className="press inline-flex items-center gap-1 rounded-xl border bg-background px-2.5 py-1.5 text-xs font-medium hover:bg-muted"
+                className={buttonClass("secondary", "sm")}
               >
-                <ArrowRight className="size-3.5 ltr:rotate-180" /> {t("بازگشت")}
+                <ArrowRight className="size-4 ltr:rotate-180" /> {t("بازگشت")}
               </button>
             ) : null}
             <div className="min-w-0">
               <Title className="truncate text-base font-semibold">
                 {browseAcp && !selected ? t("رجیستری ACP") : t("افزودن موتور")}
               </Title>
-              <p className="truncate text-xs text-muted-foreground">
-                {selected
-                  ? selected.title
-                  : browseAcp
+              {selected ? null : <p className="truncate text-xs text-muted-foreground">
+                {browseAcp
                     ? t("ایجنت‌های رجیستری رسمی ACP")
                     : t("یکی را انتخاب کن؛ جزئیات در قدم بعد می‌آید.")}
-              </p>
+              </p>}
             </div>
           </div>
           {onClose ? (
-            <button
-              type="button"
-              onClick={resetAndClose}
-              className="press rounded-xl border p-2 text-muted-foreground hover:bg-muted hover:text-foreground"
-              aria-label={t("بستن")}
-            >
+            <IconButton label={t("بستن")} onClick={resetAndClose} className="border border-border">
               <X className="size-4" />
-            </button>
+            </IconButton>
           ) : null}
         </div>
       ) : null}
@@ -1200,21 +1200,12 @@ export function EnginePicker({ data, onAdded, onClose = null, heading = true, Ti
                 {/* Search */}
                 <div className="border-b bg-card/40 px-5 py-3">
                   <div className="relative">
-                    <Search className="pointer-events-none absolute start-3 top-2.5 size-4 text-muted-foreground" />
-                    <input
-                      value={search}
-                      onChange={(e) => setSearch(e.target.value)}
-                      placeholder={t("جستجوی موتور یا سرویس…")}
-                      className="w-full rounded-xl border bg-background py-2 ps-9 pe-8 text-xs focus:border-primary focus:outline-none"
-                    />
+                    <Search className="pointer-events-none absolute start-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" aria-hidden />
+                    <TextInput type="search" value={search} onChange={(e) => setSearch(e.target.value)} placeholder={t("جستجوی موتور یا سرویس…")} aria-label={t("جستجوی موتور یا سرویس…")} className="ps-9 pe-10 [&::-webkit-search-cancel-button]:hidden" />
                     {search ? (
-                      <button
-                        type="button"
-                        onClick={() => setSearch("")}
-                        className="absolute end-2.5 top-2 rounded p-0.5 text-muted-foreground hover:text-foreground"
-                      >
-                        <X className="size-3.5" />
-                      </button>
+                      <span className="absolute inset-y-0 end-0 flex items-center">
+                        <IconButton label={t("پاک کردن جستجو")} onClick={() => setSearch("")}><X className="size-4" /></IconButton>
+                      </span>
                     ) : null}
                   </div>
                 </div>
@@ -1296,19 +1287,20 @@ export function EnginePicker({ data, onAdded, onClose = null, heading = true, Ti
             ) : (
               /* Selected Item Configuration & Connection View */
               <div className="flex-1 space-y-4 overflow-y-auto p-5">
-                {/* Summary Banner */}
-                <div className="flex items-start gap-3 rounded-2xl border bg-card p-3.5">
+                {/* The picked engine: its name and one line; the long description sits behind «؟» */}
+                <div className="flex items-center gap-3 rounded-xl border border-border/70 bg-card p-3.5">
                   <EngineLogo id={selected.logo} iconSrc={selected.iconSrc} className="size-10 shrink-0" />
                   <div className="min-w-0 flex-1">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <h3 className="text-sm font-semibold">{selected.title}</h3>
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <h3 className="text-sm font-semibold">{selected.name || selected.title}</h3>
+                      {selected.subtitle && selected.subtitle !== selected.line ? <Help title={selected.name || selected.title}>{selected.subtitle}</Help> : null}
                       {createdId ? (
                         <span dir="ltr" className="rounded-md bg-ok/12 px-2 py-0.5 font-mono text-[10px] font-medium text-ok">
                           {createdId}
                         </span>
                       ) : null}
                     </div>
-                    <p className="mt-0.5 text-xs leading-5 text-muted-foreground">{selected.subtitle}</p>
+                    {selected.line ? <p className="mt-0.5 text-xs leading-5 text-muted-foreground">{selected.line}</p> : null}
                   </div>
                 </div>
 
@@ -1316,7 +1308,7 @@ export function EnginePicker({ data, onAdded, onClose = null, heading = true, Ti
 
                 {/* Explicit Risk Warning Banner for Unofficial / Direct OAuth */}
                 {selected.riskNote ? (
-                  <div className="rounded-2xl border border-warn/35 bg-warn/10 p-3.5 text-xs leading-6">
+                  <div className="rounded-xl border border-warn/35 bg-warn/10 p-3.5 text-xs leading-6">
                     <div className="flex items-center gap-2 font-semibold text-warn">
                       <ShieldAlert className="size-4 shrink-0" />
                       <span>{t("هشدار ریسک حساب کاربری")}</span>
@@ -1330,347 +1322,134 @@ export function EnginePicker({ data, onAdded, onClose = null, heading = true, Ti
                   </div>
                 ) : null}
 
-                {/* Harness toggle for ZCode / StepCode / OpenRouter OAuth */}
-                {selected.supportsHarnessToggle && !createdId ? (
-                  <div className="rounded-2xl border bg-card p-3.5">
-                    <span className={labelCls}>{t("موتور اجرای این حساب")}</span>
-                    <div className="mt-1.5 grid gap-2 sm:grid-cols-2">
-                      <button
-                        type="button"
-                        onClick={() => setHarnessMode("claude")}
-                        className={`rounded-xl border p-2.5 text-right text-xs transition-colors ${harnessMode === "claude" ? "border-primary bg-primary/8 text-foreground" : "bg-background text-muted-foreground hover:bg-muted/50"}`}
-                      >
-                        <div className="font-semibold">{t("موتور کامل Claude Code (پیشنهادی)")}</div>
-                        <div className="mt-0.5 text-[11px] opacity-80">{t("با تمام ابزارها، شل، مهارت‌ها و فشرده‌سازی خودکار کانتکست")}</div>
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setHarnessMode("openai")}
-                        className={`rounded-xl border p-2.5 text-right text-xs transition-colors ${harnessMode === "openai" ? "border-primary bg-primary/8 text-foreground" : "bg-background text-muted-foreground hover:bg-muted/50"}`}
-                      >
-                        <div className="font-semibold">{t("موتور سبک OpenAI-Compatible")}</div>
-                        <div className="mt-0.5 text-[11px] opacity-80">{t("اتصال مستقیم REST با امکان انتخاب حالت ایزوله")}</div>
-                      </button>
-                    </div>
-                  </div>
-                ) : null}
+                <Section title={t("حساب")}>
+                  {selected.supportsHarnessToggle && !createdId ? (
+                    <Field className="sm:col-span-2" group label={t("موتور اجرای این حساب")} hint={harnessMode === "claude" ? t("همهٔ ابزارها، شل، مهارت‌ها و فشرده‌سازی خودکار کانتکست.") : t("اتصال مستقیم REST، با امکان حالت ایزوله.")}>
+                      <Segmented full label={t("موتور اجرای این حساب")} value={harnessMode} onChange={setHarnessMode} options={[{ value: "claude", label: t("Claude Code (پیشنهادی)") }, { value: "openai", label: t("سبک، سازگار با OpenAI") }]} />
+                    </Field>
+                  ) : null}
 
-                {selected.allowStepRegionToggle && !createdId ? (
-                  <div className="rounded-2xl border bg-card p-3.5">
-                    <span className={labelCls}>{t("منطقهٔ حساب StepCode")}</span>
-                    <div className="mt-1.5 grid grid-cols-2 gap-2 text-xs">
-                      <button
-                        type="button"
-                        onClick={() => setStepRegion("stepcode-oversea")}
-                        className={`rounded-xl border p-2 font-medium ${stepRegion === "stepcode-oversea" ? "border-primary bg-primary/8 text-primary" : "bg-background text-muted-foreground"}`}
-                      >
-                        Global (api.stepfun.ai)
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setStepRegion("stepcode")}
-                        className={`rounded-xl border p-2 font-medium ${stepRegion === "stepcode" ? "border-primary bg-primary/8 text-primary" : "bg-background text-muted-foreground"}`}
-                      >
-                        China (api.stepfun.com)
-                      </button>
-                    </div>
-                  </div>
-                ) : null}
+                  {selected.allowStepRegionToggle && !createdId ? (
+                    <Field className="sm:col-span-2" group label={t("منطقهٔ حساب StepCode")} hint={stepRegion === "stepcode" ? "api.stepfun.com" : "api.stepfun.ai"}>
+                      <Segmented full label={t("منطقهٔ حساب StepCode")} value={stepRegion} onChange={setStepRegion} options={[{ value: "stepcode-oversea", label: "Global" }, { value: "stepcode", label: "China" }]} />
+                    </Field>
+                  ) : null}
 
-                {/* Core Account Metadata + Pre-Auth Proxy & Security Profile */}
-                <div className="space-y-3 rounded-2xl border bg-card p-4">
-                  <div className="grid gap-3 sm:grid-cols-2">
-                    <label className="block">
-                      <span className={labelCls}>{t("نام نمایشی (اختیاری)")}</span>
-                      <input
-                        className={field}
-                        value={label}
-                        onChange={(e) => setLabel(e.target.value)}
-                        placeholder={t("مثلاً حساب شخصی")}
-                      />
-                    </label>
+                  <Field label={t("نام نمایشی (اختیاری)")}>
+                    <TextInput value={label} onChange={(e) => setLabel(e.target.value)} placeholder={t("مثلاً حساب شخصی")} />
+                  </Field>
 
-                    {(selected.kind === "openai" || selected.flowType === "acp" || (selected.supportsHarnessToggle && harnessMode === "openai") || selected.forcedIsolated) && (owner || !selected.forcedIsolated) ? (
-                      <label className="block">
-                        <span className={labelCls}>{t("سطح دسترسی پیش‌فرض")}</span>
-                        <select className={field} value={securityProfile} onChange={(e) => setSecurityProfile(e.target.value)}>
-                          <option value="trusted">{t("معتمد — دسترسی کامل به ترمینال و ابزارها")}</option>
-                          <option value="isolated">{t("ایزوله — بدون شل و با سانسور اسرار")}</option>
-                        </select>
-                        {selected.forcedIsolated && securityProfile === "trusted" ? (
-                          <span className="mt-1.5 block text-xs leading-5 text-muted-foreground">{t("این سرویس رایگان ممکن است درخواست‌ها را ذخیره کند؛ با معتمد، ترمینال، فایل‌های سرور و اسرار هم به آن می‌رسد.")}</span>
-                        ) : null}
-                      </label>
-                    ) : selected.forcedIsolated ? (
-                      <div className="flex items-end">
-                        <div className="flex w-full items-center gap-2 rounded-xl border border-amber-500/25 bg-amber-500/8 px-3 py-2 text-xs text-amber-600 dark:text-amber-400">
-                          <Shield className="size-4 shrink-0" />
-                          <span>{t("اجرا در پروفایل امنیتی ایزوله")}</span>
-                        </div>
+                  {(selected.kind === "openai" || selected.flowType === "acp" || (selected.supportsHarnessToggle && harnessMode === "openai") || selected.forcedIsolated) && (owner || !selected.forcedIsolated) ? (
+                    <Field
+                      group
+                      label={t("سطح دسترسی پیش‌فرض")}
+                      hint={selected.forcedIsolated && securityProfile === "trusted"
+                        ? t("این سرویس رایگان ممکن است درخواست‌ها را ذخیره کند؛ با معتمد، ترمینال، فایل‌های سرور و اسرار هم به آن می‌رسد.")
+                        : securityProfile === "isolated" ? t("بدون شل و با سانسور اسرار.") : t("دسترسی کامل به ترمینال و ابزارها.")}
+                    >
+                      <Segmented full label={t("سطح دسترسی پیش‌فرض")} value={securityProfile} onChange={setSecurityProfile} options={[{ value: "trusted", label: t("معتمد") }, { value: "isolated", label: t("ایزوله") }]} />
+                    </Field>
+                  ) : selected.forcedIsolated ? (
+                    <Field label={t("سطح دسترسی پیش‌فرض")}>
+                      <div className="flex h-11 items-center gap-2 rounded-lg border border-warn/30 bg-warn/8 px-3 text-sm text-warn sm:h-9">
+                        <Shield className="size-4 shrink-0" />
+                        <span>{t("ایزوله")}</span>
                       </div>
-                    ) : null}
-                  </div>
+                    </Field>
+                  ) : null}
 
-                  {/* Pre-Auth Proxy & Timezone — open automatically when riskNote is present! */}
-                  <details open={Boolean(selected.riskNote)} className="rounded-xl border bg-background px-3 py-2.5">
-                    <summary className="cursor-pointer text-xs font-medium text-foreground/90">
-                      {t("پروکسی اختصاصی و منطقهٔ زمانی (پیش از اولین اتصال / ورود)")}
-                    </summary>
-                    <div className="mt-2.5 grid gap-3 sm:grid-cols-2">
-                      <label className="block">
-                        <span className={labelCls}>{t("آدرس پروکسی (HTTP / SOCKS5)")}</span>
-                        <input
-                          className={field}
-                          dir="ltr"
-                          value={proxyUrl}
-                          onChange={(e) => setProxyUrl(e.target.value)}
-                          placeholder="socks5://user:pass@127.0.0.1:1080"
-                        />
-                      </label>
-                      <label className="block">
-                        <span className={labelCls}>{t("منطقهٔ زمانی (Timezone)")}</span>
-                        <input
-                          className={field}
-                          dir="ltr"
-                          value={timezone}
-                          onChange={(e) => setTimezone(e.target.value)}
-                          placeholder="America/Toronto"
-                        />
-                      </label>
-                    </div>
-                    <p className="mt-1.5 text-[11px] text-muted-foreground">
-                      {t("با پر کردن این بخش پیش از زدن «ورود»، حتی درخواست اول OAuth و دریافت توکن هم از همین آی‌پی عبور می‌کند و آی‌پی سرور لو نمی‌رود.")}
-                    </p>
-                  </details>
-                </div>
-
-                {/* API Key / Custom Endpoint Fields (when not an OAuth flow) */}
-                {!selected.flowType ? (
-                  <div className="space-y-3 rounded-2xl border bg-card p-4">
-                    {(selected.customUrl || selected.customClaude || selected.preset === "ollama") ? (
-                      <label className="block">
-                        <span className={labelCls}>{t("آدرس سرویس (Base URL)")}</span>
-                        <input
-                          className={field}
-                          dir="ltr"
-                          value={baseUrl}
-                          onChange={(e) => setBaseUrl(e.target.value)}
-                          placeholder={selected.customClaude ? "https://api.example.com/anthropic" : "https://api.example.com/v1"}
-                        />
-                      </label>
-                    ) : null}
-
-                    {!selected.keyOptional || selected.preset === "ollama" ? (
-                      <div className="space-y-1.5">
-                        <div className="flex items-center justify-between gap-2">
-                          <span className={labelCls}>
-                            {selected.preset === "gemini-web" || selected.preset === "gemini-web3"
-                              ? t("مقدار هدر Cookie از تب gemini.google.com")
-                              : multiKey
-                                ? t("کلیدهای API (هر خط یک کلید برای چرخش خودکار)")
-                                : t("کلید دسترسی (API Key)")}
-                          </span>
-                          <div className="flex items-center gap-3">
-                            {selected.helpUrl ? (
-                              <a href={selected.helpUrl} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 text-[11px] text-primary hover:underline">
-                                {t(selected.helpLabel || t("دریافت کلید"))} <ExternalLink className="size-3" />
-                              </a>
-                            ) : null}
-                            {selected.kind === "openai" && selected.preset !== "gemini-web" && selected.preset !== "gemini-web3" && !selected.codexCli ? (
-                              <button type="button" onClick={() => setMultiKey((v) => !v)} className="text-[11px] text-primary hover:underline">
-                                {multiKey ? t("حالت تک‌کلید") : t("چند کلید (چرخش ۴۲۹)")}
-                              </button>
-                            ) : null}
-                          </div>
-                        </div>
-                        {multiKey ? (
-                          <textarea
-                            className={field}
-                            rows={3}
-                            dir="ltr"
-                            value={apiKey}
-                            onChange={(e) => setApiKey(e.target.value)}
-                            placeholder={t("هر خط یک کلید API بچسبانید…")}
-                            autoComplete="off"
-                          />
-                        ) : (
-                          <input
-                            className={field}
-                            dir="ltr"
-                            type="password"
-                            value={apiKey}
-                            onChange={(e) => setApiKey(e.target.value)}
-                            placeholder={selected.keyOptional ? t("اختیاری") : (selected.placeholder || t("کلید را اینجا بچسبانید…"))}
-                            autoComplete="off"
-                          />
-                        )}
-                      </div>
-                    ) : null}
-
-                    {(selected.kind === "openai" || selected.customClaude) ? (
-                      <div className="grid gap-3 sm:grid-cols-2">
-                        <label className="block sm:col-span-2">
-                          <span className="mb-1 flex items-center justify-between gap-2 text-xs font-medium text-muted-foreground">
-                            <span>{selected.customClaude ? t("نام مدل اصلی") : t("مدل پیش‌فرض")}</span>
-                            {selected.kind === "openai" && selected.preset !== "gemini-web" ? (
-                              <button
-                                type="button"
-                                onClick={probeDraftModels}
-                                disabled={probing}
-                                className="inline-flex items-center gap-1 text-[11px] font-medium text-primary hover:underline disabled:opacity-50"
-                              >
-                                {probing ? <Loader2 className="size-3 animate-spin" /> : <RefreshCw className="size-3" />}
-                                {t("خواندن زندهٔ مدل‌ها از سرویس")}
-                              </button>
-                            ) : null}
-                          </span>
-                          {probedModels.length > 0 && !selected.customClaude ? (
-                            <div className="space-y-1.5">
-                              <select className={field} dir="ltr" value={model} onChange={(e) => setModel(e.target.value)}>
-                                <option value="">{t("خودکار (پیشنهادی)")}</option>
-                                {probedModels.map((m) => (
-                                  <option key={m.id} value={m.id}>{m.name && m.name !== m.id ? `${m.name} (${m.id})` : m.id}</option>
-                                ))}
-                              </select>
-                              <input
-                                className={`${field} text-xs`}
-                                dir="ltr"
-                                value={model}
-                                onChange={(e) => setModel(e.target.value)}
-                                placeholder={t("یا شناسهٔ دلخواه مدل را تایپ کنید…")}
-                              />
-                            </div>
-                          ) : (
-                            <input
-                              className={field}
-                              dir="ltr"
-                              value={model}
-                              onChange={(e) => setModel(e.target.value)}
-                              placeholder={selected.defaultModel || (selected.customClaude ? "claude-sonnet-4-5" : "gpt-4o")}
-                            />
-                          )}
-                        </label>
-
-                        {selected.customClaude ? (
-                          <>
-                            <label className="block">
-                              <span className={labelCls}>{t("مدل سریع/کوچک (اختیاری)")}</span>
-                              <input className={field} dir="ltr" value={smallModel} onChange={(e) => setSmallModel(e.target.value)} placeholder="claude-haiku-4-5" />
-                            </label>
-                            <label className="block">
-                              <span className={labelCls}>{t("پنجرهٔ کانتکست به توکن (اختیاری)")}</span>
-                              <input className={field} dir="ltr" inputMode="numeric" value={contextWindow} onChange={(e) => setContextWindow(e.target.value.replace(/[^\d]/g, ""))} placeholder="200000" />
-                            </label>
-                          </>
-                        ) : null}
-                      </div>
-                    ) : null}
-
-                    {probeResult ? <ProbeResult result={probeResult} /> : null}
-
-                    <div className="flex flex-wrap items-center gap-2 pt-1">
-                      <button
-                        type="button"
-                        onClick={saveDirectEngine}
-                        disabled={saving}
-                        className="press inline-flex items-center gap-1.5 rounded-xl bg-primary px-4 py-2.5 text-xs font-medium text-primary-foreground disabled:opacity-60"
-                      >
-                        {saving ? <Loader2 className="size-4 animate-spin" /> : <Check className="size-4" />}
-                        {t("ذخیره و آزمایش اتصال")}
-                      </button>
-                      {createdId && probeResult && !probeResult.ok ? (
-                        <button
-                          type="button"
-                          onClick={resetAndClose}
-                          className="press rounded-xl border bg-background px-3.5 py-2.5 text-xs text-muted-foreground hover:text-foreground"
-                        >
-                          {t("نگه داشتن و بستن")}
-                        </button>
+                  {!selected.flowType ? (
+                    <>
+                      {(selected.customUrl || selected.customClaude || selected.preset === "ollama") ? (
+                        <Field className="sm:col-span-2" label={t("آدرس سرویس (Base URL)")} error={!validUrl(baseUrl) ? t("آدرس باید با http:// یا https:// شروع شود") : null}>
+                          <TextInput ltr mono type="url" value={baseUrl} onChange={(e) => setBaseUrl(e.target.value)} placeholder={selected.customClaude ? "https://api.example.com/anthropic" : "https://api.example.com/v1"} />
+                        </Field>
                       ) : null}
+
+                      {!selected.keyOptional || selected.preset === "ollama" ? (
+                        <Field
+                          className="sm:col-span-2"
+                          group={multiKey}
+                          label={isCookie ? t("مقدار هدر Cookie از تب gemini.google.com") : multiKey ? t("کلیدهای API") : t("کلید دسترسی (API Key)")}
+                          action={selected.helpUrl ? (
+                            <a href={selected.helpUrl} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 text-xs text-primary hover:underline">
+                              {t(selected.helpLabel || t("دریافت کلید"))} <ExternalLink className="size-3" />
+                            </a>
+                          ) : null}
+                        >
+                          <KeyList keys={keys} onChange={setKeys} multi={multiKey} placeholder={selected.keyOptional ? t("اختیاری") : selected.placeholder || t("کلید را اینجا بچسبانید")} label={isCookie ? t("Cookie") : t("کلید API")} />
+                        </Field>
+                      ) : null}
+
+                      {(selected.kind === "openai" || selected.customClaude) ? (
+                        <Field
+                          className="sm:col-span-2"
+                          label={selected.customClaude ? t("نام مدل اصلی") : t("مدل پیش‌فرض")}
+                          hint={probedModels.length && !selected.customClaude ? t("{n} مدل از سرویس؛ نام دیگری هم می‌شود نوشت.", { n: probedModels.length.toLocaleString(locale) }) : null}
+                          action={selected.kind === "openai" && selected.preset !== "gemini-web" ? (
+                            <Button size="sm" variant="ghost" icon={RefreshCw} busy={probing} onClick={probeDraftModels}>{t("خواندن مدل‌ها")}</Button>
+                          ) : null}
+                        >
+                          {probedModels.length && !selected.customClaude ? (
+                            <Combobox ltr mono value={model} onChange={setModel} options={probedModels.map((m) => ({ value: m.id, label: m.name && m.name !== m.id ? m.name : undefined }))} placeholder={t("خودکار (پیشنهادی)")} />
+                          ) : (
+                            <TextInput ltr mono value={model} onChange={(e) => setModel(e.target.value)} placeholder={selected.defaultModel || (selected.customClaude ? "claude-sonnet-4-5" : "gpt-4o")} />
+                          )}
+                        </Field>
+                      ) : null}
+
+                      {selected.customClaude ? (
+                        <>
+                          <Field label={t("مدل سریع/کوچک (اختیاری)")}>
+                            <TextInput ltr mono value={smallModel} onChange={(e) => setSmallModel(e.target.value)} placeholder="claude-haiku-4-5" />
+                          </Field>
+                          <Field label={t("کانتکست")} error={Number.isNaN(parseTokenSize(contextWindow)) ? t("یک عدد بنویسید، مثل 200K یا 1M") : null}>
+                            <Combobox value={contextWindow} onChange={setContextWindow} onBlur={() => parseTokenSize(contextWindow) === null && setContextWindow("")} options={contextOptions()} placeholder={t("خودکار")} />
+                          </Field>
+                        </>
+                      ) : null}
+                    </>
+                  ) : null}
+                </Section>
+
+                {/* This account's own exit and clock, before its first call or sign-in; open by itself when the engine carries a risk note */}
+                <Section collapsible open={Boolean(selected.riskNote || proxyUrl || timezone)} title={t("امنیت و شبکه")} aside={proxyUrl ? t("پروکسی اختصاصی") : selected.flowType ? t("پیش از اولین ورود") : null}>
+                  <Field
+                    label={t("پروکسی اختصاصی")}
+                    hint={t("خالی = مسیر مشترک سرور.")}
+                    help={t("با پر کردن این بخش پیش از زدن «ورود»، حتی درخواست اول OAuth و دریافت توکن هم از همین آی‌پی عبور می‌کند و آی‌پی سرور لو نمی‌رود.")}
+                    error={!validUrl(proxyUrl, PROXY_SCHEMES) ? t("آدرس پروکسی باید با http:// یا socks5:// شروع شود") : null}
+                  >
+                    <TextInput ltr mono value={proxyUrl} onChange={(e) => setProxyUrl(e.target.value)} placeholder="socks5://user:pass@127.0.0.1:1080" />
+                  </Field>
+                  <Field label={t("منطقهٔ زمانی")} hint={t("هم‌راستا با کشور پروکسی؛ خالی = ساعت سرور.")} error={!validTimeZone(timezone) ? t("این منطقهٔ زمانی شناخته نیست") : null}>
+                    <Combobox ltr value={timezone} onChange={setTimezone} options={timeZoneOptions()} placeholder={t("مثلاً {tz}", { tz: "America/Toronto" })} />
+                  </Field>
+                </Section>
+
+                {!selected.flowType ? (
+                  <div className="space-y-3">
+                    {probeResult ? <ProbeResult result={probeResult} /> : null}
+                    <div className="flex flex-wrap items-center gap-2">
+                      <Button variant="primary" icon={Check} busy={saving} onClick={saveDirectEngine}>{t("ذخیره و آزمایش اتصال")}</Button>
+                      {createdId && probeResult && !probeResult.ok ? <Button onClick={resetAndClose}>{t("نگه داشتن و بستن")}</Button> : null}
                     </div>
                   </div>
                 ) : null}
 
-                {/* ACP Agent Environment Variables + Interactive Login */}
+                {/* ACP agent: environment variables (keys) and/or the agent's own interactive sign-in */}
                 {selected.flowType === "acp" ? (
                   <div className="space-y-4">
-                    <div className="space-y-2.5 rounded-2xl border bg-card p-4">
-                      <div className="flex flex-wrap items-center justify-between gap-2">
-                        <div>
-                          <h4 className="text-xs font-semibold">{t("متغیرهای محیطی ایجنت (اختیاری — برای احراز هویت با کلید API)")}</h4>
-                          <p className="text-[11px] text-muted-foreground">
-                            {t("اگر این ایجنت با متغیر محیطی کار می‌کند، کلیدش را اینجا اضافه کنید؛ مقادیر در خزانهٔ رمزنگاری‌شده ذخیره می‌شوند.")}
-                          </p>
-                        </div>
-                        <button
-                          type="button"
-                          onClick={() => setAcpEnvRows((r) => [...r, { key: "", value: "" }])}
-                          className="press rounded-lg border px-2.5 py-1 text-xs font-medium text-primary hover:bg-primary/5"
-                        >
-                          {t("+ افزودن متغیر")}
-                        </button>
-                      </div>
-
-                      <div className="flex flex-wrap gap-1.5">
-                        {ACP_COMMON_ENV_KEYS.map((presetKey) => (
-                          <button
-                            key={presetKey}
-                            type="button"
-                            onClick={() => {
-                              if (!acpEnvRows.some((r) => r.key === presetKey)) {
-                                setAcpEnvRows((r) => [...r, { key: presetKey, value: "" }]);
-                              }
-                            }}
-                            className="rounded-md border bg-muted/40 px-2 py-0.5 font-mono text-[10px] text-muted-foreground hover:border-primary/40 hover:text-foreground"
-                            dir="ltr"
-                          >
-                            + {presetKey}
-                          </button>
-                        ))}
-                      </div>
-
-                      {acpEnvRows.map((row, idx) => (
-                        <div key={idx} className="grid gap-2 sm:grid-cols-[200px_1fr_auto]">
-                          <input
-                            className={`${field} font-mono text-xs`}
-                            dir="ltr"
-                            value={row.key}
-                            onChange={(e) => setAcpEnvRows((arr) => arr.map((it, j) => (j === idx ? { ...it, key: e.target.value.toUpperCase().replace(/[^A-Z0-9_]/g, "") } : it)))}
-                            placeholder="OPENAI_API_KEY"
-                          />
-                          <input
-                            className={`${field} font-mono text-xs`}
-                            dir="ltr"
-                            type="password"
-                            autoComplete="off"
-                            value={row.value}
-                            onChange={(e) => setAcpEnvRows((arr) => arr.map((it, j) => (j === idx ? { ...it, value: e.target.value } : it)))}
-                            placeholder={t("مقدار کلید…")}
-                          />
-                          <button
-                            type="button"
-                            onClick={() => setAcpEnvRows((arr) => arr.filter((_, j) => j !== idx))}
-                            className="rounded-lg border px-2.5 py-1 text-xs text-bad hover:bg-bad/10"
-                          >
-                            {t("حذف")}
-                          </button>
-                        </div>
-                      ))}
-
+                    <Section title={t("متغیرهای محیطی (اختیاری)")}>
+                      <Field className="sm:col-span-2" group label={t("کلیدهای ایجنت")} help={t("اگر این ایجنت با متغیر محیطی کار می‌کند، کلیدش را اینجا اضافه کنید؛ مقادیر در خزانهٔ رمزنگاری‌شده ذخیره می‌شوند.")}>
+                        <EnvList rows={acpEnvRows} onChange={setAcpEnvRows} suggestions={ACP_COMMON_ENV_KEYS} />
+                      </Field>
                       {hasAcpEnvFilled ? (
-                        <div className="pt-1">
-                          <button
-                            type="button"
-                            onClick={saveDirectEngine}
-                            disabled={saving}
-                            className="press inline-flex items-center gap-1.5 rounded-xl bg-primary px-4 py-2 text-xs font-medium text-primary-foreground disabled:opacity-60"
-                          >
-                            {saving ? <Loader2 className="size-3.5 animate-spin" /> : <Check className="size-3.5" />}
-                            {t("ساخت موتور با همین متغیرهای محیطی")}
-                          </button>
-                        </div>
+                        <Wide>
+                          <Button variant="primary" icon={Check} busy={saving} onClick={saveDirectEngine}>{t("ساخت موتور با همین متغیرهای محیطی")}</Button>
+                        </Wide>
                       ) : null}
-                    </div>
+                    </Section>
 
                     <div className="space-y-2">
                       <span className="block px-1 text-xs font-semibold text-muted-foreground">

@@ -4016,3 +4016,7 @@ html[data-look] .g-repo-top:has([data-state="open"]) {
   .g-team-scroll { mask-image: linear-gradient(to right, #000 88%, transparent); }
   .g-team-scroll:dir(rtl) { mask-image: linear-gradient(to left, #000 88%, transparent); }
 }
+
+/* The form controls (components/form.jsx): the platform's own pickers (select list, datalist,
+   password reveal) follow the theme. */
+.dark .g-field { color-scheme: dark; }
