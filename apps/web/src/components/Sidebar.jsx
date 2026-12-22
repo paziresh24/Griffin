@@ -2,11 +2,11 @@ import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useGradual } from "../gradual.js";
 import { readProfileCache, writeProfileCache } from "../profile.js";
 import { DropdownMenu, Popover } from "radix-ui";
-import { Archive, ArchiveRestore, ArrowDownAZ, ArrowRight, ArrowUpDown, Bot, Check, ChevronDown, ChevronRight, ChevronUp, BellRing, CircleHelp, ExternalLink, Filter, FolderInput, FolderPlus, FolderTree, ListFilter, Mail, MailOpen, MoreHorizontal, Pencil, Pin, PinOff, Plus, RotateCcw, Search, ChevronLeft, Inbox, LayoutDashboard, Moon, PanelRightClose, Settings2, Store, Sun, Trash2, Users, X } from "lucide-react";
+import { Archive, ArchiveRestore, ArrowDownAZ, ArrowRight, ArrowUpDown, Bot, Check, ChevronDown, ChevronRight, ChevronUp, BellRing, CircleHelp, ExternalLink, Filter, FolderInput, FolderPlus, FolderTree, ListFilter, Mail, MailOpen, MoreHorizontal, Pencil, Pin, PinOff, Plus, RotateCcw, Search, ChevronLeft, Inbox, LayoutDashboard, Moon, PanelRightClose, Settings, Store, Sun, Trash2, Users, X } from "lucide-react";
 import { toast } from "sonner";
 import { api, navigate, usePolling } from "../api.js";
 import { BRAND, agentMeta, iconUrl, readSetting, writeSetting } from "../brand.js";
-import { AnthroIcon, NOVA_SECTION_GLYPHS, NovaChevronDown, NovaChevronLeft, NovaChevronRight, NovaCheckIcon, NovaFilterIcon, NovaFolderPlusIcon, NovaHelpIcon, NovaInfoIcon, NovaLogoutIcon, NovaMoonIcon, NovaMoreIcon, NovaNewIcon, NovaSearchIcon, NovaSettingsIcon, NovaSidebarIcon, NovaSunIcon, NovaUserIcon } from "./NovaIcons.jsx";
+import { AnthroIcon, NOVA_SECTION_GLYPHS, NovaChevronDown, NovaChevronLeft, NovaChevronRight, NovaCheckIcon, NovaFilterIcon, NovaFolderPlusIcon, NovaHelpIcon, NovaInfoIcon, NovaLogoutIcon, NovaMoonIcon, NovaMoreIcon, NovaNewIcon, NovaSearchIcon, NovaSidebarIcon, NovaSunIcon, NovaUserIcon } from "./NovaIcons.jsx";
 import { NovaMascot } from "./NovaMascot.jsx";
 import { NovaSheet, useIsMobile } from "./NovaSheet.jsx";
 import { PROFILE_EVENT, ownerView } from "../profile.js";
@@ -29,7 +29,7 @@ import { focusText } from "../focus.js";
 import { ListStatus } from "./ListStatus.jsx";
 import { NoticeBell } from "./Notices.jsx";
 import { UpdateNotice } from "./UpdateNotice.jsx";
-import { FeedbackBarButton, PROFILE_ITEMS, profileAction } from "./Feedback.jsx";
+import { PROFILE_ITEMS, profileAction } from "./Feedback.jsx";
 import { useListChoice, useSectionOrder } from "../list-prefs.js";
 import { groupOrder, sectionDrag } from "../drag.js";
 import { chatDragProps, groupDragProps, useSectionDrop } from "./SidebarDrag.jsx";
@@ -39,7 +39,7 @@ import { Collapse } from "./MotionPrimitives.jsx";
 import { askConfirm, askPrompt } from "../dialog.jsx";
 import { goHash } from "../lib/back-stack.js";
 import { runAction } from "../action.js";
-import { UsageChip } from "./ComposerStats.jsx";
+import { UsageFoot } from "./ComposerStats.jsx";
 
 const isUnread = (chat) => isUnreadChat(chat, seenOf(chat.id));
 
@@ -986,7 +986,7 @@ function UserBar({ onNavigate, nova = false, theme = "dark", onTheme = null }) {
           <NovaChevronDown size={13} className="text-muted-foreground" />
           <span className="flex-1" />
         </button>
-        <UsageChip onNavigate={onNavigate} />
+        <UsageFoot onNavigate={onNavigate} />
         <NovaSheet open={menu} onOpenChange={setMenu} title={owner.name}>
           <div className="space-y-1">
             {/* «جای بخش‌ها: منوی کاربر» on a phone too: without them here the sections had no way in
@@ -1006,11 +1006,11 @@ function UserBar({ onNavigate, nova = false, theme = "dark", onTheme = null }) {
               </div>
             ) : null}
             <button type="button" onClick={() => { setMenu(false); openSettings(); }} className="flex min-h-[48px] w-full items-center gap-3 rounded-xl px-3.5 py-2.5 text-start text-[15px] active:bg-muted">
-              <NovaSettingsIcon size={18} className="text-muted-foreground" />
+              <Settings className="size-[18px] text-muted-foreground" />
               <span className="flex-1">{t("تنظیمات")}</span>
             </button>
             <div className="my-1 border-t border-border/60" />
-            {PROFILE_ITEMS.map(({ id, icon: Icon, label, rule }) => {
+            {PROFILE_ITEMS.map(({ id, icon: Icon, label, hint, rule }) => {
               if (member && id !== "profile" && id !== "language" && id !== "logout") return null;
               return (
                 <div key={id}>
@@ -1018,6 +1018,7 @@ function UserBar({ onNavigate, nova = false, theme = "dark", onTheme = null }) {
                   <button type="button" className={`flex min-h-[48px] w-full items-center gap-3 rounded-xl px-3.5 py-2.5 text-start text-[15px] active:bg-muted ${id === "logout" ? "text-bad" : ""}`} onClick={() => { setMenu(false); profileAction(id, { editProfile: () => openSettings("account") }); }}>
                     <Icon className={`size-[18px] ${id === "logout" ? "-scale-x-100" : "text-muted-foreground"}`} />
                     <span>{label}</span>
+                    {hint ? <span className="ms-auto text-xs text-muted-foreground" lang={hint === "English" ? "en" : "fa"}>{hint}</span> : null}
                   </button>
                 </div>
               );
@@ -1076,13 +1077,13 @@ function UserBar({ onNavigate, nova = false, theme = "dark", onTheme = null }) {
                   onClick={() => { setMenu(false); openSettings(); }}
                   className="press flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-start hover:bg-muted"
                 >
-                  <NovaSettingsIcon size={16} className="text-muted-foreground" />
+                  <Settings className="size-4 text-muted-foreground" />
                   <span className="flex-1">{t("تنظیمات")}</span>
                     </button>
                 <div className="my-1 border-t" />
               </>
             ) : null}
-            {PROFILE_ITEMS.map(({ id, icon: Icon, label, rule }) => {
+            {PROFILE_ITEMS.map(({ id, icon: Icon, label, hint, rule }) => {
               if (member && id !== "profile" && id !== "language" && id !== "logout") return null;
               return (
               <div key={id}>
@@ -1090,6 +1091,7 @@ function UserBar({ onNavigate, nova = false, theme = "dark", onTheme = null }) {
                 <button type="button" className="press flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-start hover:bg-muted" onClick={() => { setMenu(false); profileAction(id, { editProfile: () => openSettings("account") }); }}>
                   <Icon className={`size-4 text-muted-foreground ${id === "logout" ? "-scale-x-100" : ""}`} />
                   <span>{label}</span>
+                  {hint ? <span className="ms-auto text-xs text-muted-foreground" lang={hint === "English" ? "en" : "fa"}>{hint}</span> : null}
                 </button>
               </div>
               );
@@ -1098,13 +1100,14 @@ function UserBar({ onNavigate, nova = false, theme = "dark", onTheme = null }) {
           </Popover.Content>
         </Popover.Portal>
       </Popover.Root>
-      <UsageChip onNavigate={onNavigate} />
       {nova ? null : (
       <button type="button" onClick={() => openSettings()} className={button} title={t("تنظیمات")} aria-label={t("تنظیمات")}>
-        <Settings2 className="size-4" />
+        <Settings className="size-4" />
       </button>
       )}
-      {member || nova ? null : <FeedbackBarButton className={button} />}
+      {/* Owner 2026-12-22: «اون دایره هم باید بره پایین سمت راست توی سایدبار، مثلا جای دکمه ارسال باگ». The bug
+          report is a row of the profile menu now (PROFILE_ITEMS). */}
+      <UsageFoot onNavigate={onNavigate} />
     </div>
   );
 }

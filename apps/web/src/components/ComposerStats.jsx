@@ -8,13 +8,14 @@ import { EngineLogo } from "./EngineLogo.jsx";
 import { NovaSheet, useIsMobile } from "./NovaSheet.jsx";
 import { isRtl, num, t, tWindow } from "../i18n.js";
 import { clockLabel } from "../elapsed.js";
-import { allEngines, chatEngine, contextNear, contextRows, ringLevel } from "../usage-ring.js";
+import { contextNear, contextRows, footRing, ringLevel } from "../usage-ring.js";
 
 // The server's live resources (GET /api/host) behind the sidebar's alert line (HostNotice); the
-// composer's context bar with its breakdown and the usage ring of the chat's engine
-// (GET /api/chats/:id/context, GET /api/usage); the sidebar's usage chip with every engine.
+// composer's context bar with its breakdown (GET /api/chats/:id/context); the usage ring at the sidebar's
+// foot (GET /api/usage): the chat's engine, every engine in its panel.
 // Owner 2026-12-22 (direction A of the prototype): «نواره هم میتونه کوتاه تر باشه، به جای درصد هم دایره
-// بزاریم که پر میشه … دایره وسطش لوگوی پروایدر باشه». Pure parts: usage-ring.js.
+// بزاریم که پر میشه … دایره وسطش لوگوی پروایدر باشه»; later that day: «اون دایره هم باید بره پایین سمت
+// راست توی سایدبار، مثلا جای دکمه ارسال باگ». Pure parts: usage-ring.js.
 // Styles: .kc-usage-*, .kc-ctx-*, .kc-ring-* in styles.css.
 
 const fa = (n) => num(Number(n || 0));
@@ -169,8 +170,8 @@ const go = (hash) => {
 const sizeWords = (n) => (Math.round(n / 1e3) >= 1e3 ? t("{n} میلیون", { n: num(round1(n / 1e6)) }) : t("{n} هزار", { n: fa(Math.round(n / 1e3)) }));
 const oneDecimal = (n) => num(n, { minimumFractionDigits: 1, maximumFractionDigits: 1 });
 
-// The composer's popovers open above the box, not over it: the readouts sit under the box (griffin) or inside
-// it (nova), so they anchor to the trigger's columns and the box's top edge. Outside a composer: the trigger.
+// The context breakdown opens above the box, not over it: the bar sits under the box (griffin) or inside it
+// (nova), so the popover anchors to the trigger's columns and the box's top edge.
 function useAboveComposer() {
   const trigger = useRef(null);
   const anchor = useRef({
@@ -319,11 +320,13 @@ function ContextBar({ chatId, ctx, running, onCompacted }) {
 
 // ── Usage: the ring, one engine's windows, every engine ────────────────────────────────────────
 
-/** A small circle filling to `pct` with `center` (a logo, a mark) in its middle; `children` is the
- *  panel it opens on hover (mouse) or tap. The source is the caller's: the chat's engine in public,
+/** A small circle filling to `pct` with `center` (a logo, a mark) in its middle; `children` is the panel it
+ *  opens on hover (mouse) or a click, on a phone a sheet titled `title`; a function child gets `close`. `dot`
+ *  puts a red dot on it (an engine needs signing in). The source is the caller's: the chat's engine in public,
  *  a G-Coin balance where an install has one. */
-export function UsageRing({ pct = null, center, label, children, badge = null }) {
+export function UsageRing({ pct = null, center, label, title = label, children, badge = null, dot = false, side = "top", align = "end", className = "" }) {
   const [open, setOpen] = useState(false);
+  const mobile = useIsMobile();
   const byHover = useRef(false);
   const isOpen = useRef(open);
   isOpen.current = open;
@@ -339,53 +342,65 @@ export function UsageRing({ pct = null, center, label, children, badge = null })
       setOpen(next);
     }, next ? 150 : 250);
   };
-  const [triggerRef, anchorRef] = useAboveComposer();
+  const close = () => ((byHover.current = false), setOpen(false));
+  const panel = typeof children === "function" ? children(close) : children;
   const level = ringLevel(pct);
   const c = 2 * Math.PI * 10.5;
+  const ring = (
+    <button
+      type="button"
+      className={`kc-ring press ${className}`}
+      data-level={level}
+      aria-label={label}
+      onPointerEnter={mobile ? undefined : hover(true)}
+      onPointerLeave={mobile ? undefined : hover(false)}
+      onClick={(e) => {
+        if (mobile) return setOpen(true);
+        // A click on a ring the pointer has already opened pins it (it would toggle it shut).
+        if (byHover.current) {
+          e.preventDefault();
+          byHover.current = false;
+        }
+      }}
+    >
+      <span className="kc-ring-dial">
+        <svg viewBox="0 0 24 24" aria-hidden>
+          <circle cx="12" cy="12" r="10.5" />
+          {pct != null ? <circle cx="12" cy="12" r="10.5" data-fill="" strokeDasharray={`${(Math.max(0, Math.min(100, pct)) / 100) * c} ${c}`} /> : null}
+        </svg>
+        <span className="kc-ring-center">{center}</span>
+      </span>
+      {badge != null ? <span className="kc-ring-badge">{badge}</span> : null}
+      {dot ? <span className="kc-ring-dot" aria-hidden /> : null}
+    </button>
+  );
+  if (mobile)
+    return (
+      <>
+        {ring}
+        <NovaSheet open={open} onOpenChange={setOpen} title={title}>
+          {panel}
+        </NovaSheet>
+      </>
+    );
   return (
     <Popover.Root open={open} onOpenChange={(next) => ((byHover.current = false), setOpen(next))}>
-      <Popover.Anchor virtualRef={anchorRef} />
-      <Popover.Trigger asChild>
-        <button
-          ref={triggerRef}
-          type="button"
-          className="kc-ring press"
-          data-level={level}
-          aria-label={label}
-          onPointerEnter={hover(true)}
-          onPointerLeave={hover(false)}
-          // A click on a ring the pointer has already opened pins it (it would toggle it shut).
-          onClick={(e) => {
-            if (byHover.current) {
-              e.preventDefault();
-              byHover.current = false;
-            }
-          }}
-        >
-          <span className="kc-ring-dial">
-            <svg viewBox="0 0 24 24" aria-hidden>
-              <circle cx="12" cy="12" r="10.5" />
-              {pct != null ? <circle cx="12" cy="12" r="10.5" data-fill="" strokeDasharray={`${(Math.max(0, Math.min(100, pct)) / 100) * c} ${c}`} /> : null}
-            </svg>
-            <span className="kc-ring-center">{center}</span>
-          </span>
-          {badge != null ? <span className="kc-ring-badge">{badge}</span> : null}
-        </button>
-      </Popover.Trigger>
+      <Popover.Trigger asChild>{ring}</Popover.Trigger>
       <Popover.Portal>
         <Popover.Content
-          side="top"
-          align="end"
+          side={side}
+          align={align}
           sideOffset={8}
-          collisionPadding={16}
-          aria-label={label}
+          collisionPadding={8}
+          aria-label={title}
           onOpenAutoFocus={(e) => byHover.current && e.preventDefault()}
           onPointerEnter={hover(true)}
           onPointerLeave={hover(false)}
-          className="g-menu pop z-50 w-80 max-w-[calc(100vw-2rem)] rounded-2xl border bg-card p-2 shadow-xl"
+          className="g-menu pop scrollbar-thin z-50 w-[22rem] max-w-[calc(100vw-1rem)] overflow-y-auto overscroll-contain rounded-2xl border bg-card p-2 shadow-xl"
+          style={{ maxHeight: "min(36rem, var(--radix-popover-content-available-height))" }}
           dir={isRtl ? "rtl" : "ltr"}
         >
-          {children}
+          {panel}
         </Popover.Content>
       </Popover.Portal>
     </Popover.Root>
@@ -418,6 +433,8 @@ function EngineBlock({ engine, onLeave }) {
           <span className="kc-win-reset">{resetIn(w.resetAt) ? t("تازه تا {time}", { time: resetIn(w.resetAt) }) : ""}</span>
         </div>
       ))}
+      {/* The chat's engine may report no plan at all (an API key): say so rather than show a bare name. */}
+      {!engine.windows.length && !engine.trouble ? <div className="kc-note">{t("این موتور سهمیهٔ پلن گزارش نمی‌دهد.")}</div> : null}
       {engine.trouble ? (
         <div className="kc-eng-trouble">
           <AlertCircle className="size-3.5 shrink-0" aria-hidden />
@@ -453,29 +470,19 @@ function PlanState({ loading, error, empty }) {
   return empty ? <div className="kc-note p-2">{empty}</div> : null;
 }
 
-/** The ring of the engine this chat runs on: its fullest plan window, its logo in the middle. */
-export function EngineRing({ provider }) {
-  const { data: usage, loading, error } = usePlanState();
-  const engine = chatEngine(usage, provider);
-  if (!engine) return null;
-  const pct = engine.worst?.pct ?? null;
-  const label = pct == null ? t("مصرف {engine}", { engine: engine.label }) : t("مصرف {engine}: {n}٪", { engine: engine.label, n: fa(pct) });
-  return (
-    <UsageRing pct={pct} label={label} center={<EngineLogo id={engine.logo} iconSrc={engine.iconSrc} className="size-full" bare />}>
-      {!usage ? <PlanState loading={loading || !error} error={error} /> : <EngineBlock engine={engine} />}
-      {usage && !engine.windows.length && !engine.trouble ? <PlanState empty={t("این موتور سهمیهٔ پلن گزارش نمی‌دهد.")} /> : null}
-      <div className="kc-pop-foot">
-        <button type="button" className="kc-link press" onClick={() => go("/settings/providers")}>
-          {t("همهٔ موتورها")}
-        </button>
-      </div>
-    </UsageRing>
-  );
+// The chat on screen, as its composer last said: the engine its next turn runs on, for the sidebar's ring.
+const onScreen = { provider: null, listeners: new Set() };
+function showEngine(provider) {
+  if (onScreen.provider === provider) return;
+  onScreen.provider = provider;
+  for (const listener of onScreen.listeners) listener();
 }
+const subscribeOnScreen = (onChange) => (onScreen.listeners.add(onChange), () => onScreen.listeners.delete(onChange));
+const useEngineOnScreen = () => useSyncExternalStore(subscribeOnScreen, () => onScreen.provider, () => onScreen.provider);
 
-/** The composer's readouts: the context bar and the ring of the chat's engine. The context answer names the
- *  account the next turn runs on; a model pinned in the picker names its own. */
-export function ComposerUsage({ chatId, running, provider = null, model = "" }) {
+/** The composer's readout: the context bar (`bar`: the «نوار زمینه» flag). It also tells the sidebar's ring which
+ *  engine this chat runs on: the account the context answer names, or the model pinned in the picker. */
+export function ComposerUsage({ chatId, running, provider = null, model = "", bar = true }) {
   const [ctx, setCtx] = useState(null);
   const sawRun = useRef(false);
   const loadContext = useCallback(() => {
@@ -502,19 +509,20 @@ export function ComposerUsage({ chatId, running, provider = null, model = "" }) 
     }
   }, [running, loadContext]);
   const pinned = String(model || "").includes(":");
-  const engine = pinned ? provider : ctx?.provider || provider;
-  return (
+  const engine = (pinned ? provider : ctx?.provider || provider) || null;
+  useEffect(() => showEngine(engine), [engine]);
+  useEffect(() => () => showEngine(null), []);
+  return bar && chatId ? (
     <span className="kc-composer-usage">
-      {chatId ? <ContextBar chatId={chatId} ctx={ctx} running={running} onCompacted={loadContext} /> : null}
-      <EngineRing provider={engine} />
+      <ContextBar chatId={chatId} ctx={ctx} running={running} onCompacted={loadContext} />
     </span>
-  );
+  ) : null;
 }
 
-/** Every engine's windows, for the sidebar chip's popover (or sheet on a phone). */
-function EnginesUsage({ onLeave, titled = true }) {
+/** Every engine's windows, the ring's (`provider`'s) at the top: the ring's popover, or its sheet on a phone. */
+function EnginesUsage({ provider = null, onLeave, titled = true }) {
   const { data: usage, loading, error, at } = usePlanState();
-  const { list } = allEngines(usage);
+  const { shown } = footRing(usage, provider);
   return (
     <div>
       <div className="flex items-center justify-between gap-2 px-2 pb-1 pt-1">
@@ -529,9 +537,9 @@ function EnginesUsage({ onLeave, titled = true }) {
       </div>
       {!usage ? (
         <PlanState loading={loading || !error} error={error} />
-      ) : list.length ? (
+      ) : shown.length ? (
         <div className={loading ? "opacity-65 transition-opacity" : ""}>
-          {list.map((e) => <EngineBlock key={e.id} engine={e} onLeave={onLeave} />)}
+          {shown.map((e) => <EngineBlock key={e.id} engine={e} onLeave={onLeave} />)}
         </div>
       ) : (
         <PlanState empty={(usage.providers || []).find((p) => p.error)?.error || t("موتور فعلی سهمیهٔ پلن گزارش نمی‌دهد.")} />
@@ -548,54 +556,21 @@ function EnginesUsage({ onLeave, titled = true }) {
   );
 }
 
-/** Beside the account at the sidebar's foot: the fullest engine's logo and percent, a red dot when an engine
- *  needs signing in; opens every engine's windows. Nothing when no engine reports a plan or a problem. */
-export function UsageChip({ onNavigate }) {
-  const [open, setOpen] = useState(false);
+/** The sidebar foot's ring, where «ارسال باگ» was: the chat's engine (its fullest window, its logo in the
+ *  middle), else the fullest engine of all; a red dot when an engine needs signing in. Its panel lists every
+ *  engine, the ring's first. Nothing while there is no engine to show. With the list hidden it sits in the chat's
+ *  header (App.jsx): `side`/`align` place the panel, `className` sizes the ring. */
+export function UsageFoot({ onNavigate, side = "top", align = "end", className = "kc-ring-foot" }) {
   const mobile = useIsMobile();
   const { data: usage } = usePlanState();
-  const { list, top, signIn } = allEngines(usage);
-  if (!list.length && !signIn) return null;
-  const shown = top || list[0];
-  const pct = top?.worst?.pct ?? null;
-  const label = [pct == null ? t("مصرف موتورها") : t("مصرف موتورها: پرترین {engine} {n}٪", { engine: shown.label, n: fa(pct) }), signIn ? t("یک موتور ورود دوباره می‌خواهد") : null].filter(Boolean).join(" · ");
-  const leave = () => {
-    setOpen(false);
-    onNavigate?.();
-  };
-  const trigger = (
-    <button type="button" className="kc-uchip press" data-level={ringLevel(pct)} aria-label={label} title={label} onClick={mobile ? () => setOpen(true) : undefined}>
-      {shown ? <EngineLogo id={shown.logo} iconSrc={shown.iconSrc} className="size-4" bare /> : null}
-      {pct != null ? <span>{t("{n}٪", { n: fa(pct) })}</span> : null}
-      {signIn ? <span className="kc-uchip-dot" aria-hidden /> : null}
-    </button>
-  );
-  if (mobile)
-    return (
-      <>
-        {trigger}
-        <NovaSheet open={open} onOpenChange={setOpen} title={t("مصرف موتورها")}>
-          <EnginesUsage onLeave={leave} titled={false} />
-        </NovaSheet>
-      </>
-    );
+  const provider = useEngineOnScreen();
+  const { engine, signIn } = footRing(usage, provider);
+  if (!engine) return null;
+  const pct = engine.worst?.pct ?? null;
+  const label = [pct == null ? t("مصرف {engine}", { engine: engine.label }) : t("مصرف {engine}: {n}٪", { engine: engine.label, n: fa(pct) }), signIn ? t("یک موتور ورود دوباره می‌خواهد") : null].filter(Boolean).join(" · ");
   return (
-    <Popover.Root open={open} onOpenChange={setOpen}>
-      <Popover.Trigger asChild>{trigger}</Popover.Trigger>
-      <Popover.Portal>
-        <Popover.Content
-          side="top"
-          align="end"
-          sideOffset={8}
-          collisionPadding={8}
-          aria-label={t("مصرف موتورها")}
-          className="g-menu pop scrollbar-thin z-50 w-[22rem] max-w-[calc(100vw-1rem)] overflow-y-auto overscroll-contain rounded-2xl border bg-card p-2 shadow-xl"
-          style={{ maxHeight: "min(36rem, var(--radix-popover-content-available-height))" }}
-          dir={isRtl ? "rtl" : "ltr"}
-        >
-          <EnginesUsage onLeave={leave} />
-        </Popover.Content>
-      </Popover.Portal>
-    </Popover.Root>
+    <UsageRing pct={pct} label={label} title={t("مصرف موتورها")} dot={signIn} side={side} align={align} className={className} center={<EngineLogo id={engine.logo} iconSrc={engine.iconSrc} className="size-full" bare />}>
+      {(close) => <EnginesUsage provider={provider} titled={!mobile} onLeave={() => (close(), onNavigate?.())} />}
+    </UsageRing>
   );
 }

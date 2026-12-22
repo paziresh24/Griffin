@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { allEngines, chatEngine, contextNear, contextRows, fullest, ringLevel, windowPercent } from "../src/usage-ring.js";
+import { allEngines, chatEngine, contextNear, contextRows, footRing, fullest, ringLevel, windowPercent } from "../src/usage-ring.js";
 
 const usage = {
   providers: [
@@ -30,13 +30,27 @@ test("the ring reads the chat's own engine, its fullest window; an unlisted engi
   assert.equal(chatEngine(null, "codex").worst, null, "before /api/usage answers: the engine, no number");
 });
 
-test("the chip: the fullest engine of all, and a red dot only for an engine that is on and needs signing in", () => {
+test("the foot ring's fallback and panel: the fullest engine of all, every engine with a window or a trouble, and a red dot only for an engine that is on and needs signing in", () => {
   const { list, top, signIn } = allEngines(usage);
   assert.equal(top.id, "codex");
   assert.deepEqual(list.map((e) => e.id), ["claude", "codex", "gemini-2"]);
   assert.equal(signIn, true);
   assert.equal(allEngines({ providers: [usage.providers[0], usage.providers[3]] }).signIn, false);
   assert.deepEqual(allEngines(null), { list: [], top: null, signIn: false });
+});
+
+test("the foot ring shows the chat's engine, else the fullest; its panel lists that one first, then the rest", () => {
+  const onClaude = footRing(usage, "claude");
+  assert.equal(onClaude.engine.id, "claude");
+  assert.deepEqual(onClaude.shown.map((e) => e.id), ["claude", "codex", "gemini-2"]);
+  assert.equal(onClaude.signIn, true, "the red dot whatever the chat's engine");
+  assert.deepEqual(footRing(usage, "gemini-2").shown.map((e) => e.id), ["gemini-2", "claude", "codex"]);
+  // No chat open: the fullest engine. An engine with no plan row (an API key) still leads, bare.
+  assert.equal(footRing(usage, null).engine.id, "codex");
+  assert.deepEqual(footRing(usage, "openrouter").shown.map((e) => e.id), ["openrouter", "claude", "codex", "gemini-2"]);
+  // Nothing reported and no chat: no ring.
+  assert.deepEqual(footRing(null, null), { engine: null, shown: [], signIn: false });
+  assert.equal(footRing(null, "claude").engine.logo, "claude", "before /api/usage answers: the chat's engine, no number");
 });
 
 test("ring colours: warn near full, bad at the limit, none without a reading", () => {

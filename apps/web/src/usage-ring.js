@@ -1,6 +1,7 @@
-// The composer's context bar and usage ring, and the sidebar's usage chip, as pure functions
-// (ComposerStats.jsx draws them). Owner 2026-12-22: a short bar for the chat's context, and beside it a
-// ring filling with the plan usage of the engine this chat runs on, that engine's logo in its centre.
+// The composer's context bar and the usage ring at the sidebar's foot, as pure functions (ComposerStats.jsx
+// draws them). Owner 2026-12-22: a short bar for the chat's context, and a ring filling with the plan usage of
+// the engine this chat runs on, that engine's logo in its centre; later «اون دایره هم باید بره پایین سمت راست
+// توی سایدبار، مثلا جای دکمه ارسال باگ».
 import { ENGINE_LOGOS, engineIconSrc, engineLogoId } from "./engine-logos.js";
 
 /** A plan window's percent used: the engine's own percentage, else used / limit; null when it says neither. */
@@ -46,11 +47,19 @@ export function chatEngine(usage, provider) {
   return p ? engineView(p) : { id: provider, label: provider, providerName: "", logo: logoOfId(provider), iconSrc: null, windows: [], worst: null, trouble: null };
 }
 
-/** Every engine for the sidebar chip: those with a window or a trouble, the fullest of all, and whether any needs sign-in. */
+/** Every engine for the foot ring's panel: those with a window or a trouble, the fullest of all, and whether any needs sign-in. */
 export function allEngines(usage) {
   const list = (usage?.providers || []).map(engineView).filter((e) => e.windows.length || e.trouble);
   const top = list.reduce((best, e) => (e.worst && (!best || e.worst.pct > best.worst.pct) ? e : best), null);
   return { list, top, signIn: (usage?.providers || []).some(needsSignIn) };
+}
+
+/** The foot ring: the chat's engine (`provider`), else the fullest of all, else the first listed; its panel's engines
+ *  with that one first; whether any needs signing in. engine is null while there is nothing to show. */
+export function footRing(usage, provider) {
+  const { list, top, signIn } = allEngines(usage);
+  const engine = chatEngine(usage, provider) || top || list[0] || null;
+  return { engine, shown: engine ? [engine, ...list.filter((e) => e.id !== engine.id)] : list, signIn };
 }
 
 /** Ring colour: warn near full, bad at the limit. */

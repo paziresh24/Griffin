@@ -46,6 +46,5 @@
   "مصرف {engine}: {n}٪": "{engine} usage: {n}%",
   "این موتور سهمیهٔ پلن گزارش نمی‌دهد.": "This engine does not report plan limits.",
   "مصرف موتورها": "Engine usage",
-  "مصرف موتورها: پرترین {engine} {n}٪": "Engine usage: fullest is {engine} at {n}%",
   "یک موتور ورود دوباره می‌خواهد": "An engine needs signing in again"
 }

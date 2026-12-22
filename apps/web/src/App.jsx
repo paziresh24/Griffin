@@ -35,6 +35,7 @@ import { SharedBanner } from "./components/TeamShare.jsx";
 import { ModuleChatActions } from "./components/ModuleChatActions.jsx";
 import { Toaster, toast } from "sonner";
 import { FeedbackButton, FeedbackDialogs } from "./components/Feedback.jsx";
+import { UsageFoot } from "./components/ComposerStats.jsx";
 import { DEFAULT_ENGINE_EVENT } from "./engine-events.js";
 import { Thread } from "./components/Thread.jsx";
 import { ChatRecord } from "./components/ComposerAssist.jsx";
@@ -878,6 +879,10 @@ export default function App() {
                         <button type="button" onClick={() => setSidebarHidden(false)} className="hidden shrink-0 rounded-lg p-2 text-muted-foreground hover:bg-muted hover:text-foreground md:inline-flex" aria-label={t("نمایش فهرست گفتگوها")} title={t("نمایش فهرست گفتگوها (Ctrl+B یا ⌘B)")}>
                         <PanelRightOpen className="rtl-mirror size-4" />
                       </button>
+                        {/* The list hidden: its foot's usage ring waits beside the button that brings it back. */}
+                        <span className="hidden md:inline-flex">
+                          <UsageFoot side="bottom" align="start" className="" />
+                        </span>
                         {nova && chatId ? (
                           <button type="button" onClick={() => newChatIn()} className="g-nova-icon hidden shrink-0 md:inline-flex" aria-label={t("گفتگوی جدید")} title={t("گفتگوی جدید")}>
                             <NovaNewIcon />
