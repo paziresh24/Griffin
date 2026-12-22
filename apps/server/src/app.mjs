@@ -16,6 +16,7 @@ import { genv } from "./env.mjs";
 import { usageByModel } from "@griffin/timeline";
 import { autoTitle } from "./titles.mjs";
 import { servingHeaders } from "./media.mjs";
+import { artifactPage } from "./artifacts.mjs";
 import { AGENTS, DEFAULT_AGENT } from "./agents/registry.mjs";
 import { DEFAULT_PROVIDER, normalizeProvider, PROVIDERS } from "./providers/index.mjs";
 import { contextCategories, modelContextWindow } from "./model-window.mjs";
@@ -275,6 +276,12 @@ export function createApp({ store, runner, heldToDefaults = () => false, modelUn
     if (!media || media.chat_id !== chat.id) return c.json({ error: "not found" }, 404);
     return sendMedia(c, media);
   });
+  app.get("/api/public/:token/media/:id/page", (c) => {
+    const chat = shared(c);
+    const media = chat && store.getMedia?.(c.req.param("id"));
+    if (!media || media.chat_id !== chat.id) return c.json({ error: "not found" }, 404);
+    return sendArtifactPage(c, media);
+  });
   app.get("/api/public/:token/charts/:id", (c) => {
     const chat = shared(c);
     const chart = chat && store.getChart(c.req.param("id"));
@@ -317,7 +324,7 @@ export function createApp({ store, runner, heldToDefaults = () => false, modelUn
   });
 
   // Private shares: one chat for one named person, behind a code sent to their Telegram.
-  registerGuestRoutes(app, { store, timelines, sendMedia, guestTelegram, publicUrl, onGuestActivity, enabled: privateShare });
+  registerGuestRoutes(app, { store, timelines, sendMedia, sendArtifactPage, guestTelegram, publicUrl, onGuestActivity, enabled: privateShare });
 
   // The status sidecar's own door (watchdog.mjs), before the login: its bearer is watchdog.key.
   if (watchdog) {
@@ -1572,6 +1579,14 @@ export function createApp({ store, runner, heldToDefaults = () => false, modelUn
     return sendMedia(c, media);
   });
 
+  // An HTML artifact as a page that may run (artifacts.mjs artifactPage); any other file stays as above.
+  app.get("/api/media/:id/page", (c) => {
+    const media = store.getMedia?.(c.req.param("id"));
+    const authUser = c.get?.("authUser") || null;
+    if (!media || (authUser && !canReadChat(authUser, media.chat_id))) return c.json({ error: "not found" }, 404);
+    return sendArtifactPage(c, media);
+  });
+
   app.post("/api/chats/:id/share", (c) => {
     const chat = store.getChat(c.req.param("id"));
     if (!chat) return c.json({ error: "not found" }, 404);
@@ -2145,6 +2160,13 @@ function publicChat(store, chat, children = null) {
         }
       : {}),
   };
+}
+
+// Only an artifact's own HTML may run; an HTML file from anywhere else stays plain text (servingHeaders).
+function sendArtifactPage(c, media) {
+  if (!media.meta?.artifact || media.mime_type !== "text/html") return c.json({ error: "not found" }, 404);
+  const page = artifactPage(Buffer.from(media.data).toString("utf8"));
+  return c.body(page.body, 200, page.headers);
 }
 
 function sendMedia(c, media) {

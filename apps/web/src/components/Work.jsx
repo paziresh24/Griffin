@@ -14,7 +14,7 @@ export { formatDuration };
 // send_to_person: every message that reached a colleague keeps its «📤» card in sight; owner_task:
 // the chore the board links to (its run often ends with no answer, so it was all folded away);
 // consult: another model's answer, which the agent usually works on after (folded away otherwise).
-const RESULT_TOOLS = new Set(["show_media", "browser_screenshot", "s3_get", "visualize", "preview_start", "ask_owner", "ask_requester", "ask_agent", "consult", "send_to_person", "owner_task", "settings_suggest"]);
+const RESULT_TOOLS = new Set(["show_media", "browser_screenshot", "s3_get", "visualize", "artifact", "preview_start", "ask_owner", "ask_requester", "ask_agent", "consult", "send_to_person", "owner_task", "settings_suggest"]);
 
 // Splits an assistant run into the work log (thinking, tool calls, narration between them) and the
 // answer (text after the last working tool, plus charts/files/questions wherever they appeared).

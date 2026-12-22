@@ -299,7 +299,7 @@ export function usageTokens(data) {
 // kv keys that belong to one chat: <prefix><chatId>. deleteChat drops each; the background sweep
 // (sweepOrphanChatKv) drops the ones of chats deleted before a prefix was listed here.
 const CHAT_KV_PREFIXES = [
-  "manifest:", "jobrunby:", "kept:", "runq:", "todo:", "chatplan:",
+  "manifest:", "jobrunby:", "kept:", "runq:", "todo:", "chatplan:", "artifacts:",
   "third-party:", "mode-auto:", "mode-user:", "shell-yes:", "title-manual:",
   "title-ev:", "peerbg:", "delegate:", "consult:", "worker:", "selfhop:", "sharedthread:",
   "threadsubs:", "handoffchat:", "fwdback:", "tg-origin:", "origin:",

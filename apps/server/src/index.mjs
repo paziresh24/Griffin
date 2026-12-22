@@ -24,6 +24,7 @@ import { DEFAULT_TZ } from "./jobs/cron.mjs";
 import { brokerPaths, claudeCodeOptions, createOwnerJobs, jobWriterOf, migrateJobModes, OWNER_JOBS_FLAG, freeShell, runAccess } from "./jobs/owner-jobs.mjs";
 import { createVisualizer, VISUALIZE_TOOL } from "./charts.mjs";
 import { createShowMedia, SHOW_MEDIA_TOOL } from "./media.mjs";
+import { ARTIFACT_TOOL, artifactTool } from "./artifacts.mjs";
 import { SKILL_TOOL, installBundledSkills, listSkills, skillTool, skillsPromptBlock } from "./skills.mjs";
 import { estimateTextTokens } from "./token-estimate.mjs";
 import { DESIGN_CHECK_TOOL, designCheckTool } from "./design-check.mjs";
@@ -3324,6 +3325,7 @@ const runner = createRunner({
       ...businessDocs.tools(),
       [VISUALIZE_TOOL]: visualizer.tool(chat.id),
       [SHOW_MEDIA_TOOL]: showMedia.tool(chat.id),
+      [ARTIFACT_TOOL]: artifactTool({ store, chatId: chat.id }),
       ...webTools.tools(),
       // A chat holding a colleague's words (chat_send, third-party mark) writes jobs as "unknown".
       ...createJobTools({ jobs, targets: () => integrations.targets(), chatId: chat.id, writerOf: jobWriterOf(store, { ownerRooted: (id) => chatTrust.ownerRooted(id) }) }),

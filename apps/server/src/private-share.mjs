@@ -176,7 +176,7 @@ export function codeText({ title, code }) {
 // onGuestActivity(chat, { kind: "note" | "moved", from, text? }) tells the owner (index.mjs).
 // enabled() is the PRIVATE_SHARE switch, read on every request: off, every route here answers 404 —
 // a share made while it was on opens nothing.
-export function registerGuestRoutes(app, { store, timelines, sendMedia, guestTelegram, publicUrl = "", onGuestActivity = null, enabled = () => true, now = Date.now }) {
+export function registerGuestRoutes(app, { store, timelines, sendMedia, sendArtifactPage, guestTelegram, publicUrl = "", onGuestActivity = null, enabled = () => true, now = Date.now }) {
   const notesByShare = new Map(); // token -> recent note times (ms)
   let publicOrigin = null;
   try {
@@ -231,6 +231,15 @@ export function registerGuestRoutes(app, { store, timelines, sendMedia, guestTel
     const media = store.getMedia?.(c.req.param("id"));
     if (!media || media.chat_id !== row.chat_id) return gone(c);
     return sendMedia(c, media);
+  });
+
+  app.get("/api/guest/:token/media/:id/page", (c) => {
+    const row = share(c);
+    if (!row) return gone(c);
+    if (!deviceOk(c, row)) return c.json({ error: "forbidden" }, 403);
+    const media = store.getMedia?.(c.req.param("id"));
+    if (!media || media.chat_id !== row.chat_id) return gone(c);
+    return sendArtifactPage(c, media);
   });
 
   app.get("/api/guest/:token/charts/:id", (c) => {

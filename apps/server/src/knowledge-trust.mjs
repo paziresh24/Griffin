@@ -32,7 +32,7 @@ export const SAFE_TOOLS = Object.freeze([
   // and jobs_update (prompts and run summaries), repo_list / repo_read / repo_search (a repo's
   // file names and files hold anyone's words: others' commits, vendored text), repo_git / repo_push (others' commits, remote answers),
   // related_chat_send, ask_agent, delegate, subtasks, feed_read, team_threads, incidents_*.
-  "knowledge_write", "knowledge_list", "knowledge_edit", "knowledge_delete", "ask_owner", "visualize", "show_media", "chat_suggest",
+  "knowledge_write", "knowledge_list", "knowledge_edit", "knowledge_delete", "ask_owner", "visualize", "show_media", "artifact", "chat_suggest",
   "chat_dismiss_suggestion", "chat_chapter", "settings_suggest", "todo_write", "chat_plan", "owner_task", "jobs_create",
   "jobs_delete", "jobs_run", "agent_tools_list", "agent_tools_enable",
   "agent_tools_disable", "agent_settings_get", "agent_settings_set", "list_agents",
