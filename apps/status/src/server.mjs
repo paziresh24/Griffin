@@ -34,6 +34,8 @@ export function configFrom(env = process.env) {
     name: env.STATUS_NAME || "گریفین",
     nameLatin: env.STATUS_NAME_LATIN || "Griffin",
     accent: env.STATUS_ACCENT || "",
+    // The install's own brand.css (<data>/brand/brand.css, mounted read-only), the app's colours.
+    brandCss: env.STATUS_BRAND_CSS || "",
     // The app's watchdog door (apps/server/src/watchdog.mjs): continue chats a restart left waiting,
     // end orphaned processes, and the daytime update window. 0 turns each one off.
     watchdogMs: (Number(env.STATUS_WATCHDOG_SEC) || 30) * 1000,
@@ -242,6 +244,12 @@ export function createStatus(cfg, { now = Date.now, fetchProbe = probe, hostRead
   };
   const json = (res, status, body, headers) => send(res, status, JSON.stringify(body), { "content-type": "application/json; charset=utf-8", ...headers });
 
+  // Owner-written CSS: kept inside its <style> (no "<"), and small.
+  function brandCss() {
+    if (!cfg.brandCss) return "";
+    try { return fs.readFileSync(cfg.brandCss, "utf8").slice(0, 8192).replace(/</g, ""); } catch { return ""; }
+  }
+
   function page(req, res, url, base) {
     const nonce = crypto.randomBytes(16).toString("base64");
     const lang = cookieValue(req.headers.cookie, "griffin.lang") === "en" ? "en" : "fa";
@@ -260,7 +268,7 @@ export function createStatus(cfg, { now = Date.now, fetchProbe = probe, hostRead
       .replaceAll("__NONCE__", nonce)
       .replace("__LANG__", lang)
       .replace("__DIR__", lang === "en" ? "ltr" : "rtl")
-      .replace("/*__ACCENT__*/", /^[\w\s().,%#-]{1,60}$/.test(cfg.accent) ? `:root,.dark{--primary:${cfg.accent}}` : "")
+      .replace("/*__ACCENT__*/", `${brandCss()}${/^[\w\s().,%#-]{1,60}$/.test(cfg.accent) ? `:root,.dark{--primary:${cfg.accent}}` : ""}`)
       .replace("__BOOT__", JSON.stringify(boot).replace(/</g, "\\u003c"));
     send(res, 200, html, {
       "content-type": "text/html; charset=utf-8",

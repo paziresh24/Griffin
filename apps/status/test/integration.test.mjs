@@ -45,7 +45,8 @@ test("sidecar: healthy → details after sign-in → hang (hung.json) → instal
   const appPort = await listen(app);
 
   let now = Date.parse("2026-12-22T12:00:00Z");
-  const cfg = configFrom({ STATUS_DATA: data, STATUS_UPDATE_DIR: update, STATUS_PROC: proc, STATUS_DISKS: `data=${data}`, STATUS_APP_URL: `http://127.0.0.1:${appPort}`, STATUS_PROBE_TIMEOUT_MS: "150" });
+  const cfg = configFrom({ STATUS_DATA: data, STATUS_UPDATE_DIR: update, STATUS_PROC: proc, STATUS_DISKS: `data=${data}`, STATUS_APP_URL: `http://127.0.0.1:${appPort}`, STATUS_PROBE_TIMEOUT_MS: "150", STATUS_BRAND_CSS: path.join(data, "brand.css") });
+  fs.writeFileSync(path.join(data, "brand.css"), ":root{--primary:oklch(0.58 0.18 295)}</style><script>x</script>");
   const s = createStatus(cfg, { now: () => now, log: { warn() {}, error() {} } });
   const port = await listen(s.server);
   t.after(() => {
@@ -84,6 +85,8 @@ test("sidecar: healthy → details after sign-in → hang (hung.json) → instal
   const boot = JSON.parse(/const BOOT = (.*);\n/.exec(pageRes.body)[1]);
   assert.equal(boot.base, "/_status/");
   assert.equal(boot.returnTo, "/#/c/7");
+  assert.ok(pageRes.body.includes(":root{--primary:oklch(0.58 0.18 295)}"), "the install's brand.css");
+  assert.ok(!pageRes.body.includes("<script>x"), "and nothing that leaves its <style>");
   assert.equal(boot.authed, false);
   assert.equal((await get("/?return=https%3A%2F%2Fevil.example%2F")).body.includes('"returnTo":null'), true);
 
