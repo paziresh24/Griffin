@@ -20,6 +20,7 @@ import { maskText } from "./redact.mjs";
 import { consentText } from "./consent-text.mjs";
 import { motherInfo } from "./integrations/mother.mjs";
 import { tr } from "./i18n.mjs";
+import { stepContext } from "./chat-plan.mjs";
 
 export const ASK_TOOL = "ask_owner";
 
@@ -276,6 +277,8 @@ export function createAsks({ store = null, onSettled = () => {}, log = console, 
       by: null,
       options: Array.isArray(options) ? options : null,
       detail,
+      // An approval asked while a plan runs names its step («گام ۴ · …»; chat-plan.mjs stepContext).
+      step: args.via === "guard" ? stepContext(store, target) : null,
     };
 
     // Mirror the question onto the root chat so AskCard appears where the owner is looking.
@@ -288,7 +291,7 @@ export function createAsks({ store = null, onSettled = () => {}, log = console, 
       const started = store.appendEvent(target, null, "tool.started", {
         callId: `peer-ask-${item.id}`,
         name: ASK_TOOL,
-        args: { question, options: args.options, multiSelect: args.multiSelect, audience, askId: item.id, ...(args.via ? { via: args.via } : {}), ...(detail ? { detail } : {}), ...(link ? { link } : {}), ...(args.header ? { header: String(args.header).slice(0, 40) } : {}) },
+        args: { question, options: args.options, multiSelect: args.multiSelect, audience, askId: item.id, ...(args.via ? { via: args.via } : {}), ...(detail ? { detail } : {}), ...(link ? { link } : {}), ...(args.header ? { header: String(args.header).slice(0, 40) } : {}), ...(item.step ? { step: item.step } : {}) },
         fromChatId: chatId,
       });
       mirrorIds.push(started.id);
@@ -316,7 +319,7 @@ export function createAsks({ store = null, onSettled = () => {}, log = console, 
       // tool arguments (openai/Z.ai) log tool.started with empty args, so no question ever reached
       // Telegram after 2026-09-24's engine switch. This carries the real text and audience.
       store?.appendEvent?.(target, null, "ask.pending", {
-        question, options: args.options, multiSelect: args.multiSelect, audience, fromChatId: chatId, askId: item.id, via: item.via, ...(detail ? { detail } : {}),
+        question, options: args.options, multiSelect: args.multiSelect, audience, fromChatId: chatId, askId: item.id, via: item.via, ...(detail ? { detail } : {}), ...(item.step ? { step: item.step } : {}),
       });
       changed(target);
       for (const wake of listeners.get(target) || []) wake();
@@ -481,8 +484,9 @@ export function createAsks({ store = null, onSettled = () => {}, log = console, 
 
     // Returns true when a waiting tool call received the answer. `by` says who answered: the
     // owner (UI or their Telegram) or the requester (a peer agent replying to its own task).
-    answer(chatId, { answer, selected = [], by = OWNER, askId = null, question = null }) {
-      return settle(chatId, { answered: true, answer: String(answer || ""), selected }, { by, askId, question });
+    // stepGrant: «برای بقیهٔ همین نصب دیگر نپرس» was ticked on an approval card (guard.mjs grants the step).
+    answer(chatId, { answer, selected = [], by = OWNER, askId = null, question = null, stepGrant = false }) {
+      return settle(chatId, { answered: true, answer: String(answer || ""), selected, ...(stepGrant ? { stepGrant: true } : {}) }, { by, askId, question });
     },
 
     // Every open question of every chain, oldest first (the owner's main page reads this).
@@ -498,6 +502,7 @@ export function createAsks({ store = null, onSettled = () => {}, log = console, 
             options: item.options,
             multiSelect: item.multiSelect,
             ...(item.detail ? { detail: item.detail } : {}),
+            ...(item.step ? { step: item.step } : {}),
             audience: item.audience,
             via: item.via,
             at: item.at,

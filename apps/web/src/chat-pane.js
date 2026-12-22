@@ -92,8 +92,10 @@ export function planSummary(plan, now = Date.now()) {
   const finished = running && units.length > 0 && done === units.length;
   const stale = state === "active" && !finished && now - Date.parse(plan?.at || 0) > PLAN_STALE_MS;
   // The step the work is on: one marked doing, blocked or left paused, else the first not finished.
+  // Work under way wins over a step left blocked on something outside (its recheck comes later).
+  const has = (states) => (t) => planUnits(t).some((u) => states.includes(u.status === "in_progress" ? "doing" : u.status));
   const currentTask = running && !finished
-    ? tasks.find((t) => ["blocked", "doing", "paused"].includes(taskState(t))) || tasks.find((t) => !taskDone(t)) || null
+    ? tasks.find(has(["doing"])) || tasks.find(has(["blocked", "paused"])) || tasks.find((t) => !taskDone(t)) || null
     : null;
   const pick = (list) => ["doing", "blocked", "paused"].map((st) => list.find((s) => s.status === st)).find(Boolean) || list.find((s) => !CLOSED.has(s.status)) || null;
   return {
@@ -109,6 +111,9 @@ export function planSummary(plan, now = Date.now()) {
     done,
     total: units.length,
     blocked: running && units.some((s) => s.status === "blocked"),
+    // Every blocked item waits on something outside that the agent rechecks itself: nothing asked of him.
+    waitingOutside: running && units.some((s) => s.status === "blocked") && units.filter((s) => s.status === "blocked").every((s) => s.recheckAt),
+    recheckAt: units.filter((s) => s.status === "blocked" && s.recheckAt).map((s) => s.recheckAt).sort()[0] || null,
     // The sub-steps proper (the thread's «پلن ساخته شد · … زیرگام» counts these); a step with none counts in steps.
     subsDone: tasks.flatMap((t) => (t.subs || []).map(statusOf)).filter((st) => CLOSED.has(st)).length,
     subsTotal: tasks.reduce((n, t) => n + (t.subs?.length || 0), 0),
@@ -125,6 +130,17 @@ export const planLive = (plan) => {
   const s = planSummary(plan);
   return Boolean(plan) && (s.draft || (s.active && !s.finished && !s.stale));
 };
+
+// «کجاییم؟» while a run is on (direction A, phase 5): answered at once from the plan, with no model call.
+// Only these short phrases, exactly (punctuation, spaces and Arabic letter forms aside): anything longer
+// is a real message and goes to the agent.
+// i18n-ignore-start: the owner's words this matches
+const STATUS_PHRASES = new Set(["کجاییم", "چی شد", "به کجا رسید"]);
+// i18n-ignore-end
+export function statusPhrase(text) {
+  const plain = String(text || "").replace(/[\u200c\u200f\u200e]/g, " ").replace(/\u064a/g, "\u06cc").replace(/\u0643/g, "\u06a9").replace(/[\u061f?!.…\u060c,\s]+$/u, "").replace(/\s+/g, " ").trim();
+  return STATUS_PHRASES.has(plain);
+}
 
 /** Minutes between two stamps (or until now), at least one once started. */
 export function spanMinutes(start, end = null, now = Date.now()) {

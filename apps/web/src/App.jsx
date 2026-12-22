@@ -43,8 +43,17 @@ import { ChatRecord } from "./components/ComposerAssist.jsx";
 import { ChatChildrenContext } from "./components/Tool.jsx";
 import { useSideChats } from "./components/SideChat.jsx";
 import { WorkFloat, WorkPill } from "./components/WorkFloat.jsx";
-import { ChatPane, NovaBottomTerminal, PaneButton, PlanPaneView, paneViews, useChatPane, useChatPlan, useNovaWorkspaceLayout } from "./components/ChatPane.jsx";
-import { PlanDraftBar, PlanFloat, PlanSheet, PlanStrip, planLive } from "./components/PlanBits.jsx";
+import { ChatPane, NovaBottomTerminal, PaneButton, PlanPaneView, paneViews, runNow, useChatPane, useChatPlan, useNovaWorkspaceLayout } from "./components/ChatPane.jsx";
+import { statusPhrase } from "./chat-pane.js";
+import { planLive } from "./chat-pane.js";
+// The plan's strip, draft bar, float and phone sheet load with the first chat that has a plan.
+const planBit = (name) => lazy(() => import("./components/PlanBits.jsx").then((m) => ({ default: m[name] })));
+const PlanDraftBar = planBit("PlanDraftBar");
+const PlanFloat = planBit("PlanFloat");
+const PlanSheet = planBit("PlanSheet");
+const PlanStrip = planBit("PlanStrip");
+// The «کجاییم؟» card rides with the tracker's chunk: loaded only when he asks.
+const PlanStatusCard = lazy(() => import("./components/PlanTracker.jsx").then((m) => ({ default: m.PlanStatusCard })));
 import { useBackClose } from "./lib/back-stack.js";
 import { planSummary } from "./chat-pane.js";
 import { BrowserPanel, useChatBrowser } from "./components/BrowserPanel.jsx";
@@ -658,8 +667,24 @@ export default function App() {
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, [nova, chatId, paneChat]);
-  const { plan: chatPlan, act: planAct } = useChatPlan(paneChat ? chatId : null, chat?.runStatus === "running");
+  const { plan: chatPlan, waiting: planWaiting, act: planAct, answer: planAnswer } = useChatPlan(paneChat ? chatId : null, chat?.runStatus === "running");
+  // Everything the tracker needs (pane, phone sheet): the plan, its edits, the approval it waits on, sub-chats.
+  const planProps = { plan: chatPlan, act: planAct, waiting: planWaiting, answer: planAnswer, children: chat?.children || [], onOpenChat: navigate };
   const planInfo = planSummary(chatPlan);
+  // «کجاییم؟» while it runs: a card from the plan, nothing sent (runtime.jsx intercept).
+  const [statusAsk, setStatusAsk] = useState(null);
+  const runOn = chat?.runStatus === "running";
+  useEffect(() => setStatusAsk(null), [chatId, runOn]);
+  const interceptStatus = useCallback((text) => {
+    if (!paneChat || !planLive(chatPlan) || planInfo.draft || !statusPhrase(text)) return false;
+    setStatusAsk({ text: String(text).trim() });
+    return true;
+  }, [paneChat, chatPlan, planInfo.draft]);
+  const askAgentInstead = useCallback(() => {
+    const text = statusAsk?.text;
+    setStatusAsk(null);
+    if (text) api(`/api/chats/${chatId}/messages`, { method: "POST", body: { text, intent: "steer" } }).catch((e) => toast.error(e.message));
+  }, [statusAsk, chatId]);
   // The chat's work floats beside the thread (WorkFloat.jsx): small while the pane is open or he minimized it.
   const runTodos = useRunTodos(timelineSource);
   const todoDone = (runTodos || []).filter(todoClosed).length;
@@ -856,7 +881,7 @@ export default function App() {
               <WorkFloat key={chatId} compact={workCompact} pill={workPill} short={workShort} agents={workAgents} onMinimize={minimizeWork} onRestore={restoreWork}>
                 {showSubagents ? <SubagentsBar chat={chat} /> : null}
                 {showTodos ? <TodoProgress todos={runTodos} /> : null}
-                {showPlan ? <PlanFloat plan={chatPlan} onOpen={openPlan} /> : null}
+                {showPlan ? <Suspense fallback={null}><PlanFloat plan={chatPlan} onOpen={openPlan} /></Suspense> : null}
               </WorkFloat>
             ) : null}
             <RouteBoundary resetKey={`${page || "chat"}:${page === "m" ? window.location.hash : chatId || ""}`}>
@@ -871,7 +896,7 @@ export default function App() {
                 </header>
                 <PageLoading />
               </div>
-            ) : <GriffinRuntime key={runtimeKeyRef.current.key} chatId={chatId} source={timelineSource} settings={settings} kept={chat?.kept || []} onError={onError}>
+            ) : <GriffinRuntime key={runtimeKeyRef.current.key} chatId={chatId} source={timelineSource} settings={settings} kept={chat?.kept || []} onError={onError} intercept={interceptStatus}>
               <ChatChildrenContext.Provider value={chat?.children || NO_CHILDREN}>
               <ChatRecord.Provider value={chat}>
               <Thread
@@ -985,7 +1010,7 @@ export default function App() {
                     {/* One live region that stays in the page, so a screen reader hears each change once. */}
                     <span className="sr-only" role="status" aria-live="polite">{chatId && notice && notice.tone !== "muted" ? notice.text || "" : ""}</span>
                   </header>
-                  {paneChat ? <PlanStrip plan={chatPlan} running={chat?.runStatus === "running"} onOpen={openPlan} /> : null}
+                  {paneChat && planLive(chatPlan) ? <Suspense fallback={null}><PlanStrip plan={chatPlan} waiting={planWaiting} running={chat?.runStatus === "running"} onOpen={openPlan} /></Suspense> : null}
                   {chat?.shared ? <SharedBanner chat={chat} canRun={!viewer} /> : null}
                   {nova ? (
                     <div className="g-nova-notice-dock" role="region" aria-label={t("وضعیت گفتگو")}>
@@ -1014,7 +1039,16 @@ export default function App() {
                   )}
                   </>
                 }
-                runInfo={paneChat ? <PlanDraftBar plan={chatPlan} act={planAct} onOpen={openPlan} /> : null}
+                runInfo={paneChat ? (
+                  <>
+                    {statusAsk ? (
+                      <Suspense fallback={null}>
+                        <LiveMessages source={timelineSource}>{(messages) => <PlanStatusCard plan={chatPlan} waiting={planWaiting} asked={statusAsk.text} live={runNow(messages).live} onAsk={askAgentInstead} onClose={() => setStatusAsk(null)} onOpen={openPlan} />}</LiveMessages>
+                      </Suspense>
+                    ) : null}
+                    {planInfo.draft ? <Suspense fallback={null}><PlanDraftBar plan={chatPlan} act={planAct} onOpen={openPlan} /></Suspense> : null}
+                  </>
+                ) : null}
                 readOnly={chat?.caller === "task" || Boolean(chat?.parentChatId) || Boolean(chat?.shared) || viewer}
                 canSide={Boolean(sideParent)}
                 agentLabel={agentMeta(settings.agent).label}
@@ -1065,9 +1099,11 @@ export default function App() {
           {nova && !page && paneChat && chatId ? <NovaBottomTerminal key={`term-${chatId}`} chatId={chatId} open={novaTermOpen} onClose={() => setNovaTermOpen(false)} onMoveToWorkspace={() => { setNovaTermOpen(false); paneDispatch({ type: "togglePanel", id: "terminal" }); }} /> : null}
           </main>
           {!page && paneChat && chatId && planSheet ? (
-            <PlanSheet open onOpenChange={setPlanSheet}>
-              <LiveMessages source={timelineSource}>{(messages) => <PlanPaneView plan={chatPlan} act={planAct} messages={messages} todos={runTodos} />}</LiveMessages>
-            </PlanSheet>
+            <Suspense fallback={null}>
+              <PlanSheet open onOpenChange={setPlanSheet}>
+                <LiveMessages source={timelineSource}>{(messages) => <PlanPaneView {...planProps} sheet messages={messages} todos={runTodos} />}</LiveMessages>
+              </PlanSheet>
+            </Suspense>
           ) : null}
           {!page && chat?.mother ? <MotherPanel key={chat.id} chat={chat} sheet={panelSheet} onCloseSheet={() => setPanelSheet(false)} /> : null}
           {!page && chat?.global ? <GlobalPanel key={chat.id} chat={chat} sheet={panelSheet} onCloseSheet={() => setPanelSheet(false)} /> : null}
@@ -1080,7 +1116,7 @@ export default function App() {
               dispatch={paneDispatch}
               available={paneAvailable}
               plan={chatPlan}
-              act={planAct}
+              planProps={planProps}
               todos={runTodos}
               onSend={sendToChat}
               browserExists={chatBrowser.exists}

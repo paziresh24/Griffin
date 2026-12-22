@@ -1,11 +1,11 @@
 import { useState } from "react";
-import { Check, CircleHelp, ExternalLink, Loader2, Send } from "lucide-react";
+import { Check, CircleHelp, ExternalLink, ListChecks, Loader2, Send } from "lucide-react";
 import { askLink } from "../ask.js";
 import { api, useRoute } from "../api.js";
 import { holdReload } from "../new-version.js";
 import { answerKey, useTouchPrimary } from "../touch.js";
 import { isFallbackCard } from "../fallback.js";
-import { locale, t, isRtl } from "../i18n.js";
+import { locale, num, t, isRtl } from "../i18n.js";
 
 // Card for the agent's ask_owner tool. While the tool call waits, the owner answers here and the
 // run continues. If the run is already over, the same answer is sent as a follow-up message.
@@ -24,6 +24,9 @@ export function AskCard({ args = {}, result, isError, status, chatId: chatIdProp
   const [sending, setSending] = useState(false);
   const [sent, setSent] = useState(null);
   const [error, setError] = useState(null);
+  // An approval asked during a plan names its step; a yes may cover the rest of that step (guard.mjs).
+  const step = args.via === "guard" && args.step?.n ? args.step : null;
+  const [restOfStep, setRestOfStep] = useState(false);
 
   async function submit(choice) {
     const picks = choice ? [choice] : selected;
@@ -36,7 +39,7 @@ export function AskCard({ args = {}, result, isError, status, chatId: chatIdProp
         method: "POST",
         // stale: its question is over (stopped, timed out). The answer goes as a new message, never held
         // for the chain's next question, which may be a different one (review, 2026-10-15).
-        body: { question: args.question, selected: picks, text: text.trim(), ...(askId ? { askId } : {}), ...(!waiting && !askIdProp ? { stale: true } : {}) },
+        body: { question: args.question, selected: picks, text: text.trim(), ...(askId ? { askId } : {}), ...(step && restOfStep ? { stepGrant: true } : {}), ...(!waiting && !askIdProp ? { stale: true } : {}) },
       });
       setSent(response.delivered === "tool" ? "tool" : response.delivered === "held" ? "held" : "message");
       onDone?.();
@@ -59,7 +62,13 @@ export function AskCard({ args = {}, result, isError, status, chatId: chatIdProp
   const closed = Boolean(answered) || sent || (planCard && !waiting);
   const done = planCard && Array.isArray(args.done) ? args.done : [];
   return (
-    <div className={`g-ask-card g-box my-2 rounded-lg border bg-card ${waiting && !closed ? "is-waiting border-primary/60" : ""}`}>
+    <div className={`g-ask-card g-box my-2 rounded-lg border bg-card ${waiting && !closed ? (step ? "is-waiting border-warn/60" : "is-waiting border-primary/60") : ""}`}>
+      {step ? (
+        <button type="button" className="flex min-h-8 w-full items-center gap-1.5 rounded-t-lg border-b bg-warn/10 px-3 py-1.5 text-start pointer-coarse:min-h-11 text-xs font-medium text-warn-text hover:bg-warn/15" onClick={() => window.dispatchEvent(new Event("griffin:open-plan"))} title={t("باز کردن پلن")}>
+          <ListChecks className="size-3.5 shrink-0" />
+          <span className="min-w-0 truncate" dir="auto">{t("گام {n} · {title}", { n: num(step.n), title: step.title })}{step.sub ? ` · ${step.sub}` : ""}</span>
+        </button>
+      ) : null}
       <div className="flex items-start gap-2 px-3 pt-2.5 text-sm">
         <CircleHelp className="g-ask-icon mt-0.5 size-4 shrink-0 text-primary" />
         <p className="min-w-0 flex-1 font-medium" dir="auto">{args.question}</p>
@@ -105,6 +114,12 @@ export function AskCard({ args = {}, result, isError, status, chatId: chatIdProp
             <p className="text-xs text-muted-foreground">
               {result?.answered === false || isError || result?.cancelled ? t("این سؤال بی‌جواب ماند؛ اگر جواب بدهی، به‌عنوان پیام جدید می‌رود.") : null}
             </p>
+          ) : null}
+          {step && waiting ? (
+            <label className="flex min-h-8 items-center gap-2 text-xs text-muted-foreground pointer-coarse:min-h-11">
+              <input type="checkbox" checked={restOfStep} onChange={(e) => setRestOfStep(e.target.checked)} className="size-4 accent-[var(--primary)] dark:[color-scheme:dark]" />
+              {t("برای بقیهٔ همین گام دیگر نپرس")}
+            </label>
           ) : null}
           {options.length ? (
             <div className="grid gap-1.5">

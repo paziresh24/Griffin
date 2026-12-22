@@ -1537,7 +1537,7 @@ export function createApp({ store, runner, heldToDefaults = () => false, modelUn
     if (askId) {
       // A plan-limit card (PLAN_FALLBACK=ask) is the runner's own; a stale one falls through to 409.
       if (runner.answerFallback?.(chat.id, askId, selected)) return c.json({ delivered: "tool" });
-      if (asks?.answer(chat.id, { answer, selected, askId })) return c.json({ delivered: "tool" });
+      if (asks?.answer(chat.id, { answer, selected, askId, stepGrant: body.stepGrant === true })) return c.json({ delivered: "tool" });
       return c.json({ error: tr("این سؤال دیگر باز نیست"), gone: true }, 409);
     }
     const asked = typeof body.question === "string" ? body.question : null;

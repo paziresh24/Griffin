@@ -104,3 +104,46 @@ test("plan v2 summary: steps, the current one, its state, and when the plan is w
   assert.equal(spanMinutes("2026-12-22T11:00:00Z", "2026-12-22T11:42:00Z"), 42);
   assert.equal(spanMinutes(null), null);
 });
+
+test("status phrases: only the short exact ones; a real instruction is never swallowed", async () => {
+  const { statusPhrase } = await import("../src/chat-pane.js");
+  for (const yes of ["کجاییم؟", "کجاییم", " كجاییم ? ", "چی شد؟", "چی شد", "به کجا رسید", "به کجا رسید؟!"]) assert.equal(statusPhrase(yes), true, yes);
+  for (const no of ["کجاییم؟ لاگ‌ها رو هم بفرست", "چی شد که خطا داد؟ درستش کن", "به کجا رسید پرونده‌ی فلانی", "کجا", "شد", "", null, "کجاییم و چرا کنده"]) assert.equal(statusPhrase(no), false, String(no));
+});
+
+test("status card: current step and sub-step, progress, and the next step that will ask", async () => {
+  const { planStatus } = await import("../src/plan-status.js");
+  const now = Date.parse("2026-12-22T12:00:00Z");
+  const plan = {
+    v: 2, state: "active", at: "2026-12-22T11:59:00Z", startedAt: "2026-12-22T11:18:00Z",
+    tasks: [
+      { id: "t1", title: "پایه", subs: [{ id: "a", title: "a", status: "done" }] },
+      { id: "t2", title: "موتور", subs: [{ id: "b", title: "راند رابین", status: "doing", startedAt: "2026-12-22T11:54:00Z" }, { id: "c", title: "c", status: "pending" }] },
+      { id: "t3", title: "نصب", asks: true, subs: [{ id: "d", title: "d", status: "pending" }] },
+    ],
+  };
+  const st = planStatus(plan, { now });
+  assert.deepEqual([st.n, st.steps, st.title, st.sub, st.subMinutes, st.done, st.total, st.minutes], [2, 3, "موتور", "راند رابین", 6, 1, 4, 42]);
+  assert.deepEqual(st.nextAsk, { n: 3, title: "نصب" });
+  assert.equal(planStatus({ ...plan, state: "draft" }, { now }), null);
+});
+
+test("the current step is where work is under way; an outside wait is told apart; a pre-approved step is not «will ask»", async () => {
+  const { planSummary } = await import("../src/chat-pane.js");
+  const { planStatus } = await import("../src/plan-status.js");
+  const plan = {
+    v: 2, state: "active", at: new Date().toISOString(),
+    tasks: [
+      { id: "t1", title: "DNS", subs: [{ id: "a", title: "a", status: "blocked", recheckAt: "2026-12-22T20:00:00Z" }] },
+      { id: "t2", title: "نصب", subs: [{ id: "b", title: "b", status: "doing" }] },
+      { id: "t3", title: "پایلوت", asks: true, subs: [{ id: "c", title: "c", status: "pending" }] },
+    ],
+    grants: [{ stepId: "t3", kind: "pre" }],
+  };
+  const s = planSummary(plan);
+  assert.equal(s.currentTask.id, "t2");
+  assert.equal(s.waitingOutside, true);
+  assert.equal(planStatus(plan).nextAsk, null);
+  plan.tasks[0].subs[0].recheckAt = undefined;
+  assert.equal(planSummary(plan).waitingOutside, false);
+});

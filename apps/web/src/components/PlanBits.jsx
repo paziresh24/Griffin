@@ -1,5 +1,5 @@
 import { Dialog } from "radix-ui";
-import { AlertTriangle, Check, ChevronDown, Circle, CircleDot, ListChecks, Loader2, Pause, X } from "lucide-react";
+import { AlertTriangle, Check, ChevronDown, Circle, CircleDot, ListChecks, Loader2, Pause, ShieldAlert, X } from "lucide-react";
 import { planLive, planSummary, planUnits, taskState } from "../chat-pane.js";
 
 export { planLive };
@@ -34,17 +34,21 @@ export function PlanDecision({ act, small = false }) {
 }
 
 /** The phone's line under the header: where the plan is; a tap opens the sheet. */
-export function PlanStrip({ plan, running, onOpen }) {
+export function PlanStrip({ plan, running, onOpen, waiting = null }) {
   const s = planSummary(plan);
   if (!planLive(plan)) return null;
   const state = s.draft ? "pending" : s.blocked ? "blocked" : s.paused ? "paused" : running ? "doing" : taskState(s.currentTask || plan.tasks[0]);
+  // An approval waits on the current step: the strip turns amber and opens the sheet with its card (a5).
+  const ask = waiting && !s.draft;
   return (
-    <button type="button" className="flex min-h-11 w-full items-center gap-2 border-b bg-card px-3 text-start text-[13px] sm:hidden" onClick={onOpen} aria-haspopup="dialog" data-plan-strip="" title={t("باز کردن پلن")}>
-      <StepMark state={state === "partial" ? "pending" : state} still={!running} />
+    <button type="button" className={`flex min-h-11 w-full items-center gap-2 border-b px-3 text-start text-[13px] sm:hidden ${ask ? "bg-warn/10" : "bg-card"}`} onClick={onOpen} aria-haspopup="dialog" data-plan-strip="" title={t("باز کردن پلن")}>
+      {ask ? <ShieldAlert className="size-4 shrink-0 text-warn-text" /> : <StepMark state={state === "partial" ? "pending" : state} still={!running} />}
       <span className="min-w-0 flex-1 truncate" dir="auto">
         {s.draft
           ? <><b>{t("پیش‌نویس پلن")}</b>{" · "}{t("منتظر تأیید شما")}</>
-          : <><b>{t("گام {n} از {m}", { n: num(s.stepIndex + 1), m: num(s.steps) })}</b>{" · "}{s.paused ? t("مکث") : s.currentTask?.title}</>}
+          : ask
+            ? <><b className="text-warn-text">{t("منتظر تأیید شما")}</b>{" · "}{t("گام {n}", { n: num(s.stepIndex + 1) })}{" · "}{s.currentTask?.title}</>
+            : <><b>{t("گام {n} از {m}", { n: num(s.stepIndex + 1), m: num(s.steps) })}</b>{" · "}{s.paused ? t("مکث") : s.currentTask?.title}</>}
       </span>
       {!s.draft ? <bdi className="ltr shrink-0 text-xs tabular-nums text-muted-foreground">{s.subsTotal ? `${num(s.subsDone)}/${num(s.subsTotal)}` : `${num(s.stepsDone)}/${num(s.steps)}`}</bdi> : null}
       <ChevronDown className="size-4 shrink-0 text-muted-foreground" />

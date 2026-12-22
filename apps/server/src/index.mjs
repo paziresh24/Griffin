@@ -3665,7 +3665,7 @@ const runner = createRunner({
     if (kindOf(runModel(chat).provider) === PROVIDER_OPENAI || kindOf(runModel(chat).provider) === PROVIDER_OPENCODE) filtered[TODO_TOOL] = todoWriteTool({ store, chatId: chat.id });
     if (agent === DEFAULT_AGENT && access.asOwner) filtered.inbox_list = inboxTool({ store, asks });
     // The chat's plan (chat-plan.mjs): a live tracker in his own chats; a draft he approves only in plan mode.
-    if (offersPlan(chat, { rootCaller, unattended })) filtered[PLAN_TOOL] = chatPlanTool({ store, chatId: chat.id, planMode: () => store.getChat(chat.id)?.mode === "plan" });
+    if (offersPlan(chat, { rootCaller, unattended })) filtered[PLAN_TOOL] = chatPlanTool({ store, chatId: chat.id, planMode: () => store.getChat(chat.id)?.mode === "plan", notify: ({ text }) => Promise.all([push.notify("notify", store.getChat(chat.id), { summary: text }), integrations.notifyOwner(text, chat.id)]) });
     filtered.later = laterTool({ store, chatId: chat.id });
     // Skills for every engine (skills.mjs): the owner's own Claude skills only in his chains, the bundled ones everywhere.
     // His installed skills: all of them in his own chains; in a member's own chain the ones shared with their role
@@ -6648,6 +6648,7 @@ const app = createApp({
     chatPlanRoutes(api, {
       store,
       asks,
+      isActive: (chatId) => runner.isActive(chatId),
       send: (chatId, text, intent = null) => runner.send(chatId, { text, from: { kind: "owner_web" }, intent: runner.isActive(chatId) ? intent || "queue" : "send" }),
       setMode: (chatId, mode) => {
         store.updateChat(chatId, { mode });
