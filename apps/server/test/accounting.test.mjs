@@ -267,15 +267,23 @@ test("a report carries what each account spent on each model and per day, and th
 
 test("pricing: model aliases and list prices; cache reads are priced, not ignored", async () => {
   const { priceOf, costOf } = await import("../src/pricing.mjs");
-  assert.equal(priceOf("opus").label, "Opus 5.5");
+  // A bare alias is priced and named as the model it runs today (claude-catalog.json, which the
+  // daily SDK bump moves: «Opus 5.6» today).
+  const { resolveModel, versionLabel } = await import("../src/providers/claude.mjs");
+  assert.equal(priceOf("opus").label, versionLabel("opus"));
+  assert.equal(priceOf("sonnet").label, versionLabel("sonnet"));
+  assert.equal(priceOf("opus").input, priceOf(resolveModel("opus")).input);
+  assert.equal(priceOf("claude-opus-5-5").label, "Opus 5.5");
   assert.equal(priceOf("claude-opus-5-5").input, 4);
-  assert.equal(priceOf("claude-sonnet-5").label, "Sonnet 5.5");
+  assert.equal(priceOf("claude-opus-5-6").input, 4);
+  assert.equal(priceOf("claude-sonnet-5-6").output, 10);
+  assert.equal(priceOf("claude-sonnet-5").label, "Sonnet 5");
   assert.equal(priceOf("claude-haiku-5-5").output, 0.5);
   assert.equal(priceOf("claude-sonnet-4-6").input, 3);
-  assert.equal(priceOf("opus[1m]").label, "Opus 5.5");
+  assert.equal(priceOf("opus[1m]").label, versionLabel("opus"));
   assert.equal(priceOf("glm-4.6"), null);
   assert.equal(priceOf("opus").weight, 2);
-  // 1M of each part on Opus 5.5: 4 + 20 + 5 (write = 1.25x input) + 0.2
+  // 1M of each part on Opus 5.5+: 4 + 20 + 5 (write = 1.25x input) + 0.2
   assert.equal(costOf({ input: 1e6, output: 1e6, cacheWrite: 1e6, cacheRead: 1e6 }, "opus"), 29.2);
   assert.equal(costOf({ input: 1e6 }, "glm-4.6"), 0);
 });

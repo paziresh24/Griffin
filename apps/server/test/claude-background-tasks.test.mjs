@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { createClaudeProvider } from "../src/providers/claude.mjs";
+import { createClaudeProvider, resolveModel } from "../src/providers/claude.mjs";
 import { openStore } from "../src/db.mjs";
 import { createRunner, BG_TASKS_KEY } from "../src/runner.mjs";
 
@@ -303,7 +303,7 @@ test("on: a send with another model or mode is not answered by the kept process 
   await (await agent.send("سلام", { model: { id: "sonnet" } })).wait();
   await (await agent.send("ادامه", { model: { id: "opus" }, mode: "plan" })).wait();
   assert.equal(fake.processes.length, 2, "no task ran: a fresh process with the new settings");
-  assert.equal(fake.processes[1].options.model, "claude-opus-5-5");
+  assert.equal(fake.processes[1].options.model, resolveModel("opus"));
   assert.equal(fake.processes[1].options.permissionMode, "plan");
   agent.close();
 });

@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { createClaudeProvider, PROMPT_TOO_LONG } from "../src/providers/claude.mjs";
+import { createClaudeProvider, PROMPT_TOO_LONG, resolveModel } from "../src/providers/claude.mjs";
 import { isCreditError } from "../src/engine-state.mjs";
 import { createProviders, setAccounts } from "../src/providers/index.mjs";
 import { CLAUDE_ENDPOINTS, endpointChatBase, endpointOf, endpointModel, endpointSettings } from "../src/providers/claude-endpoint.mjs";
@@ -117,7 +117,7 @@ test("a plain Claude account is unchanged: its own login, no endpoint, Claude id
   const provider = createClaudeProvider({ apiKey: "sk-ant-api-test", queryImpl: fake.queryImpl });
   await runOnce(provider, { model: { id: "opus" }, effort: "high" });
   const o = fake.calls[0];
-  assert.equal(o.model, "claude-opus-5-5");
+  assert.equal(o.model, resolveModel("opus"));
   assert.equal(o.effort, "high");
   assert.equal(o.env.ANTHROPIC_API_KEY, "sk-ant-api-test");
   assert.notEqual(o.env.ANTHROPIC_BASE_URL, "https://api.z.ai/api/anthropic");

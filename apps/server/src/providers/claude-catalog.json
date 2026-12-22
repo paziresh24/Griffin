@@ -1,0 +1,82 @@
+{
+  "sdk": "0.3.354",
+  "aliases": {
+    "fable": "claude-fable-5-2",
+    "haiku": "claude-haiku-5-5",
+    "opus": "claude-opus-5-6",
+    "sonnet": "claude-sonnet-5-6"
+  },
+  "models": {
+    "claude-fable-5": {
+      "defaultEffort": "high"
+    },
+    "claude-fable-5-1": {
+      "defaultEffort": "high"
+    },
+    "claude-fable-5-2": {
+      "contextWindow": 1000000,
+      "defaultEffort": "medium",
+      "efforts": [
+        "low",
+        "medium",
+        "high",
+        "xhigh",
+        "max"
+      ]
+    },
+    "claude-haiku-5-5": {
+      "contextWindow": 1000000,
+      "defaultEffort": "medium",
+      "efforts": [
+        "low",
+        "medium",
+        "high",
+        "xhigh",
+        "max"
+      ]
+    },
+    "claude-mythos-5-1": {
+      "defaultEffort": "high"
+    },
+    "claude-opus-4-7": {
+      "defaultEffort": "xhigh"
+    },
+    "claude-opus-4-8": {
+      "defaultEffort": "high"
+    },
+    "claude-opus-5": {
+      "defaultEffort": "high"
+    },
+    "claude-opus-5-5": {
+      "defaultEffort": "medium"
+    },
+    "claude-opus-5-6": {
+      "contextWindow": 1000000,
+      "defaultEffort": "medium",
+      "efforts": [
+        "low",
+        "medium",
+        "high",
+        "xhigh",
+        "max"
+      ]
+    },
+    "claude-sonnet-5": {
+      "defaultEffort": "high"
+    },
+    "claude-sonnet-5-5": {
+      "defaultEffort": "medium"
+    },
+    "claude-sonnet-5-6": {
+      "contextWindow": 1000000,
+      "defaultEffort": "medium",
+      "efforts": [
+        "low",
+        "medium",
+        "high",
+        "xhigh",
+        "max"
+      ]
+    }
+  }
+}
