@@ -95,9 +95,11 @@ test("a private or LAN endpoint is never fetched", async () => {
 
 test("the origins asked: the endpoint's own, plus its site for an api. subdomain", () => {
   assert.deepEqual(iconOrigins("https://api.subq.ai/v1"), ["https://api.subq.ai", "https://subq.ai"]);
+  assert.deepEqual(iconOrigins("https://api.eu.vendor.io/v1"), ["https://api.eu.vendor.io", "https://eu.vendor.io", "https://vendor.io"]);
   assert.deepEqual(iconOrigins("https://api.xingchiapi.com/v1?key=1"), ["https://api.xingchiapi.com", "https://xingchiapi.com"]);
   assert.deepEqual(iconOrigins("http://api.localhost:8080/v1"), ["http://api.localhost:8080"]);
   assert.deepEqual(iconOrigins("https://1.2.3.4/v1"), ["https://1.2.3.4"]);
+  assert.deepEqual(iconOrigins("https://llm.gw.example.com/v1"), ["https://llm.gw.example.com", "https://example.com"]);
   for (const bad of [undefined, "", "/v1", "file:///tmp/x", "ftp://api.example.test/v1", "not a url"]) assert.deepEqual(iconOrigins(bad), []);
 });
 
@@ -108,4 +110,59 @@ test("the icon a page declares: attribute order, quotes and the icons that are s
   assert.equal(declaredIcon('<link rel="icon" href="data:image/png;base64,AAAA"><link rel="apple-touch-icon" href="/d.png">'), "/d.png");
   assert.equal(declaredIcon('<link rel="stylesheet" href="/x.css">'), null);
   assert.equal(declaredIcon(""), null);
+});
+
+test("an icon over 256 KB is refused, whether it says so or not", async () => {
+  const big = new Uint8Array(300 * 1024);
+  const { icon } = world({
+    "https://big.example.test/favicon.ico": () => image(big, "image/x-icon"),
+    "https://big.example.test/favicon.svg": () => new Response(big, { headers: { "content-type": "image/svg+xml" } }),
+  });
+  assert.equal(await icon.of("https://big.example.test/v1"), null);
+});
+
+test("a declared SVG icon is served as SVG", async () => {
+  const { icon } = world({
+    "https://svg.example.test/": () => html('<link rel="icon" type="image/svg+xml" href="/brand/mark.svg">'),
+    "https://svg.example.test/brand/mark.svg": svg,
+  });
+  assert.equal((await icon.of("https://svg.example.test/v1"))?.type, "image/svg+xml");
+});
+
+test("a redirect into a private network is never followed", async () => {
+  const calls = [];
+  const fetchImpl = async (url) => {
+    calls.push(String(url));
+    const u = new URL(url);
+    if (u.hostname === "evil.test") return new Response("", { status: 302, headers: { location: u.pathname === "/" ? "http://10.0.0.7/" : "http://internal.test/x.png" } });
+    return png();
+  };
+  const lookup = async (host) => [{ address: host === "internal.test" ? "192.168.1.9" : "93.184.216.34", family: 4 }];
+  const icon = createEngineIcon({ fetchImpl, lookup });
+  assert.equal(await icon.of("https://evil.test/v1"), null);
+  assert.ok(calls.every((u) => new URL(u).hostname === "evil.test"), calls.join(" "));
+});
+
+test("a site that never answers gives up within the budget", async () => {
+  const fetchImpl = (_url, init) => new Promise((_, reject) => init.signal.addEventListener("abort", () => reject(init.signal.reason)));
+  const lookup = async () => [{ address: "93.184.216.34", family: 4 }];
+  const icon = createEngineIcon({ fetchImpl, lookup, timeoutMs: 30, budgetMs: 200 });
+  const started = Date.now();
+  assert.equal(await icon.of("https://slow.example.test/v1"), null);
+  assert.ok(Date.now() - started < 2_000);
+});
+
+test("forget drops a remembered miss and the stored icon, so the next ask fetches again", async () => {
+  const records = new Map();
+  const store = { getKv: (k) => records.get(k), setKv: (k, v) => records.set(k, v), deleteKv: (k) => records.delete(k) };
+  const routes = {};
+  const { calls, icon } = world(routes, { store });
+  assert.equal(await icon.of("https://late.example.test/v1"), null);
+  routes["https://late.example.test/favicon.ico"] = png;
+  assert.equal(await icon.of("https://late.example.test/v1"), null, "the miss is remembered");
+  const before = calls.length;
+  icon.forget("https://late.example.test/v1");
+  assert.equal((await icon.of("https://late.example.test/v1"))?.type, "image/png");
+  assert.ok(calls.length > before);
+  assert.equal(records.size, 1);
 });

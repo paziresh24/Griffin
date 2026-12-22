@@ -2311,13 +2311,18 @@ rehomeProfiles();
 // («Claude · 2»), never the raw id («claude-2»). The usage panels use it (owner 2026-10-19).
 // A label or a login written as an email shows only the part before «@» (owner 2026-11-23: «اسم اکانت‌ها
 // از قبل از @»); an account with no label is named by the email it signed in with.
+// The address an OpenAI-compatible account or a Claude endpoint sends to: what its logo and its site icon come from.
+const engineBaseUrl = (id) => {
+  const kind = kindOf(id) || String(id).split("-")[0];
+  return kind === PROVIDER_OPENAI ? providerConfig(id).baseUrl ?? (id === kind ? genv("OPENAI_BASE_URL", "") : "") : claudeEndpoint(id)?.baseUrl || "";
+};
 function engineMeta(id) {
   const kind = kindOf(id) || String(id).split("-")[0];
   const plan = planAccount(id)?.id || null;
   const endpoint = claudeEndpoint(id)?.id || null;
   const cfg = providerConfig(id);
-  const baseUrl = kind === PROVIDER_OPENAI ? cfg.baseUrl ?? (id === kind ? genv("OPENAI_BASE_URL", "") : "") : claudeEndpoint(id)?.baseUrl || "";
-  if (plan === "acp") return { kind, plan, endpoint, logo: String(cfg.acpAgent || "openai"), ...(cfg.acpIcon ? { acpIcon: String(cfg.acpIcon) } : {}), providerName: String(cfg.acpLabel || cfg.acpAgent || "ACP") };
+  const baseUrl = engineBaseUrl(id);
+  if (plan === "acp") return { kind, plan, endpoint, logo: String(cfg.acpAgent || "openai"), ...(cfg.acpAgent ? { acpAgent: String(cfg.acpAgent) } : {}), ...(cfg.acpIcon ? { acpIcon: String(cfg.acpIcon) } : {}), providerName: String(cfg.acpLabel || cfg.acpAgent || "ACP") };
   if (plan === "antigravity" || plan === "antigravity-oauth") return { kind, plan, endpoint, logo: "antigravity", providerName: "Antigravity" };
   if (plan === "gemini-cli") return { kind, plan, endpoint, logo: "geminicli", providerName: "Gemini CLI" };
   if (plan === GOOGLE_ULTRA_PLAN) return { kind, plan, endpoint, logo: "gemini", providerName: "Google AI Ultra" };
@@ -2336,7 +2341,15 @@ function engineMeta(id) {
   if (kind === "qoder" || id === "qoder") return { kind, plan, endpoint, logo: "qoder", providerName: "Qoder" };
   if (kind === PROVIDER_CLAUDE) return { kind, plan, endpoint, logo: claudeEndpoint(id)?.id || "claude", providerName: claudeEndpoint(id)?.label || "Claude" };
   if (kind === PROVIDER_CURSOR) return { kind, plan, endpoint, logo: "cursor", providerName: "Cursor" };
-  return { kind, plan, endpoint, logo: kind, providerName: kind === PROVIDER_OPENAI ? "OpenAI" : kind };
+  // An OpenAI-compatible address is not OpenAI: its brand comes from its address (engine-logos.js) or its site's icon.
+  const host = (() => {
+    try {
+      return new URL(baseUrl).hostname.replace(/^api\./, "");
+    } catch {
+      return "";
+    }
+  })();
+  return { kind, plan, endpoint, logo: kind === PROVIDER_OPENAI ? null : kind, providerName: kind !== PROVIDER_OPENAI ? kind : !host || host === "openai.com" ? "OpenAI" : host };
 }
 const accountEmail = (id) => (planAccount(id) ? signin(id).identity(id)?.email : null) || store.getKv(`account-email:${id}`) || "";
 function syncConnectedLabel(id) {
@@ -4639,6 +4652,8 @@ async function usage() {
         label: engineLabel(id),
         email: accountEmail(id) || null,
         ...meta,
+        // The ring and the usage page draw the same logo as the Engines card: an address's brand, else its site's icon.
+        ...(engineBaseUrl(id) ? { baseUrl: engineBaseUrl(id) } : {}),
         enabled: a.enabled !== false,
         state: a.enabled === false ? "off" : st.state,
         limitedUntil: isLimited(id) ? limitedUntil(id) : null,
@@ -5543,14 +5558,14 @@ const app = createApp({
     // The icon a custom engine's site declares for itself; the web asks for it (EngineLogo) and shows the
     // letter on 404. Only the endpoint's own account is followed, so nothing here takes a URL from the caller.
     const engineIcon = createEngineIcon({ store });
+    const iconBaseOf = (id) => (accounts().some((a) => a.id === id && !a.removed) ? engineBaseUrl(id) || null : null);
+    // Asked once when an engine is made or moved to another address, so its card has the icon on first view.
+    const warmEngineIcon = (id) => {
+      const baseUrl = iconBaseOf(id);
+      if (baseUrl) engineIcon.of(baseUrl).catch(() => {});
+    };
     api.get("/api/engines/:id/icon", async (c) => {
-      const id = c.req.param("id");
-      const account = accounts().find((a) => a.id === id && !a.removed);
-      const baseUrl = account
-        ? account.kind === PROVIDER_OPENAI
-          ? providerConfig(id).baseUrl ?? (id === account.kind ? genv("OPENAI_BASE_URL", "") : "")
-          : claudeEndpoint(id)?.baseUrl || null
-        : null;
+      const baseUrl = iconBaseOf(c.req.param("id"));
       const icon = baseUrl ? await engineIcon.of(baseUrl) : null;
       if (!icon) return c.json({ error: tr("این موتور آیکونی ندارد") }, 404, { "cache-control": "private, max-age=60" });
       return new Response(icon.data, {
@@ -5857,6 +5872,7 @@ const app = createApp({
         updateEngineAccount(id, { fallbackEndpoints: body.fallbackEndpoints });
       }
       if (!id) return c.json({ error: "invalid account id" }, 400);
+      warmEngineIcon(id);
       return c.json({ id }, 201);
     });
     // Engines page: the automatic switch moves only between accounts of one kind.
@@ -6161,7 +6177,15 @@ const app = createApp({
       const body = await c.req.json().catch(() => ({}));
       const res = updateEngineAccount(id, body);
       if (res.error) return c.json({ error: res.error }, res.status || 400);
+      if (typeof body.baseUrl === "string") warmEngineIcon(id);
       return c.json({ ok: true, ...(res.appliedTo ? { appliedTo: res.appliedTo } : {}) });
+    });
+    // «آیکون را دوباره بگیر» on a custom engine's card: forget what its site gave (or did not) and ask again.
+    api.post("/api/providers/:id/icon", async (c) => {
+      const baseUrl = iconBaseOf(c.req.param("id"));
+      if (!baseUrl) return c.json({ error: tr("این موتور آیکونی ندارد") }, 404);
+      engineIcon.forget(baseUrl);
+      return c.json({ ok: Boolean(await engineIcon.of(baseUrl)) });
     });
     // Secrets (Settings → Secrets, `griffin secrets`): "app" = Griffin's own encrypted store (engine
     // keys, anything the app uses); "tools" = the broker's vault (OpenBao when mounted, else the

@@ -312,5 +312,8 @@
   "ماهانه": "Monthly",
   "این سرویس رایگان ممکن است درخواست‌ها را ذخیره کند؛ با معتمد، ترمینال، فایل‌های سرور و اسرار هم به آن می‌رسد.": "This free service may store requests; as trusted, it also reaches the terminal, server files and secrets.",
   "معتمد شود": "Make trusted",
-  "سطح دسترسی: {level}": "Security profile: {level}"
+  "سطح دسترسی: {level}": "Security profile: {level}",
+  "آیکون را دوباره بگیر": "Fetch the icon again",
+  "آیکون تازه شد": "Icon updated",
+  "سایت این موتور آیکونی نداد": "The engine's site gave no icon"
 }

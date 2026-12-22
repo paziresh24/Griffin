@@ -5,7 +5,7 @@ import fs from "node:fs";
 import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
-import { ACP_LOGO, ENGINE_LOGOS, engineLogoId } from "../src/engine-logos.js";
+import { ACP_LOGO, ENGINE_LOGOS, engineIconSrc, engineLogoId } from "../src/engine-logos.js";
 
 const root = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "..", "..");
 const read = (p) => fs.readFileSync(path.join(root, p), "utf8");
@@ -33,6 +33,35 @@ test("Google AI Ultra wears Google's Gemini mark, Gemini CLI keeps its own", () 
 });
 
 test("sized color SVGs in EngineLogo never emit duplicate width/height XML attributes", () => {
-  const src = read("apps/web/src/components/EngineLogo.jsx");
+  const src = read("apps/web/src/engine-logos.js");
   assert.match(src, /replace\(\/\\s\(\?:width\|height\)="\[\^"\]\*"\/g/);
+});
+
+// Owner 2026-12-22: «هیچ موتور و پروایدری نشه اصلا که آیکون نداشته باشه». Built-ins wear a mark; an API gateway without
+// one here asks its own site for its icon (engineIconSrc → /api/engines/:id/icon).
+test("every preset the server ships wears a mark or asks its site for an icon, never OpenAI's mark by default", () => {
+  const src = read("apps/server/src/index.mjs");
+  const block = src.slice(src.indexOf("const OPENAI_PRESETS = ["), src.indexOf("\n];", src.indexOf("const OPENAI_PRESETS = [")));
+  const presets = [...block.matchAll(/^\s+(?:\{ )?id: ("[a-z0-9-]+"|[A-Z0-9_]+),[^]*?baseUrl: ("[^"]+"|geminiWebBaseUrl\([^)]*\))/gm)].map((m) => ({ id: m[1].startsWith('"') ? JSON.parse(m[1]) : null, raw: m[1], baseUrl: m[2].startsWith('"') ? JSON.parse(m[2]) : "http://127.0.0.1:4990/v1" }));
+  const webPresets = { GEMINI_WEB_PRESET: "gemini-web", GEMINI_WEB2API_PRESET: "gemini-web2api", GEMINI_WEB3_PRESET: "gemini-web3" };
+  assert.ok(presets.length >= 18, `found ${presets.length} presets`);
+  const blank = [];
+  for (const p of presets) {
+    const preset = p.id || webPresets[p.raw];
+    const account = { id: `openai-${preset}`, kind: "openai", preset, baseUrl: p.baseUrl };
+    const mark = engineLogoId(account);
+    const local = /127\.0\.0\.1|localhost|host\.docker\.internal/.test(p.baseUrl);
+    if (mark ? !Object.hasOwn(ENGINE_LOGOS, mark) : local || !engineIconSrc(account)) blank.push(preset);
+  }
+  assert.deepEqual(blank, []);
+});
+
+test("GET /api/usage rows (logo = the ACP agent, the claude endpoint, no OpenAI default) map to real marks", () => {
+  assert.equal(engineLogoId({ id: "openai-kimicode", kind: "openai", plan: "acp", logo: "kimi-code" }), "kimi");
+  for (const [agent, mark] of Object.entries(ACP_LOGO)) assert.equal(engineLogoId({ kind: "openai", plan: "acp", logo: agent }), mark, agent);
+  assert.equal(engineLogoId({ kind: "openai", logo: null, baseUrl: "https://api.subq.ai/v1" }), null);
+  assert.equal(engineIconSrc({ id: "openai-subq", kind: "openai", logo: null, baseUrl: "https://api.subq.ai/v1" }), "/api/engines/openai-subq/icon");
+  assert.equal(engineLogoId({ kind: "openai", preset: "opencode-go", baseUrl: "https://opencode.ai/inference/go/v1" }), "opencode");
+  assert.equal(engineLogoId({ kind: "claude", endpoint: "synthetic", logo: "synthetic" }), "synthetic");
+  for (const kind of ["claude", "cursor", "opencode", "qoder"]) assert.ok(Object.hasOwn(ENGINE_LOGOS, engineLogoId({ id: kind, kind })), kind);
 });

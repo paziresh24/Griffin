@@ -46,5 +46,9 @@
   "مصرف {engine}: {n}٪": "{engine} usage: {n}%",
   "این موتور سهمیهٔ پلن گزارش نمی‌دهد.": "This engine does not report plan limits.",
   "مصرف موتورها": "Engine usage",
-  "یک موتور ورود دوباره می‌خواهد": "An engine needs signing in again"
+  "یک موتور ورود دوباره می‌خواهد": "An engine needs signing in again",
+  "موتورهای دیگر ({n})": "Other engines ({n})",
+  "سهمیه خوانده نشد": "Could not read the quota",
+  "{n} موتور ورود می‌خواهد": "{n} need signing in",
+  "از موقعیت این سرور، سهمیهٔ این حساب در Antigravity خوانده نمی‌شود": "From this server's location, Antigravity does not give this account's quota"
 }

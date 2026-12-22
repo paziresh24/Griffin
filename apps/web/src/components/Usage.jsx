@@ -40,7 +40,7 @@ function barTone(p) {
 }
 
 function ProviderQuotaCard({ p, zaiExtra }) {
-  const logo = engineLogoId(p) || p.logo || p.kind;
+  const logo = engineLogoId(p);
   const st = statusBadge(p);
   const windows = quotaWindows(p);
   const showZaiCalls = logo === "zai" && zaiExtra?.ok && zaiExtra.remainingCalls != null;
@@ -50,7 +50,7 @@ function ProviderQuotaCard({ p, zaiExtra }) {
       <div className="flex items-start justify-between gap-2">
         <div className="flex min-w-0 items-center gap-2.5">
           <div className="flex size-8 shrink-0 items-center justify-center rounded-xl border bg-muted/40">
-            <EngineLogo id={logo} iconSrc={engineIconSrc(p)} className="size-4.5" bare />
+            <EngineLogo id={logo} iconSrc={engineIconSrc(p)} name={p.label || p.id} className="size-4.5" bare />
           </div>
           <div className="min-w-0">
             <div className="flex flex-wrap items-center gap-1.5">
@@ -254,7 +254,7 @@ export function UsageBadge({ open: alwaysOpen = false } = {}) {
             <div key={p.id} className="space-y-1.5 rounded-xl border border-border/60 bg-background/50 p-2">
               <div className="flex items-center justify-between gap-2">
                 <span className="flex min-w-0 items-center gap-1.5">
-                  <EngineLogo id={engineLogoId(p) || p.logo || p.kind} iconSrc={engineIconSrc(p)} className="size-3.5 shrink-0" bare />
+                  <EngineLogo id={engineLogoId(p)} iconSrc={engineIconSrc(p)} name={p.label || p.id} className="size-3.5 shrink-0" bare />
                   <span className="truncate font-semibold">{p.label || p.id}</span>
                 </span>
                 {p.providerName && <span className="rounded bg-muted px-1.5 py-0.5 text-[10px] text-muted-foreground">{p.providerName}</span>}

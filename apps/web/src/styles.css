@@ -522,11 +522,12 @@ body {
 .kc-ring-dot { position: absolute; top: 0; right: 0; width: 8px; height: 8px; border-radius: 50%; background: var(--bad); box-shadow: 0 0 0 2px var(--card); }
 .kc-ring-dial { position: relative; display: block; width: 24px; height: 24px; }
 .kc-ring-dial > svg { display: block; width: 100%; height: 100%; transform: rotate(-90deg); fill: none; stroke-width: 2; }
-.kc-ring-dial circle { stroke: var(--line-strong); transition: stroke-dasharray 400ms cubic-bezier(0.2, 0, 0, 1); }
-.kc-ring-dial circle[data-fill] { stroke: var(--meter-fill); stroke-linecap: round; }
+.kc-ring-dial > svg circle { stroke: var(--line-strong); transition: stroke-dasharray 400ms cubic-bezier(0.2, 0, 0, 1); }
+.kc-ring-dial > svg circle[data-fill] { stroke: var(--meter-fill); stroke-linecap: round; }
 .kc-ring[data-level="warn"] circle[data-fill] { stroke: var(--warn-text); }
 .kc-ring[data-level="bad"] circle[data-fill] { stroke: var(--bad); }
-.kc-ring-center { position: absolute; inset: 5.5px; display: flex; color: var(--foreground); }
+/* An even 14 px box on whole pixels of the 24 px dial: its mark never lands on a half pixel. */
+.kc-ring-center { position: absolute; inset: 5px; display: grid; place-items: center; color: var(--foreground); }
 .kc-ring-badge { white-space: nowrap; }
 @media (pointer: coarse) {
   .kc-ctx, .kc-ring { min-height: 44px; min-width: 44px; justify-content: center; }
@@ -584,7 +585,19 @@ body {
 .kc-win[data-level="bad"] .kc-win-pct { color: var(--bad-text); }
 .kc-win-reset { font-size: 11px; color: var(--muted-foreground); white-space: nowrap; }
 .kc-eng-trouble { display: flex; align-items: center; gap: 8px; min-height: 28px; font-size: 12px; color: var(--bad-text); }
-.kc-pop-foot { display: flex; align-items: center; justify-content: space-between; gap: 4px; margin-top: 4px; padding: 4px 4px 0; border-top: 1px solid var(--border); }
+/* A plan that could not be read: the fact, then the engine's own reason (two lines at most, the rest in its title). */
+.kc-eng-error { display: grid; gap: 2px; font-size: 12px; color: var(--warn-text); }
+.kc-eng-why { display: -webkit-box; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 2; font-size: 11px; line-height: 1.45; color: var(--muted-foreground); }
+/* «موتورهای دیگر (N)»: the other engines, folded until asked for. */
+.kc-others { display: flex; width: 100%; align-items: center; justify-content: space-between; gap: 8px; min-height: 32px; padding: 0 8px; border-top: 1px solid var(--border); border-radius: 0; font-size: 12px; color: var(--muted-foreground); }
+.kc-others:hover { color: var(--foreground); background: var(--muted); }
+.kc-others-alert { display: inline-flex; flex: 1; align-items: center; gap: 4px; color: var(--bad-text); }
+/* Inside the ring a lettermark drops its own circle: the dial is the circle. */
+.kc-ring-center [data-lettermark] circle { display: none; }
+.kc-others svg { transition: transform 200ms cubic-bezier(0.2, 0, 0, 1); }
+.kc-others svg[data-open] { transform: rotate(180deg); }
+/* Stays in view at the panel's bottom while a long list scrolls under it. */
+.kc-pop-foot { position: sticky; inset-block-end: -8px; display: flex; align-items: center; justify-content: space-between; gap: 4px; margin: 4px 0 -8px; padding: 4px 4px 8px; border-top: 1px solid var(--border); background: var(--card); }
 .kc-link { display: inline-flex; align-items: center; gap: 4px; min-height: 32px; padding: 0 8px; border-radius: var(--r-sm); font-size: 12px; color: var(--muted-foreground); }
 .kc-link:hover { background: var(--muted); color: var(--foreground); }
 .kc-eng-trouble .kc-link { color: var(--foreground); text-decoration: underline; text-underline-offset: 4px; }
@@ -592,6 +605,7 @@ body {
 .kc-iconbtn:hover { background: var(--muted); color: var(--foreground); }
 @media (pointer: coarse) {
   .kc-link, .kc-iconbtn, .kc-ctx-btn { min-height: 44px; min-width: 44px; justify-content: center; }
+  .kc-others { min-height: 44px; }
 }
 
 /* Effort panel (Controls.jsx EffortPanel), as in Claude: a quiet track that fills up to a white
@@ -680,7 +694,7 @@ body {
   .press, .pop, .pop[data-state="closed"], .overlay, .overlay[data-state="closed"], .msg-in, .g-send-state, .row-in, .g-banner-in, .g-page-in { animation: none; transition: none; }
   .composer-box textarea { transition: none; }
   .effort-thumb { transition: none; }
-  .kc-ctx-mini > i, .kc-ring-dial circle { transition: none; }
+  .kc-ctx-mini > i, .kc-ring-dial circle, .kc-others svg { transition: none; }
 }
 
 /* Every composer/assistant-ui button gets the same feel without touching each one. */
