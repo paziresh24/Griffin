@@ -66,3 +66,52 @@ test("planLoad: a 5-hour window below 70% does not count against the week", () =
   assert.equal(planLoad(raw(35, 7), NOW), 7);
   assert.equal(planLoad(raw(85, 7), NOW), 85);
 });
+
+test("a failed read says why and keeps the last good rows; a later read with an early reset replaces the 100%", async () => {
+  let t = NOW;
+  let answer = { subscription_type: "team", rate_limits_available: true, rate_limits: { seven_day: { utilization: 100, resets_at: later } } };
+  const loads = createAccountLoads({ ids: () => ["a"], fetchUsage: async () => answer, runLoad: () => null, now: () => t, sleep: async () => {}, log: () => {} });
+  answer = { subscription_type: "team", rate_limits_available: true, rate_limits: null };
+  await loads.refreshOne("a");
+  assert.deepEqual(loads.usageOf("a").rows, []);
+  assert.match(loads.usageOf("a").error, /could not read/);
+  answer = { subscription_type: "team", rate_limits_available: true, rate_limits: { seven_day: { utilization: 100, resets_at: later } } };
+  await loads.refreshOne("a");
+  assert.equal(loads.usageOf("a").rows[0].percent, 100);
+  answer = { subscription_type: "team", rate_limits_available: true, rate_limits: null };
+  t += 60_000;
+  await loads.refreshOne("a");
+  assert.equal(loads.usageOf("a").rows[0].percent, 100, "a failed read does not blank the card");
+  // Anthropic resets the week early: the next read shows it although resetsAt is still ahead.
+  answer = { subscription_type: "team", rate_limits_available: true, rate_limits: { seven_day: { utilization: 0, resets_at: "2026-11-11T08:00:00Z" } } };
+  t += 60_000;
+  await loads.refreshOne("a");
+  assert.equal(loads.usageOf("a").rows[0].percent, 0);
+  assert.equal(loads.usageOf("a").source, "plan");
+});
+
+test("run-reported windows (the read's fallback) keep the run's time, not the read's", async () => {
+  const seen = "2026-11-04T07:30:00.000Z";
+  const loads = createAccountLoads({ ids: () => ["a"], fetchUsage: async () => ({ subscription_type: "team", rate_limits: { seven_day: { utilization: 40, resets_at: later } }, seen_at: seen }), runLoad: () => null, now: () => NOW, sleep: async () => {}, log: () => {} });
+  await loads.refreshOne("a");
+  assert.equal(loads.usageOf("a").updatedAt, Date.parse(seen));
+  assert.equal(loads.usageOf("a").source, "run");
+});
+
+test("ensure: reads an unknown account once per period, and a limited one again when its reading is old", async () => {
+  let t = NOW;
+  let reads = 0;
+  const loads = createAccountLoads({ ids: () => [], fetchUsage: async () => (reads++, raw(10, 100)), runLoad: () => null, now: () => t, refreshMs: 60_000, sleep: async () => {}, log: () => {} });
+  loads.ensure("a");
+  await new Promise((r) => setImmediate(r));
+  assert.equal(reads, 1);
+  loads.ensure("a");
+  loads.ensure("a", { limited: true });
+  assert.equal(reads, 1, "known and fresh: no read");
+  t += 61_000;
+  loads.ensure("a");
+  assert.equal(reads, 1, "known, not limited: the reading stands");
+  loads.ensure("a", { limited: true });
+  await new Promise((r) => setImmediate(r));
+  assert.equal(reads, 2, "limited and old: read again");
+});

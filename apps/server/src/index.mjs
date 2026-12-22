@@ -1988,7 +1988,8 @@ function balancedCandidates(chat) {
 // How full each plain Claude account is (account-load.mjs): its last run's windows, or a plan reading
 // every 15 minutes (no tokens), whichever is newer — so a restart does not leave every account unknown.
 const accountLoads = createAccountLoads({
-  ids: () => accounts().filter((a) => plainClaude(a.id) && usableAccount(a.id)).map((a) => a.id),
+  // A limited account too: its reading is how an early reset (or a spent reset card) shows before the old resetsAt.
+  ids: () => accounts().filter((a) => plainClaude(a.id) && ["ok", "limited"].includes(stateOf(a.id).state)).map((a) => a.id),
   fetchUsage: (id) => providers[id]?.planUsage?.() ?? null,
   runLoad: (id) => accountLoad(providers[id]?.lastWindows?.()),
   runAt: (id) => providers[id]?.lastWindowsAt?.() || 0,
@@ -2509,6 +2510,8 @@ async function buildProvidersPayload({ includeModels = true } = {}) {
       // Antigravity: the last `agy -p "/usage"` reading (15-minute poll, «تازه‌سازی»), never a fresh call from here.
       // Every other engine: its last plan reading (readPlanUsage), else for a subscription what this install itself counted.
       const card = plainClaude(id) || planAccount(id)?.id === "antigravity" ? null : planUsageCard(id);
+      const claudeState = plainClaude(id) && account.enabled ? stateOf(id).state : null;
+      if (claudeState === "ok" || claudeState === "limited") accountLoads.ensure(id, { limited: claudeState === "limited" });
       const usage = plainClaude(id)
         ? accountLoads.usageOf(id)
         : planAccount(id)?.id === "antigravity"
@@ -5510,7 +5513,8 @@ const app = createApp({
         return c.json({ usage: null });
       }
       await accountLoads.refreshOne(id);
-      return c.json({ usage: accountLoads.usageOf(id) });
+      const usage = accountLoads.usageOf(id);
+      return c.json(usage?.rows?.length ? { usage } : { usage: null, ...(usage?.error ? { error: usage.error } : {}) });
     });
     // A new engine account: a second Claude subscription, an OpenRouter key next to Z.ai, …
     // The official ACP registry: which agents can become an engine (id, name, version, licence, icon, repo, distribution).
@@ -5823,6 +5827,7 @@ const app = createApp({
         if (result.result === "reset") {
           clearEngineMarks(account);
           planLimits.invalidate();
+          accountLoads.refreshOne(account).catch(() => {});
           runner.resumeLimitedNow().catch(() => {});
           console.log(`[${account}] plan limit reset spent (${grantId}); cleared ${result.cleared.join(",") || "?"}`);
         }

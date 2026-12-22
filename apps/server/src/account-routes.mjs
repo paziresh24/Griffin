@@ -178,12 +178,16 @@ export function accountRoutes(api, { engines, signin, zaiAccount = null, zaiQuot
     c.header("cache-control", "no-store");
     return c.json(planLimits ? await planLimits() : { available: false, reason: "not configured" });
   });
-  // Claude's own limit resets (claude-resets.mjs), for the account whose limits the popover shows.
+  // Claude's own limit resets (claude-resets.mjs): of ?account= (an engine card), else the active account.
+  // undefined = the active one; a name that is not a Claude account is refused, never guessed.
+  const resetAccount = (id) => (id ? (known(id) ? id : null) : undefined);
   api.get("/api/usage/resets", async (c) => {
     c.header("cache-control", "no-store");
     if (!claudeResets) return c.json({ available: false, reason: "not configured" });
+    const account = resetAccount(c.req.query("account"));
+    if (account === null) return noAccount(c);
     try {
-      return c.json(await claudeResets.status());
+      return c.json(await claudeResets.status(account));
     } catch (e) {
       return c.json({ available: false, reason: plain(e) });
     }
@@ -193,8 +197,10 @@ export function accountRoutes(api, { engines, signin, zaiAccount = null, zaiQuot
     if (!claudeResets) return c.json({ error: "not configured" }, 503);
     const body = await c.req.json().catch(() => ({}));
     if (typeof body?.grantId !== "string" || !body.grantId) return c.json({ error: "invalid grantId" }, 400);
+    const account = resetAccount(typeof body.account === "string" ? body.account : "");
+    if (account === null) return noAccount(c);
     try {
-      const result = await claudeResets.claim(body.grantId);
+      const result = await claudeResets.claim(body.grantId, account);
       return c.json(result, result.result === "reset" ? 200 : 409);
     } catch (e) {
       return c.json({ error: "reset_failed", detail: plain(e) }, 502);

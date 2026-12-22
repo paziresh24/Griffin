@@ -170,3 +170,54 @@ test("plan: a run's unifiedWindows (0-1) read as percent rows when the SDK has n
   assert.equal(parsed.rows[0].resetsAt, new Date(1_800_000_000_000).toISOString());
   assert.equal(fromRunWindows(null), null);
 });
+
+// Recorded from Claude Code 2.1.322 (SDK 0.3.322) on a Team login, 2026-12-22: the same login read
+// twice a few minutes apart. First its usage endpoint did not answer, then it did.
+const TEAM_UNREAD = { session: { total_cost_usd: 0, model_usage: {} }, subscription_type: "team", rate_limits_available: true, rate_limits: null, behaviors: null };
+const TEAM_READ = {
+  subscription_type: "team",
+  rate_limits_available: true,
+  rate_limits: {
+    five_hour: { utilization: 0, utilization_precise: 0, resets_at: null, limit_dollars: null, locked_reason: null },
+    seven_day: { utilization: 100, utilization_precise: 100, resets_at: "2026-12-22T09:00:00+00:00", limit_dollars: null, locked_reason: null },
+    seven_day_opus: null,
+    seven_day_sonnet: null,
+    extra_usage: { is_enabled: false, utilization: null, currency: "USD", disabled_reason: "out_of_credits" },
+    limits: [
+      { kind: "session", group: "session", percent: 0, severity: "normal", resets_at: null, scope: null, is_active: false, percent_precise: 0 },
+      { kind: "weekly_all", group: "weekly", percent: 100, severity: "critical", resets_at: "2026-12-22T09:00:00+00:00", scope: null, is_active: true, percent_precise: 100 },
+      { kind: "weekly_scoped", group: "weekly", percent: 0, severity: "normal", resets_at: "2026-12-22T09:00:00+00:00", scope: { model: { id: null, display_name: "Fable" }, surface: null }, is_active: false, percent_precise: 0, scope_key: "fable" },
+    ],
+    model_scoped: [{ display_name: "Fable", utilization: 0, resets_at: "2026-12-22T09:00:00+00:00" }],
+  },
+  behaviors: null,
+};
+
+test("plan: a subscription whose limits Claude Code could not read is not «does not apply»", () => {
+  const p = parsePlanUsage(TEAM_UNREAD);
+  assert.equal(p.available, false);
+  assert.equal(p.plan, "team");
+  assert.match(p.reason, /could not read/);
+  assert.doesNotMatch(p.reason, /do not apply/);
+});
+
+test("plan: a Team login's weekly window at 100% with its reset", () => {
+  const p = parsePlanUsage(TEAM_READ);
+  assert.equal(p.available, true);
+  assert.equal(p.plan, "team");
+  assert.deepEqual(
+    p.rows.map((r) => [r.id, r.percent, r.resetsAt]),
+    [
+      ["five_hour", 0, null],
+      ["seven_day", 100, "2026-12-22T09:00:00.000Z"],
+      ["model:Fable", 0, "2026-12-22T09:00:00.000Z"],
+    ],
+  );
+  assert.equal(p.seenAt, undefined, "a fresh read carries no seenAt");
+});
+
+test("fromRunWindows: windows a run reported say when it reported them", () => {
+  const p = parsePlanUsage(fromRunWindows({ seven_day: { utilization: 1, resetsAt: 1_800_000_000 } }, "2026-12-22T05:00:00.000Z"));
+  assert.equal(p.seenAt, "2026-12-22T05:00:00.000Z");
+  assert.equal(p.rows[0].percent, 100);
+});

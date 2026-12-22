@@ -43,19 +43,37 @@ export function planLoad(raw, now = Date.now()) {
   let timer = null;
   let running = null;
 
+  const tried = new Map(); // id -> when ensure() last read it
   async function refreshOne(id) {
+    tried.set(id, now());
+    let reason;
     try {
       const raw = await fetchUsage(id);
       const parsed = parsePlanUsage(raw);
       const load = planLoad(raw, now());
       if (parsed.available || load != null) {
-        read.set(id, { load, parsed: parsed.available ? parsed : null, at: now() });
+        // Windows a run reported (the read's fallback) are as old as that run, not as this read.
+        read.set(id, { load, parsed: parsed.available ? parsed : null, at: parsed.seenAt ? Date.parse(parsed.seenAt) : now() });
+        return read.get(id);
       }
-      return read.get(id) || null;
+      reason = parsed.reason;
     } catch (error) {
-      log(`[account-load] ${id}: ${String(error?.message || error).slice(0, 120)}`);
-      return null;
+      reason = String(error?.message || error).slice(0, 120);
+      log(`[account-load] ${id}: ${reason}`);
     }
+    // A failed read keeps the last good one and says why (the card showed «not read yet» forever, 2026-12-22).
+    read.set(id, { ...(read.get(id) || { load: null, parsed: null, at: 0 }), error: reason });
+    return null;
+  }
+
+  // An account nothing is known about (a restart, the poll off) is read once in the background, so its
+  // card is not empty until a click; one at its limit again when its reading is older than refreshMs —
+  // no run reaches it, and that reading is how an early reset shows. At most once per refreshMs each.
+  function ensure(id, { limited = false } = {}) {
+    const known = usageOf(id);
+    if (known?.rows?.length && !(limited && now() - (known.updatedAt || 0) >= refreshMs)) return;
+    if (now() - (tried.get(id) || 0) < refreshMs) return;
+    refreshOne(id).catch(() => {});
   }
 
   async function refresh() {
@@ -108,7 +126,7 @@ export function planLoad(raw, now = Date.now()) {
         extra: plan.parsed?.extra || null,
         load: plan.load,
         updatedAt: plan.at,
-        source: "plan",
+        source: plan.parsed?.seenAt ? "run" : "plan",
       };
     }
     if (fromRunRows.length) {
@@ -120,7 +138,7 @@ export function planLoad(raw, now = Date.now()) {
         source: "run",
       };
     }
-    return null;
+    return plan?.error ? { rows: [], error: plan.error } : null;
   }
 
   function start() {
@@ -134,5 +152,5 @@ export function planLoad(raw, now = Date.now()) {
     clearInterval(timer);
     timer = null;
   };
-  return { loadOf, usageOf, refreshOne, refresh, start, stop };
+  return { loadOf, usageOf, refreshOne, ensure, refresh, start, stop };
 }

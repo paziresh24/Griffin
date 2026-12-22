@@ -178,6 +178,8 @@
   "هنوز وارد حساب Claude نشده‌اید؛ دکمهٔ «ورود به حساب» را بزنید.": "Not signed in to Claude yet; click \"Sign in\".",
   "مصرف سهمیهٔ اشتراک": "Subscription quota usage",
   "آخرین بررسی {time}": "Last checked {time}",
+  "از آخرین اجرا، {time}": "from the last run, {time}",
+  "Claude Code این بار سهمیه را نخواند؛ یک دقیقهٔ دیگر دوباره بزن.": "Claude Code could not read the limits this time; try again in a minute.",
   "سهمیهٔ ۵ ساعته و هفتگی هنوز خوانده نشده است.": "5-hour and weekly quota have not been loaded yet.",
   "خواندن سهمیه": "Load quota",
   "این حساب موقتاً به سقف مصرف رسیده (تا {time}).": "This account temporarily hit its usage limit (until {time}).",

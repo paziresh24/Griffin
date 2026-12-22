@@ -28,9 +28,11 @@ export function parsePlanUsage(raw) {
   if (!raw || typeof raw !== "object") return { available: false, reason: "no answer from Claude Code" };
   const plan = typeof raw.subscription_type === "string" && raw.subscription_type ? raw.subscription_type : null;
   const limits = raw.rate_limits;
-  if (raw.rate_limits_available === false || !limits || typeof limits !== "object") {
-    return { available: false, plan, reason: "plan limits do not apply to this login (API key or another provider)" };
-  }
+  if (raw.rate_limits_available === false) return { available: false, plan, reason: "plan limits do not apply to this login (API key or another provider)" };
+  // A subscription whose limits Claude Code could not read this time (its usage endpoint refused or
+  // did not answer, 2026-12-22 on a Team login: {subscription_type, rate_limits_available: true,
+  // rate_limits: null}). Not «does not apply»: the next read usually answers.
+  if (!limits || typeof limits !== "object") return { available: false, plan, reason: "Claude Code could not read the plan limits this time; try again in a minute" };
   const rows = [];
   const add = (id, label, entry, model = null) => {
     const w = window(entry);
@@ -58,7 +60,9 @@ export function parsePlanUsage(raw) {
     if (name && !rows.some((r) => r.model === name)) add(`model:${name}`, "weekly_model", item, name);
   }
   if (!rows.length) return { available: false, plan, reason: "Claude Code returned no limit windows" };
-  return { available: true, plan, rows };
+  // seen_at: the windows came from a run's report (fromRunWindows), not a fresh read.
+  const seenAt = typeof raw.seen_at === "string" && !Number.isNaN(Date.parse(raw.seen_at)) ? raw.seen_at : null;
+  return { available: true, plan, rows, ...(seenAt ? { seenAt } : {}) };
 }
 
 /**
@@ -111,12 +115,12 @@ export function createPlanUsageCache({ fetchUsage, ttlMs = 60_000, failTtlMs = 1
   return planLimits;
 }
 
-/** A run's unifiedWindows ({five_hour: {utilization 0-1, resetsAt epoch s}}) in the SDK's shape. */
-export function fromRunWindows(windows) {
+/** A run's unifiedWindows ({five_hour: {utilization 0-1, resetsAt epoch s}}) in the SDK's shape; seenAt: when the run reported them. */
+export function fromRunWindows(windows, seenAt = null) {
   const limits = {};
   for (const [key, w] of Object.entries(windows || {})) {
     if (!w || w.utilization == null) continue;
     limits[key] = { utilization: Number(w.utilization) * 100, resets_at: w.resetsAt ? new Date(w.resetsAt * 1000).toISOString() : null };
   }
-  return Object.keys(limits).length ? { subscription_type: null, rate_limits: limits } : null;
+  return Object.keys(limits).length ? { subscription_type: null, rate_limits: limits, ...(seenAt ? { seen_at: seenAt } : {}) } : null;
 }
