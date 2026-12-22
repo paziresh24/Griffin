@@ -32,7 +32,7 @@ import {
 import { toast } from "sonner";
 import { api, peekPolled, refreshPolled } from "../api.js";
 import { ProbeResult } from "./Setup.jsx";
-import { ZaiQuota } from "./PlanLimits.jsx";
+import { ClaudeResets, ZaiQuota } from "./PlanLimits.jsx";
 import { EngineLogo, engineLogoId, engineIconSrc } from "./EngineLogo.jsx";
 import { DEFAULT_ENGINE_EVENT } from "../engine-events.js";
 import { AddEngineDrawer } from "./AddEngineDrawer.jsx";
@@ -474,6 +474,7 @@ function usageError(error) {
   if (!error) return "";
   if (error === "token_expired") return t("توکن ورود Kimi پانزده دقیقه عمر دارد و فقط خود Kimi تازه‌اش می‌کند؛ بعد از نوبت بعدی این حساب خوانده می‌شود.");
   if (error === "no usage source") return t("این سرویس سهمیه‌اش را اعلام نمی‌کند.");
+  if (/could not read the plan limits/.test(error)) return t("Claude Code این بار سهمیه را نخواند؛ یک دقیقهٔ دیگر دوباره بزن.");
   return String(error);
 }
 
@@ -502,7 +503,7 @@ function PlanUsage({ usage, loading, onRefresh }) {
           <span className="inline-flex items-center gap-1.5 text-[11px] font-medium text-muted-foreground">
             <Gauge className="size-3.5" />
             {t("مصرف سهمیهٔ اشتراک")}
-            {usage.updatedAt ? <span className="text-[10px] opacity-75">({t("آخرین بررسی {time}", { time: formatTehranTime(usage.updatedAt) })})</span> : null}
+            {usage.updatedAt ? <span className="text-[10px] opacity-75">({usage.source === "run" ? t("از آخرین اجرا، {time}", { time: formatTehranTime(usage.updatedAt) }) : t("آخرین بررسی {time}", { time: formatTehranTime(usage.updatedAt) })})</span> : null}
           </span>
           {refresh}
         </div>
@@ -897,6 +898,8 @@ function EngineCard({ p, groupSiblings = 0, presets, claudeEndpoints, editing, o
           {showUsage ? (
             <div className={p.signedInAs || isPlainClaude ? "border-t border-border/50 pt-2.5" : ""}>
               <PlanUsage usage={usage} loading={loadingUsage} onRefresh={refreshUsage} />
+              {/* At its limit: the account's free resets (asked only then: it is the same usage endpoint) */}
+              {isPlainClaude && p.hasKey && p.state === "limited" ? <div className="mt-2"><ClaudeResets account={p.id} onReset={reload} /></div> : null}
             </div>
           ) : null}
         </div>

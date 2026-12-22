@@ -647,7 +647,7 @@ export function createClaudeProvider({ apiKey, defaultModel = "sonnet", queryImp
     // account's last run reported stand in. Endpoint accounts have no Claude plan.
     async planUsage({ timeoutMs = 20_000 } = {}) {
       if (endpoint || !apiKey) return null;
-      const fallback = () => fromRunWindows(lastLimits.windows);
+      const fallback = () => fromRunWindows(lastLimits.windows, lastLimits.at);
       const abort = new AbortController();
       let q = null;
       try {
@@ -664,7 +664,9 @@ export function createClaudeProvider({ apiKey, defaultModel = "sonnet", queryImp
           q.usage_EXPERIMENTAL_MAY_CHANGE_DO_NOT_RELY_ON_THIS_API_YET({ skipBehaviors: true }),
           new Promise((_, reject) => setTimeout(() => reject(new Error("timeout")), timeoutMs).unref?.()),
         ]);
-        return raw?.rate_limits && raw.rate_limits_available !== false ? raw : fallback() || raw;
+        if (raw?.rate_limits && raw.rate_limits_available !== false) return raw;
+        const seen = fallback();
+        return seen ? { ...seen, subscription_type: raw?.subscription_type ?? null } : raw;
       } catch (error) {
         const seen = fallback();
         if (seen) return seen;

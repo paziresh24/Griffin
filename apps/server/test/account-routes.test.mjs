@@ -230,3 +230,19 @@ test("legacy account names and custom endpoint checks", () => {
   assert.ok(checkCustomEndpoint({ baseUrl: "https://u:p@x.example" }).error);
   assert.deepEqual(checkCustomEndpoint({}).config, { baseUrl: "", model: "", smallModel: "" });
 });
+
+test("Claude resets: ?account= / body.account pick that Claude account; an unknown one is refused; none = the active one", async () => {
+  const asked = [];
+  const claudeResets = {
+    status: async (account) => (asked.push(["status", account]), { available: true, grants: [] }),
+    claim: async (grantId, account) => (asked.push(["claim", account, grantId]), { result: "reset", cleared: [] }),
+  };
+  const api = new Hono();
+  accountRoutes(api, { engines: fakeEngines().engines, signin: null, claudeResets });
+  assert.equal((await api.request("/api/usage/resets?account=claude")).status, 200);
+  assert.equal((await api.request("/api/usage/resets")).status, 200);
+  assert.equal((await api.request("/api/usage/resets?account=cursor")).status, 404);
+  assert.equal((await api.request("/api/usage/resets/claim", json({ grantId: "full-reset-2612", account: "claude" }))).status, 200);
+  assert.equal((await api.request("/api/usage/resets/claim", json({ grantId: "full-reset-2612", account: "nope" }))).status, 404);
+  assert.deepEqual(asked, [["status", "claude"], ["status", undefined], ["claim", "claude", "full-reset-2612"]]);
+});
