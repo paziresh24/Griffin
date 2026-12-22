@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { cleanMarkdownText, isRtlText, textDir } from "../src/dir.js";
+import fs from "node:fs";
+import { cleanMarkdownText, isRtlText, normalizeRtlWrappers, textDir } from "../src/dir.js";
 
 test("any Persian forces rtl even when the line starts with Latin", () => {
   assert.equal(textDir("GitLab پروداکشن الان حدود ۱۵ گیگ مموری می‌خورد"), "rtl");
@@ -46,4 +47,63 @@ test("cleanMarkdownText collapses runaway exact message repeats without touching
   const t1 = performance.now();
   assert.equal(textDir(huge), "ltr");
   assert.ok(performance.now() - t1 < 50, "textDir bounds its regex sample on huge text");
+});
+
+test("normalizeRtlWrappers separates <div dir=\"rtl\"> from markdown so CommonMark parses the first line", () => {
+  const broken = '<div dir="rtl">**طرح تازه روی [org.example.com](https://org.example.com) منتشر شد.**\n\n- مورد اول\n- مورد دوم</div>';
+  const fixed = normalizeRtlWrappers(broken);
+  assert.equal(
+    fixed,
+    '<div dir="rtl">\n\n**طرح تازه روی [org.example.com](https://org.example.com) منتشر شد.**\n\n- مورد اول\n- مورد دوم\n\n</div>'
+  );
+  assert.equal(normalizeRtlWrappers(fixed), fixed, "idempotent");
+  assert.equal(cleanMarkdownText(broken), fixed, "cleanMarkdownText applies wrapper fix");
+
+  const singleLine = '<div dir="rtl">**سلام**</div>';
+  assert.equal(normalizeRtlWrappers(singleLine), '<div dir="rtl">\n\n**سلام**\n\n</div>');
+
+  const streaming = '<div dir="rtl">**در حال نوشتن';
+  assert.equal(normalizeRtlWrappers(streaming), '<div dir="rtl">\n\n**در حال نوشتن');
+
+  const fenced = '```html\n<div dir="rtl">**not md**</div>\n```';
+  assert.equal(normalizeRtlWrappers(fenced), fenced, "fenced code stays untouched");
+
+  const inline = 'مثال: `<div dir="rtl">**x**</div>` تمام.';
+  assert.equal(normalizeRtlWrappers(inline), inline, "inline code stays untouched");
+
+  const nested = '<div dir="rtl">**بیرونی**\n\n<div class="box">متن داخلی</div>\n\nادامه</div>';
+  assert.equal(
+    normalizeRtlWrappers(nested),
+    '<div dir="rtl">\n\n**بیرونی**\n\n<div class="box">متن داخلی</div>\n\nادامه\n\n</div>',
+    "non-RTL inner </div> does not get treated as RTL wrapper close"
+  );
+});
+
+test("normalizeRtlWrappers leaves a wrapper inside a list item or a quote alone", () => {
+  for (const md of [
+    '- آیتم\n  <div dir="rtl">x</div>\n- دوم',
+    '- <div dir="rtl">**x**</div>\n- دوم',
+    '1. <div dir="rtl">\n   متن\n   </div>\n2. دوم',
+    '> <div dir="rtl">\n> نقل\n> </div>',
+    '> <div dir="rtl">نقل</div>\n> ادامه',
+    'متن <div dir="rtl">وسط خط</div> ادامه',
+  ]) assert.equal(normalizeRtlWrappers(md), md, md);
+});
+
+test("normalizeRtlWrappers closes a top-level wrapper that ends a list item or a quote", () => {
+  assert.equal(normalizeRtlWrappers('<div dir="rtl">\n\n- اول\n- دوم</div>'), '<div dir="rtl">\n\n- اول\n- دوم\n\n</div>');
+  assert.equal(normalizeRtlWrappers('<div dir="rtl">\n\n> نقل</div>\nبعد'), '<div dir="rtl">\n\n> نقل\n\n</div>\n\nبعد');
+});
+
+test("normalizeRtlWrappers leaves a fence that is still streaming alone", () => {
+  const streaming = 'نمونه:\n\n```html\n<div dir="rtl">\n**x**';
+  assert.equal(normalizeRtlWrappers(streaming), streaming);
+  const indented = 'نمونه:\n\n  ~~~\n<div dir="rtl">\n  ~~~\n';
+  assert.equal(normalizeRtlWrappers(indented), indented);
+});
+
+test("no CSS selector list mixes :dir() with another selector (an old browser would drop them all)", () => {
+  const css = fs.readFileSync(new URL("../src/styles.css", import.meta.url), "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
+  const mixed = [...css.matchAll(/([^{}]+)\{/g)].map((m) => m[1].trim()).filter((selector) => !selector.startsWith("@") && selector.includes(":dir(") && /,(?![^()]*\))/.test(selector));
+  assert.deepEqual(mixed, []);
 });

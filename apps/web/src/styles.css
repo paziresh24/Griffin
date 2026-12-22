@@ -320,6 +320,9 @@ body {
   color: transparent;
   animation: shimmer 2.2s linear infinite;
 }
+/* Two rules each: a browser without :dir() (Chrome < 120) drops the whole list it appears in. */
+.shimmer[dir="rtl"] { animation-direction: reverse; }
+.shimmer:dir(rtl) { animation-direction: reverse; }
 
 .agent-pulse {
   color: var(--signal);
@@ -337,6 +340,7 @@ body {
   animation: title-shimmer 2.2s linear infinite;
 }
 .title-shimmer[dir="rtl"] { animation-direction: reverse; }
+.title-shimmer:dir(rtl) { animation-direction: reverse; }
 @keyframes title-shimmer {
   from { background-position: 100% 0; }
   to { background-position: 0% 0; }

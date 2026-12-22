@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { Block, Streamdown } from "streamdown";
-import { textDir } from "../dir.js";
+import { normalizeRtlWrappers, textDir } from "../dir.js";
 import { holdLayout } from "../layout-hold.js";
 
 // Each markdown block (paragraph, list, heading, table) takes its own direction from its own text, so an
@@ -37,10 +37,11 @@ function useCodePlugin(text, wanted) {
 }
 
 export function Markdown({ highlight = false, children, ...props }) {
-  const plugins = useCodePlugin(children, highlight);
+  const normalized = typeof children === "string" ? normalizeRtlWrappers(children) : children;
+  const plugins = useCodePlugin(normalized, highlight);
   return (
     <Streamdown BlockComponent={DirBlock} plugins={plugins} {...props}>
-      {children}
+      {normalized}
     </Streamdown>
   );
 }
