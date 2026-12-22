@@ -166,7 +166,7 @@
   "در حال بارگذاری گفتگوها…": "Loading chats…",
   "ورود با passkey (Windows Hello، اثر انگشت…)": "Sign in with a passkey (Windows Hello, fingerprint…)",
   "سرور «{name}» پاک شود؟": "Remove the server «{name}»?",
-  "این سرورها فقط وقتی «Claude Code کامل» (CLAUDE_CODE) در پیکربندی روشن است، در گفتگوهای خود شما با موتور Claude بار می‌شوند؛ گفتگوی همکاران و جاب‌ها هرگز.{v} تغییر از گفتگوی بعدی اثر می‌کند.": "These servers load only in your own chats on the Claude engine, when «full Claude Code» (CLAUDE_CODE) is on in the configuration; never in colleagues' chats or jobs.{v} A change takes effect from the next chat.",
+  "این سرورها فقط وقتی «Claude Code کامل» (CLAUDE_CODE) در پیکربندی روشن است، در گفتگوهای خود شما با موتور Claude بار می‌شوند؛ اعضای تیم فقط سرورهایی را که با آن‌ها شریک شده‌اید، و همکاران و جاب‌ها هیچ‌کدام را.{v} تغییر از گفتگوی بعدی اثر می‌کند.": "These servers load only in your own chats on the Claude engine, when «full Claude Code» (CLAUDE_CODE) is on in the configuration; team members get only the servers you share with them, colleagues and jobs none.{v} A change takes effect from the next chat.",
   "ویرایش «{previous}»": "Edit «{previous}»",
   "مقدارهای {v} پنهان نشان داده می‌شوند؛ اگر دست نخورند همان مقدار قبلی می‌ماند.": "The values of {v} are shown hidden; if left untouched the old value stays.",
   " · {toLocaleString} ابزار": " · {toLocaleString} tools",

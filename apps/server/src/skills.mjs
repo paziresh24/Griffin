@@ -51,26 +51,31 @@ const entries = (root) => {
   }
 };
 
-/** Every skill: the person's Claude skills folder first, then the bundled ones it does not shadow. */
-export function listSkills({ userDir, bundledDir = BUNDLED_SKILLS_DIR }) {
+/**
+ * Every skill: the person's Claude skills folder first, then the bundled ones it does not shadow.
+ * `allow(name)`: which of the owner's own installed skills a member sees (sharing.mjs); bundled ones always.
+ */
+export function listSkills({ userDir, bundledDir = BUNDLED_SKILLS_DIR, allow = null }) {
   const seen = new Map();
   for (const [root, source] of [[userDir, "user"], [bundledDir, "bundled"]]) {
     if (!root) continue;
     for (const name of entries(root)) {
       if (seen.has(name)) continue;
       const dir = path.join(root, name);
+      const kind = source === "user" && fs.existsSync(path.join(dir, BUNDLED_MARK)) ? "bundled" : source;
+      if (kind === "user" && allow && !allow(name)) continue;
       const meta = parseFrontmatter(fs.readFileSync(path.join(dir, "SKILL.md"), "utf8").slice(0, 8000));
       const description = String(meta.description || "").replace(/\s+/g, " ").trim().slice(0, DESCRIPTION_MAX);
-      seen.set(name, { name, description, source: source === "user" && fs.existsSync(path.join(dir, BUNDLED_MARK)) ? "bundled" : source, dir });
+      seen.set(name, { name, description, source: kind, dir });
     }
   }
   return [...seen.values()];
 }
 
 /** A skill's SKILL.md or one file under its folder; never a path outside that folder. */
-export function readSkill({ userDir, bundledDir = BUNDLED_SKILLS_DIR, name, file = "SKILL.md" }) {
+export function readSkill({ userDir, bundledDir = BUNDLED_SKILLS_DIR, allow = null, name, file = "SKILL.md" }) {
   if (!NAME.test(String(name || ""))) throw new Error("invalid skill name");
-  const skill = listSkills({ userDir, bundledDir }).find((s) => s.name === name);
+  const skill = listSkills({ userDir, bundledDir, allow }).find((s) => s.name === name);
   if (!skill) throw new Error(`no skill named "${name}"`);
   const rel = String(file || "SKILL.md").replace(/\\/g, "/");
   if (path.isAbsolute(rel) || rel.split("/").includes("..")) throw new Error("file must be a relative path inside the skill folder");
@@ -152,7 +157,7 @@ export function skillsPromptBlock(list, max = 30) {
 }
 
 /** The `skill` tool: list the skills or read one. Read-only. */
-export function skillTool({ userDir, bundledDir = BUNDLED_SKILLS_DIR }) {
+export function skillTool({ userDir, bundledDir = BUNDLED_SKILLS_DIR, allow = null }) {
   const ok = (value) => ({ content: [{ type: "text", text: JSON.stringify(value) }] });
   const fail = (error) => ({ isError: true, content: [{ type: "text", text: JSON.stringify({ error: String(error?.message || error) }) }] });
   return {
@@ -169,8 +174,8 @@ export function skillTool({ userDir, bundledDir = BUNDLED_SKILLS_DIR }) {
     },
     async execute(args) {
       try {
-        if (!args?.name || args.action === "list") return ok({ skills: listSkills({ userDir, bundledDir }).map(({ dir, ...s }) => s) });
-        return ok(readSkill({ userDir, bundledDir, name: args.name, file: args.file }));
+        if (!args?.name || args.action === "list") return ok({ skills: listSkills({ userDir, bundledDir, allow }).map(({ dir, ...s }) => s) });
+        return ok(readSkill({ userDir, bundledDir, allow, name: args.name, file: args.file }));
       } catch (error) {
         return fail(error);
       }

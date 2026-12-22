@@ -14,7 +14,8 @@ const DEFAULT_CALL_TIMEOUT_MS = 60_000;
 const DEFAULT_CACHE_TTL_MS = 60_000;
 const MAX_RESULT_CHARS = 60_000;
 
-export function mcpToolName(serverName, toolName, used = new Set()) {
+// `max`: a Claude chat gets these through its own MCP bridge (mcp__<agent>__…), whose prefix counts against 64.
+export function mcpToolName(serverName, toolName, used = new Set(), max = 64) {
   const clean = (s) =>
     String(s || "x")
       .replace(/[^A-Za-z0-9_-]+/g, "_")
@@ -23,15 +24,15 @@ export function mcpToolName(serverName, toolName, used = new Set()) {
   const t = clean(toolName);
   const raw = `mcp__${s}__${t}`;
   const fit = (candidate) => {
-    if (candidate.length <= 64) return candidate;
+    if (candidate.length <= max) return candidate;
     const h = createHash("sha256").update(raw).digest("hex").slice(0, 6);
-    return `${candidate.slice(0, 57)}_${h}`;
+    return `${candidate.slice(0, max - 7)}_${h}`;
   };
   let name = fit(raw);
   let i = 2;
   while (used.has(name)) {
     const h = createHash("sha256").update(`${raw}:${i++}`).digest("hex").slice(0, 6);
-    name = `${raw.slice(0, 57)}_${h}`;
+    name = `${raw.slice(0, max - 7)}_${h}`;
   }
   used.add(name);
   return name;
@@ -235,7 +236,7 @@ export function createMcpClientManager({
       else cache.clear();
     },
 
-    async toolsFor(servers = []) {
+    async toolsFor(servers = [], { maxName = 64 } = {}) {
       const valid = Array.isArray(servers) ? servers.filter((s) => s?.name) : [];
       if (!valid.length) return {};
 
@@ -245,7 +246,7 @@ export function createMcpClientManager({
 
       for (const { server, tools } of discovered) {
         for (const t of tools) {
-          const name = mcpToolName(server.name, t.rawName, used);
+          const name = mcpToolName(server.name, t.rawName, used, maxName);
           out[name] = {
             description: `[MCP ${server.name}] ${t.description}`,
             inputSchema: t.inputSchema,
@@ -262,7 +263,10 @@ export function createMcpClientManager({
                   callTimeoutMs,
                   `MCP call ${server.name}/${t.rawName}`,
                 );
-                return formatCallResult(res);
+                // A server that echoes its own key back (an error page, a debug field) does not hand it to the model.
+                const out = formatCallResult(res);
+                out.content[0].text = redactSecrets(out.content[0].text, server);
+                return out;
               } catch (error) {
                 return {
                   content: [{ type: "text", text: redactSecrets(error?.message || error, server) }],
