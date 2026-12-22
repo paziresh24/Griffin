@@ -76,7 +76,7 @@ test("the page route runs only an artifact's HTML, sandboxed and without network
     const csp = res.headers.get("content-security-policy");
     for (const part of ["sandbox allow-scripts", "default-src 'none'", "frame-src 'none'", "form-action 'none'"]) assert.ok(csp.includes(part), part);
     assert.ok(!csp.includes("allow-same-origin") && !csp.includes("connect-src"), "no origin, no connections");
-    assert.ok((await res.text()).includes('srcdoc="<button onclick=&quot;x()&quot;>&quot;&amp;</button>"'));
+    assert.ok((await res.text()).includes('srcdoc="<button onclick=&quot;x()&quot;>&quot;&amp;</button><script>'));
     // The same bytes on the plain media route stay text; another HTML file never gets a page.
     assert.match((await s.app.request(`/api/media/${page.mediaId}`)).headers.get("content-type"), /^text\/plain/);
     const other = s.store.saveMedia({ chatId: s.chat.id, mimeType: "text/html", data: Buffer.from("<script>1</script>"), meta: { name: "x.html" } });
