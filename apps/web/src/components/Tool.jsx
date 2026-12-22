@@ -1,4 +1,4 @@
-import { createContext, useContext, useEffect, useState } from "react";
+import { createContext, lazy, Suspense, useContext, useEffect, useState } from "react";
 import { DotsSpinner } from "./Spinner.jsx";
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import { agentMeta, BRAND } from "../brand.js";
@@ -19,7 +19,6 @@ import { MediaView } from "./Media.jsx";
 import { ChartCard } from "./Chart.jsx";
 import { SettingsSuggestCard } from "./SettingsSuggest.jsx";
 import { PreviewCard } from "./Preview.jsx";
-import { ArtifactCard } from "./Artifact.jsx";
 import { AgentGlyph } from "./Controls.jsx";
 import { useFlag, useLook } from "../ui-prefs.js";
 import { sentStatus } from "../telegram.js";
@@ -40,6 +39,9 @@ export const ChatChildrenContext = createContext([]);
 
 // Same object every render, so Streamdown's memo holds (see Thread.jsx).
 const shikiTheme = ["github-light", "github-dark"];
+
+// Most chats have no artifact: its card loads with the first one (first-load budget).
+const ArtifactCard = lazy(() => import("./Artifact.jsx").then((m) => ({ default: m.ArtifactCard })));
 
 const TOOLS = {
   read: { icon: FileText, label: t("خواندن فایل"), subtitle: (a) => a.path },
@@ -444,7 +446,7 @@ export function ToolCard(props) {
   // A settings card the owner applies with their own click (settings-suggest.mjs); the agent changed nothing.
   if (props.toolName === "settings_suggest") return <SettingsSuggestCard {...props} />;
   if (props.toolName === "preview_start") return <PreviewCard {...props} />;
-  if (props.toolName === "artifact" && !props.isError && !props.result?.cancelled) return <ArtifactCard {...props} />;
+  if (props.toolName === "artifact" && !props.isError && !props.result?.cancelled) return <Suspense fallback={<GenericToolCard {...props} />}><ArtifactCard {...props} /></Suspense>;
   if (props.toolName === "ask_agent") return <PeerCard {...props} />;
   // Cursor's `task` and Claude Code's `Agent` (older `Task`): a sub-agent with its own subchat.
   if (props.toolName === "task" || props.toolName === "Agent" || props.toolName === "Task") return <TaskCard {...props} />;
