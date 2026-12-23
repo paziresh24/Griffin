@@ -4229,6 +4229,39 @@ const checkBookingRepoAccess = async () => {
   } catch {}
 };
 setTimeout(() => { checkBookingRepoAccess().catch(() => {}); }, 15_000).unref();
+// The WAL is copied into the database files on a thread of its own (checkpoint-worker.mjs), not inside the
+// server's commits. The server's connection keeps a limit far above what the worker leaves behind, so it
+// steps in only if the worker cannot keep up; with no worker it is SQLite's usual 1000 pages again.
+const WAL_SAFETY_PAGES = 32_768; // 128 MB
+let checkpointWorker = null;
+const setCheckpointLimit = () => store.setAutoCheckpoint(checkpointWorker ? WAL_SAFETY_PAGES : searchWorker ? 0 : 1000);
+const stopCheckpointWorker = () => {
+  const worker = checkpointWorker;
+  checkpointWorker = null;
+  worker?.removeAllListeners();
+  worker?.terminate().catch(() => {});
+};
+const startCheckpointWorker = () => {
+  const worker = new Worker(new URL("./checkpoint-worker.mjs", import.meta.url), { workerData: { file: resolveDbPath(DATA) } });
+  worker.unref();
+  const lost = (why) => {
+    console.error(`[checkpoint] worker: ${why}`);
+    worker.removeAllListeners();
+    worker.terminate().catch(() => {});
+    checkpointWorker = null;
+    setCheckpointLimit();
+    setTimeout(startCheckpointWorker, 60_000).unref();
+  };
+  worker.on("message", ({ ready, error }) => {
+    if (error) return void lost(error);
+    if (!ready) return;
+    checkpointWorker = worker;
+    setCheckpointLimit();
+  });
+  worker.on("error", (error) => lost(error.message));
+  worker.on("exit", (code) => lost(`exited ${code}`));
+};
+setTimeout(startCheckpointWorker, 0).unref();
 // The chat search (CHAT_SEARCH_MESSAGES): the first time it is on, a worker thread (search-worker.mjs)
 // makes its index (db.mjs enableSearchSchema) and then brings older messages in one short step at a
 // time, a pause between steps; while it runs it does the WAL checkpoints, not the server's connection.
@@ -4247,7 +4280,7 @@ const stopSearchWorker = () => {
   searchWorker = null;
   worker.removeAllListeners();
   worker.terminate().catch(() => {});
-  store.setAutoCheckpoint(1000);
+  setCheckpointLimit();
 };
 const indexSearch = () => {
   searchTimer = null;
@@ -4258,7 +4291,7 @@ const indexSearch = () => {
   if (!searchWorker) {
     searchWorker = new Worker(new URL("./search-worker.mjs", import.meta.url), { workerData: { file: resolveDbPath(DATA) } });
     searchWorker.unref();
-    store.setAutoCheckpoint(0);
+    setCheckpointLimit();
     const lost = (why) => {
       console.error(`[search] index worker: ${why}`);
       stopSearchWorker();
@@ -7338,6 +7371,7 @@ for (const signal of ["SIGINT", "SIGTERM"]) {
         for (const [name, stop] of [
           ["search worker", stopSearchWorker],
           ["compact worker", stopCompactWorker],
+          ["checkpoint worker", stopCheckpointWorker],
           ["sweep worker", stopSweepWorker],
           ["acp agents", stopAllAcpConnections],
           ["codex app-servers", stopAllAppServers],

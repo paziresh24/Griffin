@@ -119,11 +119,15 @@ export function geminiSafeSchema(schema) {
   return out;
 }
 
-const PERSON_WAIT_TOOLS = new Set(["ask_owner", "ask_requester"]);
+const PERSON_WAIT_TOOLS = new Set(["ask_owner", "ask_requester", "request_full_access"]);
+// Tools that wait for another agent's answer: cut the same way, and the answer handed over the same way.
+const AGENT_WAIT_TOOLS = new Set(["ask_agent", "consult"]);
 export const stillRunning = (name, ms) =>
   `${name} is still running after ${Math.round(ms / 1000)} s, and this engine ends a tool call before it can finish, so its result will not reach you. It keeps running: check what it changes before you run it again.`;
 export const PERSON_WAIT_EARLY =
   "The question is shown to the person and stays open. Their answer will come to you as the next message in this chat. Do not ask it again: say in one line what you are waiting for and end this turn now.";
+export const AGENT_WAIT_EARLY =
+  "The other agent is still working on it. Its answer will come to you as the next message in this chat. Do not ask it again: finish what does not depend on it, then say in one line what you are waiting for and end this turn.";
 
 export async function startIsolatedMcpServer(isolatedTools, { proxy = null, schema = null, waitLimitMs = 0 } = {}) {
   const shapeSchema = schema === "gemini" ? geminiSafeSchema : (s) => s;
@@ -141,7 +145,7 @@ export async function startIsolatedMcpServer(isolatedTools, { proxy = null, sche
       inputSchema: { ...inputSchema, properties: { ...inputSchema.properties, timeout } },
     };
   };
-  const waits = []; // person-waiting calls answered early: { name, question, answer: Promise }
+  const waits = []; // calls waiting for a person or another agent, answered early: { name, question, answer: Promise }
   const token = randomBytes(24).toString("hex");
   let active = true;
   const toolEntries = Object.entries(isolatedTools || {}).filter(([, def]) => def && typeof def.execute === "function");
@@ -160,16 +164,16 @@ export async function startIsolatedMcpServer(isolatedTools, { proxy = null, sche
       // answer to ask_owner: the call is cut and the answer lands in a dead call. Answer it before then; the
       // question stays open (the run stays blocked on it) and the provider hands the answer to the agent as
       // its next prompt once its turn is over (takeWaits, acp-core.mjs).
-      if (waitLimitMs > 0 && PERSON_WAIT_TOOLS.has(name)) {
+      if (waitLimitMs > 0 && (PERSON_WAIT_TOOLS.has(name) || AGENT_WAIT_TOOLS.has(name))) {
         let timer;
         let early = false;
         const cut = new Promise((resolve) => (timer = setTimeout(() => {
           early = true;
-          resolve(PERSON_WAIT_EARLY);
+          resolve(PERSON_WAIT_TOOLS.has(name) ? PERSON_WAIT_EARLY : AGENT_WAIT_EARLY);
         }, waitLimitMs)));
         running = Promise.race([call, cut]).finally(() => clearTimeout(timer));
         running.then(() => {
-          if (early) waits.push({ name, question: String(args?.question || ""), answer: call.catch((error) => ({ error: String(error?.message || error) })) });
+          if (early) waits.push({ name, question: String(args?.question || args?.request || args?.why || args?.reason || "").slice(0, 300), answer: call.catch((error) => ({ error: String(error?.message || error) })) });
         }, () => {});
       } else if (waitLimitMs > 0) {
         // Any other tool still running near the cut: say so, instead of the client's bare timeout.

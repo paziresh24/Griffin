@@ -107,8 +107,19 @@ test("a backup is due only in the night's hour, once a night", async () => {
   assert.equal(backups.due(), false, "not in the day");
   store.setKv("backup:last", JSON.stringify({ at: new Date(t - 2 * 3600_000).toISOString(), ok: false, error: "x" }));
   assert.equal(backups.due(), false, "a recent backup is enough, even after a failed try");
+  t = localTime("2026-11-06", "05:05"); // 05:05, the next night
+  assert.equal(backups.due(), true);
+  store.setKv("backup:last", JSON.stringify({ at: new Date(t).toISOString(), ok: false, error: "x" }));
+  t = localTime("2026-11-06", "06:20");
+  assert.equal(backups.due(), true, "a failed try is repeated the same night (06:20)");
+  t = localTime("2026-11-06", "08:10");
+  assert.equal(backups.due(), false, "not once the day starts (08:10)");
   t = localTime("2026-11-06", "13:30");
-  assert.equal(backups.due(), true, "a failed night does not wait for the next");
+  assert.equal(backups.due(), false, "nor by day after a failed night");
+  t = localTime("2026-11-07", "05:30");
+  assert.equal(backups.due(), true, "the next night");
+  t = localTime("2026-11-07", "13:30");
+  assert.equal(backups.due(), true, "two nights without a good backup: at once, by day too");
   const other = createBackups({ store, dbFile, dataDir: dir, config: () => ({ hour: "3" }), now: () => localTime("2026-11-07", "03:10"), log: {} });
   store.deleteKv("backup:last");
   assert.equal(other.due(), true, "03:10 local");
