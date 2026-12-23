@@ -2557,6 +2557,13 @@ function staleWhileRevalidate(key, run, fallback, ms = 8_000) {
 
 async function buildProvidersPayload({ includeModels = true } = {}) {
   const profiles = store.listAgentProfiles();
+  // Where each agent's next chat would run, asked once and not again for every account (22 accounts:
+  // over a second of the server's one thread per answer).
+  let agentsByEngine = null;
+  const agentsOn = (id) => {
+    agentsByEngine ||= Map.groupBy(profiles, (a) => routeModel({ agent: a.id, caller: "owner" }).provider);
+    return (agentsByEngine.get(id) || []).map((a) => ({ id: a.id, label: a.label, model: a.model || null }));
+  };
   // One read cache for every account's four risk counters: the page renders one card per engine and
   // reloads on each state change, so this must be one query per account, not four.
   const riskCache = new Map();
@@ -2674,9 +2681,7 @@ async function buildProvidersPayload({ includeModels = true } = {}) {
         // What each model's window really is right now: the owner's number, else the family's default.
         contextWindowsEffective: Object.fromEntries(modelList.map((m) => [m.id, modelContextWindow({ model: m.id, configWindow: windowOf(id, m.id), envWindow: process.env.GRIFFIN_CONTEXT_WINDOW })])),
         // The agents whose next chat would run here now (no agent has an engine of its own).
-        agents: profiles
-          .filter((a) => routeModel({ agent: a.id, caller: "owner" }).provider === id)
-          .map((a) => ({ id: a.id, label: a.label, model: a.model || null })),
+        agents: agentsOn(id),
       };
     }),
   );
@@ -3099,7 +3104,7 @@ const relevantKnowledgeLine = (chatId, text) => {
 let requestStartStmt = null;
 const requestStartedAt = (chatId) => {
   try {
-    return (requestStartStmt ||= store.db.prepare("SELECT at FROM chat_events WHERE chat_id = ? AND type = 'user' ORDER BY id DESC LIMIT 1")).get(chatId)?.at || null;
+    return (requestStartStmt ||= store.db.prepare("SELECT id, at FROM chat_events WHERE chat_id = ? AND type = 'user' ORDER BY id DESC LIMIT 1")).get(chatId)?.at || null;
   } catch {
     return null;
   }

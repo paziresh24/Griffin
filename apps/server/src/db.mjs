@@ -684,7 +684,9 @@ export function openStore(file, { seedProvider, coalesceMs = Number(process.env.
   // (a join, a correlated subquery, another index). Named parameters only ($x): an arm repeats them.
   // keep(alias) goes into each arm's WHERE: in the archive's, it hides the rows of a batch in flight.
   const both = (arm) => (archived ? `${arm("main.", () => "1")} UNION ALL ${arm("archive.", keepArchived)}` : arm("main.", () => "1"));
-  // Reads by chat_id with bound values only (archive-db.mjs).
+  // Reads by chat_id with bound values only (archive-db.mjs). A read with ORDER BY id must also SELECT id:
+  // without it SQLite cannot merge the two files in index order and sorts the whole chat first (a
+  // 467k-event chat: 3.5 s for its last 600 rows instead of 8 ms, 2026-12-23).
   db.exec(`CREATE TEMP VIEW IF NOT EXISTS chat_events AS ${both((s, keep) => `SELECT id, chat_id, run_id, type, data, at FROM ${s}events e INDEXED BY events_chat WHERE ${keep("e")}`)}`);
   // Per-run model, tokens, turns and whether it showed anything , kept as events
   // arrive so nothing scans the event log for them. Adding nullable columns is O(1); runs from
@@ -1165,7 +1167,13 @@ export function openStore(file, { seedProvider, coalesceMs = Number(process.env.
   // writes go through the cache. One prepared statement: this runs on every kv read.
   const kvVersionStmt = db.prepare("PRAGMA data_version");
   let kvDataVersion = kvVersionStmt.get().data_version;
+  // Asked once per synchronous stretch (one page of the engines list read kv tens of thousands of
+  // times: 0.5 s of this PRAGMA alone); the microtask runs before anything else can come in.
+  let kvChecked = false;
   const syncKvVersion = () => {
+    if (kvChecked) return;
+    kvChecked = true;
+    queueMicrotask(() => { kvChecked = false; });
     const ver = kvVersionStmt.get().data_version;
     if (ver !== kvDataVersion) {
       kvDataVersion = ver;
@@ -1238,6 +1246,36 @@ export function openStore(file, { seedProvider, coalesceMs = Number(process.env.
     const written = model ? resolveModel(model, provider) : model;
     const account = written !== model ? splitModel(written)?.provider : null;
     return { model: written, provider: account ? normalizeProvider(account) : null };
+  };
+  // The turns a run of events holds, oldest first (priorTurns).
+  const turnsOf = (events, withData) => {
+    const turns = [];
+    let current = null;
+    for (const event of events) {
+      if (event.type === "user") {
+        const text = String(event.data?.text || "").trim();
+        if (text) turns.push({ role: "user", content: text, eventId: event.id, data: event.data });
+        current = null;
+      } else if (event.type === "user.queue" && (event.data?.state === "dropped" || event.data?.state === "removed")) {
+        // A queued message a Stop dropped, or the owner removed from the queue, never reached the agent.
+        const at = turns.findIndex((t) => t.eventId === event.data.userEventId);
+        if (at >= 0) turns.splice(at, 1);
+      } else if (event.type === "text") {
+        const delta = String(event.data?.text || "");
+        if (!delta) continue;
+        if (!current || current.role !== "assistant" || current.runId !== event.runId) {
+          current = { role: "assistant", content: "", runId: event.runId };
+          turns.push(current);
+        }
+        current.content += delta;
+      }
+    }
+    return turns
+      .map(({ role, content, eventId, data }) => {
+        const clean = (role === "assistant" && content.length >= 120 ? healRepeatedStream(content) : content).trim();
+        return withData && role === "user" ? { role, content: clean, event: { id: eventId, data } } : { role, content: clean };
+      })
+      .filter((t) => t.content);
   };
   const store = {
     db,
@@ -1824,36 +1862,21 @@ export function openStore(file, { seedProvider, coalesceMs = Number(process.env.
     // or an agent switch. Owner/user messages and the agent's delivered text only — no tool noise.
     // throughId: only events up to that one (a fork from an earlier reply).
     // withData: user turns also carry their event (id, data) — a fork copies who wrote each one.
-    priorTurns(chatId, { limit = 40, throughId = null, withData = false } = {}) {
-      const turns = [];
-      let current = null;
-      for (const event of store.allEvents(chatId)) {
-        if (throughId && event.id > throughId) break;
-        if (event.type === "user") {
-          const text = String(event.data?.text || "").trim();
-          if (text) turns.push({ role: "user", content: text, eventId: event.id, data: event.data });
-          current = null;
-        } else if (event.type === "user.queue" && (event.data?.state === "dropped" || event.data?.state === "removed")) {
-          // A queued message a Stop dropped, or the owner removed from the queue, never reached the agent.
-          const at = turns.findIndex((t) => t.eventId === event.data.userEventId);
-          if (at >= 0) turns.splice(at, 1);
-        } else if (event.type === "text") {
-          const delta = String(event.data?.text || "");
-          if (!delta) continue;
-          if (!current || current.role !== "assistant" || current.runId !== event.runId) {
-            current = { role: "assistant", content: "", runId: event.runId };
-            turns.push(current);
-          }
-          current.content += delta;
-        }
+    // Read back from the end, only as far as `limit` turns need: the whole log of a long chat (467k
+    // events, nearly all thinking) held the server for 3.5 s at each fresh session.
+    priorTurns(chatId, { limit = 40, throughId = null, withData = false, pageSize = 2000 } = {}) {
+      const page = db.prepare("SELECT id, run_id, type, data, at FROM chat_events WHERE chat_id = ? AND id < ? AND type IN ('user', 'user.queue', 'text') ORDER BY id DESC LIMIT ?");
+      store.flushPendingEvents();
+      let events = [];
+      let before = throughId ? Number(throughId) + 1 : Number.MAX_SAFE_INTEGER;
+      for (let size = pageSize; ; size *= 2) {
+        const rows = page.all(String(chatId), before, size);
+        events = [...rows.map(rowToEvent).reverse(), ...events];
+        const turns = turnsOf(events, withData);
+        // More than `limit`: the oldest one, maybe cut by the page's edge, is never among those returned.
+        if (rows.length < size || turns.length > limit) return turns.slice(-limit);
+        before = rows.at(-1).id;
       }
-      return turns
-        .map(({ role, content, eventId, data }) => {
-          const clean = (role === "assistant" && content.length >= 120 ? healRepeatedStream(content) : content).trim();
-          return withData && role === "user" ? { role, content: clean, event: { id: eventId, data } } : { role, content: clean };
-        })
-        .filter((t) => t.content)
-        .slice(-limit);
     },
 
     // Streamed text and thinking arrive a few characters per event — 94% of the 7.1M rows on a busy install
@@ -2184,7 +2207,7 @@ export function openStore(file, { seedProvider, coalesceMs = Number(process.env.
 
     // The engine account the chat's last run was on (its run.started), or null (account-balance.mjs).
     lastRunProvider(chatId) {
-      const row = db.prepare("SELECT json_extract(data, '$.provider') AS provider FROM chat_events WHERE chat_id = ? AND type = 'run.started' ORDER BY id DESC LIMIT 1").get(chatId);
+      const row = db.prepare("SELECT id, json_extract(data, '$.provider') AS provider FROM chat_events WHERE chat_id = ? AND type = 'run.started' ORDER BY id DESC LIMIT 1").get(chatId);
       return row?.provider || null;
     },
 
@@ -2463,9 +2486,9 @@ export function openStore(file, { seedProvider, coalesceMs = Number(process.env.
       if (!list.length) return new Map();
       // Per chat, through chat_events (a correlated subquery through the view would scan it whole).
       const text = (n) => `substr(json_extract(data, '$.text'), ${n})`;
-      const firstOf = db.prepare(`SELECT ${text("1, ?")} AS t FROM chat_events WHERE chat_id = ? AND type = 'user' ORDER BY id LIMIT 1`);
-      const latestOf = db.prepare(`SELECT ${text("1, ?")} AS t FROM chat_events WHERE chat_id = ? AND type = 'user' ORDER BY id DESC LIMIT 2`);
-      const answerOf = db.prepare(`SELECT ${text("-?")} AS t FROM chat_events WHERE chat_id = ? AND type = 'text' ORDER BY id DESC LIMIT 1`);
+      const firstOf = db.prepare(`SELECT ${text("1, ?")} AS t, id FROM chat_events WHERE chat_id = ? AND type = 'user' ORDER BY id LIMIT 1`);
+      const latestOf = db.prepare(`SELECT ${text("1, ?")} AS t, id FROM chat_events WHERE chat_id = ? AND type = 'user' ORDER BY id DESC LIMIT 2`);
+      const answerOf = db.prepare(`SELECT ${text("-?")} AS t, id FROM chat_events WHERE chat_id = ? AND type = 'text' ORDER BY id DESC LIMIT 1`);
       const known = db.prepare("SELECT id FROM chats WHERE id IN (SELECT value FROM json_each(?))").all(JSON.stringify(list)).map((r) => r.id);
       return new Map(known.map((id) => [id, {
         first: String(firstOf.get(first, id)?.t || ""),

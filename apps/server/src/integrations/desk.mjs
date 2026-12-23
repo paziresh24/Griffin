@@ -373,7 +373,7 @@ export function createDesk({ store, runner, channelOf, accountChannel = () => nu
   function recentText(chatId, n = 2) {
     // Bounded: only the newest events, then the user lines among them (events are indexed by chat).
     // The filter in JS: nested in a subquery, the two files' merge would read the whole chat first.
-    const rows = store.db.prepare("SELECT type, data FROM chat_events WHERE chat_id = ? ORDER BY id DESC LIMIT 600").all(chatId).filter((r) => r.type === "user").slice(0, n);
+    const rows = store.db.prepare("SELECT id, type, data FROM chat_events WHERE chat_id = ? ORDER BY id DESC LIMIT 600").all(chatId).filter((r) => r.type === "user").slice(0, n);
     return rows
       .map((r) => {
         try {
@@ -769,7 +769,7 @@ export function createDesk({ store, runner, channelOf, accountChannel = () => nu
   // Forward from its own event id only (events_chat), never over the chat's older events.
   const queueStateOf = (chatId, userEventId) =>
     store.db
-      .prepare("SELECT json_extract(data, '$.state') AS state FROM chat_events WHERE chat_id = ? AND id > ? AND type = 'user.queue' AND json_extract(data, '$.userEventId') = ? ORDER BY id DESC LIMIT 1")
+      .prepare("SELECT id, json_extract(data, '$.state') AS state FROM chat_events WHERE chat_id = ? AND id > ? AND type = 'user.queue' AND json_extract(data, '$.userEventId') = ? ORDER BY id DESC LIMIT 1")
       .get(chatId, userEventId, userEventId)?.state || null;
   function holdReason(chatId, mother) {
     if (ownerTurn(chatId)) return null;
