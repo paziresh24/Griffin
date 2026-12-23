@@ -177,14 +177,15 @@ test("a model switched off on an engine account is not routed to there, and the 
   assert.equal(saved().model, "gemini-4-hydrogen", "the new default was saved with the switch-off");
 
   // A chat pinned on the light model, on the limited account: the second account has it switched
-  // off, so the copy of the pinned model does NOT go there — the run waits on the chat's own account.
+  // off, so the copy of the pinned model does NOT go there — it goes on with that account's own model.
   r = await api("POST", "/api/chats", { title: "سبک", text: "سلام", model: "openai-antigravity:gemini-3-flash" });
   assert.equal(r.status, 201, r.text);
   const light = r.json.chat.id;
   r = await api("GET", `/api/chats/${light}/route`);
   assert.equal(r.status, 200, r.text);
-  assert.equal(r.json.run?.provider, "openai-antigravity", "gemini-3-flash is off on the sibling: not routed there");
-  assert.equal(r.json.run?.model, "gemini-3-flash", "the pin itself stays the person's choice");
+  assert.equal(r.json.run?.provider, "openai-antigravity2");
+  assert.notEqual(r.json.run?.model, "gemini-3-flash", "it is off on the sibling: that account's default runs instead");
+  assert.equal(r.json.pinned?.model, "gemini-3-flash", "the pin itself stays the person's choice");
 
   // A chat pinned on the strong model still moves to the second account (nothing off about that model).
   r = await api("POST", "/api/chats", { title: "قوی", text: "سلام", model: "openai-antigravity:gemini-4-hydrogen" });
@@ -427,4 +428,69 @@ test("a bare model already on a row from before is still its choice", async (t) 
   });
   const r = await api("GET", `/api/chats/${old.id}/route`);
   assert.equal(r.json.run?.model, "opus", r.text.slice(0, 400));
+});
+
+// Owner 2026-12-23, when the model he chose is spent on every account: «خودش ادامه بدهد».
+test("a chat whose chosen model is spent everywhere goes on with the next engine, says so once, and comes back", async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "griffin-pinned-on-"));
+  const file = path.join(dir, "griffin.sqlite");
+  let store = openStore(file);
+  store.setKv("engines", JSON.stringify([
+    { id: "openai-antigravity", kind: "openai", enabled: true },
+    { id: "claude", kind: "claude", enabled: true },
+  ]));
+  store.setKv("provider:openai-antigravity", JSON.stringify({ plan: "antigravity" }));
+  store.close();
+  const { api, stop } = await startServer(dir);
+  t.after(async () => {
+    await stop();
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+  const limit = (until) => {
+    store = openStore(file);
+    store.setKv("limited:openai-antigravity", until);
+    store.close();
+  };
+  const say = async (text) => {
+    const r = await api("POST", `/api/chats/${id}/messages`, { text });
+    assert.ok(r.status < 300, r.text);
+  };
+  const events = async (id) => (await api("GET", `/api/chats/${id}/events`)).json.events;
+  const idle = async (id, runs) => {
+    for (let i = 0; i < 200; i += 1) {
+      const list = await events(id);
+      if (list.filter((e) => e.type === "run.finished" || e.type === "run.error" || e.type === "status").length >= runs && !(await api("GET", `/api/chats/${id}`)).json?.chat?.running) return list;
+      await sleep(50);
+    }
+    assert.fail(`no end: ${JSON.stringify((await events(id)).map((e) => e.type))}`);
+  };
+
+  const r = await api("POST", "/api/chats", { title: "پین", text: "سلام", model: "openai-antigravity:gemini-4-hydrogen" });
+  assert.equal(r.status, 201, r.text);
+  const id = r.json.chat.id;
+  const moves = (all) => all.filter((e) => e.type === "note" && /gemini-4-hydrogen/.test(e.data?.text || ""));
+  const starts = (all) => all.filter((e) => e.type === "run.started").map((e) => e.data.provider);
+  const own = "openai-antigravity";
+  let list = await idle(id, 1);
+  assert.deepEqual([starts(list), moves(list).length], [[own], 0]);
+
+  limit(Date.now() + 26 * 3_600_000);
+  await say("ادامه");
+  list = await idle(id, 2);
+  assert.deepEqual(starts(list), [own, "claude"], "it does not wait for the reset");
+  assert.equal(moves(list).length, 1);
+  assert.match(moves(list)[0].data.text, /ادامه می‌دهد و بعد از آن به مدل خودش برمی‌گردد/);
+  assert.ok(moves(list)[0].id < list.filter((e) => e.type === "run.started")[1].id, "said before the answer");
+  assert.equal((await api("GET", `/api/chats/${id}`)).json.chat.model, `${own}:gemini-4-hydrogen`, "the choice itself stays");
+
+  await say("باز هم");
+  list = await idle(id, 3);
+  assert.deepEqual(starts(list), [own, "claude", "claude"]);
+  assert.equal(moves(list).length, 1, "not again every turn");
+
+  limit(Date.now() - 1_000);
+  await say("حالا");
+  list = await idle(id, 4);
+  assert.deepEqual(starts(list), [own, "claude", "claude", own], "open again: back on its own model");
+  assert.equal(moves(list).length, 1);
 });
