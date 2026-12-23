@@ -2,7 +2,7 @@ import "./tz-pin.mjs";
 import { DEFAULT_TZ } from "../src/jobs/cron.mjs";
 import test from "node:test";
 import assert from "node:assert/strict";
-import { aggregateFleet, buildReport, cleanReport, companyRoster, coverageAlerts, createAccounting, fleetAlerts, fleetCoverage, expireWindows, formatCompanyCompact, formatCompanyDigest, formatHourlyDigest, historyBuckets, installCoverage, keyFingerprint, KV_COMPANY, modelShort, rosterCandidates } from "../src/accounting.mjs";
+import { aggregateFleet, buildReport, carryWindows, cleanReport, companyRoster, coverageAlerts, createAccounting, fleetAlerts, fleetCoverage, expireWindows, formatCompanyCompact, formatCompanyDigest, formatHourlyDigest, historyBuckets, installCoverage, keyFingerprint, KV_COMPANY, modelShort, rosterCandidates } from "../src/accounting.mjs";
 import { companyChecks } from "../src/doctor.mjs";
 import { createUsageHistory } from "../src/usage-history.mjs";
 import { DatabaseSync } from "node:sqlite";
@@ -24,6 +24,21 @@ function report(install, owner, { fp, rows, reset = weekReset, weekly = 40, limi
     NOW,
   );
 }
+
+test("a restarted install keeps its last windows until they reset", () => {
+  const before = report("a.example.com", "a", { fp: "aaaaaaaaaaaa", rows: [] });
+  const slot = before.accounts[0];
+  const after = { ...before, accounts: [{ ...slot, windows: null, windowsAt: null }] };
+  const [kept] = carryWindows(after, before);
+  assert.equal(kept.windows.seven_day.percent, 40);
+  assert.equal(kept.windowsAt, slot.windowsAt);
+  // The 5-hour window has reset by then, the weekly one has not.
+  assert.deepEqual(Object.keys(carryWindows({ ...after, at: "2026-10-20T00:00:00.000Z" }, before)[0].windows), ["seven_day"]);
+  assert.equal(carryWindows({ ...after, at: "2026-10-23T00:00:00.000Z" }, before)[0].windows, null);
+  // Another login in the same slot takes nothing over.
+  assert.equal(carryWindows({ ...after, accounts: [{ ...after.accounts[0], fingerprint: "bbbbbbbbbbbb" }] }, before)[0].windows, null);
+  assert.equal(carryWindows(after, null)[0].windows, null);
+});
 
 test("the key never leaves: only a 12-hex fingerprint", () => {
   const fp = keyFingerprint("sk-ant-oat01-secret");

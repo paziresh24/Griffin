@@ -1431,6 +1431,21 @@ export function formatCompanyDigest(fleet, history, { now = new Date(), topN = 5
 }
 
 /**
+ * An install holds its plan windows in memory, so after a restart its report has none until that account runs again.
+ * The last reading of the same login stands meanwhile, for the windows that have not reset yet (never a made-up 0%).
+ */
+export function carryWindows(report, previous) {
+  const at = Date.parse(report.at);
+  const same = (a, b) => a.id === b.id && a.fingerprint === b.fingerprint && (!a.email || !b.email || a.email === b.email);
+  return (report.accounts || []).map((a) => {
+    if (a.windows) return a;
+    const old = (previous?.accounts || []).find((p) => same(a, p));
+    const open = Object.entries(old?.windows || {}).filter(([, w]) => Date.parse(w.resetsAt) > at);
+    return open.length ? { ...a, windows: Object.fromEntries(open), windowsAt: old.windowsAt } : a;
+  });
+}
+
+/**
  * The accounting service. collect(): this install's report (built by index.mjs from its store);
  * network: createNetwork's { list, post }; isHub(): this is the maintainer's install;
  * notify(text): the owner's Telegram (hub only).
@@ -1447,7 +1462,8 @@ export function createAccounting({ store, usageHistory = null, usageRows = null,
     return v && typeof v === typeof fallback && Array.isArray(v) === Array.isArray(fallback) ? v : fallback;
   };
   function keep(report, from = null) {
-    const r = { ...report, receivedAt: now().toISOString(), ...(from ? { from: str(from, 120) } : {}) };
+    const accounts = carryWindows(report, store.getKv(KV_REPORT(report.install)));
+    const r = { ...report, accounts, receivedAt: now().toISOString(), ...(from ? { from: str(from, 120) } : {}) };
     store.setKv(KV_REPORT(r.install), r);
     if (usageHistory) {
       // The permanent record: this report's hour and day buckets, with the identity each slot has now.
