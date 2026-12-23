@@ -73,3 +73,30 @@ test("a kv write from another connection is seen by the next turn of the loop", 
   assert.equal(store.getKv("probe"), 2);
   other.close();
 });
+
+test("the newest user lines are found without reading the text of the events between them", (t) => {
+  const store = open(t);
+  const chat = store.createChat({ title: "long" });
+  const users = [];
+  for (let i = 0; i < 5; i += 1) {
+    store.appendEvent(chat.id, null, "user", { text: `سؤال ${i}` });
+    users.push(store.lastEventId(chat.id));
+    for (let k = 0; k < 20; k += 1) store.appendEvent(chat.id, "r", "tool.done", { result: "x".repeat(9000) });
+  }
+  const sql = [];
+  const prepare = store.db.prepare;
+  store.db.prepare = (text) => {
+    sql.push(text);
+    return prepare.call(store.db, text);
+  };
+  const last = store.lastUserEvents(chat.id, 3);
+  delete store.db.prepare;
+  assert.deepEqual(last.map((e) => [e.id, e.data.text]), [[users[4], "سؤال 4"], [users[3], "سؤال 3"], [users[2], "سؤال 2"]]);
+  const scan = sql.filter((s) => /ORDER BY id DESC/.test(s));
+  assert.equal(scan.length, 1);
+  assert.doesNotMatch(scan[0], /data/);
+  assert.deepEqual(store.lastUserEvents(chat.id, 3, 30).map((e) => e.id), [users[4]], "only within the last events");
+  assert.deepEqual(store.lastUserEvents("no-such-chat"), []);
+  store.appendEvent(chat.id, null, "user", { text: "بعدی" }); // the scan left no open read behind
+  assert.equal(store.lastUserEvents(chat.id, 1)[0].data.text, "بعدی");
+});

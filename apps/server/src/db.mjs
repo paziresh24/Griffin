@@ -1994,6 +1994,18 @@ export function openStore(file, { seedProvider, coalesceMs = Number(process.env.
       }
     },
 
+    // The newest `n` user events among a chat's last `within` events, newest first. Types are read one
+    // by one until n are found and the text only of those: a tool result's body spills over many pages,
+    // and reading 600 bodies from a cold disk held the server up to 2.2 s per chat (2026-12-23).
+    lastUserEvents(chatId, n = 2, within = 600) {
+      const ids = [];
+      for (const row of db.prepare("SELECT id, type FROM chat_events WHERE chat_id = ? ORDER BY id DESC LIMIT ?").iterate(String(chatId), within)) {
+        if (row.type === "user" && ids.push(row.id) >= n) break;
+      }
+      const one = db.prepare("SELECT id, run_id, type, data, at FROM chat_events WHERE chat_id = ? AND id = ?");
+      return ids.map((id) => one.get(String(chatId), id)).filter(Boolean).map(rowToEvent);
+    },
+
     // One-time cleanup: rewrite events whose stored JSON is large with a sanitizer (e.g. image bytes
     // that older versions kept inside tool results). Returns how many rows changed.
     // Pass { afterId, uptoId } to scan only a bounded id slice instead of the whole multi-GB events table.

@@ -371,18 +371,9 @@ export function createDesk({ store, runner, channelOf, accountChannel = () => nu
   // messages (askers), and his other recent working chats — a setup or an investigation he runs in a
   // chat that never wrote to them is still where their message goes.
   function recentText(chatId, n = 2) {
-    // Bounded: only the newest events, then the user lines among them (events are indexed by chat).
-    // The filter in JS: nested in a subquery, the two files' merge would read the whole chat first.
-    const rows = store.db.prepare("SELECT id, type, data FROM chat_events WHERE chat_id = ? ORDER BY id DESC LIMIT 600").all(chatId).filter((r) => r.type === "user").slice(0, n);
-    return rows
-      .map((r) => {
-        try {
-          const d = JSON.parse(r.data);
-          return d.from && d.from.kind !== "owner_web" ? "" : String(d.text || "").replace(/\s+/g, " ").trim().slice(0, 140);
-        } catch {
-          return "";
-        }
-      })
+    return store
+      .lastUserEvents(chatId, n)
+      .map(({ data: d }) => (d.from && d.from.kind !== "owner_web" ? "" : String(d.text || "").replace(/\s+/g, " ").trim().slice(0, 140)))
       .filter(Boolean)
       .reverse();
   }
