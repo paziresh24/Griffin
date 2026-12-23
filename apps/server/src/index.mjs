@@ -62,6 +62,7 @@ import { createTitler, STUCK_TITLE } from "./titles.mjs";
 import { accountLoad, balanceAccounts, roomiestAccount, SOFT_CAP } from "./account-balance.mjs";
 import { createAccountLoads } from "./account-load.mjs";
 import { createTimelineCache } from "./timeline-cache.mjs";
+import { createReadAhead } from "./read-ahead.mjs";
 import { STT_DEFAULTS, createTranscriber, sttExit, sttRoutes } from "./stt.mjs";
 import { createVoiceCache } from "./integrations/telegram-voice.mjs";
 import { hasLiveBorrower, treeBorrowers, treeOwnerId, treeToRelease } from "./tree-borrowers.mjs";
@@ -954,7 +955,8 @@ function changeReviewers() {
 // kv: telegram_create_group's record of the groups this install made lately (telegram-account.mjs).
 const TELEGRAM_GROUPS_KV = "telegram-groups-made";
 // Folded timelines in memory: opening a chat, titling it and delivering its answer read only new events.
-const timelines = createTimelineCache({ store });
+const readAhead = createReadAhead({ file: resolveDbPath(DATA) });
+const timelines = createTimelineCache({ store, readAhead });
 // No engine that can answer: no title now (a later run tries again), never an error per chat.
 const titleText = (prompt) => helperText(prompt, { task: "title" });
 const maybeTitle = createTitler({ store, timelines, generate: titleText });
@@ -7372,6 +7374,7 @@ for (const signal of ["SIGINT", "SIGTERM"]) {
           ["search worker", stopSearchWorker],
           ["compact worker", stopCompactWorker],
           ["checkpoint worker", stopCheckpointWorker],
+          ["read-ahead worker", readAhead.stop],
           ["sweep worker", stopSweepWorker],
           ["acp agents", stopAllAcpConnections],
           ["codex app-servers", stopAllAppServers],
