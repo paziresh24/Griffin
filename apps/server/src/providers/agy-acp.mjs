@@ -179,6 +179,9 @@ export const AGY_FLAVOR = {
   // A session from before its tool binding existed remembers tool names hashed from an old argv: after a
   // restart every bridged call failed (36 errors in one chat). Such a session starts fresh, seeded.
   restartLegacyMcp: true,
+  // agy's MCP client ends a tool call after 180 s («MCP tool call … timed out after»): 16 of the last 150
+  // runs' calls, nearly all waiting for the owner or for another agent, whose answer was then lost (2026-12-23).
+  mcpCallTimeoutMs: 180_000,
   // Gemini rejects `enum: [""]` and union schemas in function declarations (mcp-bridge.mjs geminiSafeSchema).
   mcpSchema: "gemini",
   // The agent appends our rules to its own system prompt when it says it can.

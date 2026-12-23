@@ -7,7 +7,7 @@ import { after, describe, it } from "node:test";
 import { fileURLToPath } from "node:url";
 import { bareProxyCall, createAcpProvider, nativeAccessOf, nativeAccessSessions, permissionOutcome, stopConnection, toolView } from "../src/providers/acp-core.mjs";
 import { kimiUsage, KIMI_QUIRKS } from "../src/providers/kimi-acp.mjs";
-import { geminiSafeSchema, PERSON_WAIT_EARLY, startIsolatedMcpServer, stillRunning, toolAnnotations } from "../src/providers/mcp-bridge.mjs";
+import { AGENT_WAIT_EARLY, geminiSafeSchema, PERSON_WAIT_EARLY, startIsolatedMcpServer, stillRunning, toolAnnotations } from "../src/providers/mcp-bridge.mjs";
 import { SECURITY_TRUSTED } from "../src/providers/ids.mjs";
 import { AGY_FLAVOR } from "../src/providers/agy-acp.mjs";
 
@@ -205,6 +205,26 @@ describe("mcp bridge", () => {
       answer({ answered: true, answer: "بله" });
       assert.deepEqual(await waits[0].answer, { answered: true, answer: "بله" });
       assert.equal(srv.takeWaits().length, 0);
+    } finally {
+      await srv.close();
+    }
+  });
+
+  it("ask_agent and request_full_access too: Antigravity cuts a call at 180 s and the answer was lost", async () => {
+    assert.equal(AGY_FLAVOR.mcpCallTimeoutMs, 180_000);
+    const done = {};
+    const wait = (name) => ({ description: name, execute: () => new Promise((r) => (done[name] = r)) });
+    const srv = await startIsolatedMcpServer({ ask_agent: wait("ask_agent"), request_full_access: wait("request_full_access") }, { waitLimitMs: 30 });
+    try {
+      const peer = await call(srv, { method: "tools/call", params: { name: "ask_agent", arguments: { agent: "ops", request: "status?" } } });
+      assert.equal(peer.content[0].text, AGENT_WAIT_EARLY);
+      assert.ok(!peer.isError);
+      const access = await call(srv, { method: "tools/call", params: { name: "request_full_access", arguments: { why: "a deploy" } } });
+      assert.equal(access.content[0].text, PERSON_WAIT_EARLY);
+      const waits = srv.takeWaits();
+      assert.deepEqual(waits.map((w) => [w.name, w.question]), [["ask_agent", "status?"], ["request_full_access", "a deploy"]]);
+      done.ask_agent({ status: "finished" });
+      assert.deepEqual(await waits[0].answer, { status: "finished" });
     } finally {
       await srv.close();
     }

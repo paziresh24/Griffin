@@ -25,6 +25,11 @@ const NAME = /^griffin-(\d{8}T\d{6}Z)\.sqlite\.gz$/;
 const LEFTOVER = /^(?:\.griffin-.*\.tmp(?:-\w+)?|griffin-.*\.part)$/;
 const DEFAULT_HOUR = 5;
 const EVERY_HOURS = 24;
+// The night: BACKUP_HOUR and the two hours after it (a failed try is repeated an hour later). By day a
+// backup slows the busy server, so a night that failed waits for the next one, unless none has
+// succeeded for OVERDUE_HOURS.
+const NIGHT_HOURS = 3;
+const OVERDUE_HOURS = 48;
 const HEADROOM = 256 * 1024 ** 2;
 // backup:last was once stored as a JSON string inside the kv JSON; both read the same.
 const lastOf = (value) => {
@@ -188,8 +193,8 @@ export function createBackups({ store, dbFile, dataDir, config = () => ({}), off
     return running;
   }
 
-  // Due in the night's hour when no backup file is from tonight (the files survive a restart; kv may
-  // not). A new install does not wait for its first night, and a failed night does not wait for the next.
+  // Due in the night when no backup file is from tonight (the files survive a restart; kv may not).
+  // A new install does not wait for its first night.
   function due() {
     const { hour } = settings();
     if (hour == null || running) return false;
@@ -198,8 +203,9 @@ export function createBackups({ store, dbFile, dataDir, config = () => ({}), off
     // A failed try waits an hour before the next one, not the next tick.
     if (now() - (Date.parse(last?.at) || 0) < 3600_000) return false;
     if (!newest) return true;
-    if (localHour(now()) !== hour && last?.ok !== false) return false;
-    return now() - Date.parse(newest.at) >= 12 * 3600_000;
+    const ageH = (now() - Date.parse(newest.at)) / 3600_000;
+    const night = (localHour(now()) - hour + 24) % 24 < NIGHT_HOURS;
+    return ageH >= (night ? 12 : OVERDUE_HOURS);
   }
 
   function start({ firstAfterMs = 5 * 60_000, tickMs = 10 * 60_000 } = {}) {

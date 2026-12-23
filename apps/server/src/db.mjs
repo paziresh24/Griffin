@@ -2462,8 +2462,8 @@ export function openStore(file, { seedProvider, coalesceMs = Number(process.env.
       return searchBackfillDone(db);
     },
 
-    // While the backfill runs, the server's own connection leaves WAL checkpoints to the worker
-    // (indexSearchStep checkpoints after every step); 1000 pages again once it is done.
+    // How many WAL pages this connection lets pile up before one of its own commits checkpoints (0 =
+    // never): the workers do it (checkpoint-worker.mjs; indexSearchStep after every step).
     setAutoCheckpoint(pages) {
       db.exec(`PRAGMA wal_autocheckpoint = ${Math.max(0, Number(pages) || 0)}`);
     },
