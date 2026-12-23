@@ -1950,10 +1950,33 @@ function isBackgroundChat(chat) {
   if (chat.job_id || chat.jobId) return true;
   return ["scheduler", "job", "subagent"].includes(String(chat.caller || ""));
 }
-// Nobody waits on this chat's pinned model: a job's run, a side chat, a subtask. When every account of
-// that model is spent it moves to the next usable engine instead of waiting (pickRoute moveOn). A
-// consult keeps its model; the owner's own chat keeps today's wait / card.
+// Nobody types into this chat: a job's run, a side chat, a subtask.
 const unattendedChat = (chat) => Boolean(chat) && !consultOf(store, chat.id) && (isBackgroundChat(chat) || Boolean(chat.parent_chat_id || chat.side_of));
+// One line in a person's own chat when the model they chose is spent (or its account unusable) and the
+// chat goes on with another one (owner 2026-12-23: «خودش ادامه بدهد»); said once per move, not every
+// turn. The route is picked anew each turn, so the chat is back on its own model once that is open.
+const MOVE_NOTE_KEY = (chatId) => `pin-move-note:${chatId}`;
+function pinMoveNote(chat) {
+  if (!chat?.id || consultOf(store, chat.id) || unattendedChat(chat)) return null;
+  const pin = pinOf(chat);
+  const run = pin ? routeModel(chat) : null;
+  const state = pin ? stateOf(pin.provider, pin.model).state : "ok";
+  if (!run?.provider || run.model === pin.model || run.busyPin || state === "ok") {
+    if (store.getKv(MOVE_NOTE_KEY(chat.id))) store.deleteKv(MOVE_NOTE_KEY(chat.id));
+    return null;
+  }
+  const until = limitedUntil(pin.provider, pin.model);
+  const waits = state === "limited" && until > Date.now();
+  // To the hour: a later reading of the same reset differs by seconds.
+  const said = `${pin.provider}:${pin.model}>${run.provider}:${run.model}@${waits ? Math.round(until / 3_600_000) : state}`;
+  if (store.getKv(MOVE_NOTE_KEY(chat.id)) === said) return null;
+  store.setKv(MOVE_NOTE_KEY(chat.id), said);
+  const engine = `${pin.model} (${accountName(pin.provider)})`;
+  const other = run.model && run.model !== "auto" ? `${run.model} (${accountName(run.provider)})` : accountName(run.provider);
+  if (!waits) return tr("{engine} الان در دسترس نیست؛ این گفتگو فعلاً با {other} ادامه می‌دهد.", { engine, other });
+  const date = new Intl.DateTimeFormat(currentLang() === "en" ? "en-US" : "fa-IR", { timeZone: DEFAULT_TZ, month: "long", day: "numeric", hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).format(until);
+  return tr("سهمیهٔ {engine} تا {date} تمام شده است؛ این گفتگو فعلاً با {other} ادامه می‌دهد و بعد از آن به مدل خودش برمی‌گردد.", { engine, date, other });
+}
 // One line in a job's run chat when its pinned engine is spent and the run goes elsewhere (jobs/index.mjs).
 function spentPinNote(chat) {
   const pin = pinOf(chat);
@@ -2236,7 +2259,9 @@ function routeModel(chat) {
     broken: (id) => stateOf(id).state === "auth",
     pinnedModel: pinnedId,
     equivalent: equalSwitchOff() ? null : (c, targetModel) => equivalentModel(targetModel, c.model, effortOf(chat?.effort) || DEFAULT_EFFORT),
-    moveOn: unattendedChat(chat),
+    // Every chat goes on with the next usable engine when its model is spent (owner 2026-12-22 for jobs,
+    // 2026-12-23 for his own chats; pinMoveNote says so there). A consult keeps the model it asked for.
+    moveOn: !consultOf(store, chat?.id),
   });
   return picked || { provider: DEFAULT_PROVIDER, model: "auto", effort: null };
 }
@@ -3253,6 +3278,7 @@ const runner = createRunner({
     return soonestFutureReset(kin, { errorResetAt: named });
   },
   askFallback: asksBeforeSwitch,
+  moveNote: pinMoveNote,
   accountHop: (chat) => pickAccountHop(routedCandidates(chat), routeModel(chat), { enabled: accountEnabled, keyed: keyedAccount, usable: usableAccount, nameOf: accountName, kindOf, sameGroup: sameModelPool }),
   fallbackFor: (chat) => pickFallback(routedCandidates(chat), routeModel(chat), { usable: usableAccount, nameOf: accountName, kindOf }),
   autoContinue: () => genv("AUTO_CONTINUE", "on") !== "off",

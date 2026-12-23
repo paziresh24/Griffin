@@ -194,6 +194,9 @@ export function createRunner({
   // because its own is at the plan limit: automatic even in ask mode (answer quality is the same),
   // but labelled so the owner sees which account answered. null otherwise.
   accountHop = () => null,
+  // moveNote(chat) -> the line that says this chat's chosen model is spent and what goes on instead, the
+  // first time it is so (index.mjs pinMoveNote), else null.
+  moveNote = () => null,
   // limitResetAt(chat, error) -> ms when the chat can run again after a plan limit, or null.
   limitResetAt = (chat, error) => error?.resetsAt || null,
   // Settings switches (config.mjs): continue after the limit resets; next-message suggestions across all engines.
@@ -1490,6 +1493,13 @@ export function createRunner({
       if (label.provider === moved.fromProvider && moved.fromAgentId && !store.getChat(chatId)?.agent_id) store.setAgentId(chatId, moved.fromAgentId);
       store.deleteKv(FALLBACK_KEY(chatId));
     }
+    let movedLine = null;
+    try {
+      movedLine = moveNote(chat);
+    } catch (noteError) {
+      log.error?.(`[runner] move note ${chatId}: ${noteError.message}`);
+    }
+    if (movedLine) store.appendEvent(chatId, null, "note", { text: movedLine });
     store.appendEvent(chatId, runId, "run.started", {
       model: label.model,
       mode: chat.mode,

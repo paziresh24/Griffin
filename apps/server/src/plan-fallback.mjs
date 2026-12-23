@@ -244,9 +244,9 @@ export function pickRoute(list, { usable, enabled, keyed = () => true, ask = fal
     // quota reached»): a free account running a model of the SAME tier (model-tier.mjs) takes the run
     // before the chat waits for a reset. Never a weaker or a heavier model.
     const twin = equivalent && list.find((c) => !same.includes(c) && usable(c.provider, c) && equivalent(c, pinnedModelId));
-    // moveOn: a chat nobody types into (a scheduled job, a side chat, a subtask) does not wait for the
-    // reset (2026-12-22: every job pinned on a monthly plan spent for 11 more days failed, 21 of 24 runs):
-    // the next usable engine in the chat's own order runs it.
+    // moveOn (every chat but a consult): it does not wait for the reset (2026-12-22: every job pinned on a
+    // monthly plan spent for 11 more days failed, 21 of 24 runs): the next usable engine in the chat's own
+    // order runs it, and it is back on its model once that is open.
     const next = moveOn && list.find((c) => usable(c.provider, c));
     return twin || next || waiting[0];
   }
