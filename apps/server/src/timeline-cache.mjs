@@ -109,7 +109,8 @@ const RAW_BYTES = Symbol.for("griffin.rawEventBytes");
 
 // 2000 events per SQLite read: foldEvents is now linear (~4 ms per 1000 events), and RAW_BYTES avoids
 // re-stringifying every event's data, so a 2000-event page takes ~10 ms while yielding 8× less often than 250.
-export function createTimelineCache({ store, maxBytes = 256 * 1024 * 1024, pageSize = 2000, snapMinEvents = SNAP_MIN_EVENTS }) {
+// readAhead (read-ahead.mjs): brings what a cold fold reads into the page cache first, off this thread.
+export function createTimelineCache({ store, maxBytes = 256 * 1024 * 1024, pageSize = 2000, snapMinEvents = SNAP_MIN_EVENTS, readAhead = null }) {
   const fold = typeof store.getTimelineSnap === "function" ? foldVersion() : null;
   const snapping = new Set(); // chats whose snapshot is being written
   // A copy the browser kept is only as good as the code that folded it: a restart changes rev.
@@ -193,11 +194,13 @@ export function createTimelineCache({ store, maxBytes = 256 * 1024 * 1024, pageS
     let approx = cached?.approx || 0;
     // Cold (after a restart, or pushed out of memory): start from the saved fold, not from the first event.
     if (!cached) {
+      if (fold) await readAhead?.snap(chatId);
       const snap = await loadSnap(chatId);
       if (snap) ({ timeline, approx } = snap);
     }
     let folded = 0;
     for (;;) {
+      if (!cached) await readAhead?.events(chatId, timeline.lastEventId, pageSize);
       const events = store.eventsAfter(chatId, timeline.lastEventId, pageSize);
       for (const event of events) approx += (event[RAW_BYTES] ?? (JSON.stringify(event.data)?.length || 0)) + 64;
       if (events.length) timeline = foldEvents(events, timeline);
