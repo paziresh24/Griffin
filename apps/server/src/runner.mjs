@@ -2122,14 +2122,13 @@ function normalizeStatus(status, cancelRequested) {
 }
 
 function lastUserPrompt(store, chatId) {
-  let text = null;
-  for (const event of store.allEvents(chatId)) {
-    if (event.type !== "user" || !event.data?.text) continue;
+  for (const event of store.userEventsDesc(chatId)) {
+    if (!event.data?.text) continue;
     const value = String(event.data.text);
     if (value.startsWith("[ادامه پس از ری‌استارت") || value.startsWith("اجرای قبلی به‌خاطر ری‌استارت")) continue;
-    text = value;
+    return value;
   }
-  return text;
+  return null;
 }
 
 // A colleague's message (related.mjs chat_send) is not called the owner's request on a resume.

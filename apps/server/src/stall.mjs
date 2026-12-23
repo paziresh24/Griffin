@@ -10,6 +10,7 @@ const KEPT = 50;
 const IDLE = new Set(["(idle)", "(program)", "(garbage collector)", "(root)"]);
 
 const inflight = new Map();
+let finished = []; // answered since the last tick: the one that held the loop is done before the tick can see it
 const stalls = [];
 let seq = 0;
 let last = performance.now();
@@ -17,8 +18,10 @@ setInterval(() => {
   const now = performance.now();
   const lag = Math.round(now - last - TICK_MS);
   last = now;
+  const done = finished;
+  finished = [];
   if (lag < STALL_MS) return;
-  const busy = [...inflight.values()];
+  const busy = [...inflight.values(), ...new Set(done.map((label) => `${label} (done)`))].slice(0, 12);
   stalls.push({ at: new Date().toISOString(), ms: lag, inflight: busy });
   if (stalls.length > KEPT) stalls.shift();
   console.error(`[stall] ${lag}ms; in flight: ${busy.join(", ") || "-"}`);
@@ -30,6 +33,7 @@ export async function stallMiddleware(c, next) {
   try {
     await next();
   } finally {
+    finished.push(inflight.get(id));
     inflight.delete(id);
   }
 }
