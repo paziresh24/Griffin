@@ -126,7 +126,7 @@ export function dayWindowUtc(date) {
 }
 
 /**
- * One owner's calendar day, per chat. rows: store.usageRows() ({ at, chatId, title, model, usage }).
+ * One owner's calendar day, per chat. rows: usageRows() ({ at, chatId, title, model, usage }).
  * -> { date, totals, chats } — totals and chats are built in the same loop, so Σ chats === totals.
  * sharePct (0–100) is the chat's share of the day by cost (the quota a token burns is price-weighted);
  * with no priced model it falls back to fresh, then total, and is 0 on an empty day (never NaN).

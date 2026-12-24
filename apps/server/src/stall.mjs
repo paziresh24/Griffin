@@ -3,6 +3,7 @@
 // network). Every stall over STALL_MS is logged with the requests in flight, and the owner can take
 // a short CPU profile of the live process: GET /api/doctor/profile?ms= (index.mjs).
 import { Session } from "node:inspector/promises";
+import { DatabaseSync, StatementSync } from "node:sqlite";
 
 const TICK_MS = 100;
 const STALL_MS = 300;
@@ -36,6 +37,30 @@ export async function stallMiddleware(c, next) {
     finished.push(inflight.get(id));
     inflight.delete(id);
   }
+}
+
+// A statement that held this thread, by name: the requests in flight only say who was waiting for it, and
+// «the last answered one» was blamed for a read it did not make (2026-12-24). The SQL text, never its values.
+export const SLOW_SQL_MS = 500;
+export function logSlowSql({ overMs = SLOW_SQL_MS, log = console } = {}) {
+  const wrap = (proto, name, sqlOf) => {
+    const run = proto[name];
+    proto[name] = function timed(...args) {
+      const from = performance.now();
+      try {
+        return run.apply(this, args);
+      } finally {
+        const ms = Math.round(performance.now() - from);
+        if (ms >= overMs) {
+          const at = (new Error().stack || "").split("\n").find((l) => /\/src\//.test(l) && !l.includes("stall.mjs")) || "";
+          log.error(`[slow-sql] ${ms}ms ${String(sqlOf(this, args)).replace(/\s+/g, " ").trim().slice(0, 160)} (${at.trim().replace(/^at /, "").replace(/\S*\/src\//, "src/").replace(/\)$/, "")})`);
+        }
+      }
+    };
+    return () => void (proto[name] = run);
+  };
+  const undo = [...["get", "all", "run"].map((name) => wrap(StatementSync.prototype, name, (statement) => statement.sourceSQL)), wrap(DatabaseSync.prototype, "exec", (_db, [sql]) => sql)];
+  return () => undo.forEach((back) => back());
 }
 
 export const recentStalls = () => [...stalls];

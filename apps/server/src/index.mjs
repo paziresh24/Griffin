@@ -2,7 +2,7 @@
 import "./first-name.mjs";
 // Before any dependency can call process.report.getReport() (synchronous reverse DNS per socket).
 import "./report-no-dns.mjs";
-import { cpuProfile, recentStalls } from "./stall.mjs";
+import { cpuProfile, recentStalls, logSlowSql } from "./stall.mjs";
 import { egressDown, installCursorEgress, removeCursorEgress } from "./egress.mjs";
 import fs from "node:fs";
 import http from "node:http";
@@ -63,6 +63,8 @@ import { accountLoad, balanceAccounts, roomiestAccount, SOFT_CAP } from "./accou
 import { createAccountLoads } from "./account-load.mjs";
 import { createTimelineCache } from "./timeline-cache.mjs";
 import { createReadAhead } from "./read-ahead.mjs";
+import { usageAnswers } from "./usage-read.mjs";
+import { createUsageWorker } from "./usage-worker.mjs";
 import { STT_DEFAULTS, createTranscriber, sttExit, sttRoutes } from "./stt.mjs";
 import { createVoiceCache } from "./integrations/telegram-voice.mjs";
 import { hasLiveBorrower, treeBorrowers, treeOwnerId, treeToRelease } from "./tree-borrowers.mjs";
@@ -317,6 +319,7 @@ prepareAgentWorkspaces(WORKSPACE);
 // Streamed text/thinking pieces of a chat are written as one row per ~120 ms (db.mjs appendEvent);
 // GRIFFIN_EVENT_COALESCE_MS=0 writes every piece as it comes, as before.
 // GRIFFIN_ARCHIVE_DB=off at start: no archive file is made (archive-db.mjs); one already there is still read.
+logSlowSql();
 const store = openStore(resolveDbPath(DATA), { coalesceMs: Number(process.env.GRIFFIN_EVENT_COALESCE_MS ?? 120) || 0, archive: genv("ARCHIVE_DB", "on") !== "off" });
 bindPersonaStore(store);
 const secrets = createSecretStore({ dataDir: DATA });
@@ -957,6 +960,7 @@ function changeReviewers() {
 const TELEGRAM_GROUPS_KV = "telegram-groups-made";
 // Folded timelines in memory: opening a chat, titling it and delivering its answer read only new events.
 const readAhead = createReadAhead({ file: resolveDbPath(DATA) });
+const usageWorker = createUsageWorker({ file: resolveDbPath(DATA), fallback: usageAnswers(store) });
 const timelines = createTimelineCache({ store, readAhead });
 // No engine that can answer: no title now (a later run tries again), never an error per chat.
 const titleText = (prompt) => helperText(prompt, { task: "title" });
@@ -1718,12 +1722,13 @@ function planUsageCard(id) {
 // No plan reader, or none that answered yet (Cursor, Qoder, Trae, Google AI Ultra, an ACP agent without one, …): what this
 // install itself sent through the account in the last 5 hours and 7 days and its last limit with the reset it named. The
 // card says it is an estimate from this install: other devices on the same plan are not in it.
-let usageCounts = { at: 0, h5: {}, d7: {} };
+const usageCounts = { at: 0, h5: {}, d7: {} };
 function estimatedUsage(id, lastLimit = null, error = null) {
   if (!planAccount(id) && !cliSignin(id) && kindOf(id) !== PROVIDER_CURSOR && kindOf(id) !== PROVIDER_QODER) return null;
   if (Date.now() - usageCounts.at > 5 * 60_000) {
-    const ago = (ms) => new Date(Date.now() - ms).toISOString();
-    usageCounts = { at: Date.now(), h5: store.usageByProviderSince(ago(5 * 3600_000)), d7: store.usageByProviderSince(ago(7 * 86_400_000)) };
+    // The card is drawn from the last counts; the new ones come from the usage worker.
+    usageCounts.at = Date.now();
+    usageWorker.byProvider().then((counts) => Object.assign(usageCounts, counts), (error) => console.error(`[usage] estimate: ${error.message}`));
   }
   const none = { requests: 0, tokens: 0 };
   const readable = ownPlanUsage(id);
@@ -4752,7 +4757,7 @@ async function models(provider = null) {
 
 // Plan quota from enabled providers (Z.ai, Antigravity, Codex, Claude) and Griffin's own token totals.
 async function usage() {
-  const ago = (ms) => new Date(Date.now() - ms).toISOString();
+  const local = usageWorker.totals().catch((error) => (console.error(`[usage] totals: ${error.message}`), null));
   // A switched-off account still shows its plan windows: hiding it made the usage page say nothing at
   // all about a provider whose accounts were all off (owner 2026-12-03: «مسئلهٔ یوزیج آنتی‌گرویتی»).
   // Only accounts that were never signed in (no key, no stored grant) are left out.
@@ -4792,7 +4797,7 @@ async function usage() {
   );
   return {
     providers: quotas.filter(Boolean),
-    local: { last5h: store.usageSince(ago(5 * 3600_000)), last7d: store.usageSince(ago(7 * 86400_000)) },
+    local: await local,
   };
 }
 
@@ -5105,7 +5110,7 @@ const accounting = createAccounting({
     }
   })(),
   // The past, for the hub's backfill: this install's own usage between two moments.
-  usageRows: (from, to) => store.usageRows(from, to),
+  usageRows: (from, to) => usageWorker.rows(from, to),
   firstUsageAt: () => store.firstUsageAt(),
   network,
   supportHost: () => genv("SUPPORT_AGENT", ""),
@@ -5121,7 +5126,7 @@ const accounting = createAccounting({
   }),
   async collect() {
     const since = new Date(Date.now() - (REPORT_DAYS + 1) * 86_400_000).toISOString();
-    const rows = store.usageRows(since);
+    const rows = await usageWorker.rows(since);
     const list = await Promise.all(
       accounts().filter((a) => !a.removed).map(async (account) => {
         const a = { ...account, label: sanitizeEngineLabel(account.label) };
@@ -5481,6 +5486,7 @@ const signIn = AUTH_OFF
 const statusFiles = genv("DEMO") === "1" ? null : startStatusFiles({ dir: statusDirOf(DATA), tokenFile: path.join(DATA, "owner.token") });
 store.setModelResolver(storedModel);
 const app = createApp({
+  usageReads: usageWorker,
   watchdog: statusFiles?.key() ? { key: statusFiles.key, activity: createActivity() } : null,
   engineName: (id) => engineLabel(id),
   // Advisory suggestion only when > 5 chats are simultaneously active on Claude (never an automatic switch).
@@ -7404,6 +7410,7 @@ for (const signal of ["SIGINT", "SIGTERM"]) {
           ["compact worker", stopCompactWorker],
           ["checkpoint worker", stopCheckpointWorker],
           ["read-ahead worker", readAhead.stop],
+          ["usage worker", usageWorker.stop],
           ["sweep worker", stopSweepWorker],
           ["acp agents", stopAllAcpConnections],
           ["codex app-servers", stopAllAppServers],
