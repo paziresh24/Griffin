@@ -1,3 +1,4 @@
+import { createHeldMode } from "../src/held-mode.mjs";
 import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
@@ -146,4 +147,66 @@ test("isClarification: a question or «I don't understand» is not a refusal", a
   const { isClarification } = await import("../src/guard.mjs");
   for (const r of ["نفهمیدم چی میگی؟", "نمی فهمم یعنی چی", "چه نیازی بهش هست؟"]) assert.equal(isClarification(r), true, r);
   for (const r of ["نه", "نکن", "بله", ""]) assert.equal(isClarification(r), false, r);
+});
+
+test("his yes also ends the automatic «دستی»; new words from someone else bring it back", () => {
+  const { store, trust } = setup();
+  const held = createHeldMode({ store, heldReason: (id) => trust.heldReason(id) });
+  for (const mode of ["agent", "auto"]) {
+    const chat = store.createChat({ title: `kar-${mode}` });
+    store.updateChat(chat.id, { mode });
+    assert.equal(held.settle(store.getChat(chat.id)).mode, mode, "only his words: untouched");
+    store.appendEvent(chat.id, null, "user", { text: "پیام", from: { kind: "colleague", name: "همکار" } });
+    assert.equal(held.settle(store.getChat(chat.id)).mode, "ask");
+    assert.equal(held.back(chat.id), mode);
+
+    trust.allowShell(chat.id);
+    held.release(chat.id);
+    assert.equal(store.getChat(chat.id).mode, mode);
+    assert.equal(held.settle(store.getChat(chat.id)).mode, mode, "the next turn keeps it");
+
+    store.appendEvent(chat.id, null, "user", { text: "پیام تازه", from: { kind: "colleague", name: "همکار" } });
+    assert.equal(held.settle(store.getChat(chat.id)).mode, "ask", "new words close it again");
+  }
+});
+
+test("a «دستی» he picked himself is not changed by his yes for the shell", () => {
+  const { store, trust } = setup();
+  const held = createHeldMode({ store, heldReason: (id) => trust.heldReason(id) });
+  const chat = store.createChat({ title: "dasti" });
+  store.updateChat(chat.id, { mode: "ask" });
+  store.appendEvent(chat.id, null, "user", { text: "پیام", from: { kind: "colleague" } });
+  trust.allowShell(chat.id);
+  assert.equal(held.back(chat.id), null);
+  assert.equal(held.release(chat.id), null);
+  assert.equal(store.getChat(chat.id).mode, "ask");
+});
+
+test("request_shell names the mode his yes gives back, only when there is one", async () => {
+  const cardFor = async (back) => {
+    let question = "";
+    const ask = async (args) => ((question = args.question), { content: [{ type: "text", text: JSON.stringify({ answered: true, answer: "نه" }) }] });
+    await shellTool({ reason: "دلیل", ask, allow: () => {}, back }).execute({ why: "کار" });
+    return question;
+  };
+  assert.match(await cardFor("agent"), /به «بدون پرسیدن» برمی‌گردد/);
+  assert.match(await cardFor("auto"), /به «خودکار» برمی‌گردد/);
+  assert.doesNotMatch(await cardFor(null), /برمی‌گردد/);
+});
+
+test("«بدون پرسیدن» picked mid-turn counts at once; other modes and others' words still ask", () => {
+  const { store, trust } = setup();
+  const held = createHeldMode({ store, heldReason: (id) => trust.heldReason(id) });
+  const chat = store.createChat({ title: "nobat" });
+  const child = store.createChat({ title: "zirkar", parentChatId: chat.id });
+  for (const mode of ["ask", "edits", "plan", "auto"]) {
+    store.updateChat(chat.id, { mode });
+    assert.equal(held.askFree(chat.id), false, mode);
+  }
+  store.updateChat(chat.id, { mode: "agent" });
+  assert.equal(held.askFree(chat.id), true);
+  assert.equal(held.askFree(child.id, chat.id), true, "a subtask follows its root chat");
+  store.appendEvent(chat.id, null, "user", { text: "پیام", from: { kind: "colleague" } });
+  assert.equal(held.askFree(chat.id), false);
+  assert.equal(held.askFree(child.id, chat.id), false);
 });

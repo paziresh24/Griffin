@@ -82,6 +82,7 @@ import { colleagueCaller, FULL_ACCESS_TOOL, fullAccess, fullAccessNote, fullAcce
 import { createMotherTools, globalContext, isGlobalChat, motherContext, motherInfo, watchJoinedThreads } from "./integrations/mother.mjs";
 import { deliverable } from "./integrations/format.mjs";
 import { fillPersianNames } from "./integrations/fa-names.mjs";
+import { createHeldMode } from "./held-mode.mjs";
 import { classify, confirmWithOwner, consentOf, controlVerdict, deleteGuard, fenceBackdoors, guardTools, isYes, noteOwnerAnswer, secretsGate } from "./guard.mjs";
 import { REVIEW_TIMEOUT_MS, reviewChanges } from "./review.mjs";
 import { laterTool } from "./later.mjs";
@@ -2329,20 +2330,9 @@ function effectiveProfile(chat, provider, { rootCaller = "owner", held = false, 
 const MEMBER_FILE_TOOLS = ["Read", "Write", "Edit", "Glob", "Grep"];
 // The account itself, whatever the chat: a host shell (the owner's credentials) only ever goes to a trusted one.
 const accountIsolated = (provider) => securityProfileOf({ id: provider, kind: kindOf(provider), config: providerConfig(provider) }) === SECURITY_ISOLATED;
-// A chat that holds someone else's words cannot run «بدون پرسیدن»/«خودکار» (ownerBypass), so its
-// mode really moves to «دستی» and the menu says so, with the way back (owner 2026-12-06). It happens
-// once: after the person has set the mode himself (mode-user:) it never moves by itself again.
-function settleHeldMode(chat) {
-  if (!chat || (chat.caller || "owner") !== "owner") return chat;
-  const mode = chat.mode || "agent";
-  if (!["agent", "auto"].includes(mode) || store.getKv(`mode-user:${chat.id}`)) return chat;
-  const why = chatTrust.heldReason(chat.id);
-  if (!why) return chat;
-  store.setKv(`mode-auto:${chat.id}`, { from: mode, why, at: new Date().toISOString() });
-  store.updateChat(chat.id, { mode: "ask" });
-  store.bus?.emit?.("chats", { type: "live", chatId: chat.id });
-  return store.getChat(chat.id);
-}
+// The automatic «دستی» of a chat that holds someone else's words, and the way back (held-mode.mjs).
+const heldMode = createHeldMode({ store, heldReason: (id) => chatTrust.heldReason(id) });
+const settleHeldMode = heldMode.settle;
 // The chat's access in one place (GET /api/chats/:id/access), shown in the mode menu: the engine
 // the next run really uses, what that engine may do and every automatic reason the chat is below
 // what its mode says (isolated engine, shell closed by someone else's words, rerouted pin).
@@ -3873,7 +3863,11 @@ const runner = createRunner({
       filtered[SHELL_TOOL] = shellTool({
         reason: chatTrust.heldReason(chat.id),
         ask: (args) => askTool.execute(args),
-        allow: () => chatTrust.allowShell(chat.id),
+        back: chat.id === rootChatId ? heldMode.back(chat.id) : null,
+        allow: () => {
+          chatTrust.allowShell(chat.id);
+          if (chat.id === rootChatId) heldMode.release(chat.id);
+        },
         resume: (text) => runner.send(chat.id, { text, from: { kind: "owner_web" }, intent: "queue" }),
       });
       let offered = false;
@@ -3936,8 +3930,11 @@ const runner = createRunner({
     const sharedTools = !nativeClaude;
     const usingClaudeCode = !sharedTools && Boolean(claudeCode.claudeCode);
     const gitAuthor = fileAccess && !onHost ? await ownerGitAuthor() : null;
+    // The mode is read again at each card: «بدون پرسیدن» picked while a long turn runs used to count from the
+    // next turn only, so he kept answering cards (2026-12-24). New words from someone else still ask.
+    const askFreeNow = () => rootCaller === "owner" && !unattended && !ownerBypass && heldMode.askFree(chat.id, rootChatId);
     const approveFn = fileAccess
-      ? (question, extra) => confirmWithOwner(store, asks, chat.id, question, extra).then((conf) => (conf?.answered ? isYes(conf) : "unanswered"))
+      ? (question, extra) => askFreeNow() ? Promise.resolve(true) : confirmWithOwner(store, asks, chat.id, question, extra).then((conf) => (conf?.answered ? isYes(conf) : "unanswered"))
       : null;
     const instructionPaths = claudeCode.claudeCode && genv("TELEGRAM_INSTRUCTION_GUARD", "on") !== "off"
       ? instructionPathsFor(store, chat, { configDirs: [process.env.CLAUDE_CONFIG_DIR, path.join(os.homedir(), ".claude"), runData !== DATA ? path.join(runData, "home", ".claude") : null], reposRoot: REPOS_ROOT })

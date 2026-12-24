@@ -174,7 +174,8 @@ No shell in this chat: it, or a chat it was made from, holds someone else's mess
  * reason on the card comes from the record, never from the model. allow() records his yes;
  * resume(text) sends the next turn, which starts with the shell (runner placement).
  */
-export function shellTool({ reason, ask, allow, resume }) {
+// back: the mode his yes also gives back (held-mode.mjs), named on the card so he knows what he allows.
+export function shellTool({ reason, ask, allow, resume, back = null }) {
   return {
     description:
       `Ask ${OWNER.name} once to open Bash and the file tools in this chat, closed because it or a chat it was made from holds someone else's message. Only when the work needs them. ` +
@@ -189,8 +190,9 @@ export function shellTool({ reason, ask, allow, resume }) {
       const why = maskText(String(args?.why || "").trim()).slice(0, 400);
       if (!why) return text({ error: "why is required" });
       const question = tr("برای این کار باید دستورها را با دسترسی خودت اجرا کنم: {why}\nالان این امکان بسته است، چون {reason}.\nبازش کنم؟ (فقط برای همین چت؛ اگر پیام تازه‌ای از کس دیگری بیاید دوباره بسته می‌شود.)", { why, reason });
+      const backLine = back === "agent" ? tr("حالت گفتگو هم به «بدون پرسیدن» برمی‌گردد.") : back === "auto" ? tr("حالت گفتگو هم به «خودکار» برمی‌گردد.") : "";
       const shellYes = tr(SHELL_YES);
-      const answer = answerOf(await ask({ ownCard: true, question, options: [{ label: shellYes, description: tr("فقط همین چت") }, { label: tr(NO) }] }));
+      const answer = answerOf(await ask({ ownCard: true, question: backLine ? `${question}\n${backLine}` : question, options: [{ label: shellYes, description: tr("فقط همین چت") }, { label: tr(NO) }] }));
       // i18n-ignore-start: tool results for the model
       if (answer?.answered && !ownerSaidYes(answer.answer, [{ label: shellYes }]) && isClarification(answer.answer)) {
         return text({ granted: false, clarify: true, answer: answer.answer, note: "این «نه» نبود؛ نفهمید یا سؤال پرسید. در همین چت با زبان ساده و بدون اسم ابزار بگو چه کاری و چرا لازم است، بعد یک بار دیگر بپرس." });

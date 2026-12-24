@@ -63,6 +63,8 @@
   "این گفتگو به این کار دسترسی ندارد. یک چت خودتان با دسترسی کامل شما همین کار را شروع کند؟ نتیجه خودکار به همین گفتگو برمی‌گردد.": "This conversation has no access for this. Start a chat of your own, with your full access, to do it? The result comes back to this conversation automatically.",
   "یک چت خودتان، فقط برای همین کار": "A chat of your own, just for this job",
   "برای این کار باید دستورها را با دسترسی خودت اجرا کنم: {why}\nالان این امکان بسته است، چون {reason}.\nبازش کنم؟ (فقط برای همین چت؛ اگر پیام تازه‌ای از کس دیگری بیاید دوباره بسته می‌شود.)": "For this I need to run commands with your access: {why}\nThat's closed right now because {reason}.\nReopen it? (Only for this chat; a new message from someone else closes it again.)",
+  "حالت گفتگو هم به «بدون پرسیدن» برمی‌گردد.": "The chat also goes back to “No asking”.",
+  "حالت گفتگو هم به «خودکار» برمی‌گردد.": "The chat also goes back to “Auto”.",
   "فقط همین چت": "Only this chat",
   "این لینک قبلاً استفاده شده یا منقضی شده. از Owner لینک تازه بخواهید.": "This link has already been used or has expired. Ask the owner for a new one.",
   "توکن فقط همین یک‌بار نمایش داده می‌شود.": "The token is shown only this once.",
