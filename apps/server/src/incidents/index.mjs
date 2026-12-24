@@ -123,7 +123,9 @@ export function createIncidentStore(db, { now = () => new Date() } = {}) {
     lastByKey: db.prepare("SELECT * FROM incidents WHERE key = ? ORDER BY first_seen DESC LIMIT 1"),
     get: db.prepare("SELECT * FROM incidents WHERE id = ?"),
     // The digest shows 8-character ids; a scan of the first 500 rows missed resolved ones (6k+ rows).
-    byPrefix: db.prepare("SELECT * FROM incidents WHERE id LIKE ? || '%' LIMIT 2"),
+    // A range on the primary key («~» sorts after every character of an id): LIKE read the whole table, 5.9 s
+    // on a cold disk (2026-12-24).
+    byPrefix: db.prepare("SELECT * FROM incidents WHERE id >= ?1 AND id < ?1 || '~' LIMIT 2"),
     count: db.prepare("SELECT COUNT(*) AS n FROM incidents"),
     insert: db.prepare(`INSERT INTO incidents (id, key, cluster, alertname, scope, severity, owner, summary, status, members_json, seen_from_json, member_peak, polls, baseline, starts_at, first_seen, last_seen, updated_at, source_id)
       VALUES (@id, @key, @cluster, @alertname, @scope, @severity, @owner, @summary, 'open', @members, @seenFrom, @peak, 1, @baseline, @startsAt, @at, @at, @at, @source)`),
@@ -179,7 +181,7 @@ export function createIncidentStore(db, { now = () => new Date() } = {}) {
       const s = String(id || "");
       const exact = q.get.get(s);
       if (exact || s.length < 6) return exact || null;
-      const hits = q.byPrefix.all(s);
+      const hits = q.byPrefix.all(s.toLowerCase());
       return hits.length === 1 ? hits[0] : null;
     },
     insert(group, { baseline = false } = {}) {

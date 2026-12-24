@@ -15,3 +15,19 @@ test("a profile reads as time per stack, with the nearest frame of our own code"
     { ms: 1, stack: "stringify < handler src/app.mjs:10" },
   ]);
 });
+
+test("bootProfile: a start that never turned the loop names where it went; a quick one says nothing", async () => {
+  const { bootProfile } = await import("../src/stall.mjs");
+  const run = (overMs) => {
+    const lines = [];
+    const done = bootProfile({ overMs, log: { error: (l) => lines.push(l) } });
+    const until = performance.now() + 300;
+    (function slowStartStep() { while (performance.now() < until) JSON.stringify(process.versions); })();
+    done();
+    return lines;
+  };
+  const [line] = run(100);
+  assert.match(line, /^\[boot\] \d+ms before listening:/);
+  assert.match(line, /slowStartStep/);
+  assert.deepEqual(run(60_000), []);
+});

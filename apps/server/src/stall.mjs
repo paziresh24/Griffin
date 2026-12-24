@@ -2,6 +2,7 @@
 // 1–6 s on a busy install while a 1 KB answer of the same moment waited as long — the loop was busy, not the
 // network). Every stall over STALL_MS is logged with the requests in flight, and the owner can take
 // a short CPU profile of the live process: GET /api/doctor/profile?ms= (index.mjs).
+import { Session as SyncSession } from "node:inspector";
 import { Session } from "node:inspector/promises";
 import { DatabaseSync, StatementSync } from "node:sqlite";
 
@@ -94,6 +95,29 @@ export function summarize(profile, top = 40) {
     total.set(key, (total.get(key) || 0) + us);
   }
   return [...total].sort((a, b) => b[1] - a[1]).slice(0, top).map(([stack, us]) => ({ ms: Math.round(us / 1000), stack }));
+}
+
+// Before the port opens nobody can ask for a profile, and a large install spent 14–16 s there with no single slow statement
+// (2026-12-24): the start is sampled from here until the returned function is called, and a start over `overMs`
+// logs where it went. The callback API answers in place, so a loop that never turns is sampled all the same.
+export function bootProfile({ overMs = 5000, log = console, top = 12 } = {}) {
+  const from = performance.now();
+  const session = new SyncSession();
+  try {
+    session.connect();
+    session.post("Profiler.enable");
+    session.post("Profiler.setSamplingInterval", { interval: 5000 });
+    session.post("Profiler.start");
+  } catch {
+    return () => {};
+  }
+  return () => {
+    const ms = Math.round(performance.now() - from);
+    session.post("Profiler.stop", (error, out) => {
+      if (!error && ms >= overMs) log.error(`[boot] ${ms}ms before listening:\n${summarize(out.profile, top).map((x) => `  ${x.ms}ms ${x.stack}`).join("\n")}`);
+    });
+    session.disconnect();
+  };
 }
 
 let profiling = null;

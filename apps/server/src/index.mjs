@@ -2,7 +2,7 @@
 import "./first-name.mjs";
 // Before any dependency can call process.report.getReport() (synchronous reverse DNS per socket).
 import "./report-no-dns.mjs";
-import { cpuProfile, recentStalls, logSlowSql } from "./stall.mjs";
+import { bootProfile, cpuProfile, recentStalls, logSlowSql } from "./stall.mjs";
 import { egressDown, installCursorEgress, removeCursorEgress } from "./egress.mjs";
 import fs from "node:fs";
 import http from "node:http";
@@ -321,6 +321,7 @@ prepareAgentWorkspaces(WORKSPACE);
 // GRIFFIN_EVENT_COALESCE_MS=0 writes every piece as it comes, as before.
 // GRIFFIN_ARCHIVE_DB=off at start: no archive file is made (archive-db.mjs); one already there is still read.
 logSlowSql();
+const booted = bootProfile();
 const store = openStore(resolveDbPath(DATA), { coalesceMs: Number(process.env.GRIFFIN_EVENT_COALESCE_MS ?? 120) || 0, archive: genv("ARCHIVE_DB", "on") !== "off" });
 bindPersonaStore(store);
 const secrets = createSecretStore({ dataDir: DATA });
@@ -7367,9 +7368,10 @@ const listener = getRequestListener(app.fetch);
 // Auth off: a request that came through a proxy or from another machine is refused (authOffRefusal).
 const localOnly = (req) => !AUTH_OFF || directLocalRequest(req);
 const server = createDualServer((req, res) => (localOnly(req) ? listener(req, res) : res.writeHead(403, { "content-type": "text/plain" }).end("GRIFFIN_AUTH=off: local requests only\n")), { tls, onUpgrade: (req, socket, head) => localOnly(req) && (phone.handleUpgrade(req, socket, head) || myBrowser.handleUpgrade(req, socket, head) || browserView.handleUpgrade(req, socket, head) || liveBrowser.handleUpgrade(req, socket, head) || previews.handleUpgrade(req, socket, head)) });
-server.listen(PORT, HOST, () =>
-  console.log(`[griffin] listening on ${HOST}:${PORT} (http${server.tls ? " + https" : ""})`),
-);
+server.listen(PORT, HOST, () => {
+  console.log(`[griffin] listening on ${HOST}:${PORT} (http${server.tls ? " + https" : ""})`);
+  booted();
+});
 
 // The owner's most recently active chats are folded into memory soon after boot, so the first open
 // after a release is not the one that waits for it (timeline-cache.mjs warm).
