@@ -8,8 +8,8 @@
   "ساخت کد اتصال": "Make pairing code",
   "آدرس:": "Address:",
   "چه می‌کند": "What it does",
-  "ایجنت در چت‌های خود شما تب باز می‌کند، صفحه را می‌خواند، کلیک و تایپ می‌کند، تب‌ها را می‌بندد و گروه می‌کند، و کنسول و درخواست‌های شبکهٔ هر تب را برای دیباگ می‌بیند؛ با همان لاگین‌هایی که در مرورگرتان دارید.": "In your own chats the agent opens tabs, reads pages, clicks and types, closes and groups tabs, and sees each tab's console and network requests for debugging — with the logins your browser already has.",
-  "هر تبی که ایجنت در آن کار می‌کند بالایش نوشته «گریفین در حال کنترل این تب است» و دکمهٔ «توقف» دارد؛ توقف همهٔ کنترل را تا وقتی خودتان در افزونه «روشن» بزنید قطع می‌کند. تب‌هایی که خودش باز می‌کند در گروه «گریفین» می‌روند.": "Every tab the agent works in says «Griffin is controlling this tab» at the top, with a «Stop» button; Stop cuts all control until you press «On» in the extension. Tabs it opens go into the «Griffin» group.",
+  "ایجنت در چت‌های خود شما تب باز می‌کند، صفحه را می‌خواند، کلیک و تایپ می‌کند، تب‌ها را می‌بندد و گروه می‌کند، و کنسول، شبکه (حتی برای تب‌های از قبل باز)، استایل‌ها، فریم‌ها، استوریج و تاریخچه را برای دیباگ می‌بیند؛ با همان لاگین‌هایی که در مرورگرتان دارید.": "In your own chats the agent opens tabs, reads pages, clicks and types, closes and groups tabs, and inspects console, network (including already-open tabs), styles, frames, storage, and history for debugging — with the logins your browser already has.",
+  "هر چت هنگام کار، ایموجی و رنگ گروه تب خودش را انتخاب می‌کند؛ در پاپ‌آپ افزونه می‌توانید هم‌زمان چند گریفین را ببینید و مشخص است هر گروه و هر تب را کدام گریفین کنترل می‌کند. پس از پایان کار، گروه‌ها جمع و خودکار بسته می‌شوند و تب‌های خودتان دست‌نخورده می‌مانند.": "Each chat picks its own tab group emoji and color as it works; the extension popup lets you view multiple connected Griffins and shows which Griffin controls each group and tab. After a run ends, groups collapse and close automatically while your own tabs stay untouched.",
   "همکاران و کارهای زمان‌بندی‌شده به این مرورگر دسترسی ندارند.": "Colleagues and scheduled jobs never reach this browser.",
   "تب‌های مرورگر شما": "Your browser's tabs",
   "خواندن تب مرورگر شما": "Reading your browser tab",
@@ -38,5 +38,12 @@
   "اتصال یک مرورگر دیگر با کد": "Pair another browser with a code",
   "برای مرورگری که این صفحه در آن باز نیست: در پنجرهٔ افزونه آدرس و این کد را وارد کنید. کد ۱۰ دقیقه و فقط یک بار کار می‌کند.": "For a browser this page is not open in: enter the address and this code in the extension's popup. The code works once, for 10 minutes.",
   "نسخهٔ تازهٔ افزونه آمده ({v}).": "A new extension version is out ({v}).",
-  "فایل را روی همان پوشهٔ قبلی باز کنید (جایگزین شود) و در chrome://extensions روی «Reload» افزونه بزنید؛ اتصال سر جایش می‌ماند.": "Unzip it over the same folder (replacing it) and press the extension's «Reload» in chrome://extensions; the pairing stays."
+  "فایل را روی همان پوشهٔ قبلی باز کنید (جایگزین شود) و در chrome://extensions روی «Reload» افزونه بزنید؛ اتصال سر جایش می‌ماند.": "Unzip it over the same folder (replacing it) and press the extension's «Reload» in chrome://extensions; the pairing stays.",
+  "نصب از کروم استور": "Install from Chrome Web Store",
+  "فایل zip": "zip file",
+  "نسخهٔ کروم استور خودکار آپدیت می‌شود. اگر نسخهٔ دستی (zip) را دارید، فایل را روی همان پوشهٔ قبلی باز کنید و در chrome://extensions روی «Reload» بزنید؛ اتصال سر جایش می‌ماند.": "The Chrome Web Store version updates automatically. If you use the manual zip, unzip it over the same folder and press «Reload» in chrome://extensions; the pairing stays.",
+  "۱. «نصب از کروم استور» را بزنید و افزونه را به کروم اضافه کنید (نصب دستی با فایل zip هم کنارش هست).": "1. Press «Install from Chrome Web Store» and add the extension to Chrome (manual zip install is also available beside it).",
+  "۲. همین صفحه را یک‌بار تازه‌سازی (Refresh) کنید تا افزونه شناخته شود. اگر قبلاً نسخهٔ دستی (unpacked) را داشتید، از": "2. Refresh this page once so the extension is detected. If you had the old unpacked version, remove it from",
+  "حذفش کنید تا با نسخهٔ کروم استور تداخل نکند.": "so it does not conflict with the Chrome Web Store version.",
+  "۳. دکمهٔ «اتصال همین مرورگر» را بزنید و در پنجرهٔ تأیید، اتصال را قبول کنید. تمام.": "3. Press «Connect this browser» and approve the pairing in the confirmation window. Done."
 }

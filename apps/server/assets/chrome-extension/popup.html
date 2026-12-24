@@ -3,48 +3,560 @@
 <head>
 <meta charset="utf-8">
 <style>
-  body { width: 300px; margin: 0; padding: 14px; font: 13px/1.7 Vazirmatn, Tahoma, "Segoe UI", system-ui, sans-serif; color: #1c1917; background: #fff; }
-  h1 { font-size: 14px; margin: 0 0 8px; display: flex; align-items: center; gap: 8px; }
-  h1 img { width: 20px; height: 20px; }
-  .state { display: flex; align-items: center; gap: 8px; padding: 8px 10px; border-radius: 10px; background: #f5f5f4; margin-bottom: 10px; }
-  .dot { width: 9px; height: 9px; border-radius: 50%; background: #a8a29e; flex: none; }
-  .on .dot { background: #16a34a; } .connecting .dot { background: #f59e0b; } .error .dot { background: #dc2626; }
-  .err { color: #b91c1c; font-size: 12px; margin: -4px 0 10px; word-break: break-word; }
-  label { display: block; font-size: 12px; color: #57534e; margin: 8px 0 3px; }
-  input { width: 100%; box-sizing: border-box; padding: 6px 8px; border: 1px solid #d6d3d1; border-radius: 8px; font: inherit; }
-  input.ltr { direction: ltr; text-align: left; font-family: ui-monospace, Menlo, monospace; }
-  button { font: inherit; border: 0; border-radius: 8px; padding: 6px 12px; cursor: pointer; }
-  .primary { background: #f97316; color: #fff; width: 100%; margin-top: 12px; }
-  .row { display: flex; gap: 8px; margin-top: 10px; }
-  .row button { flex: 1; background: #f5f5f4; }
-  .row button:hover { background: #e7e5e4; }
-  .muted { color: #78716c; font-size: 12px; margin-top: 10px; }
+  :root {
+    --bg: #ffffff;
+    --bg-sub: #f6f6f5;
+    --bg-card: #ffffff;
+    --bg-hover: #f1f0ee;
+    --border: #e5e4e0;
+    --text: #1c1917;
+    --muted: #6b6560;
+    --subtle: #8f8882;
+    --accent: #f97316;
+    --accent-soft: #fff7ed;
+    --accent-text: #c2410c;
+    --green: #16a34a;
+    --green-soft: #f0fdf4;
+    --amber: #d97706;
+    --amber-soft: #fffbeb;
+    --red: #dc2626;
+    --red-soft: #fef2f2;
+    --shadow: 0 1px 2px rgba(0, 0, 0, 0.04);
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #171615;
+      --bg-sub: #21201e;
+      --bg-card: #1e1d1b;
+      --bg-hover: #2a2825;
+      --border: #302e2a;
+      --text: #f3f1ee;
+      --muted: #b1aba4;
+      --subtle: #868079;
+      --accent: #fb923c;
+      --accent-soft: rgba(249, 115, 22, 0.14);
+      --accent-text: #fdba74;
+      --green: #4ade80;
+      --green-soft: rgba(34, 197, 94, 0.14);
+      --amber: #fbbf24;
+      --amber-soft: rgba(234, 179, 8, 0.14);
+      --red: #f87171;
+      --red-soft: rgba(239, 68, 68, 0.14);
+      --shadow: 0 1px 2px rgba(0, 0, 0, 0.25);
+    }
+  }
+  * { box-sizing: border-box; }
+  body {
+    width: 380px;
+    max-height: 580px;
+    overflow-y: auto;
+    margin: 0;
+    padding: 12px;
+    font: 12.5px/1.6 Vazirmatn, Tahoma, "Segoe UI", system-ui, -apple-system, sans-serif;
+    color: var(--text);
+    background: var(--bg);
+  }
+  button, input, select { font: inherit; color: inherit; }
   [hidden] { display: none !important; }
+
+  .header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    margin-bottom: 10px;
+  }
+  .brand {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-width: 0;
+  }
+  .brand img { width: 22px; height: 22px; border-radius: 6px; flex: none; }
+  .brand h1 { font-size: 13.5px; font-weight: 700; margin: 0; white-space: nowrap; }
+  .ver {
+    font-size: 10.5px;
+    color: var(--subtle);
+    background: var(--bg-sub);
+    border: 1px solid var(--border);
+    border-radius: 999px;
+    padding: 0 6px;
+    direction: ltr;
+    font-family: ui-monospace, Menlo, monospace;
+  }
+  .summary-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    padding: 2px 8px;
+    border-radius: 999px;
+    font-size: 11px;
+    font-weight: 600;
+    background: var(--bg-sub);
+    color: var(--muted);
+    white-space: nowrap;
+  }
+  .summary-pill.ok { background: var(--green-soft); color: var(--green); }
+  .summary-pill.err { background: var(--red-soft); color: var(--red); }
+  .summary-pill.warn { background: var(--amber-soft); color: var(--amber); }
+  .sdot { width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
+
+  .banner {
+    display: flex;
+    align-items: flex-start;
+    gap: 8px;
+    background: var(--accent-soft);
+    color: var(--accent-text);
+    border: 1px solid rgba(249, 115, 22, 0.25);
+    border-radius: 10px;
+    padding: 8px 10px;
+    font-size: 11.5px;
+    margin-bottom: 10px;
+    line-height: 1.55;
+  }
+
+  .tabs {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 4px;
+    padding: 3px;
+    background: var(--bg-sub);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    margin-bottom: 12px;
+  }
+  .tab {
+    border: 0;
+    background: transparent;
+    padding: 5px 6px;
+    border-radius: 7px;
+    cursor: pointer;
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--muted);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 5px;
+    transition: background .12s, color .12s;
+  }
+  .tab:hover { color: var(--text); }
+  .tab.active {
+    background: var(--bg-card);
+    color: var(--text);
+    box-shadow: var(--shadow);
+  }
+  .tbadge {
+    min-width: 17px;
+    height: 17px;
+    padding: 0 4px;
+    border-radius: 999px;
+    font-size: 10.5px;
+    font-weight: 700;
+    background: var(--bg-hover);
+    color: var(--muted);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+  }
+  .tab.active .tbadge.has { background: var(--accent-soft); color: var(--accent-text); }
+
+  .stack { display: flex; flex-direction: column; gap: 8px; }
+  .card {
+    background: var(--bg-card);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    padding: 10px;
+    box-shadow: var(--shadow);
+  }
+  .srv-head {
+    display: flex;
+    align-items: center;
+    gap: 9px;
+  }
+  .avatar {
+    width: 34px;
+    height: 34px;
+    border-radius: 10px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 17px;
+    flex: none;
+    border: 1px solid rgba(0, 0, 0, 0.06);
+  }
+  .srv-main { flex: 1; min-width: 0; }
+  .srv-title {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    font-weight: 700;
+    font-size: 12.5px;
+  }
+  .srv-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .srv-url {
+    font-size: 10.5px;
+    color: var(--subtle);
+    font-family: ui-monospace, Menlo, monospace;
+    direction: ltr;
+    text-align: right;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    font-size: 10.5px;
+    font-weight: 600;
+    padding: 1px 6px;
+    border-radius: 999px;
+    flex: none;
+  }
+  .pill.on { background: var(--green-soft); color: var(--green); }
+  .pill.connecting { background: var(--amber-soft); color: var(--amber); }
+  .pill.paused, .pill.off { background: var(--bg-sub); color: var(--muted); }
+  .pill.error { background: var(--red-soft); color: var(--red); }
+
+  .srv-meta {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 6px;
+    margin-top: 7px;
+    font-size: 11px;
+    color: var(--muted);
+  }
+  .meta-chip {
+    background: var(--bg-sub);
+    border-radius: 6px;
+    padding: 1px 6px;
+  }
+  .err {
+    color: var(--red);
+    font-size: 11px;
+    margin-top: 6px;
+    background: var(--red-soft);
+    border-radius: 7px;
+    padding: 4px 7px;
+    word-break: break-word;
+  }
+  .actions {
+    display: flex;
+    gap: 6px;
+    margin-top: 8px;
+  }
+  .btn {
+    border: 1px solid var(--border);
+    background: var(--bg-sub);
+    border-radius: 8px;
+    padding: 4px 9px;
+    font-size: 11.5px;
+    font-weight: 600;
+    cursor: pointer;
+    transition: background .12s, border-color .12s;
+  }
+  .btn:hover { background: var(--bg-hover); }
+  .btn:disabled { opacity: .55; cursor: default; }
+  .btn.flex { flex: 1; }
+  .btn.primary {
+    background: var(--accent);
+    border-color: transparent;
+    color: #fff;
+  }
+  .btn.primary:hover { filter: brightness(0.95); }
+  .btn.danger {
+    color: var(--red);
+    border-color: rgba(220, 38, 38, 0.25);
+    background: var(--red-soft);
+  }
+  .btn.ghost {
+    background: transparent;
+    border-style: dashed;
+    color: var(--muted);
+    width: 100%;
+    padding: 7px;
+  }
+  .btn.ghost:hover { color: var(--text); background: var(--bg-sub); }
+
+  .edit-box {
+    margin-top: 8px;
+    padding-top: 8px;
+    border-top: 1px solid var(--border);
+  }
+  label { display: block; font-size: 11px; color: var(--muted); margin: 6px 0 2px; }
+  input[type="text"], input[type="url"], select {
+    width: 100%;
+    padding: 5px 8px;
+    border: 1px solid var(--border);
+    background: var(--bg);
+    border-radius: 8px;
+    font-size: 12px;
+    outline: none;
+  }
+  input:focus, select:focus { border-color: var(--accent); }
+  input.ltr { direction: ltr; text-align: left; font-family: ui-monospace, Menlo, monospace; }
+
+  .row2 { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+  .swatches {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 5px;
+    margin-top: 4px;
+  }
+  .swatch {
+    width: 22px;
+    height: 22px;
+    border-radius: 999px;
+    border: 2px solid transparent;
+    cursor: pointer;
+    padding: 0;
+  }
+  .swatch.selected { border-color: var(--text); transform: scale(1.08); }
+  .emojis {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px;
+    margin-top: 4px;
+  }
+  .em {
+    width: 26px;
+    height: 26px;
+    border-radius: 7px;
+    border: 1px solid var(--border);
+    background: var(--bg-sub);
+    cursor: pointer;
+    font-size: 14px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    padding: 0;
+  }
+  .em.selected { border-color: var(--accent); background: var(--accent-soft); }
+
+  .grp-card {
+    background: var(--bg-card);
+    border: 1px solid var(--border);
+    border-radius: 11px;
+    padding: 8px 10px;
+  }
+  .grp-top { display: flex; align-items: center; gap: 9px; }
+  .grp-tabs {
+    margin-top: 7px;
+    padding-top: 6px;
+    border-top: 1px solid var(--border);
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+  }
+  .grp-tab-row {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 11px;
+    color: var(--muted);
+    padding: 2px 4px;
+    border-radius: 6px;
+    cursor: pointer;
+  }
+  .grp-tab-row:hover { background: var(--bg-sub); color: var(--text); }
+  .grp-tab-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--subtle); flex: none; }
+  .grp-tab-dot.live { background: var(--accent); }
+  .grp-tab-title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .owner-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    background: var(--bg-sub);
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    padding: 0 5px;
+    font-size: 10px;
+    font-weight: 600;
+    color: var(--text);
+  }
+  .host-chip { font-family: ui-monospace, Menlo, monospace; direction: ltr; color: var(--subtle); font-weight: 400; }
+  .grp-stripe { width: 5px; align-self: stretch; border-radius: 99px; flex: none; }
+  .grp-body { flex: 1; min-width: 0; cursor: pointer; }
+  .grp-title { font-weight: 700; font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .grp-sub { font-size: 10.5px; color: var(--muted); display: flex; gap: 6px; flex-wrap: wrap; margin-top: 2px; }
+  .grp-close {
+    border: 1px solid var(--border);
+    background: var(--bg-sub);
+    width: 26px;
+    height: 26px;
+    border-radius: 7px;
+    cursor: pointer;
+    font-size: 14px;
+    color: var(--muted);
+    flex: none;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+  }
+  .grp-close:hover { background: var(--red-soft); color: var(--red); border-color: rgba(220, 38, 38, 0.25); }
+
+  .empty {
+    text-align: center;
+    color: var(--subtle);
+    padding: 20px 10px;
+    font-size: 12px;
+    border: 1px dashed var(--border);
+    border-radius: 12px;
+  }
+
+  .setting-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    padding: 7px 0;
+    border-bottom: 1px solid var(--border);
+  }
+  .setting-row:last-child { border-bottom: 0; }
+  .setting-row .desc { flex: 1; min-width: 0; }
+  .setting-row strong { display: block; font-size: 12px; }
+  .setting-row small { color: var(--subtle); font-size: 10.5px; }
+  .setting-row select { width: 112px; flex: none; }
+
+  .diag-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 4px 0;
+    font-size: 11.5px;
+  }
+  .ok-text { color: var(--green); font-weight: 600; }
+  .warn-text { color: var(--amber); font-weight: 600; }
 </style>
 </head>
 <body>
-  <h1><img src="icon48.png" alt="">گریفین · مرورگر من</h1>
-  <div id="state" class="state"><span class="dot"></span><span id="stateText">…</span></div>
-  <div id="error" class="err" hidden></div>
-  <div id="update" class="err" style="color:#c2410c" hidden></div>
-
-  <form id="pair" hidden>
-    <label for="server">آدرس گریفین</label>
-    <input id="server" class="ltr" placeholder="https://griffin.example.com" required>
-    <label for="code">کد اتصال (تنظیمات ← مرورگر من)</label>
-    <input id="code" class="ltr" placeholder="ABCD-1234" required autocomplete="off">
-    <label for="label">نام این مرورگر</label>
-    <input id="label" placeholder="Chrome · macOS">
-    <button class="primary" type="submit" id="pairBtn">اتصال</button>
-  </form>
-
-  <div id="paired" hidden>
-    <div class="row">
-      <button type="button" id="toggle">توقف</button>
-      <button type="button" id="unpair">قطع جفت</button>
+  <div class="header">
+    <div class="brand">
+      <img src="icon48.png" alt="">
+      <h1>گریفین · مرورگر من</h1>
+      <span id="version" class="ver">v0.4.0</span>
     </div>
-    <div class="muted" id="where"></div>
+    <span id="summaryPill" class="summary-pill"><span class="sdot"></span><span id="summaryText">…</span></span>
   </div>
+
+  <div id="updateBanner" class="banner" style="flex-direction:column;gap:6px" hidden>
+    <div id="updateText"></div>
+    <div style="display:flex;gap:6px;width:100%">
+      <button id="updateDownloadBtn" type="button" class="btn primary" style="flex:1;padding:4px 8px;font-size:11px">دانلود نسخهٔ جدید</button>
+      <button id="updateReloadBtn" type="button" class="btn" style="padding:4px 8px;font-size:11px">صفحهٔ افزونه‌ها</button>
+    </div>
+  </div>
+
+  <div class="tabs">
+    <button type="button" class="tab active" data-tab="servers">
+      اتصال‌ها <span id="serversCount" class="tbadge">0</span>
+    </button>
+    <button type="button" class="tab" data-tab="groups">
+      گروه‌ها <span id="groupsCount" class="tbadge">0</span>
+    </button>
+    <button type="button" class="tab" data-tab="settings">تنظیمات</button>
+  </div>
+
+  <!-- Tab 1: Connected Griffins -->
+  <section id="panel-servers" class="stack">
+    <div id="serverList" class="stack"></div>
+    <button id="showAddBtn" type="button" class="btn ghost">+ افزودن گریفین جدید</button>
+    <form id="addForm" class="card" hidden>
+      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:4px">
+        <strong style="font-size:12.5px">اتصال به یک گریفین</strong>
+        <button id="cancelAddBtn" type="button" class="btn" style="padding:2px 7px;font-size:11px">بستن</button>
+      </div>
+      <div id="addError" class="err" hidden></div>
+      <label for="addServer">آدرس گریفین</label>
+      <input id="addServer" type="url" class="ltr" placeholder="https://griffin.example.com" required>
+      <label for="addCode">کد اتصال (تنظیمات ← مرورگر من)</label>
+      <input id="addCode" type="text" class="ltr" placeholder="ABCD-1234" required autocomplete="off">
+      <div class="row2">
+        <div>
+          <label for="addName">نام نمایشی (اختیاری)</label>
+          <input id="addName" type="text" placeholder="مثلاً: اصلی یا dev">
+        </div>
+        <div>
+          <label for="addLabel">نام این مرورگر</label>
+          <input id="addLabel" type="text" placeholder="Chrome · Linux">
+        </div>
+      </div>
+      <button id="pairBtn" class="btn primary" type="submit" style="width:100%;margin-top:10px;padding:7px">اتصال</button>
+    </form>
+  </section>
+
+  <!-- Tab 2: Tab groups & controlled tabs -->
+  <section id="panel-groups" class="stack" hidden>
+    <div id="groupList" class="stack"></div>
+    <div id="ungroupedBox" class="stack" hidden>
+      <div style="font-size:11px;font-weight:700;color:var(--muted);padding:2px 2px 0">تب‌های کنترل‌شدهٔ بیرون از گروه</div>
+      <div id="ungroupedList" class="stack"></div>
+    </div>
+    <button id="closeAllBtn" type="button" class="btn danger" style="width:100%;padding:7px" hidden>بستن همهٔ گروه‌های گریفین</button>
+    <div style="font-size:10.5px;color:var(--subtle);text-align:center">
+      رنگ و ایموجی هر گروه را خود چت تعیین می‌کند؛ تب‌های خودتان بسته نمی‌شوند.
+    </div>
+  </section>
+
+  <!-- Tab 3: Settings & Chrome access diagnostics -->
+  <section id="panel-settings" class="stack" hidden>
+    <div class="card">
+      <div class="setting-row">
+        <div class="desc">
+          <strong>بستن خودکار گروه‌ها</strong>
+          <small>چند دقیقه بعد از پایان کار ایجنت</small>
+        </div>
+        <select id="prefAutoClose">
+          <option value="0">فوراً</option>
+          <option value="3">۳ دقیقه</option>
+          <option value="10">۱۰ دقیقه</option>
+          <option value="30">۳۰ دقیقه</option>
+          <option value="-1">دستی</option>
+        </select>
+      </div>
+      <div class="setting-row">
+        <div class="desc">
+          <strong>حداکثر گروه‌های تمام‌شده</strong>
+          <small>گروه‌های قدیمی‌تر خودکار بسته می‌شوند</small>
+        </div>
+        <select id="prefMaxGroups">
+          <option value="1">۱ گروه</option>
+          <option value="2">۲ گروه</option>
+          <option value="3">۳ گروه</option>
+          <option value="-1">نامحدود</option>
+        </select>
+      </div>
+      <div class="setting-row">
+        <div class="desc">
+          <strong>عنوان چت روی گروه تب</strong>
+          <small>مثلاً: 🔍 بررسی لاگ</small>
+        </div>
+        <input id="prefShowChatTitle" type="checkbox" style="width:16px;height:16px;accent-color:var(--accent)">
+      </div>
+    </div>
+
+    <div class="card">
+      <strong style="font-size:12px;display:block;margin-bottom:5px">وضعیت دسترسی به کروم</strong>
+      <div class="diag-row">
+        <span>تب‌های باز، تاریخچه، تب‌های بسته‌شده و دانلود</span>
+        <span class="ok-text">فعال</span>
+      </div>
+      <div class="diag-row">
+        <span>دسترسی به پنجرهٔ ناشناس (Incognito)</span>
+        <span id="diagIncognito" class="warn-text">…</span>
+      </div>
+      <div class="diag-row">
+        <span>دسترسی به فایل‌های محلی (<span dir="ltr">file://</span>)</span>
+        <span id="diagFile" class="warn-text">…</span>
+      </div>
+      <button id="openExtBtn" type="button" class="btn" style="width:100%;margin-top:8px">
+        تنظیم دسترسی‌ها در کروم
+      </button>
+    </div>
+  </section>
+
   <script src="popup.js"></script>
 </body>
 </html>

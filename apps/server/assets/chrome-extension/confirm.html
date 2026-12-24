@@ -2,21 +2,40 @@
 <html lang="fa" dir="rtl">
 <head>
 <meta charset="utf-8">
-<title>Griffin</title>
+<title>Griffin — تأیید اتصال</title>
 <style>
-  body { margin: 0; padding: 20px; font: 14px/1.8 Vazirmatn, Tahoma, "Segoe UI", system-ui, sans-serif; color: #1c1917; }
-  h1 { font-size: 15px; margin: 0 0 10px; }
-  .origin { direction: ltr; text-align: left; font-family: ui-monospace, Menlo, monospace; background: #f5f5f4; border-radius: 8px; padding: 6px 10px; word-break: break-all; }
-  p { color: #57534e; font-size: 13px; }
-  .row { display: flex; gap: 8px; margin-top: 14px; }
-  button { flex: 1; font: inherit; border: 0; border-radius: 8px; padding: 8px; cursor: pointer; background: #f5f5f4; }
-  #yes { background: #f97316; color: #fff; }
+  :root {
+    --bg: #ffffff;
+    --bg-sub: #f6f6f5;
+    --border: #e5e4e0;
+    --text: #1c1917;
+    --muted: #57534e;
+    --accent: #f97316;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #171615;
+      --bg-sub: #21201e;
+      --border: #302e2a;
+      --text: #f3f1ee;
+      --muted: #b1aba4;
+      --accent: #fb923c;
+    }
+  }
+  body { margin: 0; padding: 20px; font: 13.5px/1.75 Vazirmatn, Tahoma, "Segoe UI", system-ui, sans-serif; color: var(--text); background: var(--bg); }
+  h1 { font-size: 15px; margin: 0 0 10px; display: flex; align-items: center; gap: 8px; }
+  h1 img { width: 22px; height: 22px; border-radius: 6px; }
+  .origin { direction: ltr; text-align: left; font-family: ui-monospace, Menlo, monospace; font-size: 12.5px; background: var(--bg-sub); border: 1px solid var(--border); border-radius: 10px; padding: 8px 10px; word-break: break-all; }
+  p { color: var(--muted); font-size: 12.5px; margin: 10px 0 0; }
+  .row { display: flex; gap: 8px; margin-top: 16px; }
+  button { flex: 1; font: inherit; font-weight: 600; border: 1px solid var(--border); border-radius: 9px; padding: 8px; cursor: pointer; background: var(--bg-sub); color: var(--text); }
+  #yes { background: var(--accent); border-color: transparent; color: #fff; }
 </style>
 </head>
 <body>
-  <h1>این مرورگر به این گریفین وصل شود؟</h1>
+  <h1><img src="icon48.png" alt="">این گریفین به مرورگر اضافه شود؟</h1>
   <div class="origin" id="origin"></div>
-  <p>بعد از اتصال، گریفینِ این آدرس می‌تواند در تب‌های این مرورگر با لاگین‌های شما کار کند. اگر این آدرس گریفین خودتان نیست، «نه» را بزنید.</p>
+  <p>بعد از اتصال، این آدرس هم کنار گریفین‌های قبلی می‌تواند در تب‌های این مرورگر با لاگین‌های شما کار کند. اگر این آدرس متعلق به خودتان نیست، «نه» را بزنید.</p>
   <div class="row"><button id="yes" type="button">وصل کن</button><button id="no" type="button">نه</button></div>
   <script src="confirm.js"></script>
 </body>

@@ -26,7 +26,7 @@ const PAGE = `<!doctype html><html><head><title>Griffin test</title></head><body
 </body></html>`;
 
 const store = (() => { const kv = new Map(); return { getKv: (k) => kv.get(k) ?? null, setKv: (k, v) => kv.set(k, v) }; })();
-const bridge = createMyBrowser({ store, log: (l) => console.log(`  [bridge] ${l}`) });
+const bridge = createMyBrowser({ store, serverName: () => "Atlas", log: (l) => console.log(`  [bridge] ${l}`) });
 const server = http.createServer((req, res) => {
   if (req.url === "/") { res.writeHead(200, { "content-type": "text/html; charset=utf-8" }); return res.end(PAGE); }
   if (req.url === "/two") { res.writeHead(200, { "content-type": "text/html" }); return res.end("<title>Two</title><p>second page</p>"); }
@@ -93,27 +93,51 @@ try {
     await evil.close();
   });
 
-  await step("popup shows it connected", async () => {
+  await step("popup shows it connected with new multi-Griffin UI", async () => {
     const popup = await context.newPage();
+    await popup.setViewportSize({ width: 400, height: 560 });
     await popup.goto(`chrome-extension://${extId}/popup.html`);
-    await popup.waitForSelector("#paired:not([hidden])", { timeout: 5_000 });
-    assert.match(await popup.textContent("#where"), new RegExp(origin.replace(/[.:/]/g, "\\$&")));
+    await popup.waitForSelector("#serverList .card", { timeout: 5_000 });
+    assert.match(await popup.textContent("#serverList"), new RegExp(origin.replace(/[.:/]/g, "\\$&")));
+    assert.match(await popup.textContent("#serverList"), /Atlas/);
+    assert.match(await popup.textContent("#summaryPill"), /وصل/);
+    await popup.click('.tab[data-tab="settings"]');
+    await popup.waitForSelector("#panel-settings:not([hidden])");
+    assert.match(await popup.textContent("#panel-settings"), /وضعیت دسترسی به کروم/);
+    if (process.env.POPUP_SHOT) {
+      await popup.click('.tab[data-tab="servers"]');
+      await popup.screenshot({ path: process.env.POPUP_SHOT, fullPage: true });
+    }
     await popup.close();
   });
 
-  const opened = await step("tabs.open + snapshot + group", async () => {
-    const r = await bridge.request("tabs.open", { url: `${origin}/` });
+  const opened = await step("tabs.open + snapshot + per-chat emoji/color group (no Griffin name in title)", async () => {
+    const r = await bridge.request("tabs.open", { url: `${origin}/` }, { chatId: "chat-e2e", chatTitle: "تست افزونه", groupEmoji: "🧪", groupColor: "purple" });
     assert.equal(r.status, 200);
     assert.equal(r.title, "Griffin test");
     assert.match(r.snapshot, /heading "صفحهٔ تست"/);
     assert.match(r.snapshot, /textbox "Name".*\[ref=e\d+\]/);
-    assert.ok(!/گریفین در حال کنترل/.test(r.snapshot), "badge must stay out of the snapshot");
+    assert.ok(!/در حال کنترل/.test(r.snapshot), "badge must stay out of the snapshot");
     const list = await bridge.request("tabs.list");
     const tab = list.windows.flatMap((w) => w.tabs).find((t) => t.tabId === r.tabId);
     assert.ok(tab.controlled);
+    assert.ok(tab.openedByGriffin);
     const group = list.groups.find((g) => g.groupId === tab.groupId);
-    assert.equal(group?.title, "گریفین");
-    // it opened in Griffin's own window, not the owner's, and used that window's blank tab
+    assert.equal(group?.title, "🧪 تست افزونه", `expected chat-only title, got: ${group?.title}`);
+    assert.ok(!group?.title.includes("Atlas"), `group title should not include Griffin name: ${group?.title}`);
+    assert.equal(group?.color, "purple");
+    assert.equal(group?.griffin, true);
+    // Check popup «گروه‌ها» tab clearly names which Griffin controls the group and its tab
+    const popup = await context.newPage();
+    await popup.goto(`chrome-extension://${extId}/popup.html`);
+    await popup.waitForSelector("#serverList .card");
+    await popup.click('.tab[data-tab="groups"]');
+    await popup.waitForSelector("#groupList .grp-card");
+    const grpText = await popup.textContent("#groupList");
+    assert.match(grpText, /🧪 تست افزونه/);
+    assert.match(grpText, /Atlas/, "popup must show which Griffin controls each group/tab");
+    if (process.env.GROUP_SHOT) await popup.screenshot({ path: process.env.GROUP_SHOT, fullPage: true });
+    await popup.close();
     const own = list.windows.find((w) => w.griffin);
     assert.ok(own && own.tabs.some((t) => t.tabId === r.tabId), JSON.stringify(list.windows));
     assert.equal(own.tabs.length, 1);
@@ -246,6 +270,56 @@ try {
     const list = await bridge.request("tabs.list");
     const tab = list.windows.flatMap((w) => w.tabs).find((x) => x.url?.startsWith("chrome://version"));
     await assert.rejects(bridge.request("page.snapshot", { tabId: tab.tabId }), /does not let extensions/);
+  });
+
+  await step("pre-existing tab inspection (resource timing, storage, styles, frames, history, recent)", async () => {
+    const oldPage = await context.newPage();
+    await oldPage.goto(`${origin}/`);
+    await oldPage.evaluate(() => { localStorage.setItem("theme", "dark"); localStorage.setItem("apiToken", "supersecret"); document.cookie = "session=abc123; path=/"; });
+    await oldPage.waitForTimeout(300);
+    const list = await bridge.request("tabs.list");
+    const oldTab = list.windows.filter((w) => !w.griffin).flatMap((w) => w.tabs).find((t) => t.url === `${origin}/`);
+    assert.ok(oldTab, "pre-existing tab missing");
+    // Without reloading, debug.network must fall back to Performance Resource Timing!
+    const net = await bridge.request("debug.network", { tabId: oldTab.tabId });
+    assert.equal(net.source, "resource-timing");
+    assert.ok(net.requests.some((r) => r.url.endsWith("/api")), JSON.stringify(net.requests));
+    const stor = await bridge.request("debug.storage", { tabId: oldTab.tabId });
+    assert.equal(stor.localStorage.theme, "dark");
+    assert.equal(stor.localStorage.apiToken, "[masked]");
+    assert.ok(stor.cookieNames.includes("session"));
+    assert.ok(!JSON.stringify(stor).includes("abc123") && !JSON.stringify(stor).includes("supersecret"));
+    const sty = await bridge.request("debug.styles", { tabId: oldTab.tabId, filter: "h1" });
+    assert.equal(sty.tag, "h1");
+    assert.ok(sty.computed.display);
+    const fr = await bridge.request("debug.frames", { tabId: oldTab.tabId });
+    assert.ok(fr.frames.length >= 1);
+    const hist = await bridge.request("tabs.history", { limit: 10 });
+    assert.ok(Array.isArray(hist.items));
+    const recent = await bridge.request("tabs.recent", { limit: 10 });
+    assert.ok(Array.isArray(recent.items));
+    const dl = await bridge.request("tabs.downloads", { limit: 10 });
+    assert.ok(Array.isArray(dl.items));
+    await oldPage.close();
+  });
+
+  await step("run.finished collapses & detaches group; closeGroup keeps owner tab safe", async () => {
+    const mine = await context.newPage();
+    await mine.goto(`${origin}/two`);
+    const before = await bridge.request("tabs.list");
+    const ownerTab = before.windows.filter((w) => !w.griffin).flatMap((w) => w.tabs).find((t) => t.url === `${origin}/two`);
+    assert.ok(ownerTab);
+    const g = await bridge.request("tabs.group", { tabIds: [ownerTab.tabId], title: "Temp", color: "blue" }, { chatId: "chat-fin" });
+    bridge.notifyRunFinished("chat-fin");
+    await new Promise((r) => setTimeout(r, 400));
+    const after = await bridge.request("tabs.list");
+    const grp = after.groups.find((x) => x.groupId === g.groupId);
+    assert.equal(grp?.collapsed, true, "group should collapse on run.finished");
+    // closing the group must NOT close ownerTab (only ungroup it)
+    const closed = await bridge.request("tabs.closeGroup", { groupId: g.groupId });
+    assert.ok(closed.ungroupedTabs.includes(ownerTab.tabId));
+    assert.equal(closed.closedTabs.length, 0);
+    await mine.close();
   });
 
   await step("stop button pauses the extension", async () => {

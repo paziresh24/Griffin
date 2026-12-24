@@ -570,7 +570,7 @@ function chatFileRoots(chatId) {
 // The person's phone over WebUSB (phone-bridge.mjs): the browser holds the USB side, adb runs here.
 const phone = createPhoneBridge({ store, log: (line) => console.log(`[phone] ${line}`) });
 // The owner's own Chrome through the Griffin extension (my-browser.mjs): the chrome_* tools, owner chats only.
-const myBrowser = createMyBrowser({ store, log: (line) => console.log(`[mybrowser] ${line}`) });
+const myBrowser = createMyBrowser({ store, serverName: () => PERSONA.name || "", log: (line) => console.log(`[mybrowser] ${line}`) });
 // A host install without a sandbox runs them on the machine itself (previewRunsLocal; PREVIEW_RUNNER).
 const previewLocal = previewRunsLocal({ setting: genv("PREVIEW_RUNNER", "auto") });
 if (previewLocal) console.log("[preview] no sandbox here: previews run on this machine");
@@ -994,7 +994,13 @@ setInterval(refreshNudge, 6 * 60 * 60_000).unref();
 // Named the moment its first run starts, from the question (like Claude Code), not when the answer is done;
 // the question's event is written before the run starts (runner send). onFinished below retries a miss.
 store.bus.on("chats", (change) => {
-  if (change?.type === "run" && change.status === "running") setImmediate(() => maybeTitle(change.chatId).catch(() => {}));
+  if (change?.type !== "run" || !change.chatId) return;
+  if (change.status === "running") {
+    setImmediate(() => maybeTitle(change.chatId).catch(() => {}));
+    if (myBrowser.connected()) myBrowser.notifyRunStarted(change.chatId, store.getChat(change.chatId)?.title || "");
+  } else if (myBrowser.connected()) {
+    myBrowser.notifyRunFinished(change.chatId);
+  }
 });
 // Older chats still carry the first line of the question as title; rename them once, one at a time.
 setTimeout(async () => {

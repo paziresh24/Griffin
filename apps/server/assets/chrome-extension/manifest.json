@@ -2,8 +2,8 @@
   "manifest_version": 3,
   "name": "Griffin — مرورگر من",
   "short_name": "Griffin",
-  "version": "0.3.0",
-  "description": "Lets your own Griffin assistant open, read and work in tabs of this browser. Every tab it controls says so at the top.",
+  "version": "0.4.3",
+  "description": "Lets your Griffin assistants open, inspect and work in tabs of this browser — with multiple connections, labeled tab groups, and automatic cleanup.",
   "minimum_chrome_version": "116",
   "permissions": [
     "debugger",
@@ -11,7 +11,11 @@
     "tabGroups",
     "storage",
     "alarms",
-    "scripting"
+    "scripting",
+    "history",
+    "sessions",
+    "downloads",
+    "webNavigation"
   ],
   "host_permissions": [
     "<all_urls>"
@@ -22,7 +26,7 @@
   },
   "action": {
     "default_popup": "popup.html",
-    "default_title": "Griffin"
+    "default_title": "Griffin — مرورگر من"
   },
   "icons": {
     "16": "icon16.png",
