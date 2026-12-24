@@ -1,11 +1,13 @@
 import { useCallback, useEffect, useState } from "react";
 import { Dialog, Switch } from "radix-ui";
 import { AnimatePresence, motion } from "motion/react";
-import { AlarmClock, ArrowRight, CalendarClock, Check, ChevronDown, Clock, Loader2, Lock, MessageSquare, Play, Plus, Send, Trash2, X } from "lucide-react";
+import { AlarmClock, ArrowRight, CalendarClock, Check, ChevronDown, Clock, Cpu, Loader2, Lock, MessageSquare, Play, Plus, Send, Trash2, X } from "lucide-react";
 import { toast } from "sonner";
 import { api, navigate } from "../api.js";
 import { BRAND, agentMeta } from "../brand.js";
-import { AgentPicker, MODES } from "./Controls.jsx";
+import { AgentPicker, MODES, ModelPicker } from "./Controls.jsx";
+import { humanModelName } from "../model-names.js";
+import { isHeavyModel } from "../model-policy.js";
 import { locale, t } from "../i18n.js";
 import { useLook } from "../ui-prefs.js";
 import { NovaMascot } from "./NovaMascot.jsx";
@@ -191,6 +193,13 @@ function JobCard({ job, targets, onChange, onEdit }) {
 
       <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-muted-foreground">
         {job.enabled && job.nextAt ? <span className="flex items-center gap-1"><Clock className="size-3.5" /> {t("اجرای بعدی {time}", { time: time(job.nextAt) })}</span> : null}
+        {job.runsWith?.model ? (
+          <span className="flex min-w-0 items-center gap-1" title={job.model ? t("مدلِ انتخاب‌شده برای این جاب") : t("خودکار: موتور پیش‌فرض")}>
+            <Cpu className="size-3.5 shrink-0" />
+            <span className="ltr truncate">{[job.runsWith.model === "auto" ? "" : humanModelName(job.runsWith.model), job.runsWith.account].filter(Boolean).join(" · ")}</span>
+            {job.model ? null : <span>({t("خودکار")})</span>}
+          </span>
+        ) : null}
         {names.length ? <span className="flex items-center gap-1"><Send className="size-3.5" /> {names.join(t("، "))}</span> : <span className="text-warn">{t("مقصدی انتخاب نشده")}</span>}
       </div>
 
@@ -237,6 +246,7 @@ const EMPTY = {
   prompt: "",
   agent: "griffin",
   mode: "agent",
+  model: null,
   triggerType: "schedule",
   trigger: { every: "30m" },
   delivery: { targets: [], notify: "always" },
@@ -275,7 +285,11 @@ function JobDialog({ job, kinds, targets, onClose, onSaved }) {
     setBusy(true);
     try {
       const trigger = form.triggerType === "webhook" ? form.trigger || {} : form.triggerType !== "schedule" ? {} : mode === "cron" ? { cron: form.trigger.cron || "" } : { every: form.trigger.every || "30m" };
-      const body = { ...form, trigger };
+      const body = { ...form, trigger, model: form.model || null };
+      if (body.model && body.model !== (job.model || null) && isHeavyModel(body.model)) {
+        if (!(await askConfirm(t("{what} از سهمیهٔ پلن بیشتر مصرف می‌کند. مطمئنی؟", { what: humanModelName(body.model) }), { danger: true, yes: t("بله، اجرا شود") }))) return;
+        body.confirm = true;
+      }
       await api(editing ? `/api/jobs/${job.id}` : "/api/jobs", { method: editing ? "PATCH" : "POST", body });
       toast.success(editing ? t("جاب ذخیره شد") : t("جاب ساخته شد"));
       onClose();
@@ -311,6 +325,16 @@ function JobDialog({ job, kinds, targets, onClose, onSaved }) {
             <div>
               <span className="mb-1 block text-xs text-muted-foreground">{t("کدام ایجنت اجرا کند")}</span>
               <AgentPicker agent={form.agent || "griffin"} onChange={(agent) => set({ agent })} className="w-full" />
+            </div>
+
+            <div>
+              <span className="mb-1 block text-xs text-muted-foreground">{t("با کدام مدل اجرا شود")}</span>
+              <div className="flex items-center rounded-lg border bg-background ps-3 text-sm [&>button]:h-10 [&>button]:max-w-none [&>button]:flex-1 [&>button]:justify-start [&>button]:text-sm [&>span]:flex-1 [&>span>button]:h-10 [&>span>button]:w-full [&>span>button]:max-w-none [&>span>button]:text-sm">
+                {form.model ? null : <b className="shrink-0 font-normal">{t("خودکار")} ·</b>}
+                <ModelPicker model={form.model || ""} agent={form.agent || "griffin"} onChange={(model) => set({ model: model || null })} />
+                <ChevronDown aria-hidden className="pointer-events-none me-3 size-4 shrink-0 text-muted-foreground" />
+              </div>
+              <p className="mt-1 text-[11px] text-muted-foreground">{form.model ? t("هر بار با همین مدل اجرا می‌شود؛ اگر سهمیه‌اش تمام شده باشد، آن بار موتور بعدی جایش را می‌گیرد.") : t("خودکار: هر بار با موتوری که همان موقع آماده است.")}</p>
             </div>
 
             <div>

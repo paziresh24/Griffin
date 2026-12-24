@@ -3,7 +3,8 @@ import { DEFAULT_AGENT, resolveAgentId } from "../agents/registry.mjs";
 import { formatLocal } from "./cron.mjs";
 import { tr } from "../i18n.mjs";
 import { describeTrigger, nextTriggerAt, TRIGGERS, TriggerError, triggerKinds, validateTrigger } from "./triggers.mjs";
-import { heavyKey } from "../model-policy.mjs";
+import { genv } from "../env.mjs";
+import { heavyKey, isHeavyModel, modelHoldOn } from "../model-policy.mjs";
 import { jobChatMode, jobMode } from "./owner-jobs.mjs";
 
 // A job is a saved prompt plus a trigger and a delivery list. When it fires, the job gets its own
@@ -23,6 +24,13 @@ export function jobMessage(job, payload = null) {
     : "";
   return `[اجرای خودکار «${job.name}»] این پیام را زمان‌بند فرستاده، نه Owner. کسی پشت چت نیست: ask_owner نپرس و منتظر تأیید نمان؛ اگر جایی مبهم بود معقول‌ترین فرض را بگیر و در جواب بنویس که چه فرضی گرفتی. جواب نهایی باید کوتاه و آمادهٔ خواندن در پیام‌رسان باشد.\n\n${job.prompt}${event}`;
   // i18n-ignore-end
+}
+
+/** The heavy-model confirmation a run of this job starts with: its writer chat's, plus the one given for the job's own model. */
+export function jobHeavyOk(job, inherit = null) {
+  const own = Boolean(job?.model) && isHeavyModel(job.model);
+  const ok = { ...(inherit?.heavyOk || {}), ...(own ? { model: job.options?.modelOk === true } : {}) };
+  return ok.model || ok.effort ? ok : null;
 }
 
 export function createJobs({
@@ -125,7 +133,8 @@ export function createJobs({
       agent: resolveAgentId(job.agent),
     });
     if (inherit?.effort) store.updateChat(chat.id, { effort: inherit.effort });
-    if (inherit?.heavyOk) store.setKv(heavyKey(chat.id), inherit.heavyOk);
+    const heavyOk = jobHeavyOk(job, inherit);
+    if (heavyOk) store.setKv(heavyKey(chat.id), heavyOk);
     if (by) store.setKv(`jobrunby:${chat.id}`, String(by));
     const jobRunId = store.startJobRun({ jobId: job.id, chatId: chat.id, trigger });
     running.set(runKey, { chatId: chat.id, jobRunId });
@@ -360,6 +369,9 @@ function prepare(input, current = null, store = null) {
   // A bare model («opus») is stored with its account; one no account serves is refused.
   const model = input.model ? store?.chatModel?.(input.model) ?? (store?.chatModel ? null : input.model) : null;
   if (input.model && !model) throw new TriggerError(tr("مدلی به نام «{model}» در هیچ موتوری نیست", { model: String(input.model).slice(0, 80) }));
+  // With MODEL_HOLD on, a stronger model needs the second confirmation a chat asks for; it holds until the model changes.
+  const heavy = Boolean(model) && isHeavyModel(model);
+  const modelOk = heavy && (!modelHoldOn(genv("MODEL_HOLD", "off")) || input.modelConfirmed === true || (model === current?.model && current?.options?.modelOk === true));
   return {
     name: name.slice(0, 80),
     prompt,
@@ -376,6 +388,7 @@ function prepare(input, current = null, store = null) {
       // jobs_create / jobs_update on it, or "owner" when the jobs page changed the prompt. A page
       // edit that keeps the prompt keeps the writer; absent on jobs from before writers were recorded.
       ...promptWriter(input, current, prompt),
+      ...(modelOk ? { modelOk: true } : {}),
     },
     enabled: input.enabled === undefined ? current?.enabled ?? true : Boolean(input.enabled),
   };
