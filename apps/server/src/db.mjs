@@ -747,6 +747,9 @@ export function openStore(file, { seedProvider, coalesceMs = Number(process.env.
     db.exec("ALTER TABLE chats ADD COLUMN effort TEXT");
   }
   // Where the owner's full Claude Code runs for this chat (config CLAUDE_HOST): host | container; NULL = the section's default.
+  // listTreeBorrowers and listSideChats: without it each read scanned every chat, and the start asks once per
+  // archived repo chat (8 of the 17 s before .46 listened, 2026-12-24).
+  db.exec("CREATE INDEX IF NOT EXISTS chats_side_of ON chats(side_of) WHERE side_of IS NOT NULL");
   if (!db.prepare("PRAGMA table_info(chats)").all().some((c) => c.name === "runs_on")) {
     db.exec("ALTER TABLE chats ADD COLUMN runs_on TEXT");
   }
@@ -1381,7 +1384,7 @@ export function openStore(file, { seedProvider, coalesceMs = Number(process.env.
     listTreeBorrowers(chatId) {
       return db
         .prepare(`SELECT id, archived FROM chats WHERE side_of = ?
-          OR id IN (SELECT substr(key, 9) FROM kv WHERE key >= 'fork-of:' AND key < 'fork-of;' AND value = ?)`)
+          UNION SELECT id, archived FROM chats WHERE id IN (SELECT substr(key, 9) FROM kv WHERE key >= 'fork-of:' AND key < 'fork-of;' AND value = ?)`)
         .all(String(chatId), JSON.stringify(String(chatId)))
         .map((row) => ({ ...row }));
     },
