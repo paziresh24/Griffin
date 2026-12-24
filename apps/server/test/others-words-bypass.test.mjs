@@ -210,3 +210,41 @@ test("«بدون پرسیدن» picked mid-turn counts at once; other modes and 
   assert.equal(held.askFree(chat.id), false);
   assert.equal(held.askFree(child.id, chat.id), false);
 });
+
+test("how far a chat was looked through survives a restart; new, older-start and rewound events are looked at again", () => {
+  const { store, trust } = setup();
+  const chat = store.createChat({ title: "derazi" });
+  const mine = (text) => store.appendEvent(chat.id, null, "user", { text });
+  mine("اول");
+  // Ids are shared by all chats: a jump stands for a long log.
+  store.db.prepare("INSERT INTO events (id, chat_id, type, data, at) VALUES (100000, ?, 'user', '{\"text\":\"بعدی\"}', '2026-12-24')").run(chat.id);
+  assert.equal(trust.heldOthersWords(chat.id), false);
+
+  // A restart: a new trust on the same store starts where the last one stopped.
+  const starts = [];
+  const prepare = store.db.prepare.bind(store.db);
+  store.db.prepare = (sql) => {
+    const statement = prepare(sql);
+    if (!/type = 'user' AND \(/.test(sql)) return statement;
+    return { get: (id, after, ...rest) => (starts.push(after), statement.get(id, after, ...rest)) };
+  };
+  const again = createChatTrust({ store });
+  assert.equal(again.heldOthersWords(chat.id), false);
+  assert.deepEqual(starts, [], "nothing new: nothing read");
+  mine("ادامه");
+  assert.equal(again.heldOthersWords(chat.id), false);
+  assert.deepEqual(starts, [100000], "only what came since");
+
+  store.appendEvent(chat.id, null, "user", { text: "پیام", from: { kind: "colleague" } });
+  assert.equal(again.heldOthersWords(chat.id), true);
+  assert.equal(createChatTrust({ store }).heldOthersWords(chat.id), true, "a found message is kept too");
+  again.allowShell(chat.id);
+  assert.equal(again.heldOthersWords(chat.id), false, "his yes covers it");
+  store.appendEvent(chat.id, null, "user", { text: "پیام دیگر", from: { kind: "colleague" } });
+  assert.equal(createChatTrust({ store }).heldOthersWords(chat.id), true, "words after his yes");
+  store.deleteKv(`shell-yes:${chat.id}`);
+  assert.equal(createChatTrust({ store }).heldOthersWords(chat.id), true, "without the yes the first message counts again");
+
+  store.bus.emit("events.rewritten", chat.id);
+  assert.equal(store.getKv(`others-scan:${chat.id}`) ?? null, null);
+});

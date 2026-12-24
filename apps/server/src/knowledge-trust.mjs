@@ -106,6 +106,8 @@ const OTHERS_SQL = `
   ORDER BY id
   LIMIT 1`;
 const OTHERS_PARAMS = [...OWNER_SAID, ...TAINT_PREFIXES];
+const othersScanKey = (chatId) => `others-scan:${chatId}`;
+const OTHERS_KEEP_EVERY = 20_000; // ids (all chats') between two writes of a chat's scan
 // i18n-dynamic-start: tr() in wordsOf
 const WHO_WROTE = { peer: "ایجنت یک همکار", colleague: "یک همکار", incident: "یک هشدار خودکار", telegram: "تلگرام" };
 // i18n-dynamic-end
@@ -123,7 +125,7 @@ export function createChatTrust({ store } = {}) {
   let taintStmt = null;
   let suggestionStmt = null;
   let othersStmt = null;
-  const othersCache = new Map(); // chatId -> { hit: event id | false, scanned: id }
+  const othersCache = new Map(); // chatId -> { after, hit: event id | false, scanned: id }
   const taintQuery = () => (taintStmt ||= store.db.prepare(TAINT_SQL));
   const suggestionOf = (id) =>
     (suggestionStmt ||= store.db.prepare("SELECT from_chat_id FROM suggestions WHERE started_chat_id = ? LIMIT 1")).get(id);
@@ -175,18 +177,34 @@ export function createChatTrust({ store } = {}) {
     return true;
   }
 
-  const othersAfter = (id, after) => (othersStmt ||= store.db.prepare(OTHERS_SQL)).get(id, after, ...OTHERS_PARAMS)?.id || false;
-
-  // Someone other than the owner wrote into this one chat. Once found, final.
-  function othersWrote(id) {
-    const known = othersCache.get(id);
-    if (known?.hit) return known.hit;
+  // The first message after event `after` that someone other than the owner wrote into this one chat, or
+  // false. Once found, final; else only the events since the last look are read. How far it looked is kept
+  // in kv: from memory alone every restart read a long chat's whole history again on the server's one
+  // thread (2.4-3.3 s for each, 2026-12-24).
+  function othersAfter(id, after) {
+    const known = othersCache.get(id) || store.getKv?.(othersScanKey(id));
     const lastId = store.lastEventId(id);
-    if (known && known.scanned === lastId) return false;
-    const hit = othersAfter(id, known ? known.scanned : 0);
-    othersCache.set(id, { hit, scanned: lastId });
+    // Good for this question when nothing was found up to `scanned`, from the same start or an earlier one,
+    // or what was found lies after `after`.
+    const good = known && known.after <= after && known.scanned <= lastId;
+    if (good && known.hit > after) return known.hit;
+    const from = good && !known.hit ? Math.max(after, known.scanned) : after;
+    if (from >= lastId) return false;
+    const hit = (othersStmt ||= store.db.prepare(OTHERS_SQL)).get(id, from, ...OTHERS_PARAMS)?.id || false;
+    const seen = { after, hit, scanned: lastId };
+    othersCache.set(id, seen);
+    if (hit || lastId - (good ? known.scanned : 0) > OTHERS_KEEP_EVERY) store.setKv?.(othersScanKey(id), seen);
     return hit;
   }
+  // A rewound log can give an old id to a new message: look again from the start.
+  store.bus?.on?.("events.rewritten", (only) => {
+    if (only) {
+      othersCache.delete(only);
+      return void store.deleteKv?.(othersScanKey(only));
+    }
+    othersCache.clear();
+    for (const key of store.kvWithPrefix?.(othersScanKey("")).keys() || []) store.deleteKv?.(key);
+  });
 
   function wordsOf(eventId) {
     const row = store.db.prepare("SELECT at, json_extract(data, '$.from.kind') kind, json_extract(data, '$.from.name') name FROM events WHERE id = ?").get(eventId);
@@ -209,7 +227,7 @@ export function createChatTrust({ store } = {}) {
       return fresh ? { words: wordsOf(fresh), title: chat.title } : null;
     }
     if (mark) return { words: tr("پیام یک همکار"), title: chat.title };
-    const hit = othersWrote(chat.id);
+    const hit = othersAfter(chat.id, 0);
     if (hit) return { words: wordsOf(hit), title: chat.title };
     if (depth === 0 && telegramOrigin(store, chat)) return { words: tr("پیام تلگرام کس دیگری"), title: chat.title };
     const suggestion = suggestionOf(chat.id);
