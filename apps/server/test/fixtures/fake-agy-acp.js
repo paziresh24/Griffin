@@ -114,6 +114,17 @@ let sessions = 0;
           upd(sid, { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "\n⚠ Third-party quota reached. Please switch to Gemini models or upgrade your subscription to increase your limits. Resets in 142h6m47s.\n" } });
           return ok({ stopReason: "end_turn" });
         }
+        // Recorded 2026-12-24: Google drops one model request in the middle of a turn; the next prompt in the same session works.
+        if (text === "UPSTREAM" || text === "UPSTREAM_ALWAYS" || (/^\(سیستم\) درخواست مدل/.test(text) && globalThis.dropping)) {
+          globalThis.dropping = text !== "UPSTREAM" && "always";
+          upd(sid, { sessionUpdate: "tool_call", toolCallId: `u${Math.random()}`, title: "griffin echo", kind: "other", status: "completed", rawInput: {} });
+          upd(sid, { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "\n⚠ INVALID_ARGUMENT (code 400): Request contains an invalid argument.\n" } });
+          return ok({ stopReason: "end_turn" });
+        }
+        if (/^\(سیستم\) درخواست مدل/.test(text)) {
+          upd(sid, { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "carried on" } });
+          return ok({ stopReason: "end_turn" });
+        }
         if (text === "BANNER_INLINE") {
           upd(sid, { sessionUpdate: "agent_thought_chunk", content: { type: "text", text: "hmm" } });
           upd(sid, { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "Half an answer.\n\n⚠ Individual quota reached. Please upgrade your subscription to increase your limits. Resets in 3h7m1s." } });

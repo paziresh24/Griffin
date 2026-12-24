@@ -209,6 +209,23 @@ describe("agy-acp provider", () => {
     assert.equal(deltas.filter((d) => d.type === "text-delta").map((d) => d.text).join(""), "Steps:\n⚠ back up first\n⚠ The rate limit of your API is 10 req/s; stay under it. Then deploy.");
   });
 
+  it("goes on in the same session when Google drops one model request mid-turn, and ends as an error when it keeps doing so", async () => {
+    const p = createAgyAcpProvider({ id: idOf("openai-upstream"), dataDir, spawnImpl, env, settle: { debounceMs: 50, quietLimitMs: 500, unlearnedLimitMs: 100, pollMs: 10, upstreamRetryMs: 10 } });
+    const send = async (prompt) => {
+      const deltas = [];
+      const res = await (await p.create({ customTools: tools }).send(prompt, { onDelta: (d) => deltas.push(d.update) })).wait();
+      return { res, shown: deltas.filter((d) => d.type === "text-delta").map((d) => d.text).join("") };
+    };
+    const once = await send("UPSTREAM");
+    assert.equal(once.res.status, "finished", JSON.stringify(once.res));
+    assert.equal(once.shown, "carried on", "the vendor's line is not the assistant's text");
+    const always = await send("UPSTREAM_ALWAYS");
+    assert.equal(always.res.status, "error", "a dropped turn is never «finished»");
+    assert.equal(always.res.error.code, "upstream");
+    assert.match(always.res.error.message, /INVALID_ARGUMENT \(code 400\)/);
+    assert.equal(always.shown, "");
+  });
+
   it("keeps a license refusal distinct from a quota error, including at sign-in", async () => {
     for (const step of ["prompt", "authenticate"]) {
       const p = createAgyAcpProvider({ id: idOf(`openai-license-${step}`), dataDir, spawnImpl: spawnWith({ FAKE_SIGNED_IN: "1", FAKE_LICENSE_AT: step }), env });

@@ -112,5 +112,6 @@
   "آدرس git معتبر نیست؛ مثلاً https://github.com/owner/repo.git": "That's not a valid git URL; for example https://github.com/owner/repo.git",
   "نام پوشهٔ ریپو معتبر نیست": "The repository folder name isn't valid",
   "«{folder}» از قبل هست": "\"{folder}\" already exists",
-  "کلون نشد: {error}": "Clone failed: {error}"
+  "کلون نشد: {error}": "Clone failed: {error}",
+  "سرور Google درخواست مدل را وسط کار رد کرد و دو بار ادامه دادن هم جواب نداد؛ «ادامه بده» بفرستید. ({detail})": "Google's server dropped the model request mid-task, and continuing twice did not help; send \"continue\". ({detail})"
 }

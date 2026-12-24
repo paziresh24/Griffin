@@ -1,3 +1,4 @@
+import { tr } from "../i18n.mjs";
 import { genv } from "../env.mjs";
 import { AGY_ACCESS_BLOCKED, AGY_LICENSE_TEXT, AGY_VERIFY_TEXT } from "../engine-state.mjs";
 import { agyUsageError, agyUsageRows, agyUsageSeenAt, agyUsageWindows, forgetAgyUsage, parseAgyQuotaSummary, readAgyUsage } from "../agy-quota.mjs";
@@ -46,6 +47,8 @@ const ONLY_TOS_BANNER = /^⚠?\s*This service has been disabled in this account 
 // A ⚠ line held after the answer began (acp-core bannerStart) is a quota error only in agy's own words, never a
 // model's «⚠ mind the rate limit» note.
 const AGY_BANNER_LIMIT = /quota reached|RESOURCE_EXHAUSTED|exhausted your|\bresets? (?:in|at|after) \d/i;
+// One model request Google's side dropped («⚠ INVALID_ARGUMENT (code 400): …», 5xx): not the account, not a quota.
+const AGY_UPSTREAM = /^⚠\s*[A-Z][A-Z_]{3,}\s*\(code (?:400|5\d\d)\):/;
 export function agyReplyError(text, { sawThought = false, toolCalls = 0, banner = false } = {}) {
   const trimmed = String(text || "").trim();
   // The vendor sends this exact sentence with an end_turn; a thought before it does not make it an answer
@@ -53,6 +56,7 @@ export function agyReplyError(text, { sawThought = false, toolCalls = 0, banner 
   if (ONLY_TOS_BANNER.test(trimmed.replace(/\s+/g, " "))) return { message: trimmed, code: "auth" };
   if (sawThought || toolCalls > 0) return null;
   if (!trimmed || trimmed.length > 500) return null;
+  if (AGY_UPSTREAM.test(trimmed) && !AGY_BANNER_LIMIT.test(trimmed)) return { message: tr("سرور Google درخواست مدل را وسط کار رد کرد و دو بار ادامه دادن هم جواب نداد؛ «ادامه بده» بفرستید. ({detail})", { detail: trimmed.replace(/^⚠\s*/, "") }), code: "upstream" };
   if (AGY_LICENSE_TEXT.test(trimmed)) return { message: trimmed, code: "license_required" };
   if (AGY_ACCESS_BLOCKED.test(trimmed) && !sawThought && !toolCalls) return { message: trimmed, code: "auth" };
   if (AGY_VERIFY_TEXT.test(trimmed)) {

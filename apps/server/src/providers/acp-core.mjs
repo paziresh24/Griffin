@@ -988,42 +988,63 @@ export function createAcpProvider(flavor, { id, defaultModel = flavor.defaultMod
                 }
               }
             }
-            // A person's answer to a question the agent's own MCP client could not wait for (Kimi cuts a call
-            // at 60 s): wait for it here — the question stays open and the run blocked on it — and hand it to the
-            // agent as its next prompt, instead of closing the question when the turn ends.
-            for (let waits = mcp.takeWaits?.() || []; waits.length && !cancelled && String(result?.stopReason || "end_turn") === "end_turn"; waits = mcp.takeWaits?.() || []) {
-              const answers = [];
-              for (const w of waits) {
-                const value = await Promise.race([w.answer, cancelledWait]);
+            // The vendor dropped one model request in the middle of a turn (replyError code «upstream», agy's
+            // «⚠ INVALID_ARGUMENT (code 400): …» after 11 good tool calls, 2026-12-24): the session is intact and the
+            // same history is accepted a moment later, so the agent is told to go on, twice at most.
+            let upstreamTries = 0;
+            const goOnAfter = async (err) => {
+              if (err.code !== "upstream" || cancelled || upstreamTries >= 2) return false;
+              upstreamTries += 1;
+              bannerHeld = false;
+              await Promise.race([new Promise((resolve) => setTimeout(resolve, settleCfg.upstreamRetryMs ?? 3_000 * upstreamTries)), cancelledWait]);
+              if (cancelled) return false;
+              result = await guarded(c.request("session/prompt", { sessionId, prompt: [{ type: "text", text: "(سیستم) درخواست مدل وسط کار رد شد. همان کار را از همان‌جا ادامه بده؛ کارهایی را که انجام شده تکرار نکن." }] }, 0)); // i18n-ignore: prompt for the model
+              return true;
+            };
+            for (;;) {
+              // A person's answer to a question the agent's own MCP client could not wait for (Kimi cuts a call
+              // at 60 s): wait for it here — the question stays open and the run blocked on it — and hand it to the
+              // agent as its next prompt, instead of closing the question when the turn ends.
+              for (let waits = mcp.takeWaits?.() || []; waits.length && !cancelled && String(result?.stopReason || "end_turn") === "end_turn"; waits = mcp.takeWaits?.() || []) {
+                const answers = [];
+                for (const w of waits) {
+                  const value = await Promise.race([w.answer, cancelledWait]);
+                  if (cancelled) break;
+                  answers.push(`«${w.question}» → ${typeof value === "string" ? value : JSON.stringify(value)}`);
+                }
                 if (cancelled) break;
-                answers.push(`«${w.question}» → ${typeof value === "string" ? value : JSON.stringify(value)}`);
+                flushPendingReply();
+                const answerText = `(سیستم) جواب سؤالی که با ${waits[0].name} پرسیده بودی رسید:\n${answers.join("\n")}\nکار را با همین جواب ادامه بده.`; // i18n-ignore: prompt for the model
+                result = await guarded(c.request("session/prompt", { sessionId, prompt: [{ type: "text", text: answerText }] }, 0));
               }
-              if (cancelled) break;
+              const stop = String(result?.stopReason || "end_turn");
+              if (stop === "cancelled" || cancelled) return finish({ status: "cancelled" });
+              if (stop === "end_turn" || stop === "max_turn_requests") {
+                const earlyErr = takeReplyError(result);
+                if (earlyErr) {
+                  if (await goOnAfter(earlyErr)) continue;
+                  return finish(cancelled ? { status: "cancelled" } : { status: "error", error: limitErrorWithReset(earlyErr) });
+                }
+                if (pendingReply) flushPendingReply();
+                if (flavor.settle !== false) await watch.settled({ ...settleCfg, ...(flavor.settle || {}), cancelled: () => cancelled });
+                const lateErr = takeReplyError(result);
+                if (lateErr) {
+                  if (await goOnAfter(lateErr)) continue;
+                  return finish(cancelled ? { status: "cancelled" } : { status: "error", error: limitErrorWithReset(lateErr) });
+                }
+                flushPendingReply();
+                // An agent that reports a failed turn as end_turn: its own log says what happened.
+                const failure = outcome ? await outcome(result) : undefined;
+                if (failure) return finish({ status: "error", error: limitErrorWithReset(failure) });
+                const usage = usageOf(result?.usage) || streamUsage;
+                if (usage) emit({ type: "turn-ended", usage: reportedSize && !usage.contextWindow ? { ...usage, contextWindow: reportedSize } : usage });
+                return finish(cancelled ? { status: "cancelled" } : { status: "finished" });
+              }
+              const stopErr = takeReplyError(result);
+              if (stopErr) return finish({ status: "error", error: limitErrorWithReset(stopErr) });
               flushPendingReply();
-              const answerText = `(سیستم) جواب سؤالی که با ${waits[0].name} پرسیده بودی رسید:\n${answers.join("\n")}\nکار را با همین جواب ادامه بده.`; // i18n-ignore: prompt for the model
-              result = await guarded(c.request("session/prompt", { sessionId, prompt: [{ type: "text", text: answerText }] }, 0));
+              return finish({ status: "error", error: { message: `${flavor.key} stopped: ${stop}` } });
             }
-            const stop = String(result?.stopReason || "end_turn");
-            if (stop === "cancelled" || cancelled) return finish({ status: "cancelled" });
-            if (stop === "end_turn" || stop === "max_turn_requests") {
-              const earlyErr = takeReplyError(result);
-              if (earlyErr) return finish({ status: "error", error: limitErrorWithReset(earlyErr) });
-              if (pendingReply) flushPendingReply();
-              if (flavor.settle !== false) await watch.settled({ ...settleCfg, ...(flavor.settle || {}), cancelled: () => cancelled });
-              const lateErr = takeReplyError(result);
-              if (lateErr) return finish({ status: "error", error: limitErrorWithReset(lateErr) });
-              flushPendingReply();
-              // An agent that reports a failed turn as end_turn: its own log says what happened.
-              const failure = outcome ? await outcome(result) : undefined;
-              if (failure) return finish({ status: "error", error: limitErrorWithReset(failure) });
-              const usage = usageOf(result?.usage) || streamUsage;
-              if (usage) emit({ type: "turn-ended", usage: reportedSize && !usage.contextWindow ? { ...usage, contextWindow: reportedSize } : usage });
-              return finish(cancelled ? { status: "cancelled" } : { status: "finished" });
-            }
-            const stopErr = takeReplyError(result);
-            if (stopErr) return finish({ status: "error", error: limitErrorWithReset(stopErr) });
-            flushPendingReply();
-            return finish({ status: "error", error: { message: `${flavor.key} stopped: ${stop}` } });
           } catch (error) {
             const bufferedErr = takeReplyError();
             if (bufferedErr) {
