@@ -106,3 +106,19 @@ test("a sub-agent chat with no repo works in its parent's tree; it holds an arch
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("who works in a tree is read from an index, not by a walk over every chat (the start asks once per archived repo chat)", () => {
+  const { dir, store } = setup();
+  try {
+    let sql = "";
+    const { prepare } = store.db;
+    store.db.prepare = (text) => prepare.call(store.db, (sql = text));
+    store.listTreeBorrowers("x");
+    store.db.prepare = prepare;
+    const plan = store.db.prepare(`EXPLAIN QUERY PLAN ${sql}`).all("x", "x").map((r) => r.detail).join("\n");
+    assert.match(plan, /chats_side_of/);
+    assert.doesNotMatch(plan, /SCAN chats/);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
