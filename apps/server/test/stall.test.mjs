@@ -16,6 +16,13 @@ test("a profile reads as time per stack, with the nearest frame of our own code"
   ]);
 });
 
+test("a slow query names who read it, not the timer around every statement", () => {
+  const f = (id, functionName, url = "", children = []) => ({ id, callFrame: { functionName, url, lineNumber: 9 }, children });
+  const src = "file:///app/apps/server/src";
+  const profile = { nodes: [f(1, "(root)", "", [2]), f(2, "loadAll", `${src}/db.mjs`, [3]), f(3, "timed", `${src}/stall.mjs`, [4]), f(4, "all")], samples: [4], timeDeltas: [5000] };
+  assert.deepEqual(summarize(profile), [{ ms: 5, stack: "all < loadAll src/db.mjs:10" }]);
+});
+
 test("bootProfile: a start that never turned the loop names where it went; a quick one says nothing", async () => {
   const { bootProfile } = await import("../src/stall.mjs");
   const run = (overMs) => {
