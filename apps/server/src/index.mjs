@@ -62,7 +62,7 @@ import { createTitler, STUCK_TITLE } from "./titles.mjs";
 import { accountLoad, balanceAccounts, roomiestAccount, SOFT_CAP } from "./account-balance.mjs";
 import { createAccountLoads } from "./account-load.mjs";
 import { createTimelineCache, foldVersion } from "./timeline-cache.mjs";
-import { REPEATS_DONE } from "./repeats.mjs";
+import { REPEATS_DONE, repeatsPause } from "./repeats.mjs";
 import { createReadAhead } from "./read-ahead.mjs";
 import { usageAnswers } from "./usage-read.mjs";
 import { createUsageWorker } from "./usage-worker.mjs";
@@ -4418,9 +4418,9 @@ const dropRepeats = () => {
       stopRepeatsWorker();
       repeatsLater(10 * 60_000);
     };
-    repeatsWorker.on("message", ({ more, ms, total, error }) => {
+    repeatsWorker.on("message", ({ more, took, total, error }) => {
       if (error) return void lost(error);
-      if (more) return void repeatsLater(Math.max(100, ms * 4));
+      if (more) return void repeatsLater(repeatsPause(took, localHourNow()));
       console.log(`[repeats] ${total} repeated rows dropped`);
       stopRepeatsWorker();
     });

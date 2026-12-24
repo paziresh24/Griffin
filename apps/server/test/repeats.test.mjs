@@ -7,7 +7,7 @@ import path from "node:path";
 import { Worker } from "node:worker_threads";
 import { foldEvents } from "@griffin/timeline";
 import { openStore } from "../src/db.mjs";
-import { REPEATS_DONE, repeatsStep } from "../src/repeats.mjs";
+import { REPEATS_DONE, repeatsPause, repeatsStep } from "../src/repeats.mjs";
 
 const setup = (t) => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "griffin-repeats-"));
@@ -85,4 +85,11 @@ test("the worker cleans both files, drops snapshots of older folding code and ma
 test("an install that never had them is done in one step", (t) => {
   const { store } = setup(t);
   assert.deepEqual({ ...repeatsStep(store.db), ms: 0 }, { more: false, dropped: 0, total: 0, ms: 0 });
+});
+
+test("a slow step waits long by day and less at night: its commits empty the server's kv cache", () => {
+  assert.equal(repeatsPause(60, 12), 5000);
+  assert.equal(repeatsPause(2000, 12), 18_000);
+  assert.equal(repeatsPause(60, 3), 500);
+  assert.equal(repeatsPause(2000, 3), 2000);
 });

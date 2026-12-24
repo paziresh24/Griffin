@@ -78,3 +78,10 @@ export function dropOldSnap(db, fold) {
 }
 
 export const repeatsSchemas = (archived) => (archived ? ["main", ARCHIVE_SCHEMA] : ["main"]);
+
+/**
+ * The wait after a step that took `took` ms. Every commit of another connection also empties the server's kv
+ * cache (db.mjs syncKvVersion: 14 MB read again by the next chat list on a busy install), so by day at most one
+ * step every five seconds and a tenth of the disk's time; at night (00-07) half of it.
+ */
+export const repeatsPause = (took, hour) => (hour < 7 ? Math.max(500, took) : Math.max(5000, took * 9));
