@@ -494,3 +494,61 @@ test("a chat whose chosen model is spent everywhere goes on with the next engine
   assert.deepEqual(starts(list), [own, "claude", "claude", own], "open again: back on its own model");
   assert.equal(moves(list).length, 1);
 });
+
+// 2026-12-24, a colleague's install: every scheduled job failed for a week with «Invalid User API Key» on a Cursor
+// account that was removed. Its default is a Claude login, «same kind only» is on and a keyed non-Claude engine
+// exists: background work was kept off the subscription, the switch rule then dropped that other engine too, and
+// the empty list ended on the built-in default (Cursor). Naming a model on the job or its chat changed nothing.
+test("a job runs on a live engine under «same kind only», and on the model named for it", async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "griffin-job-model-"));
+  const store = openStore(path.join(dir, "griffin.sqlite"));
+  store.setKv("engines", JSON.stringify([
+    ...KINDS.map((id) => ({ id, enabled: false, removed: true })),
+    { id: "claude-2", kind: "claude", enabled: true },
+    { id: "openai-acme", kind: "openai", enabled: true },
+  ]));
+  store.setKv("provider:openai-acme", JSON.stringify({ baseUrl: "http://127.0.0.1:2/v1", model: "gpt-6.1-sol" }));
+  store.setKv("engine-default", "claude-2");
+  store.setKv("engine-switch-same-kind", "1");
+  store.close();
+  const secrets = createSecretStore({ dataDir: dir });
+  secrets.set("engine/claude-2", "sk-ant-oat01-fixture");
+  secrets.set("engine/openai-acme", "fixture-acme");
+  const { api, stop } = await startServer(dir, { GRIFFIN_DEMO: "", GRIFFIN_NETWORK: "off", GRIFFIN_ACCOUNTING: "off", GRIFFIN_MODEL_HOLD: "on" });
+  t.after(async () => {
+    await stop();
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+  const input = { name: "روزانه", prompt: "کار", agent: "griffin", triggerType: "manual" };
+  const runsWith = async (id) => (await api("GET", "/api/jobs")).json.jobs.find((j) => j.id === id).runsWith;
+
+  let r = await api("POST", "/api/jobs", input);
+  assert.equal(r.status, 201, r.text);
+  const id = r.json.job.id;
+  assert.equal((await runsWith(id)).model, "sonnet", "not «auto» of the removed Cursor");
+  assert.equal((await runsWith(id)).provider, "claude-2", "nothing else is left by the switch rule: the default engine runs it");
+
+  // Without «same kind only» background work still stays off the subscription…
+  assert.equal((await api("PUT", "/api/engine-switch", { sameKind: false })).status, 200);
+  assert.equal((await runsWith(id)).provider, "openai-acme");
+  // …unless the job names its model.
+  r = await api("PATCH", `/api/jobs/${id}`, { model: "claude-2:sonnet" });
+  assert.equal(r.status, 200, r.text);
+  assert.deepEqual([(await runsWith(id)).provider, (await runsWith(id)).model], ["claude-2", "sonnet"]);
+  r = await api("PATCH", `/api/jobs/${id}`, { model: "openai-acme:gpt-6.1-sol" });
+  assert.equal((await runsWith(id)).provider, "openai-acme");
+
+  // A stronger model is asked for twice, then holds across other edits and goes with the next model.
+  r = await api("PATCH", `/api/jobs/${id}`, { model: "claude-2:opus" });
+  assert.equal(r.status, 409, r.text);
+  r = await api("PATCH", `/api/jobs/${id}`, { model: "claude-2:opus", options: { modelOk: true } });
+  assert.equal(r.status, 409, "the confirmation is not something the job's options can carry in");
+  r = await api("PATCH", `/api/jobs/${id}`, { model: "claude-2:opus", confirm: true });
+  assert.equal(r.status, 200, r.text);
+  assert.equal((await runsWith(id)).model, "opus");
+  r = await api("PATCH", `/api/jobs/${id}`, { name: "نام تازه" });
+  assert.equal(r.json.job.runsWith.model, "opus");
+  r = await api("PATCH", `/api/jobs/${id}`, { model: null });
+  assert.equal(r.json.job.model, null);
+  assert.equal(r.json.job.options.modelOk, undefined);
+});

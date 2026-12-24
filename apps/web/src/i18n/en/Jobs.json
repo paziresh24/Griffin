@@ -43,5 +43,13 @@
  "خلاصهٔ هفتگی": "Weekly summary",
  "کارهای هفتهٔ گذشته را در پنج خط خلاصه کن و آنچه هنوز باز مانده را جدا بگو.": "Summarize last week's work in five lines and list what is still open separately.",
  "به وقت سرور (GRIFFIN_TZ). «هر ۳۰ دقیقه» روی :۰۰ و :۳۰ می‌افتد.": "Server time (GRIFFIN_TZ). “Every 30 minutes” lands on :00 and :30.",
- "منتظر برگشت موتور — بعدش یک بار اجرا می‌شود": "Waiting for the engine to come back — then runs once"
+ "منتظر برگشت موتور — بعدش یک بار اجرا می‌شود": "Waiting for the engine to come back — then runs once",
+ "با کدام مدل اجرا شود": "Which model runs it",
+ "مدلِ انتخاب‌شده برای این جاب": "The model chosen for this job",
+ "خودکار: موتور پیش‌فرض": "Auto: the default engine",
+ "خودکار": "Auto",
+ "هر بار با همین مدل اجرا می‌شود؛ اگر سهمیه‌اش تمام شده باشد، آن بار موتور بعدی جایش را می‌گیرد.": "Runs on this model every time; when its quota is spent, the next engine takes that run.",
+ "خودکار: هر بار با موتوری که همان موقع آماده است.": "Auto: each run uses an engine that is ready at that moment.",
+ "{what} از سهمیهٔ پلن بیشتر مصرف می‌کند. مطمئنی؟": "{what} uses more of the plan quota. Are you sure?",
+ "بله، اجرا شود": "Yes, run it"
 }

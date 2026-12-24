@@ -71,7 +71,7 @@ import { brokerGitTools, createRepoChatTools, PUSH_UNAVAILABLE, repoRules } from
 import { createIntegrations, integrationRoutes } from "./integrations/manager.mjs";
 import { ownerPerson } from "./integrations/member-account.mjs";
 import { readTelegramApp, writeTelegramApp } from "./integrations/telegram-app.mjs";
-import { createJobs } from "./jobs/index.mjs";
+import { createJobs, jobHeavyOk } from "./jobs/index.mjs";
 import { jobRoutes } from "./jobs/routes.mjs";
 import { createJobTools } from "./jobs/tools.mjs";
 import { accountHistory, createAccountTools, parseProxy } from "./integrations/telegram-account.mjs";
@@ -1932,14 +1932,19 @@ function routedCandidates(chat) {
   // available they still run on the subscription account rather than not at all — the feature stays.
   const homeSec = home ? securityProfileOf({ id: home.provider, kind: kindOf(home.provider), config: providerConfig(home.provider) }) : null;
   const seg = homeSec ? list.filter((c) => securityProfileOf({ id: c.provider, kind: kindOf(c.provider), config: providerConfig(c.provider) }) === homeSec) : list;
-  if (safetyNow().backgroundOff && isBackgroundChat(chat)) {
+  const scoped = (candidates) => scopeSwitch(candidates, { home, auto: (id) => byId.get(id)?.auto !== false, kind: switchKind, sameKind: switchSameKind(), keep: sameScore });
+  // A model named for the job itself (jobs page, jobs_update, the run's own picker) runs as named while its
+  // account can: only «auto» leaves the choice to this rule (2026-12-24: no pick moved a job off a dead engine).
+  const pin = chat?.job_id || chat?.caller === "scheduler" ? pinOf(chat) : null;
+  const named = Boolean(pin) && usableAccount(pin.provider, pin);
+  if (!named && safetyNow().backgroundOff && isBackgroundChat(chat)) {
     const offSubscription = seg.filter((c) => !cliSignin(c.provider) && (!plainClaude(c.provider) || !isOAuthKey(providerKey(c.provider))));
-    const usableNow = offSubscription.filter((c) => accountEnabled(c.provider) && keyedAccount(c.provider));
-    if (usableNow.length) {
-      return scopeSwitch(usableNow, { home, auto: (id) => byId.get(id)?.auto !== false, kind: switchKind, sameKind: switchSameKind(), keep: sameScore });
-    }
+    // What the switch rules leave of them, and only engines that answer now: with «same kind only» and a Claude
+    // home nothing was left, and every job ran on the removed Cursor account («Invalid User API Key», 2026-12-18 to 24).
+    const usableNow = scoped(offSubscription.filter((c) => usableAccount(c.provider, c)));
+    if (usableNow.length) return usableNow;
   }
-  return scopeSwitch(seg, { home, auto: (id) => byId.get(id)?.auto !== false, kind: switchKind, sameKind: switchSameKind(), keep: sameScore });
+  return scoped(seg);
 }
 // A chat nobody is watching: written by the scheduler, or one of a specialist's own errands.
 // A job's run is background whoever wrote the job (claude-safety anti-ban pacing): the earlier
@@ -5046,10 +5051,11 @@ const jobs = createJobs({
     const choice = ownerJobs.runChoice(job);
     const chat = { agent: job.agent, caller: "scheduler", model: job.model || choice?.model || null, effort: choice?.effort || null };
     const route = routeModel(chat);
-    if (!plainClaude(route.provider)) return { model: route.model, effort: route.effort || null };
+    const account = { provider: route.provider, account: accountName(route.provider) };
+    if (!plainClaude(route.provider)) return { model: route.model, effort: route.effort || null, ...account };
     const raw = rawModelCandidates(chat).find((c) => c.provider === route.provider) || route;
-    const run = clampCandidate(raw, choice?.heavyOk || {});
-    return { model: run.model, effort: run.effort || null };
+    const run = clampCandidate(raw, jobHeavyOk(job, choice) || {});
+    return { model: run.model, effort: run.effort || null, ...account };
   },
   canRun: async (job) => {
     if (demo) return true;

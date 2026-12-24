@@ -134,3 +134,22 @@ test("jobs_create makes a webhook job and never returns its token", async () => 
     s.cleanup();
   }
 });
+
+test("jobs_create and jobs_update name the job's model; «auto» clears it, a heavy one is the owner's to confirm", async () => {
+  const s = setup();
+  try {
+    const created = payload(await s.tools.jobs_create.execute({ name: "a", prompt: "b", every: "1h", model: "claude:sonnet" }));
+    assert.equal(created.model, "claude:sonnet");
+    process.env.GRIFFIN_MODEL_HOLD = "on";
+    const heavy = await s.tools.jobs_update.execute({ id: created.id, model: "claude:opus" });
+    delete process.env.GRIFFIN_MODEL_HOLD;
+    const free = await s.tools.jobs_create.execute({ name: "d", prompt: "b", every: "1h", model: "claude:opus" });
+    assert.equal(s.jobs.get(payload(free).id).options.modelOk, true, "no hold: the chosen model runs as chosen");
+    assert.equal(heavy.isError, true);
+    assert.equal(s.jobs.get(created.id).model, "claude:sonnet");
+    assert.equal(payload(await s.tools.jobs_update.execute({ id: created.id, name: "c" })).model, "claude:sonnet", "another edit keeps it");
+    assert.equal(payload(await s.tools.jobs_update.execute({ id: created.id, model: "auto" })).model, null);
+  } finally {
+    s.cleanup();
+  }
+});

@@ -1,5 +1,7 @@
 import { TriggerError } from "./triggers.mjs";
 import { tr } from "../i18n.mjs";
+import { genv } from "../env.mjs";
+import { isHeavyModel, modelHoldOn } from "../model-policy.mjs";
 
 // Who a jobs write over HTTP is from, by the credential the request carried (auth.mjs ownerVia):
 // the page's login cookie = "owner"; the owner token (a script, the CLI — or a job's Bash), or no
@@ -27,6 +29,9 @@ export function jobRoutes(app, jobs, { targets = () => [] } = {}) {
     return { ...input, delivery: { ...(input.delivery || {}), targets: asked.filter((t) => own.has(keyOf(t))) }, promptChatId: "unknown" };
   };
 
+  // A model picked for the job: with MODEL_HOLD on a stronger one is asked for twice, as in a chat's picker (app.mjs PATCH /api/chats/:id).
+  const unconfirmed = (input, current = null) => modelHoldOn(genv("MODEL_HOLD", "off")) && Boolean(input.model) && input.model !== current?.model && isHeavyModel(input.model) && !input.modelConfirmed;
+
   app.get("/api/jobs", (c) => {
     const member = memberOf(c);
     if (member) return c.json({ jobs: jobs.list({ userId: member.id }), kinds: jobs.kinds(), targets: targets({ userId: member.id }) });
@@ -37,6 +42,7 @@ export function jobRoutes(app, jobs, { targets = () => [] } = {}) {
     try {
       const member = memberOf(c);
       const input = await body(c);
+      if (unconfirmed(input)) return c.json({ error: "confirm_required", needs: ["model"] }, 409);
       const job = member ? jobs.create(memberInput(input, member), { userId: member.id }) : jobs.create(fromPage(c, input));
       return c.json({ job: jobs.view(job) }, 201);
     } catch (error) {
@@ -48,6 +54,7 @@ export function jobRoutes(app, jobs, { targets = () => [] } = {}) {
     try {
       if (!mine(c, c.req.param("id"))) return c.json({ error: "not found" }, 404);
       const input = await body(c);
+      if (unconfirmed(input, jobs.get(c.req.param("id")))) return c.json({ error: "confirm_required", needs: ["model"] }, 409);
       const job = jobs.update(c.req.param("id"), memberOf(c) ? memberInput(input, memberOf(c)) : fromPage(c, input));
       return job ? c.json({ job: jobs.view(job) }) : c.json({ error: "not found" }, 404);
     } catch (error) {
@@ -92,8 +99,8 @@ async function body(c) {
     if (!value || typeof value !== "object") return {};
     // The jobs page is the owner himself: a prompt set here is his (jobs/owner-jobs.mjs), and a
     // body cannot name another writer.
-    const { promptChatId: _writer, ...rest } = value;
-    return rest;
+    const { promptChatId: _writer, modelConfirmed: _ok, confirm, ...rest } = value;
+    return confirm === true ? { ...rest, modelConfirmed: true } : rest;
   } catch {
     return {};
   }

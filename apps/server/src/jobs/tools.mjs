@@ -1,3 +1,5 @@
+import { genv } from "../env.mjs";
+import { isHeavyModel, modelHoldOn } from "../model-policy.mjs";
 import { TriggerError } from "./triggers.mjs";
 
 // chatId: the chat these tools run in. Any jobs_create / jobs_update from it records it as the job's
@@ -21,6 +23,7 @@ export function createJobTools({ jobs, targets = () => [], chatId = null, writer
       // The engine model and effort a run gets now: the writer chat's when the owner confirmed a
       // stronger one there (owner-jobs.mjs runChoice), else the Sonnet/medium default.
       runsWith: view.runsWith || null,
+      model: view.model || null, // null = automatic
       enabled: view.enabled,
       trigger: view.triggerType,
       when: view.description,
@@ -89,6 +92,12 @@ export function createJobTools({ jobs, targets = () => [], chatId = null, writer
     if (args.mode !== undefined) patch.mode = args.mode;
     if (args.enabled !== undefined) patch.enabled = args.enabled;
     if (args.options !== undefined) patch.options = args.options;
+    if (args.model !== undefined) {
+      patch.model = ["", "auto"].includes(String(args.model || "").trim()) ? null : String(args.model).trim();
+      if (modelHoldOn(genv("MODEL_HOLD", "off")) && patch.model !== (current?.model ?? null) && isHeavyModel(patch.model)) {
+        throw new TriggerError("این مدل سنگین است و تأیید خود صاحب گریفین را می‌خواهد: صفحهٔ جاب‌ها ← ویرایش ← مدل"); // i18n-ignore: tool result for the model
+      }
+    }
     return patch;
   }
 
@@ -112,6 +121,7 @@ export function createJobTools({ jobs, targets = () => [], chatId = null, writer
           prompt: { type: "string", description: "the instruction the agent should follow each run" },
           agent: { type: "string", enum: ["griffin", "platform", "arvan-ban", "nsin-ban"], description: "which agent runs the job" },
           mode: { type: "string", enum: ["agent", "auto", "ask", "edits", "plan", "limited"], description: "how a job the owner wrote runs: agent = all his chat tools, nothing asks (default); auto/ask/edits = same tools, risky calls ask him; plan = plans only; limited = the lean scheduler quota, risky calls refused. A job anyone else wrote always runs limited." },
+          model: { type: "string", description: "the engine model of this job as «account:model» (e.g. claude-2:sonnet) or a bare model id; \"auto\" = the default route. runsWith in the answer says what a run really gets." },
           every: { type: "string", description: "interval such as 30m, 1h, 6h, 1d (Tehran wall clock)" },
           cron: { type: "string", description: "5-field cron in Tehran time, e.g. 0 8 * * *" },
           triggerType: { type: "string", enum: ["schedule", "manual", "webhook"] },
@@ -134,7 +144,7 @@ export function createJobTools({ jobs, targets = () => [], chatId = null, writer
     },
 
     jobs_update: {
-      description: "Change an existing scheduled job (name, prompt, agent, mode, schedule, destinations, enabled). Pass only the fields that should change.",
+      description: "Change an existing scheduled job (name, prompt, agent, mode, model, schedule, destinations, enabled). Pass only the fields that should change.",
       inputSchema: {
         type: "object",
         properties: {
@@ -143,6 +153,7 @@ export function createJobTools({ jobs, targets = () => [], chatId = null, writer
           prompt: { type: "string" },
           agent: { type: "string", enum: ["griffin", "platform", "arvan-ban", "nsin-ban"] },
           mode: { type: "string", enum: ["agent", "auto", "ask", "edits", "plan", "limited"], description: "how a job the owner wrote runs: agent = all his chat tools, nothing asks (default); auto/ask/edits = same tools, risky calls ask him; plan = plans only; limited = the lean scheduler quota, risky calls refused. A job anyone else wrote always runs limited." },
+          model: { type: "string", description: "the engine model of this job as «account:model» (e.g. claude-2:sonnet) or a bare model id; \"auto\" = the default route. runsWith in the answer says what a run really gets." },
           every: { type: "string" },
           cron: { type: "string" },
           triggerType: { type: "string", enum: ["schedule", "manual", "webhook"] },
