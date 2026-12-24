@@ -253,6 +253,9 @@ test("team DMs become one TeamReport per person per day; chit-chat and groups ar
   t.advance(10 * 60_000);
   await t.intake.poll();
   assert.equal(t.incidents.get(first.incident.id).status, "open");
+  // By the short id people quote, any case, as a range on the key: LIKE read the whole table.
+  assert.equal(t.incidents.get(first.incident.id.slice(0, 8).toUpperCase())?.id, first.incident.id);
+  assert.equal(t.incidents.get(first.incident.id.slice(0, 5)), null, "too short to mean one");
   t.advance(25 * 3_600_000);
   await t.intake.poll();
   assert.equal(t.incidents.get(first.incident.id).status, "resolved");
