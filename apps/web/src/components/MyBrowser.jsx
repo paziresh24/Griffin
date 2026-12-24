@@ -31,6 +31,7 @@ function askExtension(type, extra = {}, timeout = 1500) {
 }
 
 const EXTENSIONS_URL = "chrome://extensions";
+const CHROME_STORE_URL = "https://chromewebstore.google.com/detail/nbbbaoedhcfodmobomdjciegpleaebmf";
 
 export function MyBrowserSection() {
   const [data, setData] = useState(null);
@@ -87,9 +88,14 @@ export function MyBrowserSection() {
             title={t("افزونهٔ گریفین روی این مرورگر نصب نیست")}
             subtitle={t("یک بار نصب می‌شود؛ بعدش همه‌چیز با یک کلیک است.")}
             trailing={
-              <a href="/api/mybrowser/extension.zip" download className="inline-flex items-center gap-1 rounded-lg bg-primary px-3 py-1.5 text-sm text-primary-foreground">
-                <Download className="size-4" /> {t("دانلود افزونه")}
-              </a>
+              <div className="flex flex-wrap items-center gap-2">
+                <a href={CHROME_STORE_URL} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 rounded-lg bg-primary px-3 py-1.5 text-sm text-primary-foreground">
+                  <Download className="size-4" /> {t("نصب از کروم استور")}
+                </a>
+                <a href="/api/mybrowser/extension.zip" download className="inline-flex items-center gap-1 rounded-lg border px-2.5 py-1.5 text-xs text-muted-foreground hover:bg-muted">
+                  {t("فایل zip")}
+                </a>
+              </div>
             }
           />
         ) : (
@@ -109,23 +115,24 @@ export function MyBrowserSection() {
         {ext?.version && data?.extensionVersion && ext.version !== data.extensionVersion ? (
           <div className="space-y-1 px-4 pb-3 text-sm leading-7 text-amber-600">
             <p>{t("نسخهٔ تازهٔ افزونه آمده ({v}).", { v: data.extensionVersion })}{" "}
-              <a href="/api/mybrowser/extension.zip" download className="text-primary hover:underline">{t("دانلود افزونه")}</a>
+              <a href={CHROME_STORE_URL} target="_blank" rel="noreferrer" className="text-primary hover:underline">{t("نصب از کروم استور")}</a>
+              {" · "}
+              <a href="/api/mybrowser/extension.zip" download className="text-primary hover:underline">{t("فایل zip")}</a>
             </p>
-            <p>{t("فایل را روی همان پوشهٔ قبلی باز کنید (جایگزین شود) و در chrome://extensions روی «Reload» افزونه بزنید؛ اتصال سر جایش می‌ماند.")}</p>
+            <p>{t("نسخهٔ کروم استور خودکار آپدیت می‌شود. اگر نسخهٔ دستی (zip) را دارید، فایل را روی همان پوشهٔ قبلی باز کنید و در chrome://extensions روی «Reload» بزنید؛ اتصال سر جایش می‌ماند.")}</p>
           </div>
         ) : null}
         {ext === null ? (
           <div className="space-y-2 px-4 py-3 text-sm leading-7 text-muted-foreground">
-            <p>{t("۱. «دانلود افزونه» را بزنید و فایل را باز کنید (پوشهٔ griffin-chrome).")}</p>
-            <p>
-              {t("۲. صفحهٔ افزونه‌ها را باز کنید")}{" "}
+            <p>{t("۱. «نصب از کروم استور» را بزنید و افزونه را به کروم اضافه کنید (نصب دستی با فایل zip هم کنارش هست).")}</p>
+            <p>{t("۲. همین صفحه را یک‌بار تازه‌سازی (Refresh) کنید تا افزونه شناخته شود. اگر قبلاً نسخهٔ دستی (unpacked) را داشتید، از")}{" "}
               <button type="button" className="inline-flex items-center gap-1 rounded-md border px-2 py-0.5 font-mono text-xs text-foreground hover:bg-muted" dir="ltr" onClick={() => copy(EXTENSIONS_URL, "ext")}>
                 {EXTENSIONS_URL} <Copy className="size-3.5" />
               </button>
               {copied === "ext" ? <span className="ms-2 text-xs text-emerald-500">{t("کپی شد")}</span> : null}
-              {" "}{t("، «Developer mode» را روشن کنید و پوشه را با «Load unpacked» انتخاب کنید.")}
+              {" "}{t("حذفش کنید تا با نسخهٔ کروم استور تداخل نکند.")}
             </p>
-            <p>{t("۳. همین صفحه خودش باز می‌شود؛ «اتصال همین مرورگر» را بزنید. تمام.")}</p>
+            <p>{t("۳. دکمهٔ «اتصال همین مرورگر» را بزنید و در پنجرهٔ تأیید، اتصال را قبول کنید. تمام.")}</p>
           </div>
         ) : null}
       </Group>
@@ -151,8 +158,8 @@ export function MyBrowserSection() {
 
       <Group title={t("چه می‌کند")}>
         <div className="space-y-2 px-4 py-3 text-sm leading-7 text-muted-foreground">
-          <p>{t("ایجنت در چت‌های خود شما تب باز می‌کند، صفحه را می‌خواند، کلیک و تایپ می‌کند، تب‌ها را می‌بندد و گروه می‌کند، و کنسول و درخواست‌های شبکهٔ هر تب را برای دیباگ می‌بیند؛ با همان لاگین‌هایی که در مرورگرتان دارید.")}</p>
-          <p>{t("هر تبی که ایجنت در آن کار می‌کند بالایش نوشته «گریفین در حال کنترل این تب است» و دکمهٔ «توقف» دارد؛ توقف همهٔ کنترل را تا وقتی خودتان در افزونه «روشن» بزنید قطع می‌کند. تب‌هایی که خودش باز می‌کند در گروه «گریفین» می‌روند.")}</p>
+          <p>{t("ایجنت در چت‌های خود شما تب باز می‌کند، صفحه را می‌خواند، کلیک و تایپ می‌کند، تب‌ها را می‌بندد و گروه می‌کند، و کنسول، شبکه (حتی برای تب‌های از قبل باز)، استایل‌ها، فریم‌ها، استوریج و تاریخچه را برای دیباگ می‌بیند؛ با همان لاگین‌هایی که در مرورگرتان دارید.")}</p>
+          <p>{t("هر چت هنگام کار، ایموجی و رنگ گروه تب خودش را انتخاب می‌کند؛ در پاپ‌آپ افزونه می‌توانید هم‌زمان چند گریفین را ببینید و مشخص است هر گروه و هر تب را کدام گریفین کنترل می‌کند. پس از پایان کار، گروه‌ها جمع و خودکار بسته می‌شوند و تب‌های خودتان دست‌نخورده می‌مانند.")}</p>
           <p>{t("همکاران و کارهای زمان‌بندی‌شده به این مرورگر دسترسی ندارند.")}</p>
         </div>
       </Group>

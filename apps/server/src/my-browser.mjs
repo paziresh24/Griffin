@@ -42,7 +42,20 @@ export function makeCode(random = crypto.randomBytes) {
 }
 const normalCode = (code) => String(code || "").toUpperCase().replace(/[^A-Z0-9]/g, "");
 
-export function createMyBrowser({ store, now = () => Date.now(), log = () => {}, timeoutMs = 90_000 } = {}) {
+const CHAT_COLORS = ["orange", "blue", "purple", "cyan", "green", "yellow", "pink", "red", "grey"];
+const CHAT_EMOJIS = ["🔍", "🧪", "🧭", "🛠", "📊", "🚀", "🌐", "🧩", "⚡", "🎯", "📝", "🔬", "🛡", "📦", "💡", "🔎"];
+
+export function chatGroupTheme(chatId = "", chatTitle = "") {
+  const s = String(chatId || chatTitle || "chat");
+  let h = 2166136261;
+  for (let i = 0; i < s.length; i += 1) {
+    h ^= s.charCodeAt(i);
+    h = Math.imul(h, 16777619) >>> 0;
+  }
+  return { emoji: CHAT_EMOJIS[h % CHAT_EMOJIS.length], color: CHAT_COLORS[h % CHAT_COLORS.length] };
+}
+
+export function createMyBrowser({ store, now = () => Date.now(), log = () => {}, timeoutMs = 90_000, serverName = () => "" } = {}) {
   const codes = new Map(); // normalized code -> expires
   let misses = []; // wrong pairing codes (times), to stop guessing
   const live = new Map(); // deviceId -> rec
@@ -112,6 +125,24 @@ export function createMyBrowser({ store, now = () => Date.now(), log = () => {},
     log(`browser ${rec.label || "?"} closed: ${why}`);
   }
 
+  const activeChatIds = () => {
+    const rows = store?.runningRuns?.();
+    if (!Array.isArray(rows)) return [];
+    return [...new Set(rows.map((r) => r?.chat_id).filter(Boolean))];
+  };
+
+  function syncRuns() {
+    if (!live.size) return 0;
+    const msg = { type: "event", event: "runs.sync", activeChatIds: activeChatIds() };
+    for (const rec of live.values()) send(rec, msg);
+    return live.size;
+  }
+
+  const syncTimer = setInterval(() => {
+    if (live.size) syncRuns();
+  }, 60_000);
+  syncTimer.unref?.();
+
   function admit(rec, device, info) {
     rec.deviceId = device.id;
     rec.label = device.label;
@@ -137,14 +168,16 @@ export function createMyBrowser({ store, now = () => Date.now(), log = () => {},
         const token = crypto.randomBytes(32).toString("base64url");
         const device = { id: crypto.randomBytes(6).toString("hex"), label: clean(m.label) || "Chrome", hash: sha(token), createdAt: new Date(now()).toISOString() };
         saveDevices([...devices(), device]);
-        send(rec, { type: "paired", token, deviceId: device.id, label: device.label, latest: extensionVersion() });
+        const sName = clean(typeof serverName === "function" ? serverName() : serverName, 24) || undefined;
+        send(rec, { type: "paired", token, deviceId: device.id, label: device.label, latest: extensionVersion(), ...(sName ? { serverName: sName } : {}) });
         return admit(rec, device, m);
       }
       if (m.type === "hello") {
         const hash = sha(m.token || "");
         const device = devices().find((d) => d.hash && crypto.timingSafeEqual(Buffer.from(d.hash), Buffer.from(hash)));
         if (!device) { send(rec, { type: "error", error: tr("this browser is not paired any more; pair it again from Settings → «مرورگر من»"), unpaired: true }); return end(rec, "unknown token"); }
-        send(rec, { type: "welcome", deviceId: device.id, label: device.label, latest: extensionVersion() });
+        const sName = clean(typeof serverName === "function" ? serverName() : serverName, 24) || undefined;
+        send(rec, { type: "welcome", deviceId: device.id, label: device.label, latest: extensionVersion(), activeChatIds: activeChatIds(), ...(sName ? { serverName: sName } : {}) });
         return admit(rec, device, m);
       }
       return end(rec, "no hello");
@@ -211,18 +244,36 @@ export function createMyBrowser({ store, now = () => Date.now(), log = () => {},
     return recs.sort((a, b) => b.since - a.since)[0];
   }
 
-  async function request(cmd, args = {}, { browser = null, timeout = timeoutMs } = {}) {
+  async function request(cmd, args = {}, { browser = null, timeout = timeoutMs, chatId = null, chatTitle = "", groupEmoji = "", groupColor = "" } = {}) {
     const rec = pick(browser);
     const id = ++seq;
     return new Promise((resolve, reject) => {
       const timer = setTimeout(() => { rec.pending.delete(id); reject(new Error(`the browser did not answer «${cmd}» in ${Math.round(timeout / 1000)}s`)); }, timeout);
       timer.unref?.();
       rec.pending.set(id, { resolve: (v) => resolve({ ...((v && typeof v === "object" && !Array.isArray(v)) ? v : { value: v }), browser: rec.label }), reject, timer });
-      send(rec, { id, cmd, args });
+      send(rec, {
+        id,
+        cmd,
+        args,
+        ...(chatId ? { chatId } : {}),
+        ...(chatTitle ? { chatTitle: clean(chatTitle, 40) } : {}),
+        ...(groupEmoji ? { groupEmoji: clean(groupEmoji, 8) } : {}),
+        ...(groupColor ? { groupColor: clean(groupColor, 16) } : {}),
+      });
     });
   }
 
+  function notifyRunEvent(event, chatId, { chatTitle = "" } = {}) {
+    if (!chatId || !live.size) return 0;
+    const msg = { type: "event", event, chatId, ...(chatTitle ? { chatTitle: clean(chatTitle, 40) } : {}) };
+    for (const rec of live.values()) send(rec, msg);
+    return live.size;
+  }
+  const notifyRunStarted = (chatId, chatTitle = "") => notifyRunEvent("run.started", chatId, { chatTitle });
+  const notifyRunFinished = (chatId) => notifyRunEvent("run.finished", chatId);
+
   function close() {
+    clearInterval(syncTimer);
     for (const rec of [...live.values()]) end(rec, "server stopping");
   }
 
@@ -233,10 +284,10 @@ export function createMyBrowser({ store, now = () => Date.now(), log = () => {},
     if (!paired()) return "";
     const recs = [...live.values()];
     if (!recs.length) return "\n\nThe owner's own Chrome: paired, but not connected right now (chrome_* tools will say so; he only has to open Chrome).";
-    return `\n\nThe owner's own Chrome is connected (${recs.map((r) => r.label).join(", ")}): chrome_* tools work in HIS real browser, with his logins — open, read, click, type, close and group tabs, read console/network for debugging. Use it when he asks for something in his browser or a page needs his session; for a plain test of a site use browser_* (the sandbox). Tabs you open go into your own Chrome window, in the «گریفین» group; his own tabs stay untouched unless he asks. Never type a password you were not given; never read cookies or tokens out of his pages into your answer.`; // i18n-ignore: prompt for the model
+    return `\n\nThe owner's own Chrome is connected (${recs.map((r) => r.label).join(", ")}): chrome_* tools work in HIS real browser, with his logins — open, read, click, type, close and group tabs, inspect console/network (including Performance Resource Timing on already-open tabs), storage, styles, frames, history, recently closed tabs and downloads. Tabs you open go into THIS chat's own tab group (pick a fitting emoji/color on chrome_tabs open/group, or one is picked per chat automatically; the group title uses the chat title, without Griffin's name) and collapse/auto-close after the run ends (call chrome_tabs done or close when you are finished); his own tabs stay untouched unless he asks. Never type a password you were not given; never read cookies or tokens out of his pages into your answer.`; // i18n-ignore: prompt for the model
   }
 
-  return { newCode, status, forget, handleUpgrade, request, close, connected, paired, promptLine };
+  return { newCode, status, forget, handleUpgrade, request, notifyRunEvent, notifyRunStarted, notifyRunFinished, syncRuns, close, connected, paired, promptLine };
 }
 
 // ---- the extension as a .zip (stored, no compression), for «دانلود افزونه» --------------------------
@@ -282,10 +333,15 @@ export function zipDir(dir, prefix = "", extra = {}) {
 
 export function myBrowserTools(bridge, { store, chatId }) {
   const text = (value, isError = false) => ({ ...(isError ? { isError: true } : {}), content: [{ type: "text", text: typeof value === "string" ? value : JSON.stringify(value) }] });
+  const chatTitle = () => String(store?.getChat?.(chatId)?.title || "");
+  const fallbackTheme = () => chatGroupTheme(chatId, chatTitle());
   const run = async (cmd, args = {}, { untrusted = true, timeout } = {}) => {
     const { browser, ...rest } = args || {};
+    const theme = fallbackTheme();
+    const groupEmoji = rest.emoji || theme.emoji;
+    const groupColor = rest.color || theme.color;
     try {
-      const out = await bridge.request(cmd, rest, { browser, ...(timeout ? { timeout } : {}) });
+      const out = await bridge.request(cmd, rest, { browser, ...(timeout ? { timeout } : {}), chatId, chatTitle: chatTitle(), groupEmoji, groupColor });
       return text(untrusted ? { ...out, note: UNTRUSTED } : out);
     } catch (error) {
       return text({ error: `chrome: ${String(error?.message || error)}` }, true);
@@ -301,25 +357,32 @@ export function myBrowserTools(bridge, { store, chatId }) {
   });
   return {
     chrome_tabs: def(
-      "The owner's OWN Chrome (his real browser on his computer, logged in as him), through the Griffin extension. You work in your OWN window of it («Griffin's window»): open puts every new tab there (created when missing; ownWindow:false opens in the owner's current window instead), so your tabs never mix with his. Manage tabs: list (all windows, tabs and groups; griffin:true marks your window), open (a url in a new tab of your window, in the «گریفین» group; active:false keeps it in the background), window (bring your window to the front; with tabIds move those tabs into it), navigate (a tab to url, or go back|forward|reload), activate (bring a tab to the front), close (tabIds), group (tabIds into a group: new title/color, or an existing groupId), ungroup, move (to index / windowId), detach (stop controlling a tab: removes the badge and Chrome's debugging bar). Tabs you act in show «گریفین در حال کنترل این تب است».", // i18n-ignore: tool description
+      "The owner's OWN Chrome (his real browser on his computer, logged in as him), through the Griffin extension. You work in your OWN window of it («Griffin's window»): open puts every new tab there in THIS chat's own tab group (pick emoji/color matching the task on open/group, or one is picked per chat automatically; the group title uses the chat title without Griffin's name; groups auto-collapse/close after your run finishes; ownWindow:false opens in the owner's current window instead). Actions: list (all windows, tabs, groups & access flags), open, window, navigate (url or go back|forward|reload), activate, close (tabIds), group, ungroup, move, detach, history (search visited pages: query/hours/limit), recent (recently closed tabs/windows: limit), downloads (recent downloads: query/limit), closeGroup (groupId), closeAllGroups (all:true for all servers), done (mark chat finished; closeNow:true closes its group immediately).", // i18n-ignore: tool description
       {
-        action: { type: "string", enum: ["list", "open", "window", "navigate", "activate", "close", "group", "ungroup", "move", "detach"] },
+        action: { type: "string", enum: ["list", "open", "window", "navigate", "activate", "close", "group", "ungroup", "move", "detach", "history", "recent", "downloads", "closeGroup", "closeAllGroups", "done"] },
         ownWindow: { type: "boolean", description: "open: false = in the owner's current window instead of yours" },
         url: { type: "string" },
         go: { type: "string", enum: ["back", "forward", "reload"] },
         tabId,
         tabIds: { type: "array", items: { type: "integer" } },
         active: { type: "boolean", description: "open: focus the new tab (default true)" },
-        group: { type: "boolean", description: "open: put the tab in the «گریفین» group (default true)" }, // i18n-ignore: tool description
+        group: { type: "boolean", description: "open: put the tab in Griffin's group (default true)" }, // i18n-ignore: tool description
         groupId: { type: "integer" },
         title: { type: "string", description: "group: the group's title" },
-        color: { type: "string", enum: ["grey", "blue", "red", "yellow", "green", "pink", "purple", "cyan", "orange"] },
+        emoji: { type: "string", description: "open/group/window: emoji chosen by this chat for its tab group (e.g. 🔍, 🧪, 🛒)" },
+        color: { type: "string", enum: ["grey", "blue", "red", "yellow", "green", "pink", "purple", "cyan", "orange"], description: "open/group/window: tab group color chosen by this chat" },
         collapsed: { type: "boolean" },
         index: { type: "integer" },
         windowId: { type: "integer" },
+        query: { type: "string", description: "history/downloads: search filter" },
+        hours: { type: "number", minimum: 1, maximum: 720, description: "history: look back this many hours (default 168)" },
+        limit: { type: "integer", minimum: 1, maximum: 100 },
+        all: { type: "boolean", description: "closeAllGroups: true = include groups from other connected Griffins" },
+        closeNow: { type: "boolean", description: "done: true = close the group immediately instead of waiting for auto-close" },
+        onlyOpened: { type: "boolean", description: "closeGroup/closeAllGroups: true (default) = never close owner's own tabs, only ungroup them" },
       },
       ["action"],
-      (a) => run(`tabs.${a.action}`, a, { untrusted: a.action !== "close" }),
+      (a) => run(`tabs.${a.action}`, a, { untrusted: !["close", "closeGroup", "closeAllGroups", "done"].includes(a.action) }),
     ),
     chrome_snapshot: def(
       "The page in one of the owner's tabs as an accessibility tree, every element with a [ref=eN] to pass to chrome_act. Also the url and title. depth limits big pages; maxChars caps the text (default 14000).",
@@ -359,7 +422,8 @@ export function myBrowserTools(bridge, { store, chatId }) {
       inputSchema: { type: "object", properties: { tabId, fullPage: { type: "boolean" }, title: { type: "string", description: "caption" }, browser }, additionalProperties: false },
       async execute(args = {}) {
         try {
-          const out = await bridge.request("page.screenshot", { tabId: args.tabId, fullPage: args.fullPage }, { browser: args.browser });
+          const theme = fallbackTheme();
+          const out = await bridge.request("page.screenshot", { tabId: args.tabId, fullPage: args.fullPage }, { browser: args.browser, chatId, chatTitle: chatTitle(), groupEmoji: theme.emoji, groupColor: theme.color });
           const { png, ...page } = out;
           if (!png) return text({ error: "chrome: no picture came back" }, true);
           const media = storeMedia(store, { chatId, name: "chrome.png", mimeType: "image/png", data: Buffer.from(png, "base64"), meta: { source: `chrome ${page.url || ""}`.trim(), title: args.title || page.title || null } });
@@ -371,13 +435,14 @@ export function myBrowserTools(bridge, { store, chatId }) {
       },
     },
     chrome_devtools: def(
-      "DevTools data of one of the owner's tabs, recorded from the moment Griffin first worked in it (reload the tab with chrome_tabs navigate go:reload to capture a page load): console (console messages, JS exceptions, browser log), network (requests with method, status, type, size, time; filter by url substring, errorsOnly for failed and 4xx/5xx), request (one request's headers, post data and response body by requestId — auth headers and password-like fields are masked), performance (Performance.getMetrics), dom (outer HTML of ref, or the page, capped). clear:true empties the buffers after reading.",
+      "DevTools data of one of the owner's tabs (works even on already-open tabs via Performance Resource Timing & scripting fallback): console (console messages, JS exceptions, browser log; survives idle detach), network (CDP requests + Resource Timing entries for pre-existing pages; filter, errorsOnly, includeResources), request (headers, post data and response body by requestId — secrets masked), performance (metrics + navigation timing), dom (outer HTML of ref or page), storage (localStorage/sessionStorage with secrets masked + cookie names only), styles (computed CSS & rect for ref or CSS selector in filter), frames (all frames including cross-origin OOPIFs). clear:true empties live buffers.",
       {
-        what: { type: "string", enum: ["console", "network", "request", "performance", "dom"] },
+        what: { type: "string", enum: ["console", "network", "request", "performance", "dom", "storage", "styles", "frames"] },
         tabId,
         requestId: { type: "string" },
         filter: { type: "string" },
         errorsOnly: { type: "boolean" },
+        includeResources: { type: "boolean", description: "network: merge Performance Resource Timing entries for already-loaded resources" },
         limit: { type: "integer", minimum: 1, maximum: 500 },
         ref,
         clear: { type: "boolean" },

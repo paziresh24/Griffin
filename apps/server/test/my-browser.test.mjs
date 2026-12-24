@@ -5,7 +5,7 @@ import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { createMyBrowser, makeCode, myBrowserTools, zipDir, EXTENSION_DIR, MY_BROWSER_PATH, MY_BROWSER_TOOL_NAMES } from "../src/my-browser.mjs";
+import { createMyBrowser, makeCode, myBrowserTools, chatGroupTheme, zipDir, EXTENSION_DIR, MY_BROWSER_PATH, MY_BROWSER_TOOL_NAMES } from "../src/my-browser.mjs";
 
 const memStore = () => {
   const kv = new Map();
@@ -142,6 +142,63 @@ test("a socket that never says hello is closed", async () => {
   }
 });
 
+test("serverName, chatId/chatTitle forwarding, run events and new tool actions", async () => {
+  const store = {
+    ...memStore(),
+    getChat: (id) => (id === "chat-42" ? { id, title: "بررسی لاگ سرور" } : null),
+  };
+  const bridge = createMyBrowser({ store, serverName: () => "Atlas" });
+  const srv = await serve(bridge);
+  try {
+    const { code } = bridge.newCode();
+    const ext = fakeExtension(srv.url, { type: "pair", code, label: "Laptop" }, (cmd, args) => ({ cmd, args }));
+    const paired = await ext.next("paired");
+    assert.equal(paired.serverName, "Atlas");
+    assert.equal(paired.latest, "0.4.3");
+
+    const tools = myBrowserTools(bridge, { store, chatId: "chat-42" });
+    await tools.chrome_tabs.execute({ action: "open", url: "https://example.com" });
+    const reqMsg = ext.got.find((m) => m.cmd === "tabs.open");
+    assert.equal(reqMsg.chatId, "chat-42");
+    assert.equal(reqMsg.chatTitle, "بررسی لاگ سرور");
+    const theme = chatGroupTheme("chat-42", "بررسی لاگ سرور");
+    assert.equal(reqMsg.groupEmoji, theme.emoji);
+    assert.equal(reqMsg.groupColor, theme.color);
+
+    // Explicit per-chat emoji/color overrides the default hash
+    await tools.chrome_tabs.execute({ action: "open", url: "https://example.org", emoji: "🧪", color: "purple" });
+    const customMsg = ext.got.filter((m) => m.cmd === "tabs.open")[1];
+    assert.equal(customMsg.groupEmoji, "🧪");
+    assert.equal(customMsg.groupColor, "purple");
+
+    // Different chat ids get independent themes
+    const other = chatGroupTheme("chat-999-xyz", "کار دیگر");
+    assert.ok(other.emoji && other.color);
+
+    for (const action of ["history", "recent", "downloads", "closeGroup", "closeAllGroups", "done"]) {
+      const r = JSON.parse((await tools.chrome_tabs.execute({ action, groupId: 7 })).content[0].text);
+      assert.equal(r.cmd, `tabs.${action}`);
+    }
+    for (const what of ["storage", "styles", "frames"]) {
+      const r = JSON.parse((await tools.chrome_devtools.execute({ what, filter: "body" })).content[0].text);
+      assert.equal(r.cmd, `debug.${what}`);
+    }
+
+    assert.equal(bridge.notifyRunStarted("chat-42", "بررسی لاگ سرور"), 1);
+    assert.equal(bridge.notifyRunFinished("chat-42"), 1);
+    assert.equal(bridge.syncRuns(), 1);
+    await new Promise((r) => setTimeout(r, 50));
+    assert.ok(ext.got.some((m) => m.type === "event" && m.event === "run.started" && m.chatId === "chat-42"));
+    assert.ok(ext.got.some((m) => m.type === "event" && m.event === "run.finished" && m.chatId === "chat-42"));
+    assert.ok(ext.got.some((m) => m.type === "event" && m.event === "runs.sync" && Array.isArray(m.activeChatIds)));
+
+    ext.ws.close();
+    await ext.closed;
+  } finally {
+    await srv.close();
+  }
+});
+
 test("the extension zip unpacks to a valid MV3 extension", (t) => {
   const zip = zipDir(EXTENSION_DIR, "griffin-chrome/", { "config.json": JSON.stringify({ server: "https://g.example" }) });
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "gzip-"));
@@ -153,6 +210,10 @@ test("the extension zip unpacks to a valid MV3 extension", (t) => {
   }
   const manifest = JSON.parse(fs.readFileSync(path.join(dir, "griffin-chrome", "manifest.json"), "utf8"));
   assert.equal(manifest.manifest_version, 3);
+  assert.equal(manifest.version, "0.4.3");
+  for (const perm of ["debugger", "tabs", "tabGroups", "storage", "alarms", "scripting", "history", "sessions", "downloads", "webNavigation"]) {
+    assert.ok(manifest.permissions.includes(perm), `missing permission ${perm}`);
+  }
   assert.deepEqual(JSON.parse(fs.readFileSync(path.join(dir, "griffin-chrome", "config.json"), "utf8")), { server: "https://g.example" });
   for (const f of ["background.js", "content.js", "confirm.html", "confirm.js", "popup.html", "popup.js", "icon16.png", "icon48.png", "icon128.png"]) assert.ok(fs.existsSync(path.join(dir, "griffin-chrome", f)), f);
   assert.deepEqual(fs.readFileSync(path.join(dir, "griffin-chrome", "background.js")), fs.readFileSync(path.join(EXTENSION_DIR, "background.js")));
