@@ -61,7 +61,8 @@ import { clip, eventsFromUpdate } from "./updates.mjs";
 import { createTitler, STUCK_TITLE } from "./titles.mjs";
 import { accountLoad, balanceAccounts, roomiestAccount, SOFT_CAP } from "./account-balance.mjs";
 import { createAccountLoads } from "./account-load.mjs";
-import { createTimelineCache } from "./timeline-cache.mjs";
+import { createTimelineCache, foldVersion } from "./timeline-cache.mjs";
+import { REPEATS_DONE } from "./repeats.mjs";
 import { createReadAhead } from "./read-ahead.mjs";
 import { usageAnswers } from "./usage-read.mjs";
 import { createUsageWorker } from "./usage-worker.mjs";
@@ -4394,6 +4395,41 @@ const compactEvents = () => {
 };
 compactLater(3 * 60_000);
 
+// The copies one day's bug stored, and snapshots older folding code made (repeats.mjs): dropped once, a short
+// step at a time and four times as long a pause after it, runs going or not. Never while a backup copies the
+// file (it would start over) or a batch moves to the archive.
+let repeatsWorker = null;
+const repeatsLater = (ms) => setTimeout(dropRepeats, ms).unref();
+const stopRepeatsWorker = () => {
+  const worker = repeatsWorker;
+  repeatsWorker = null;
+  worker?.removeAllListeners();
+  worker?.terminate().catch(() => {});
+};
+const dropRepeats = () => {
+  if (store.getKv(REPEATS_DONE) != null) return void stopRepeatsWorker();
+  if (backups.status().running || archiveStepping) return void repeatsLater(archiveStepping ? 200 : 60_000);
+  if (!repeatsWorker) {
+    repeatsWorker = new Worker(new URL("./repeats-worker.mjs", import.meta.url), { workerData: { file: resolveDbPath(DATA), fold: foldVersion() } });
+    repeatsWorker.unref();
+    const lost = (why) => {
+      console.error(`[repeats] worker: ${why}`);
+      stopRepeatsWorker();
+      repeatsLater(10 * 60_000);
+    };
+    repeatsWorker.on("message", ({ more, ms, total, error }) => {
+      if (error) return void lost(error);
+      if (more) return void repeatsLater(Math.max(100, ms * 4));
+      console.log(`[repeats] ${total} repeated rows dropped`);
+      stopRepeatsWorker();
+    });
+    repeatsWorker.on("error", (error) => lost(error.message));
+    repeatsWorker.on("exit", (code) => repeatsWorker && lost(`exited ${code}`));
+  }
+  repeatsWorker.postMessage("step");
+};
+repeatsLater(5 * 60_000);
+
 // Cold chats' events (no activity for ARCHIVE_COLD_DAYS) move to the archive file and back
 // (archive-db.mjs), one batch of ~40 ms at a time on a worker thread (archive-worker.mjs). A chat
 // opened or written to comes back first, at once, while runs work too (10 ms between its batches).
@@ -7414,6 +7450,7 @@ for (const signal of ["SIGINT", "SIGTERM"]) {
         for (const [name, stop] of [
           ["search worker", stopSearchWorker],
           ["compact worker", stopCompactWorker],
+          ["repeats worker", stopRepeatsWorker],
           ["checkpoint worker", stopCheckpointWorker],
           ["read-ahead worker", readAhead.stop],
           ["usage worker", usageWorker.stop],

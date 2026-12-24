@@ -93,7 +93,7 @@ export function olderPage(timeline, before, limit, chatId = null) {
 
 // Which folding code made a snapshot: the hash of the timeline package's sources. A release that changes how
 // events fold changes this, and the old snapshots are simply not used. Unknown (no sources) = no snapshots.
-function foldVersion() {
+export function foldVersion() {
   try {
     const dir = dirname(fileURLToPath(import.meta.resolve("@griffin/timeline")));
     const hash = createHash("sha1");
