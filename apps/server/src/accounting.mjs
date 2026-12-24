@@ -1848,7 +1848,7 @@ export function createAccounting({ store, usageHistory = null, usageRows = null,
         const from = day(body.backfill.from);
         const to = day(body.backfill.to);
         if (!usageRows || !Number.isFinite(from) || !Number.isFinite(to) || to <= from || to - from > 15 * DAY) return c.json({ error: "bad backfill window (days, at most 15)" }, 400);
-        const rows = usageRows(new Date(from).toISOString(), new Date(to).toISOString());
+        const rows = await usageRows(new Date(from).toISOString(), new Date(to).toISOString());
         return c.json({ ok: true, install: hostOf(`https://${String(selfHost() || "")}`), first: firstUsageAt(), rows: rows.length, history: historyBuckets(rows, { hoursFrom: from, daysFrom: from, to }) });
       }
       const report = await collectOnce();

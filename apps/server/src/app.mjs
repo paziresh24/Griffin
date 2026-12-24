@@ -21,7 +21,7 @@ import { AGENTS, DEFAULT_AGENT } from "./agents/registry.mjs";
 import { DEFAULT_PROVIDER, normalizeProvider, PROVIDERS } from "./providers/index.mjs";
 import { contextCategories, modelContextWindow } from "./model-window.mjs";
 import { EFFORTS, accountModel, effortOf, splitModel } from "./providers/ids.mjs";
-import { chatAdvice, spendAdvice } from "./usage-advice.mjs";
+import { chatAdvice } from "./usage-advice.mjs";
 import { heavyKey, isHeavyEffort, isHeavyModel, modelHoldOn, needsConfirm, shownChoice } from "./model-policy.mjs";
 import { randomBytes } from "node:crypto";
 import fs from "node:fs/promises";
@@ -45,7 +45,8 @@ import { buildInbox, removeOwnerTask } from "./inbox.mjs";
 import { currentProduct } from "./identity.mjs";
 import { PERSONA } from "./persona.mjs";
 import { explainRun } from "./why.mjs";
-import { aggregateTokenUsage, chatsByDay, dayWindowUtc, isDateKey, ownerTimeZone, tokenUsageSince, TOKEN_USAGE_MAX_DAYS } from "./token-usage.mjs";
+import { isDateKey, ownerTimeZone, TOKEN_USAGE_MAX_DAYS } from "./token-usage.mjs";
+import { usageAnswers } from "./usage-read.mjs";
 import { registerGuestRoutes, registerOwnerShareRoutes } from "./private-share.mjs";
 import { createUploads, registerUploadRoutes } from "./uploads.mjs";
 import { promptSha, publicSuggestion, setSideAllowEdits, settleSuggestion, sideAllowsEdits, SUGGEST_NOTE_MAX } from "./chat-tools.mjs";
@@ -128,7 +129,7 @@ const runningCommit = () => (bootCommit === undefined ? (bootCommit = readBuildC
 // compactedTurns): all but Claude Code (its own compaction) and Cursor (its SDK takes no seed).
 const griffinCompacts = (engine) => Boolean(engine) && engine !== "claude" && engine !== "cursor";
 
-export function createApp({ store, runner, heldToDefaults = () => false, modelUnavailable = () => false, concurrentAdvice = () => null, describeSearch = null, timelines = createTimelineCache({ store }), isValidRepo = () => false, defaultRepo = () => null, folderSwitch = null, asks, models = async () => [], usage = async () => ({ providers: [] }), contextWindowOf = () => null, contextPartsOf = () => null, compactAtOf = () => null, extraRoutes, auth, version = "dev", uploadsDir = join(tmpdir(), `griffin-uploads-${process.pid}`), movedHosts = [], publicUrl = "", onNoteRun = null, sideChat = () => true, privateShare = () => false, guestTelegram = null, onGuestActivity = null, nextStepReturns = () => false, enterKey = () => "enter", searchMessages = () => false, iconVersion = () => "", buildCommit = runningCommit(), sessionRecheckMs = 60_000, updates = null, previews = null, mentionNote = () => "", repoDirOf = null, memberSpaces = null, onModeChosen = () => {}, onClientError = () => {}, engineName = (id) => id, watchdog = null }) {
+export function createApp({ store, runner, heldToDefaults = () => false, modelUnavailable = () => false, concurrentAdvice = () => null, describeSearch = null, timelines = createTimelineCache({ store }), usageReads = usageAnswers(store), isValidRepo = () => false, defaultRepo = () => null, folderSwitch = null, asks, models = async () => [], usage = async () => ({ providers: [] }), contextWindowOf = () => null, contextPartsOf = () => null, compactAtOf = () => null, extraRoutes, auth, version = "dev", uploadsDir = join(tmpdir(), `griffin-uploads-${process.pid}`), movedHosts = [], publicUrl = "", onNoteRun = null, sideChat = () => true, privateShare = () => false, guestTelegram = null, onGuestActivity = null, nextStepReturns = () => false, enterKey = () => "enter", searchMessages = () => false, iconVersion = () => "", buildCommit = runningCommit(), sessionRecheckMs = 60_000, updates = null, previews = null, mentionNote = () => "", repoDirOf = null, memberSpaces = null, onModeChosen = () => {}, onClientError = () => {}, engineName = (id) => id, watchdog = null }) {
   const app = new Hono();
   const sendingByClientId = new Map(); // "<chatId>:<clientId>" -> the send still in flight
   const uploads = createUploads(uploadsDir);
@@ -927,11 +928,12 @@ export function createApp({ store, runner, heldToDefaults = () => false, modelUn
 
   // The quiet nudges under the composer (usage-advice.mjs): this install's day is far above its usual
   // one, and a chat on a heavy model whose recent turns were light. The usage read is cached a few minutes.
+  // Never waited for: the last value stands while a new one is read (usage-read.mjs).
   let spendCache = { at: 0, value: null };
   const spendNow = () => {
     if (Date.now() - spendCache.at > 300_000) {
-      const since = new Date(Date.now() - 8 * 86_400_000).toISOString();
-      spendCache = { at: Date.now(), value: spendAdvice(store.usageRows(since, null, { needProvider: false })) };
+      spendCache.at = Date.now();
+      Promise.resolve().then(() => usageReads.spend()).then((value) => (spendCache.value = value), (error) => console.error(`[usage] spend: ${error.message}`));
     }
     return spendCache.value;
   };
@@ -1956,17 +1958,18 @@ export function createApp({ store, runner, heldToDefaults = () => false, modelUn
   // Token consumption over time, by model and by chat (Settings → «مصرف توکن»); spans every chat, so
   // owner-only like the rest of /api/*.
   // The token page polls this every minute (and the day view every minute); the read is a 30-day
-  // scan, cached briefly so tabs and reloads do not repeat it on the one thread.
+  // scan on the usage worker, cached briefly (from the ask) so tabs and reloads share one read.
   const tokenUsageCache = new Map();
   const cachedTokenUsage = (key, build) => {
     const hit = tokenUsageCache.get(key);
-    if (hit && Date.now() - hit.at < 30_000) return hit.value;
+    if (hit && Date.now() - hit.at < (hit.done ? 30_000 : Infinity)) return hit.value;
     const value = build();
     tokenUsageCache.set(key, { at: Date.now(), value });
+    value.then(() => (tokenUsageCache.get(key)?.value === value ? tokenUsageCache.set(key, { at: Date.now(), value, done: true }) : null), () => tokenUsageCache.delete(key));
     if (tokenUsageCache.size > 32) tokenUsageCache.delete(tokenUsageCache.keys().next().value);
     return value;
   };
-  app.get("/api/usage/tokens", (c) => {
+  app.get("/api/usage/tokens", async (c) => {
     const asked = Number(c.req.query("days"));
     const date = c.req.query("date");
     // Trial: the per-chat day breakdown is shown only where GRIFFIN_DAY_BREAKDOWN=on until it is rolled out.
@@ -1977,17 +1980,7 @@ export function createApp({ store, runner, heldToDefaults = () => false, modelUn
     const hasDays = c.req.query("days") !== undefined;
     const days = Number.isInteger(asked) && asked >= 1 ? Math.min(asked, TOKEN_USAGE_MAX_DAYS) : 30;
     const key = `${date ?? ""}|${hasDays ? days : ""}|${timeZone}|${dayBreakdown ? 1 : 0}`;
-    const payload = cachedTokenUsage(key, () => {
-      const now = new Date();
-      // ?date= alone: only that day's window is read (not the 30–90 days behind the usual answer).
-      let day;
-      if (date !== undefined) {
-        const { since, until } = dayWindowUtc(date);
-        day = chatsByDay(store.usageRows(since, until, { needProvider: false }), { date, timeZone });
-        if (!hasDays) return { timeZone, day };
-      }
-      return { range: days, timeZone, dayBreakdown, ...aggregateTokenUsage(store.usageRows(tokenUsageSince({ days, now }), null, { needProvider: false }), { days, now, timeZone }), ...(day ? { day } : {}) };
-    });
+    const payload = await cachedTokenUsage(key, async () => usageReads.tokens({ days: date === undefined || hasDays ? days : null, date: date ?? null, timeZone, dayBreakdown }));
     return c.json(payload);
   });
 
