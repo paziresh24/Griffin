@@ -87,6 +87,7 @@ export function summarize(profile, top = 40) {
       let own = "";
       for (let cur = id; cur != null && !own; cur = parent.get(cur)) {
         const node = byId.get(cur);
+        if (node.callFrame.functionName === "timed" && node.callFrame.url.endsWith("/stall.mjs")) continue; // logSlowSql's wrapper hid who read (2026-12-24)
         if (chain.length < 3) chain.push(frame(node));
         if (/\/(apps|packages|modules)\//.test(node.callFrame.url) && !/node_modules/.test(node.callFrame.url)) own = frame(node);
       }
