@@ -79,3 +79,15 @@ test("the legacy runsOn field cannot change access outside the composer", async 
   for (const runsOn of ["host", "container", null]) assert.equal((await patch({ runsOn })).status, 400);
   assert.equal(store.getChat(chat.id).runs_on, null);
 });
+
+test("only the last hour is searched for a resend: a long chat's older rows stay on the disk", () => {
+  const { store } = setup();
+  const chat = store.createChat({ title: "t" });
+  store.appendEvent(chat.id, null, "user", { text: "old", clientId: "old-1" });
+  assert.ok(store.userEventIdByClientId(chat.id, "old-1"), "nothing older marks the hour yet");
+  const mark = store.appendEvent(chat.id, null, "usage", { usage: {} });
+  store.db.prepare("UPDATE events SET at = ? WHERE id = ?").run(new Date(Date.now() - 2 * 3600_000).toISOString(), mark.id);
+  store.appendEvent(chat.id, null, "user", { text: "new", clientId: "new-1" });
+  assert.equal(store.userEventIdByClientId(chat.id, "old-1"), null);
+  assert.ok(store.userEventIdByClientId(chat.id, "new-1"));
+});
