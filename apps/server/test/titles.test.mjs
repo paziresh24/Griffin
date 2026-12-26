@@ -148,44 +148,44 @@ function addTurn(store, chatId, question, answer = "باشه") {
   store.appendEvent(chatId, runId, "run.finished", { status: "finished" });
 }
 
-// 2026-12: every new message cost a title call and moved the title; renamed chats were overwritten.
-test("a title the titler set moves only after a few questions and a while, and only when the topic moved", async () => {
+// Owner 2026-12-26: «اول یه اسمی داشته ادامه که میدی اسمش عوض میشه» — the title followed the work every few questions.
+test("a chat keeps the title it was given, however far the work moves on, and no title call is spent on it", async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "titles-"));
   const store = openStore(path.join(dir, "db.sqlite"));
-  let clock = Date.parse("2026-12-18T08:00:00Z");
   let answer = "دیسک S3 مبین";
-  const prompts = [];
-  const titler = createTitler({ store, log: {}, now: () => clock, generate: async (p) => { prompts.push(p); return answer; } });
+  let calls = 0;
+  const titler = createTitler({ store, log: {}, generate: async () => { calls += 1; return answer; } });
   try {
     const chat = chatWithRun(store, "دیسک S3 مبین چقدر جای خالی داره؟", "۸ گیگ");
     assert.equal(await titler(chat.id), "دیسک S3 مبین");
-    addTurn(store, chat.id, "حالا لاگ‌های سرویس tambo را ببین لطفاً");
-    assert.equal(await titler(chat.id), null);
-    assert.equal(prompts.length, 1, "one new question is no reason to ask for a title");
-    addTurn(store, chat.id, "و ایمیج‌های قفل‌شدهٔ nakhoda را هم بگو");
-    addTurn(store, chat.id, "دیپلوی tambo را دوباره بزن لطفاً");
-    assert.equal(await titler(chat.id), null);
-    assert.equal(prompts.length, 1, "not before RETITLE_MS");
-    clock += 21 * 60_000;
+    // What an older version left behind, long enough ago for it to have asked again.
+    store.setKv(`title-ev:${chat.id}`, { auto: "دیسک S3 مبین", at: 0, seen: 1 });
     answer = "دیپلوی tambo";
-    assert.equal(await titler(chat.id), "دیپلوی tambo");
-    assert.match(prompts[1], /Current title:\n<chat_text>\nدیسک S3 مبین\n<\/chat_text>/);
-    // The owner renames it: never touched again.
-    store.updateChat(chat.id, { title: "کارهای صبح" });
-    for (let i = 0; i < 4; i += 1) addTurn(store, chat.id, `سؤال تازهٔ شمارهٔ ${i} دربارهٔ چیز دیگری`);
-    clock += 60 * 60_000;
-    assert.equal(await titler(chat.id), null);
-    assert.equal(store.getChat(chat.id).title, "کارهای صبح");
+    for (let i = 0; i < 6; i += 1) {
+      addTurn(store, chat.id, `سؤال تازهٔ شمارهٔ ${i} دربارهٔ دیپلوی tambo`);
+      assert.equal(await titler(chat.id), null);
+    }
+    assert.equal(store.getChat(chat.id).title, "دیسک S3 مبین");
+    assert.equal(calls, 1);
+    // A short question that is already its own title is settled too.
+    answer = "وضعیت دیسک مبین";
+    const short = chatWithRun(store, "وضعیت دیسک مبین", "خوب است");
+    assert.equal(await titler(short.id), null);
+    answer = "دیپلوی tambo";
+    addTurn(store, short.id, "حالا tambo را دیپلوی کن");
+    assert.equal(await titler(short.id), null);
+    assert.equal(store.getChat(short.id).title, "وضعیت دیسک مبین");
+    assert.equal(calls, 2);
   } finally {
     store.close();
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
 
-test("chats named before the titler kept a record, and fixed names of person/job chats, are left alone; their auto titles are named", async () => {
+test("chats named by hand or before the titler, and fixed names of person/job chats, are left alone; their auto titles are named", async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "titles-"));
   const store = openStore(path.join(dir, "db.sqlite"));
-  const titler = createTitler({ store, log: {}, now: () => Date.now() + 3600_000, generate: async () => "عنوان تازه" });
+  const titler = createTitler({ store, log: {}, generate: async () => "عنوان تازه" });
   try {
     const old = chatWithRun(store, "سؤال قدیمی دربارهٔ دیسک", "جواب");
     store.updateChat(old.id, { title: "اسمی که قبلاً داده شد" });

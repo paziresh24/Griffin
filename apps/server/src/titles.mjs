@@ -2,9 +2,10 @@ import { finalText, foldEvents, wholeRun } from "@griffin/timeline";
 
 // Short chat titles like Cursor's sidebar: a small tool-less agent turns the question into 2-5 words the
 // moment its first run starts, as Claude Code does (owner 2026-10-31: «عنوانش همون اول درست میشه نه وقتی
-// چت تموم میشه»); a chat still untitled after a run is named from the question and its answer. Titles the
-// owner renamed are never touched. A title the model could not give (429 from the title provider, owner
-// 2026-10-22) is tried again after the next run.
+// چت تموم میشه»); a chat still untitled after a run is named from the question and its answer. A chat is
+// named once: a title that followed the work made chats impossible to find again (owner 2026-12-26: «اول یه
+// اسمی داشته ادامه که میدی اسمش عوض میشه»), so any title but the automatic one stays. A title the
+// model could not give (429 from the title provider, owner 2026-10-22) is tried again after the next run.
 // i18n-ignore-start: prompt for the title model
 export const TITLE_PROMPT = `You name chats in a sidebar. Reply with ONLY the title: 2 to 5 words, in the language of the
 question (Persian when it is Persian), no quotes, no trailing punctuation, no emoji, no JSON, no markdown.
@@ -29,26 +30,11 @@ export function cleanTitle(raw) {
 }
 
 const SYSTEM_USER_MSG_RE = /^\s*\[(?:ادامه پس از ری‌استارت|یادآوری|گزارش خودکار|دسترسی کامل|حادثهٔ|راستی‌آزمایی|ورودی تازه)/;
-const SHORT_ACK_RE = /^(?:بله|آره|اوکی|باشه|دادم|ادامه|ادامه بده|برو|تأیید|تایید|ممنون|مرسی|ok|yes|continue|go|done)[.!؟?\s]*$/i;
-
-// A title the titler set itself may follow the work when it clearly moves on, but not on every message
-// (2026-12: one title call per message): only after RETITLE_TURNS new substantive questions AND
-// RETITLE_MS since the last look. A title that is neither the automatic one nor the one the titler
-// set is the owner's (renamed by hand, a fixed name of a person/team/job chat, or named before this
-// record existed) and is never touched.
-export const RETITLE_TURNS = 3;
-export const RETITLE_MS = 20 * 60_000;
-
-// title-ev:<chatId> (dropped with the chat, db.mjs): { auto: the title the titler set, at, seen: substantive questions then }.
-function titleState(store, chatId) {
-  const v = store.getKv?.(`title-ev:${chatId}`);
-  return v && typeof v === "object" && !Array.isArray(v) ? v : null;
-}
 
 // Text from the chat goes to the title model as data inside <chat_text>; a closing tag in it is cut.
 const chatText = (t) => `<chat_text>\n${String(t || "").replace(/<\/?chat_text>/gi, "")}\n</chat_text>`;
 
-export function createTitler({ store, generate, timelines = null, log = console, now = () => Date.now() }) {
+export function createTitler({ store, generate, timelines = null, log = console }) {
   const inFlight = new Set();
 
   return async function maybeTitle(chatId) {
@@ -64,31 +50,19 @@ export function createTitler({ store, generate, timelines = null, log = console,
     const peer = String(chat.caller || "").startsWith("peer:");
     // «گفتگو» is what a keyless install wrote in place of a title: still the auto one.
     const isInitialAuto = chat.title === STUCK_TITLE || (peer ? isPeerAutoTitle(chat.title, firstUser.text) : chat.title === autoTitle(firstUser.text));
-    const state = titleState(store, chatId);
-    const substantive = userMsgs.filter((m) => !SHORT_ACK_RE.test(String(m.text || "").trim()) && String(m.text || "").trim().length >= 12);
-    let prompt;
-    if (isInitialAuto) {
-      // At the first run's start there is no answer yet: the question alone names the chat.
-      const answer = runs.length ? finalText(wholeRun(messages, runs[0].runId) || runs[0]).slice(0, 1200) : "";
-      const question = peer ? peerRequestText(firstUser.text) : firstUser.text;
-      prompt = `${TITLE_PROMPT}\n\nQuestion:\n${chatText(question.slice(0, 1500))}${answer ? `\n\nAnswer:\n${chatText(answer)}` : ""}`;
-    } else {
-      // Only a title the titler set may move, and only now and then.
-      if (!state?.auto || state.auto !== chat.title) return null;
-      if (substantive.length - Number(state.seen || 0) < RETITLE_TURNS || now() - Number(state.at || 0) < RETITLE_MS) return null;
-      const latest = substantive.at(-1);
-      const question = peer ? peerRequestText(latest.text) : latest.text;
-      prompt =
-        `${TITLE_PROMPT}\nThe chat's current title is given below. If the latest message continues the same topic, reply with the exact current title. ` +
-        `Only if the work clearly moved to a different subject, reply with a fresh 2-5 word title for it.\n\nCurrent title:\n${chatText(chat.title)}\n\nLatest message:\n${chatText(question.slice(0, 1500))}`;
-    }
+    // title-ev:<chatId> (dropped with the chat, db.mjs): the title given here. A short question can be its own title.
+    if (!isInitialAuto || store.getKv?.(`title-ev:${chatId}`)?.auto === chat.title) return null;
+    // At the first run's start there is no answer yet: the question alone names the chat.
+    const answer = runs.length ? finalText(wholeRun(messages, runs[0].runId) || runs[0]).slice(0, 1200) : "";
+    const question = peer ? peerRequestText(firstUser.text) : firstUser.text;
+    const prompt = `${TITLE_PROMPT}\n\nQuestion:\n${chatText(question.slice(0, 1500))}${answer ? `\n\nAnswer:\n${chatText(answer)}` : ""}`;
     inFlight.add(chatId);
     try {
       const title = cleanTitle(await generate(prompt));
       if (!title) return null;
       const current = store.getChat(chatId);
       if (!current || current.title !== chat.title) return null;
-      store.setKv?.(`title-ev:${chatId}`, { auto: title, at: now(), seen: substantive.length });
+      store.setKv?.(`title-ev:${chatId}`, { auto: title });
       if (title === chat.title) return null;
       store.updateChat(chatId, { title });
       return title;
