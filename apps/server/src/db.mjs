@@ -288,6 +288,7 @@ const OTHER_LIST_CAP = 800;
 
 // How far back (in event ids, all chats) a resent message is looked for.
 const RECENT_EVENTS = 100_000;
+const RESEND_MS = 60 * 60_000;
 // Tokens one `usage` event stands for, whatever the engine reported: OpenAI-style prompt_tokens
 // already include the cached part; Anthropic's input_tokens do not, so its cache parts are added.
 export function usageTokens(data) {
@@ -2212,10 +2213,14 @@ export function openStore(file, { seedProvider, coalesceMs = Number(process.env.
 
     // The id of the owner's message the page sent under this client id, or null: a resend after a
     // lost answer (a 502 while the server restarts) must not be stored twice. Only this chat's
-    // events among the latest RECENT_EVENTS ids (events_chat index range); a resend comes within
-    // seconds, and a later one finds its message already in the timeline .
+    // events of the last hour (RESEND_MS) and among the latest RECENT_EVENTS ids (events_chat index
+    // range); a resend comes within seconds, and a later one finds its message already in the timeline.
+    // The hour starts at the last usage event before it (events_usage_at): reading a long
+    // chat's 5,000 older rows off a cold disk held every message sent there for 8 s (2026-12-26).
     userEventIdByClientId(chatId, clientId) {
-      const floor = Math.max(0, (db.prepare("SELECT COALESCE(MAX(id), 0) AS id FROM events").get().id || 0) - RECENT_EVENTS);
+      const recent = (db.prepare("SELECT COALESCE(MAX(id), 0) AS id FROM events").get().id || 0) - RECENT_EVENTS;
+      const hour = db.prepare("SELECT id FROM events WHERE type = 'usage' AND at < ? ORDER BY at DESC LIMIT 1").get(new Date(Date.now() - RESEND_MS).toISOString())?.id || 0;
+      const floor = Math.max(0, recent, hour);
       return db
         .prepare("SELECT id FROM events WHERE chat_id = ? AND id > ? AND type = 'user' AND json_extract(data, '$.clientId') = ? LIMIT 1")
         .get(chatId, floor, clientId)?.id ?? null;
