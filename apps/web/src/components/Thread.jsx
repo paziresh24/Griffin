@@ -17,7 +17,7 @@ import { filesLine, rewindChoices, textBackToBox } from "../rewind.js";
 import { EffortPicker, ModeToggle, ModelPicker, useRunAccount } from "./Controls.jsx";
 import { toast } from "sonner";
 import { countProblem, dragHasFiles, formatBytes, isImageAttachment, overLimit } from "../attachments.js";
-import { api, navigate, reloadTimeline, usePolling } from "../api.js";
+import { api, navigate, refreshPolled, reloadTimeline, usePolling } from "../api.js";
 import { RESTORE_EVENT, editSend, retrySend, returnToBox, useRuntimeChat } from "../runtime.jsx";
 import { FAILED_LABEL, SENDING_LABEL } from "../outbox.js";
 import { parseQuoted, quoteStore } from "../quotes.js";
@@ -1511,17 +1511,21 @@ function Composer({ agentLabel, variant = "dock", mode = "agent", model = "", ag
   // the live SSE run.started model/provider while a turn is running so the picker never lies mid-run.
   const routePath = chatId && String(model || "").includes(":") ? `/api/chats/${chatId}/route${running ? "?running=1" : ""}` : null;
   const polledRoute = usePolling(routePath, 60_000);
+  useEffect(() => {
+    if (routePath) refreshPolled(routePath).catch(() => {});
+  }, [routePath, model]);
   const route = useMemo(() => {
     const live = activeRun?.model ? activeRun : polledRoute?.activeRun?.model ? polledRoute.activeRun : null;
-    if (!running || !live?.model || !String(model || "").includes(":")) return polledRoute;
-    const [pinProvider, pinModel] = String(model).split(/:(.*)/s);
-    if ((live.provider || pinProvider) === pinProvider && live.model === pinModel) return polledRoute;
-    if (polledRoute && !polledRoute.same && polledRoute.run?.model === live.model) return polledRoute;
+    const [pinProvider, pinModel] = String(model || "").split(/:(.*)/s);
+    const currentRoute = polledRoute?.pinned?.provider === pinProvider && polledRoute?.pinned?.model === pinModel ? polledRoute : null;
+    if (!running || !live?.model || !pinModel) return currentRoute;
+    if ((live.provider || pinProvider) === pinProvider && live.model === pinModel) return currentRoute;
+    if (currentRoute && !currentRoute.same && currentRoute.run?.provider === live.provider && currentRoute.run?.model === live.model) return currentRoute;
     return {
       pinned: { provider: pinProvider, model: pinModel },
       run: { provider: live.provider || polledRoute?.run?.provider || "", model: live.model, effort: polledRoute?.run?.effort || null },
       same: false,
-      why: polledRoute?.why || t("این نوبت در حال اجرا روی این موتور است"),
+      why: currentRoute?.why || t("این نوبت در حال اجرا روی این موتور است"),
     };
   }, [polledRoute, activeRun, running, model]);
   // What a note for later starts a new chat with: this composer's choices (notes.js noteBody).
