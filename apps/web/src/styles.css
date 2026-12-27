@@ -4052,3 +4052,44 @@ html[data-look] .g-repo-top:has([data-state="open"]) {
 /* The form controls (components/form.jsx): the platform's own pickers (select list, datalist,
    password reveal) follow the theme. */
 .dark .g-field { color-scheme: dark; }
+
+/* The first run's stage (SetupWizard.jsx): one thing in the middle, a glow on the horizon in the install's
+   own colour. Every value comes from the look's tokens, so a palette tried live recolours all of it. */
+.g-stage {
+  --stage-glow: 17%;
+  --stage-cta: var(--primary);
+  --stage-shadow: 0 1rem 2.75rem color-mix(in oklab, var(--foreground) 8%, transparent);
+  background:
+    radial-gradient(92% 52% at 50% 106%, color-mix(in oklab, var(--primary) var(--stage-glow), transparent), color-mix(in oklab, var(--primary) calc(var(--stage-glow) * 0.45), transparent) 46%, transparent 80%),
+    var(--background);
+}
+.dark .g-stage {
+  --stage-glow: 27%;
+  --stage-shadow: 0 1.5rem 4rem color-mix(in oklab, black 45%, transparent);
+}
+[data-look="nova"] .g-stage { --stage-cta: color-mix(in oklch, var(--primary) 82%, black); }
+.g-stage-card {
+  background: color-mix(in oklab, var(--card) 88%, transparent);
+  border: 1px solid var(--border);
+  border-radius: 1rem;
+  box-shadow: var(--stage-shadow);
+}
+.g-stage-cta {
+  background: var(--stage-cta);
+  color: var(--primary-foreground);
+  /* Near-black on a bright colour, near-white on a deep one: readable on every palette. */
+  color: oklch(from var(--stage-cta) clamp(0.14, (0.59 - l) * 1000, 0.99) 0.015 h);
+}
+/* What scrolls fades out above the button instead of being cut by a bar. */
+.g-stage-scroll,
+.g-stage-picker .overflow-y-auto { mask-image: linear-gradient(to top, transparent, black 1.5rem); }
+.g-stage-logo { width: clamp(6.5rem, 19dvh, 11rem); aspect-ratio: 68 / 72; }
+@media (max-width: 639px) { .g-stage-logo { width: clamp(5.5rem, 14dvh, 8rem); } }
+.g-logo-tile { display: grid; place-items: center; perspective: 40rem; }
+.g-logo-tile > div { position: relative; width: 62%; aspect-ratio: 1; transform-style: preserve-3d; }
+.g-logo-tile > div > * { position: absolute; inset: 0; width: 100%; height: 100%; border-radius: 22%; }
+.g-logo-tile span { background: color-mix(in oklch, var(--primary) 55%, black); }
+/* The list scrolls inside its card where the stage fits the window; a phone scrolls the page. */
+@media (min-width: 640px) and (min-height: 700px) {
+  .g-stage-picker { height: clamp(19rem, calc(100dvh - 19dvh - 16.5rem), 36rem); }
+}

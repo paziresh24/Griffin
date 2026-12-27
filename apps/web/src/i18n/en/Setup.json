@@ -95,11 +95,9 @@
   "وصل کردن مدل": "Connect a model",
   "شخصی‌سازی": "Make it yours",
   "تیم و پیام‌رسان": "Team & messenger",
-  "مغز دستیار شما. بعداً می‌توانید مدل‌های بیشتری اضافه کنید.": "Your assistant's brain. You can add more models later.",
   "دستیارتان را شخصی کنید": "Make it yours",
   "اسم، لوگو و رنگ. همه را بعداً از تنظیمات هم می‌شود عوض کرد.": "Name, logo and colour. You can change any of them later in Settings.",
   "هر دو اختیاری است؛ می‌توانید بعداً از تنظیمات انجامشان دهید.": "Both optional — you can do them later from Settings.",
-  "برای ادامه یک مدل وصل کنید.": "Connect a model to continue.",
   "یکی دیگر": "Add another",
   "یک اسم برای دستیار بنویسید.": "Give the assistant a name.",
   "اسم دستیار": "Assistant name",
@@ -113,6 +111,8 @@
   "این لینک را برای {name} بفرستید؛ یک بار کار می‌کند.": "Send this link to {name}; it works once.",
   "نام همکار": "Teammate's name",
   "ساخت لینک": "Create link",
-  "قدم {n} از {all}": "Step {n} of {all}",
-  "یک مدل وصل است.": "A model is connected."
+  "یک مدل وصل است.": "A model is connected.",
+  "به گریفین خوش آمدید": "Welcome to Griffin",
+  "یک مدل وصل کنید تا دستیارتان راه بیفتد؛ بعداً می‌توانید مدل‌های بیشتری اضافه کنید.": "Connect a model to get your assistant going; you can add more later.",
+  "قدم {n}: {label}": "Step {n}: {label}"
 }

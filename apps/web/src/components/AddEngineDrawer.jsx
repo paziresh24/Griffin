@@ -649,9 +649,9 @@ const FREE_ITEMS = [
 // The list (owner 2026-12-21: «هر موتور خیلی توضیح داره»): one short row per engine — a name, a line
 // of at most eight words and a tag. The long subtitle and any risk note show on the engine's own next step.
 const TAGS = {
-  sub: { label: t("اشتراک"), cls: "bg-primary/10 text-primary" },
+  sub: { label: t("اشتراک"), cls: "bg-primary/15 text-foreground" },
   key: { label: t("کلید API"), cls: "bg-muted text-muted-foreground" },
-  free: { label: t("رایگان"), cls: "bg-ok/12 text-ok" },
+  free: { label: t("رایگان"), cls: "bg-ok/15 text-foreground" },
   local: { label: t("محلی"), cls: "border text-muted-foreground" },
 };
 const ROWS = {
