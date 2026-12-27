@@ -97,6 +97,6 @@ export function contextRows(categories = []) {
 
 /** Use the account-wide weekly window where available. Other plans still show their fullest window. */
 export function ringWindow(engine) {
-  return engine?.windows?.find((w) => w.pct != null && (w.id === "seven_day" || w.id === "weekly" || w.label === "weekly" || w.label === "هفتگی"))
+  return engine?.windows?.find((w) => w.pct != null && (w.id === "seven_day" || w.id === "weekly" || w.label === "weekly" || w.label === "هفتگی")) // i18n-ignore: legacy API label, compared only
     || engine?.worst || null;
 }
