@@ -11,8 +11,8 @@ import { askConfirm } from "../dialog.jsx";
 import { lang, num, setLang, t } from "../i18n.js";
 import { EnginePicker } from "./AddEngineDrawer.jsx";
 import { Preview, reloadBrandAssets, showLive } from "./BrandPicker.jsx";
-import { Logo3D } from "./Logo3D.jsx";
 import { TelegramStep } from "./Setup.jsx";
+import { StageLogo } from "./StageLogo.jsx";
 
 // First run (owner 2026-12-21: «این ویزارد نباید بهتر بشه یا حذف بشه؟»): three screens, one primary
 // action each. 1) a model — the same picker as the Add-engine drawer, the only step that can't be
@@ -146,7 +146,7 @@ export function SetupWizard({ onClose, start = null }) {
 
       <div ref={scroller} role="main" className="g-stage-scroll min-h-0 flex-1 overflow-y-auto">
         <div className="mx-auto flex w-full max-w-3xl flex-col items-center px-4 pb-8">
-          <Logo3D {...logo} turn={step} className="g-stage-logo" />
+          <StageLogo {...logo} className="g-stage-logo" />
           <AnimatePresence mode="wait" initial={false}>
             <motion.div key={step} {...move} className="flex w-full flex-col items-center">
               <h1 className="mt-3 text-center text-2xl font-semibold tracking-tight sm:text-3xl">{meta.title}</h1>
