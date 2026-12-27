@@ -65,7 +65,7 @@ import { createTimelineCache, foldVersion } from "./timeline-cache.mjs";
 import { REPEATS_DONE, repeatsPause } from "./repeats.mjs";
 import { createReadAhead } from "./read-ahead.mjs";
 import { usageAnswers } from "./usage-read.mjs";
-import { createUsageWorker } from "./usage-worker.mjs";
+import { createSearchWorker, createUsageWorker } from "./usage-worker.mjs";
 import { STT_DEFAULTS, createTranscriber, sttExit, sttRoutes } from "./stt.mjs";
 import { createVoiceCache } from "./integrations/telegram-voice.mjs";
 import { hasLiveBorrower, treeBorrowers, treeOwnerId, treeToRelease } from "./tree-borrowers.mjs";
@@ -963,6 +963,7 @@ const TELEGRAM_GROUPS_KV = "telegram-groups-made";
 // Folded timelines in memory: opening a chat, titling it and delivering its answer read only new events.
 const readAhead = createReadAhead({ file: resolveDbPath(DATA) });
 const usageWorker = createUsageWorker({ file: resolveDbPath(DATA), fallback: usageAnswers(store) });
+const searchReads = createSearchWorker({ file: resolveDbPath(DATA) });
 const timelines = createTimelineCache({ store, readAhead });
 // No engine that can answer: no title now (a later run tries again), never an error per chat.
 const titleText = (prompt) => helperText(prompt, { task: "title" });
@@ -5530,6 +5531,7 @@ const statusFiles = genv("DEMO") === "1" ? null : startStatusFiles({ dir: status
 store.setModelResolver(storedModel);
 const app = createApp({
   usageReads: usageWorker,
+  chatHits: searchReads.hits,
   watchdog: statusFiles?.key() ? { key: statusFiles.key, activity: createActivity() } : null,
   engineName: (id) => engineLabel(id),
   // Advisory suggestion only when > 5 chats are simultaneously active on Claude (never an automatic switch).
@@ -7456,6 +7458,7 @@ for (const signal of ["SIGINT", "SIGTERM"]) {
           ["checkpoint worker", stopCheckpointWorker],
           ["read-ahead worker", readAhead.stop],
           ["usage worker", usageWorker.stop],
+          ["search reads", searchReads.stop],
           ["sweep worker", stopSweepWorker],
           ["acp agents", stopAllAcpConnections],
           ["codex app-servers", stopAllAppServers],

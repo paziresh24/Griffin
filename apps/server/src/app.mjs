@@ -47,6 +47,7 @@ import { PERSONA } from "./persona.mjs";
 import { explainRun } from "./why.mjs";
 import { isDateKey, ownerTimeZone, TOKEN_USAGE_MAX_DAYS } from "./token-usage.mjs";
 import { usageAnswers } from "./usage-read.mjs";
+import { newestOnly } from "./chat-search.mjs";
 import { registerGuestRoutes, registerOwnerShareRoutes } from "./private-share.mjs";
 import { createUploads, registerUploadRoutes } from "./uploads.mjs";
 import { promptSha, publicSuggestion, setSideAllowEdits, settleSuggestion, sideAllowsEdits, SUGGEST_NOTE_MAX } from "./chat-tools.mjs";
@@ -129,7 +130,7 @@ const runningCommit = () => (bootCommit === undefined ? (bootCommit = readBuildC
 // compactedTurns): all but Claude Code (its own compaction) and Cursor (its SDK takes no seed).
 const griffinCompacts = (engine) => Boolean(engine) && engine !== "claude" && engine !== "cursor";
 
-export function createApp({ store, runner, heldToDefaults = () => false, modelUnavailable = () => false, concurrentAdvice = () => null, describeSearch = null, timelines = createTimelineCache({ store }), usageReads = usageAnswers(store), isValidRepo = () => false, defaultRepo = () => null, folderSwitch = null, asks, models = async () => [], usage = async () => ({ providers: [] }), contextWindowOf = () => null, contextPartsOf = () => null, compactAtOf = () => null, extraRoutes, auth, version = "dev", uploadsDir = join(tmpdir(), `griffin-uploads-${process.pid}`), movedHosts = [], publicUrl = "", onNoteRun = null, sideChat = () => true, privateShare = () => false, guestTelegram = null, onGuestActivity = null, nextStepReturns = () => false, enterKey = () => "enter", searchMessages = () => false, iconVersion = () => "", buildCommit = runningCommit(), sessionRecheckMs = 60_000, updates = null, previews = null, mentionNote = () => "", repoDirOf = null, memberSpaces = null, onModeChosen = () => {}, onClientError = () => {}, engineName = (id) => id, watchdog = null }) {
+export function createApp({ store, runner, heldToDefaults = () => false, modelUnavailable = () => false, concurrentAdvice = () => null, describeSearch = null, timelines = createTimelineCache({ store }), usageReads = usageAnswers(store), chatHits = (query, options) => store.searchChatHits(query, options), isValidRepo = () => false, defaultRepo = () => null, folderSwitch = null, asks, models = async () => [], usage = async () => ({ providers: [] }), contextWindowOf = () => null, contextPartsOf = () => null, compactAtOf = () => null, extraRoutes, auth, version = "dev", uploadsDir = join(tmpdir(), `griffin-uploads-${process.pid}`), movedHosts = [], publicUrl = "", onNoteRun = null, sideChat = () => true, privateShare = () => false, guestTelegram = null, onGuestActivity = null, nextStepReturns = () => false, enterKey = () => "enter", searchMessages = () => false, iconVersion = () => "", buildCommit = runningCommit(), sessionRecheckMs = 60_000, updates = null, previews = null, mentionNote = () => "", repoDirOf = null, memberSpaces = null, onModeChosen = () => {}, onClientError = () => {}, engineName = (id) => id, watchdog = null }) {
   const app = new Hono();
   const sendingByClientId = new Map(); // "<chatId>:<clientId>" -> the send still in flight
   const uploads = createUploads(uploadsDir);
@@ -419,21 +420,25 @@ export function createApp({ store, runner, heldToDefaults = () => false, modelUn
   // Words inside messages (CHAT_SEARCH_MESSAGES=on, an explicit choice in Settings or the sidebar's
   // offer). Off: { on: false, ready } — ready says an index is already built here, so the sidebar
   // offers the switch instead of staying silent. Each hit carries the chat's title and the message to
-  // open (db.mjs searchChatHits, one query — no lookup per hit).
-  app.get("/api/chats/search", (c) => {
+  // open (chat-search.mjs chatHits, on the search worker; a question overtaken by a newer one answers 409).
+  const newestHits = newestOnly(chatHits);
+  app.get("/api/chats/search", async (c) => {
     if (!searchMessages()) return c.json({ ids: [], hits: [], on: false, ready: Boolean(store.searchReady?.()) });
     const authUser = c.get?.("authUser") || null;
-    const hits = store.searchChatHits(String(c.req.query("q") || "").slice(0, 200), { userId: authUser?.id || null });
+    const userId = authUser?.id || null;
+    const hits = store.searchReady() ? await newestHits(`list:${userId}`, String(c.req.query("q") || "").slice(0, 200), { userId }) : [];
+    if (!hits) return c.json({ error: "a newer search took its place" }, 409);
     return c.json({ ids: hits.map((h) => h.id), hits, on: true });
   });
 
   // The in-chat search (Ctrl+F in a chat): every message of this chat that holds the words, newest
   // first, each with its snippet and the timeline message to open (older pages are fetched for it).
-  app.get("/api/chats/:id/search", (c) => {
+  app.get("/api/chats/:id/search", async (c) => {
     const chat = store.getChat(c.req.param("id"));
     if (!chat) return c.json({ error: "not found" }, 404);
     if (!searchMessages()) return c.json({ hits: [], on: false });
-    const hits = store.searchChatHits(String(c.req.query("q") || "").slice(0, 200), { chatId: chat.id, userId: chat.user_id ?? null, limit: 200, snippets: 200 });
+    const hits = store.searchReady() ? await newestHits(`chat:${c.get?.("authUser")?.id || ""}:${chat.id}`, String(c.req.query("q") || "").slice(0, 200), { chatId: chat.id, userId: chat.user_id ?? null, limit: 200, snippets: 200 }) : [];
+    if (!hits) return c.json({ error: "a newer search took its place" }, 409);
     return c.json({ hits: hits.map(({ event, message, snippet, loose }) => ({ event, message, snippet, ...(loose ? { loose } : {}) })), on: true });
   });
 
@@ -449,7 +454,7 @@ export function createApp({ store, runner, heldToDefaults = () => false, modelUn
       .listChatsBySource({ archived: body?.archived === true, userId: authUser?.id || null })
       .sort((a, b) => String(b.updated_at || "").localeCompare(String(a.updated_at || "")));
     const ftsHits = store.searchReady?.()
-      ? store.searchChatHits(description, { userId: authUser?.id || null, limit: 24, snippets: 12 })
+      ? await Promise.resolve(chatHits(description, { userId: authUser?.id || null, limit: 24, snippets: 12 })).catch(() => [])
       : [];
     const byId = new Map(allRows.map((r) => [r.id, r]));
     const rows = allRows.slice(0, DIGEST_CHATS);
@@ -944,8 +949,9 @@ export function createApp({ store, runner, heldToDefaults = () => false, modelUn
     const concurrent = concurrentAdvice(chat) || null;
     const extra = concurrent ? { concurrent } : {};
     if (runner.isActive(chat.id)) return c.json({ spend: null, model: null, ...extra });
+    // A tool call only counts: its input (a whole file, often) is not read.
     const events = store.db
-      .prepare("SELECT id, type, run_id AS runId, data FROM chat_events WHERE chat_id = ? AND type IN ('run.started','tool.started','usage') ORDER BY id DESC LIMIT 600")
+      .prepare("SELECT id, type, run_id AS runId, CASE WHEN type = 'tool.started' THEN '{}' ELSE data END AS data FROM chat_events WHERE chat_id = ? AND type IN ('run.started','tool.started','usage') ORDER BY id DESC LIMIT 600")
       .all(chat.id)
       .map((e) => {
         try {

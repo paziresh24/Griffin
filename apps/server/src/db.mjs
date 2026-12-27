@@ -8,6 +8,7 @@ import { seedProfilesFromRegistry, unique } from "./agents/profiles.mjs";
 import { normalizeProvider, splitModel } from "./providers/ids.mjs";
 import { nameOf } from "./profile.mjs";
 import { healRepeatedStream } from "@griffin/timeline";
+import { chatHits, searchMatch } from "./chat-search.mjs";
 import { ARCHIVE_SCHEMA, attachArchive, DEFAULT_COLD_DAYS, healMove, inBothFiles, keepArchived, movesSoFar, MOVING_SQL, pendingMoves } from "./archive-db.mjs";
 import { usageReads } from "./usage-read.mjs";
 
@@ -383,60 +384,7 @@ export function ownMessengerChat(store, integrationId, externalChat) {
 // (manager.mjs receive). Saved Messages keeps the old rule (every chat it touched counts as linked).
 const ownBotLink = (store, integrationId, externalChat) => store.getIntegration?.(integrationId)?.kind === "telegram_bot" && ownMessengerChat(store, integrationId, externalChat);
 
-// The message search (events_fts) folds Arabic yeh/kaf and ZWNJ (\u200c) into Persian/space,
-// so «پيام»/«پیام» and «میشود»/«می‌شود» match cleanly.
-export const foldSearch = (text) =>
-  String(text ?? "")
-    .replace(/\u064A/g, "\u06CC")
-    .replace(/\u0643/g, "\u06A9")
-    .replace(/\u200c/g, " ");
-// The half-space: stored text keeps it as a space («می شود»), but people type the same word whole
-// («میشود») or with a space as often. Each word of a query becomes its forms with and without the
-// break at the usual half-space places (the prefixes «می»/«نمی», the suffixes «ها»/«های»/«هایی»/«ترین»),
-// all ORed, so either spelling finds the other — the index is not rebuilt for it.
-const ZW_PREFIXES = ["نمی", "می"]; // i18n-ignore: half-space search forms
-const ZW_SUFFIXES = ["هایی", "های", "ها", "ترین"]; // i18n-ignore: half-space search forms
-const letters = (w) => [...w].length;
-export function searchUnits(term) {
-  const words = String(term ?? "").split(/[^\p{L}\p{N}]+/u).filter(Boolean);
-  const units = [];
-  for (let i = 0; i < words.length; i += 1) {
-    const w = words[i];
-    const next = words[i + 1];
-    if (next && (ZW_PREFIXES.includes(w) || ZW_SUFFIXES.includes(next))) {
-      units.push([`${w} ${next}`, `${w}${next}`]);
-      i += 1;
-      continue;
-    }
-    const forms = [w];
-    const pre = ZW_PREFIXES.find((p) => w.startsWith(p) && letters(w) - letters(p) >= 2);
-    if (pre) forms.push(`${pre} ${w.slice(pre.length)}`);
-    const suf = ZW_SUFFIXES.find((s) => w.endsWith(s) && letters(w) - letters(s) >= 2);
-    if (suf) forms.push(`${w.slice(0, -suf.length)} ${suf}`);
-    units.push(forms);
-  }
-  return units;
-}
-// The FTS5 queries for `query`: { phrase, loose } (loose: every word in one message, any order; null
-// for one word), or null when there is nothing to look for (under 2 letters). FTS5 syntax in the text is
-// taken literally; the last word is a prefix when it has 2 letters or more.
-export function searchMatch(query) {
-  const term = foldSearch(query).trim();
-  if (letters(term) < 2) return null;
-  const units = searchUnits(term);
-  if (!units.length) return null;
-  const quote = (w) => `"${w.replace(/"/g, '""')}"`;
-  const lastWord = (form) => form.split(" ").at(-1);
-  const starOf = (form) => (letters(lastWord(form)) >= 2 ? "*" : "");
-  const anyOf = (forms, star) => {
-    const list = [...new Set(forms)].map((f) => `${quote(f)}${star ? starOf(f) : ""}`);
-    return list.length > 1 ? `(${list.join(" OR ")})` : list[0];
-  };
-  // The phrase as typed, and as each word's other form: «می شود کار» and «میشود کار».
-  const phrase = anyOf([units.map((u) => u[0]).join(" "), units.map((u) => u.at(-1)).join(" ")], true);
-  const loose = units.length > 1 ? units.map((u, i) => anyOf(u, i === units.length - 1)).join(" AND ") : null;
-  return { phrase, loose };
-}
+export { foldSearch, searchMatch, searchUnits } from "./chat-search.mjs";
 const foldSql = (expr) => `replace(replace(replace(${expr}, char(1610), char(1740)), char(1603), char(1705)), char(8204), ' ')`;
 // What the search indexes of an event `e` : a user message as it is, a whole
 // answer once — the run's streamed text pieces joined under its run.finished: back to back as they
@@ -2427,52 +2375,8 @@ export function openStore(file, { seedProvider, coalesceMs = Number(process.env.
     // own chats (user_id NULL) or one person's, joined in the same query.
     // «میشود» finds «می‌شود» and the other way round (searchMatch: the half-space forms of a word).
     // `chatId`: inside that one chat only (the in-chat search, every matching message).
-    searchChatHits(query, { limit = 500, scan = 2000, snippets = 40, userId = null, chatId = null } = {}) {
-      if (!store.searchReady()) return [];
-      const built = searchMatch(query);
-      if (!built) return [];
-      const hits = new Map();
-      // Each file's own index (archived chats' messages are in the archive's, archive-db.mjs), newest first across both.
-      const files = archived && tableExistsIn(ARCHIVE_SCHEMA, "events_fts") ? ["main", ARCHIVE_SCHEMA] : ["main"];
-      const reads = files.map((schema) => [schema, db.prepare(`SELECT f.rowid AS id, f.chat_id, c.title, c.updated_at, c.job_id, c.parent_chat_id, c.side_of, e.type, e.run_id FROM ${schema}.events_fts f JOIN chats c ON c.id = f.chat_id JOIN ${schema}.events e ON e.id = f.rowid
-        WHERE events_fts MATCH ? AND c.user_id IS ? ${chatId ? "AND f.chat_id = ?" : ""} ${schema === "main" ? "" : `AND ${keepArchived("e")}`} ORDER BY f.rowid DESC LIMIT ?`)]);
-      const collect = (match, isLoose) => {
-        const args = chatId ? [match, userId == null ? null : String(userId), String(chatId), scan] : [match, userId == null ? null : String(userId), scan];
-        const rows = reads.flatMap(([schema, read]) => read.all(...args).map((r) => ({ ...r, schema })));
-        if (reads.length > 1) rows.sort((a, b) => b.id - a.id);
-        for (const r of rows.slice(0, scan)) {
-          if (hits.size >= limit) break;
-          const key = chatId ? r.id : r.chat_id;
-          if (hits.has(key)) continue;
-          // The timeline message that shows it (@griffin/timeline ids): u<event>, n<event>, r<run>.
-          const message = r.type === "user" ? `u${r.id}` : r.type === "tg.note" ? `n${r.id}` : r.run_id ? `r${r.run_id}` : null;
-          // A scheduled job's run («job», with its job) or a sub/side chat («sub»): the sidebar groups and
-          // labels those apart from the person's own chats.
-          const kind = r.job_id ? "job" : r.parent_chat_id || r.side_of ? "sub" : null;
-          hits.set(key, { id: r.chat_id, row: r.id, schema: r.schema, title: r.title, updatedAt: r.updated_at, kind, jobId: r.job_id, message, match, loose: isLoose });
-        }
-      };
-      try {
-        collect(built.phrase, false);
-        if (built.loose) collect(built.loose, true);
-      } catch {
-        return []; // only punctuation: no word to look for
-      }
-      // CAST is required on SQLite bundled with Node 24.22: a bare rowid = ? beside MATCH is
-      // ignored while scanning FTS (it returns the first matching row, hence the wrong snippet).
-      const snips = Object.fromEntries(files.map((schema) => [schema, db.prepare(`SELECT snippet(events_fts, 1, char(2), char(3), '…', 14) AS s FROM ${schema}.events_fts WHERE events_fts MATCH ? AND rowid = CAST(? AS INTEGER)`)]));
-      return [...hits.values()].map((h, i) => {
-        const out = { id: h.id, event: h.row, title: h.title ?? null, updatedAt: h.updatedAt ?? null, ...(h.kind ? { kind: h.kind } : {}), ...(h.kind === "job" ? { jobId: h.jobId } : {}), ...(h.message ? { message: h.message } : {}), ...(h.loose ? { loose: true } : {}) };
-        if (i < snippets) {
-          try {
-            const s = snips[h.schema].get(h.match, h.row)?.s;
-            if (s) out.snippet = String(s).replace(/\s+/g, " ").trim().slice(0, 240);
-          } catch {
-            /* no snippet: the row still matches */
-          }
-        }
-        return out;
-      });
+    searchChatHits(query, options = {}) {
+      return store.searchReady() ? chatHits(db, query, { ...options, archived: Boolean(archived) }) : [];
     },
 
     getKv(key) {
