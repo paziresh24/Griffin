@@ -308,7 +308,7 @@ const CHAT_KV_PREFIXES = [
   "threadsubs:", "handoffchat:", "fwdback:", "tg-origin:", "origin:",
   "fork-of:", "fullaccess:", "recallaudit:",
   "pdfs:", "fast:", "resolved:", "motherof:", "side-edits:", "repomove:", "heavyok:",
-  "resumes:", "plan-fallback:", "plan-fallback-note:", "tglastin:", "tglastturn:", "account:",
+  "resumes:", "plan-fallback:", "plan-fallback-note:", "stepdown-ok:", "stepdown-wait:", "stepdown-mode:", "tglastin:", "tglastturn:", "account:",
 ];
 // account:<id> is also used for engine accounts (ids that may be UUIDs): only exact deletes, never swept.
 export const CHAT_KV_SWEEP_PREFIXES = CHAT_KV_PREFIXES.filter((prefix) => prefix !== "account:");

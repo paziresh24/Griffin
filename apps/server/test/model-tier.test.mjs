@@ -2,7 +2,7 @@
 // while a same-tier model on another provider was free (owner 2026-12-12).
 import test from "node:test";
 import assert from "node:assert/strict";
-import { equivalentModel, equivalentTwins, modelTier, resolveScore, scoreCeiling, scoreOf, setModelLabeler, setScoreTable } from "../src/model-tier.mjs";
+import { compareModelDistance, equivalentModel, equivalentTwins, isBigStepDown, modelDistance, modelTier, nearestTwins, resolveScore, scoreCeiling, scoreOf, setModelLabeler, setScoreTable } from "../src/model-tier.mjs";
 import { keepPinnedModel } from "../src/model-policy.mjs";
 import { pickRoute } from "../src/plan-fallback.mjs";
 import { rankByState } from "../src/engine-state.mjs";
@@ -132,25 +132,55 @@ test("fetchScores walks every page", async () => {
 
 import { scopeSwitch } from "../src/plan-fallback.mjs";
 
-test("«same kind only» no longer closes a model of the chat's own score (colleagues' chats died on the Claude 5-hour limit)", () => {
-  const rows = parseScores({ data: [row("claude-sonnet-5-5", "Claude Sonnet 5.5", 55), row("gemini-4-hydrogen", "Gemini 4 Hydrogen", 54), row("glm-5-4", "GLM-5.4", 42)] });
-  setScoreTable(rows);
+test("scopeSwitch keeps every auto-enabled account regardless of kind, never an account with auto off", () => {
   const list = [
     { provider: "claude-2", model: "sonnet" },
     { provider: "claude", model: "sonnet" },
     { provider: "antigravity2", model: "gemini-4-hydrogen" },
     { provider: "zai", model: "glm-5.4" },
   ];
-  const kind = (id) => (id === "claude-2" || id === "claude" ? "claude" : id);
-  const home = list[0];
-  const keep = (c) => equivalentModel(home.model, c.model);
-  const closed = scopeSwitch(list, { home, auto: () => true, kind, sameKind: true });
-  assert.deepEqual(closed.map((c) => c.provider), ["claude-2", "claude"], "as before: only Claude");
-  const open = scopeSwitch(list, { home, auto: () => true, kind, sameKind: true, keep });
-  assert.deepEqual(open.map((c) => c.provider), ["claude-2", "claude", "antigravity2"], "hydrogen (54) joins, GLM-5.4 (42) is weaker and stays out");
-  const noAuto = scopeSwitch(list, { home, auto: (id) => id !== "antigravity2", kind, sameKind: true, keep });
+  const open = scopeSwitch(list, { home: list[0], auto: () => true });
+  assert.deepEqual(open.map((c) => c.provider), ["claude-2", "claude", "antigravity2", "zai"]);
+  const noAuto = scopeSwitch(list, { home: list[0], auto: (id) => id !== "antigravity2" });
   assert.ok(!noAuto.some((c) => c.provider === "antigravity2"), "an account with auto off is still never switched to");
+});
+
+test("isBigStepDown and nearestTwins: Opus → DeepSeek Flash is big, Opus → Sonnet/Hydrogen is not", () => {
+  setScoreTable(parseScores({
+    data: [
+      row("claude-opus-5-5", "Claude Opus 5.5", 59),
+      row("claude-sonnet-5-5", "Claude Sonnet 5.5", 55),
+      row("gemini-4-hydrogen", "Gemini 4 Hydrogen", 54),
+      row("kimi-k3-1-pro", "Kimi K3.1 Pro", 47),
+      row("deepseek-flash", "DeepSeek Flash", 24),
+    ],
+  }));
+  assert.equal(isBigStepDown("opus", "deepseek-flash"), true);
+  assert.equal(isBigStepDown("opus", "sonnet"), false);
+  assert.equal(isBigStepDown("opus", "gemini-4-hydrogen"), false);
+  assert.equal(isBigStepDown("sonnet", "kimi-k3-1-pro"), false);
+  assert.equal(isBigStepDown("sonnet", "deepseek-flash"), true);
+  assert.equal(isBigStepDown("deepseek-flash", "opus"), false);
+
+  // nearestTwins puts antigravity's stronger catalog model ahead of its flash default
+  const list = [
+    { provider: "claude-2", model: "opus" },
+    { provider: "antigravity", model: "gemini-3-flash" },
+    { provider: "kilofree", model: "deepseek-flash" },
+  ];
+  const withNearest = nearestTwins(list, {
+    lists: (id) => (id === "antigravity" ? [{ id: "gemini-3-flash" }, { id: "gemini-4-hydrogen" }] : []),
+  });
+  assert.equal(withNearest[1].provider, "antigravity");
+  assert.equal(withNearest[1].model, "gemini-4-hydrogen");
+
+  // Fallback to modelTier when score table is empty
   setScoreTable([]);
+  assert.equal(isBigStepDown("opus", "deepseek-flash"), true);
+  assert.equal(isBigStepDown("opus", "haiku"), true);
+  assert.equal(isBigStepDown("opus", "sonnet"), false);
+  assert.equal(isBigStepDown("sonnet", "deepseek-flash"), true);
+  assert.ok(compareModelDistance(modelDistance("opus", "sonnet"), modelDistance("opus", "deepseek-flash")) < 0);
 });
 
 test("effort: the score is read at the chat's effort (Sonnet 5.5 medium 31, headline 55), on both sides", () => {

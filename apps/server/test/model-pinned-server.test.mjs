@@ -247,7 +247,6 @@ test("server: a rejected SubQ account falls back to Xingchi with Xingchi's own m
   store.setKv("provider:openai-subq", JSON.stringify({ baseUrl: "http://127.0.0.1:1/v1", model: "subq-savant-1.4" }));
   store.setKv("provider:openai-xingchi", JSON.stringify({ baseUrl: "http://127.0.0.1:2/v1", model: "gpt-6.1-sol" }));
   store.setKv("engine-default", "openai-xingchi");
-  store.setKv("engine-switch-same-kind", "1");
   store.setKv("auth:openai-subq", Date.now());
   const chat = store.createChat({ title: "SubQ", model: "openai-subq:subq-savant-1.4" });
   store.close();
@@ -499,7 +498,7 @@ test("a chat whose chosen model is spent everywhere goes on with the next engine
 // account that was removed. Its default is a Claude login, «same kind only» is on and a keyed non-Claude engine
 // exists: background work was kept off the subscription, the switch rule then dropped that other engine too, and
 // the empty list ended on the built-in default (Cursor). Naming a model on the job or its chat changed nothing.
-test("a job runs on a live engine under «same kind only», and on the model named for it", async (t) => {
+test("a job runs on a live non-subscription engine, ignores any leftover same-kind kv, and PUT /api/engine-switch is gone", async (t) => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "griffin-job-model-"));
   const store = openStore(path.join(dir, "griffin.sqlite"));
   store.setKv("engines", JSON.stringify([
@@ -509,7 +508,6 @@ test("a job runs on a live engine under «same kind only», and on the model nam
   ]));
   store.setKv("provider:openai-acme", JSON.stringify({ baseUrl: "http://127.0.0.1:2/v1", model: "gpt-6.1-sol" }));
   store.setKv("engine-default", "claude-2");
-  store.setKv("engine-switch-same-kind", "1");
   store.close();
   const secrets = createSecretStore({ dataDir: dir });
   secrets.set("engine/claude-2", "sk-ant-oat01-fixture");
@@ -522,14 +520,13 @@ test("a job runs on a live engine under «same kind only», and on the model nam
   const input = { name: "روزانه", prompt: "کار", agent: "griffin", triggerType: "manual" };
   const runsWith = async (id) => (await api("GET", "/api/jobs")).json.jobs.find((j) => j.id === id).runsWith;
 
+  const providers = await api("GET", "/api/providers");
+  assert.equal("switchSameKind" in providers.json, false);
+  assert.equal((await api("PUT", "/api/engine-switch", { sameKind: true })).status, 404);
+
   let r = await api("POST", "/api/jobs", input);
   assert.equal(r.status, 201, r.text);
   const id = r.json.job.id;
-  assert.equal((await runsWith(id)).model, "sonnet", "not «auto» of the removed Cursor");
-  assert.equal((await runsWith(id)).provider, "claude-2", "nothing else is left by the switch rule: the default engine runs it");
-
-  // Without «same kind only» background work still stays off the subscription…
-  assert.equal((await api("PUT", "/api/engine-switch", { sameKind: false })).status, 200);
   assert.equal((await runsWith(id)).provider, "openai-acme");
   // …unless the job names its model.
   r = await api("PATCH", `/api/jobs/${id}`, { model: "claude-2:sonnet" });

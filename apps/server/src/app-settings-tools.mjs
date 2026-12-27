@@ -260,7 +260,7 @@ export function createAppSettingsTools({
 
     engine_list: {
       description:
-        "List all AI engine accounts configured in Griffin (Claude, OpenAI/Codex/Antigravity/Z.ai/OpenRouter/Ollama, Cursor, Qoder): id, label, kind, enabled, default, state, signedInAs, Claude 5h/7d usage windows, defaultModel and switchSameKind.",
+        "List all AI engine accounts configured in Griffin (Claude, OpenAI/Codex/Antigravity/Z.ai/OpenRouter/Ollama, Cursor, Qoder): id, label, kind, enabled, default, state, signedInAs, Claude 5h/7d usage windows, defaultModel.",
       inputSchema: {
         type: "object",
         properties: {
@@ -276,13 +276,13 @@ export function createAppSettingsTools({
 
     engine_manage: {
       description:
-        "Manage AI engine accounts: add a new engine (claude/openai/cursor/qoder, optional label/plan/preset/baseUrl/endpoint), update an engine (rename label, enable/disable, auto fallback, defaultModel, reasoningEffort, preset/baseUrl, API key by Infisical/secret reference), set_default, clear_limit, test live health, start OAuth signin (returns sign-in URL), change global switchSameKind (action='settings'), or remove an engine (asks owner first). Qoder takes a subscription personal access token (qoder.com/account/integrations) as its key. Never accepts raw API keys.",
+        "Manage AI engine accounts: add a new engine (claude/openai/cursor/qoder, optional label/plan/preset/baseUrl/endpoint), update an engine (rename label, enable/disable, auto fallback, defaultModel, reasoningEffort, preset/baseUrl, API key by Infisical/secret reference), set_default, clear_limit, test live health, start OAuth signin (returns sign-in URL), or remove an engine (asks owner first). Qoder takes a subscription personal access token (qoder.com/account/integrations) as its key. Never accepts raw API keys.",
       inputSchema: {
         type: "object",
         properties: {
           action: {
             type: "string",
-            enum: ["add", "update", "set_default", "clear_limit", "test", "signin", "remove", "settings"],
+            enum: ["add", "update", "set_default", "clear_limit", "test", "signin", "remove"],
           },
           id: { type: "string", description: "Engine account id from engine_list (e.g. claude, claude-2, openai)" },
           kind: { type: "string", enum: ["claude", "openai", "cursor", "qoder"], description: "For add: engine kind" },
@@ -297,7 +297,6 @@ export function createAppSettingsTools({
           reasoningEffort: { type: "string", enum: ["", "low", "medium", "high", "max"], description: "Reasoning effort level" },
           enabled: { type: "boolean", description: "Enable or disable the engine" },
           auto: { type: "boolean", description: "Include in automatic fallback switching" },
-          switchSameKind: { type: "boolean", description: "For action=settings: switch only to another account of the same kind" },
           fromInfisical: {
             type: "object",
             description: "API key reference in Infisical (never pass a raw key): {projectId?, environment?, path?, name}",
@@ -317,13 +316,6 @@ export function createAppSettingsTools({
         if (!providersApi) return errMsg("مدیریت موتورها در این نصب در دسترس نیست."); // i18n-ignore: tool result for model
         const action = args?.action;
         try {
-          if (action === "settings") {
-            if (typeof args.switchSameKind !== "boolean") return errMsg("مقدار switchSameKind باید true یا false باشد."); // i18n-ignore: tool result for model
-            await providersApi.setGlobal({ sameKind: args.switchSameKind });
-            emitPrefs("providers");
-            return okJson({ ok: true, switchSameKind: args.switchSameKind });
-          }
-
           if (action === "add") {
             if (!["claude", "openai", "cursor", "qoder"].includes(args.kind)) return errMsg("نوع موتور باید claude، openai، cursor یا qoder باشد."); // i18n-ignore: tool result for model
             const apiKey = await resolveSecretValue({ fromInfisical: args.fromInfisical, secretName: args.secretName });

@@ -27,6 +27,10 @@ const RESULT_TOOLS = new Set(["show_media", "browser_screenshot", "s3_get", "vis
 // question the tool itself refused (a tool choice, an empty question: an error with its own text).
 // Open: still waiting, or the run stopped/died (no result) or the owner did not answer in time.
 function askClosed(part) {
+  if (part.args?.kind === "step-down") {
+    const { result } = unwrapResult(part);
+    return Boolean(result?.answered || result?.duplicate || /nobody is watching|withdrawn/.test(String(result?.reason || "")));
+  }
   if (part.status === "running") return false;
   const { result, isError } = unwrapResult(part);
   if (result?.answered || result?.duplicate || part.args?.kind === "plan-fallback") return true;

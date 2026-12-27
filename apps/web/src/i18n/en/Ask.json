@@ -12,5 +12,6 @@
   "باز کردن صفحهٔ ورود": "Open the sign-in page",
   "و {n} کار دیگر": "and {n} more",
   "این سؤال بسته شد؛ مدل عوض نشد.": "This question is closed; the model was not switched.",
-  "جزئیات فنی": "Technical details"
+  "جزئیات فنی": "Technical details",
+  "مدل اصلی برگشت یا مسیر عوض شد؛ این سؤال بسته شد.": "The primary model returned or the route changed; this question is closed."
 }

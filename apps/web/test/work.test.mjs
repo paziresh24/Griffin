@@ -140,3 +140,13 @@ test("the plan the agent wrote is a line of the answer; its updates stay in the 
   assert.deepEqual(answer.map((p) => p.args?.action), ["set"]);
   assert.deepEqual(work.map((p) => p.args?.action || p.name), ["update", "kube_status"]);
 });
+
+test("a step-down ask card stays in answer after the run finishes until answered or withdrawn", () => {
+  const work = { type: "tool", name: "Read", status: "success" };
+  const openCard = { type: "tool", name: "ask_owner", status: "error", args: { kind: "step-down", options: [{ label: "ادامه" }, { label: "صبر" }] }, result: null };
+  assert.ok(splitRun([openCard, work, { type: "text", text: "پاسخ" }]).answer.includes(openCard));
+  const answered = { ...openCard, status: "success", result: askResult({ answered: true, answer: "ادامه" }) };
+  assert.ok(splitRun([answered, work, { type: "text", text: "پاسخ" }]).work.includes(answered));
+  const withdrawn = { ...openCard, status: "error", result: askResult({ answered: false, reason: "withdrawn" }) };
+  assert.ok(splitRun([withdrawn, work, { type: "text", text: "پاسخ" }]).work.includes(withdrawn));
+});

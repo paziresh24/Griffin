@@ -12,3 +12,4 @@ export function fallbackLabel(run) {
 // A plan-limit card («با X ادامه بدهم یا صبر کنم؟»): no free-text box, and once closed (answered,
 // withdrawn, stale) it is never clickable — a click there must not become a message to the engine.
 export const isFallbackCard = (args) => args?.kind === "plan-fallback";
+export const isStepDownCard = (args) => args?.kind === "step-down";

@@ -122,7 +122,6 @@ test("engine_list and engine_manage support add, update, set_default, test, sign
       clearLimit: async () => ({ cleared: true }),
       test: async (id) => ({ ok: true, id }),
       startSignin: async (id) => ({ url: `https://claude.ai/oauth?acct=${id}` }),
-      setGlobal: async () => {},
       remove: async (id) => {
         const idx = engines.findIndex((x) => x.id === id);
         if (idx >= 0) engines.splice(idx, 1);
