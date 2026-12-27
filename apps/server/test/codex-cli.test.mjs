@@ -76,6 +76,15 @@ describe("codex-cli provider", () => {
     assert.equal(res.error.code, "plan_limit");
   });
 
+  it("a usage limit that comes only as text still moves the turn on (plan_limit)", async () => {
+    const p = createCodexCliProvider({ id: idOf("openai-t2b"), dataDir, spawnImpl, env });
+    const run = await p.create({ cwd: dataDir }).send("LIMITTEXT");
+    const res = await run.wait();
+    assert.equal(res.status, "error");
+    assert.equal(res.error.code, "plan_limit");
+    assert.equal(res.error.autoFallback, true);
+  });
+
   it("lists the app-server's models and reports sign-in state in health", async () => {
     const p = createCodexCliProvider({ id: idOf("openai-t3"), dataDir, spawnImpl, env });
     assert.deepEqual((await p.listModels()).map((m) => m.id), ["gpt-x"]);
