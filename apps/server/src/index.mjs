@@ -122,7 +122,7 @@ import { OWNER_TASK_TOOL, TODO_TOOL, offersOwnerTask, openChoresLine, ownerTaskT
 import { inboxTool, migrateInbox } from "./inbox.mjs";
 import { claudeOneShot, claudeCodeLoginKey, resolveModel, runsFree } from "./providers/claude.mjs";
 import { UPGRADE_TOOL, createUpgrades, upgradeTool } from "./model-upgrade.mjs";
-import { equivalentModel, equivalentTwins, scoreOf, setModelLabeler, setScoreTable } from "./model-tier.mjs";
+import { compareModelDistance, equivalentModel, equivalentTwins, isBigStepDown, modelDistance, nearestTwins, scoreOf, setModelLabeler, setScoreTable } from "./model-tier.mjs";
 import { refreshScores, SCORES_KEY } from "./model-scores.mjs";
 import { DEFAULT_EFFORT, clampCandidate, dropMissingModels, heavyKey, isHeavyModel, keepPinnedModel, modelHoldOn, modelOff, parseOffModels } from "./model-policy.mjs";
 const modelHold = () => modelHoldOn(genv("MODEL_HOLD", "off"));
@@ -1789,6 +1789,7 @@ const clearEngineMarks = (id, { keepLock = false } = {}) => {
   // A sign-in, «دوباره امتحان کن» or a removal: the old reading (maybe another login's, maybe a spent window) goes too.
   store.deleteKv(`planusage:${id}`);
   if (!keepLock) store.deleteKv(`synlock:${id}`);
+  clearStepDownForProvider(id);
 };
 // The chat's own model choice: «account:model» from the picker, or a bare id («opus», from the API or
 // another chat), which names a model and no account. A bare one was read as no choice and ran the
@@ -1904,8 +1905,14 @@ function rawModelCandidates(chat) {
     });
     // The same score on other providers (model-tier.mjs): behind every copy of the chosen model, before any default.
     if (equalSwitchOff()) return kept2;
-    return equivalentTwins(kept2, {
+    const eq = equivalentTwins(kept2, {
       lists: (id) => (planAccount(id) && !demo ? modelCache.byProvider[id] || [] : []),
+      active: (id) => accountEnabled(id) && keyedAccount(id),
+      allowed: (id, model) => !modelSwitchedOff(id, model) && (!allowedModels?.length || allowsModel(allowedModels, id, model)),
+      effort: effort || DEFAULT_EFFORT,
+    });
+    return nearestTwins(eq, {
+      lists: (id) => ((planAccount(id) || claudeEndpoint(id)) && !demo ? modelCache.byProvider[id] || [] : []),
       active: (id) => accountEnabled(id) && keyedAccount(id),
       allowed: (id, model) => !modelSwitchedOff(id, model) && (!allowedModels?.length || allowsModel(allowedModels, id, model)),
       effort: effort || DEFAULT_EFFORT,
@@ -1928,26 +1935,21 @@ function engineOrder() {
   return [...all.filter((a) => plainClaude(a.id)), ...all.filter((a) => !plainClaude(a.id))];
 }
 // Which way the automatic switch may go (Engines page): an account with auto off is never switched TO
-// (it still runs when it is the chat's own first engine), and with «same kind only» a chat moves only
-// to an account of its first engine's kind — plain Claude logins, Claude on another vendor's endpoint,
-// OpenAI-compatible and Cursor are four kinds (owner 2026-11-14: «فقط بین اکانت‌های کلاد سوییچ بشه»).
+// (it still runs when it is the chat's own first engine).
 const switchKind = (id) => (claudeEndpoint(id) ? "claude-endpoint" : planAccount(id) ? `plan-${planAccount(id).id}` : kindOf(id));
 const equalSwitchOff = () => genv("EQUAL_MODEL_SWITCH", "on") === "off";
-const switchSameKind = () => store.getKv("engine-switch-same-kind") === "1";
 function routedCandidates(chat) {
   const list = modelCandidates(chat);
   if (consultOf(store, chat?.id) || !modelHold()) return list;
   const home = list.find((c) => accountEnabled(c.provider) && keyedAccount(c.provider));
   const byId = new Map(accounts().map((a) => [a.id, a]));
-  // «Same kind only» never closes a model of the chat's own score (EQUAL_MODEL_SWITCH).
-  const sameScore = (c) => !equalSwitchOff() && Boolean(home?.model) && equivalentModel(home.model, c.model, effortOf(chat?.effort) || DEFAULT_EFFORT);
   // Background errands (a scheduled job, a summary, a subagent's own chat) do not burn a subscription
   // plan at all when CLAUDE_BACKGROUND_OFF is on (the default, claude-safety.mjs): a plan that works
   // around the clock looks like a farm, not a person. They go to another enabled engine; when none is
   // available they still run on the subscription account rather than not at all — the feature stays.
   const homeSec = home ? securityProfileOf({ id: home.provider, kind: kindOf(home.provider), config: providerConfig(home.provider) }) : null;
   const seg = homeSec ? list.filter((c) => securityProfileOf({ id: c.provider, kind: kindOf(c.provider), config: providerConfig(c.provider) }) === homeSec) : list;
-  const scoped = (candidates) => scopeSwitch(candidates, { home, auto: (id) => byId.get(id)?.auto !== false, kind: switchKind, sameKind: switchSameKind(), keep: sameScore });
+  const scoped = (candidates) => scopeSwitch(candidates, { home, auto: (id) => byId.get(id)?.auto !== false });
   // A model named for the job itself (jobs page, jobs_update, the run's own picker) runs as named while its
   // account can: only «auto» leaves the choice to this rule (2026-12-24: no pick moved a job off a dead engine).
   const pin = chat?.job_id || chat?.caller === "scheduler" ? pinOf(chat) : null;
@@ -2259,6 +2261,7 @@ const sameModelPool = (a, b) =>
   (plainClaude(a) && plainClaude(b)) ||
   (Boolean(planAccount(a)) && planAccount(a).id === planAccount(b)?.id && providerConfig(a).acpAgent === providerConfig(b).acpAgent);
 
+let runnerRef = null;
 function routeModel(chat) {
   const ask = asksBeforeSwitch(chat);
   const baseList = balancedCandidates(chat);
@@ -2266,6 +2269,12 @@ function routeModel(chat) {
   const list = ask ? baseList : rankByState(baseList, (id, c) => stateOf(id, c?.model ?? null));
   const pinnedSplit = pinOf(chat);
   const pinnedId = pinnedSplit?.model || (home?.model && home.model !== "auto" ? home.model : null);
+  const eff = effortOf(chat?.effort) || DEFAULT_EFFORT;
+  const waitInfo = chat?.id ? store.getKv(`stepdown-wait:${chat.id}`) : null;
+  if (waitInfo && (usableAccount(waitInfo.fromProvider, { model: waitInfo.fromModel }) || (pinnedId && pinnedId !== waitInfo.fromModel))) {
+    store.deleteKv(`stepdown-wait:${chat.id}`);
+  }
+  const holdStepDown = Boolean(waitInfo && store.getKv(`stepdown-wait:${chat.id}`) && !ask);
   // Never silently switch models/accounts over concurrent run counts or warmup caps (owner 2026-12-18:
   // only hard unavailability — plan limit, empty credit, auth failure, disabled — moves a route; >5 active
   // Claude chats is surfaced strictly as an optional 1-click suggestion in /api/chats/:id/advice).
@@ -2278,12 +2287,102 @@ function routeModel(chat) {
     sameGroup: sameModelPool,
     broken: (id) => stateOf(id).state === "auth",
     pinnedModel: pinnedId,
-    equivalent: equalSwitchOff() ? null : (c, targetModel) => equivalentModel(targetModel, c.model, effortOf(chat?.effort) || DEFAULT_EFFORT),
+    homeProvider: home?.provider || null,
+    equivalent: equalSwitchOff() ? null : (c, targetModel) => equivalentModel(targetModel, c.model, eff),
+    compareNearest: (a, b, target) => compareModelDistance(modelDistance(target, a.model, eff), modelDistance(target, b.model, eff)),
+    isStepDown: (c, target) => isBigStepDown(target, c.model, eff),
+    holdStepDown,
     // Every chat goes on with the next usable engine when its model is spent (owner 2026-12-22 for jobs,
     // 2026-12-23 for his own chats; pinMoveNote says so there). A consult keeps the model it asked for.
     moveOn: !consultOf(store, chat?.id),
   });
   return picked || { provider: DEFAULT_PROVIDER, model: "auto", effort: null };
+}
+function clearStepDownForProvider(id) {
+  if (!id || typeof store.kvWithPrefix !== "function") return;
+  const affected = new Set();
+  for (const [key, val] of store.kvWithPrefix("stepdown-ok:")) {
+    if (val?.fromProvider === id) {
+      store.deleteKv(key);
+      affected.add(key.slice("stepdown-ok:".length));
+    }
+  }
+  for (const [key, val] of store.kvWithPrefix("stepdown-wait:")) {
+    if (val?.fromProvider === id) {
+      store.deleteKv(key);
+      affected.add(key.slice("stepdown-wait:".length));
+    }
+  }
+  for (const [key, val] of store.kvWithPrefix("stepdown-mode:")) {
+    if (val?.fromProvider === id) affected.add(key.slice("stepdown-mode:".length));
+  }
+  for (const chatId of affected) {
+    restoreStepDownMode(chatId);
+    runnerRef?.withdrawStepDown?.(chatId);
+  }
+}
+function restoreStepDownMode(chatId) {
+  const saved = store.getKv(`stepdown-mode:${chatId}`);
+  if (!saved) return;
+  store.deleteKv(`stepdown-mode:${chatId}`);
+  const c = store.getChat(chatId);
+  if (c && c.mode === "ask" && ["agent", "auto", "edits"].includes(saved.from)) {
+    store.updateChat(chatId, { mode: saved.from });
+    store.bus?.emit?.("chats", { type: "live", chatId });
+  }
+}
+function stepDownFor(chat) {
+  if (!chat?.id || (chat.caller || "owner") !== "owner" || unattendedChat(chat) || consultOf(store, chat.id)) return null;
+  const baseList = balancedCandidates(chat);
+  const home = baseList.find((c) => accountEnabled(c.provider) && keyedAccount(c.provider)) || baseList[0] || null;
+  const pinned = pinOf(chat);
+  const fromProvider = pinned?.provider || home?.provider || null;
+  const fromModel = pinned?.model || (home?.model && home.model !== "auto" ? home.model : null);
+  const run = routeModel(chat);
+  const eff = effortOf(chat?.effort) || DEFAULT_EFFORT;
+  if (!fromProvider || !fromModel || !run?.provider || !run?.model || run.model === "auto") {
+    return { active: false, restricted: false, approved: false, fromProvider, fromModel, homeOk: false };
+  }
+  const homeState = stateOf(fromProvider, fromModel);
+  if ((run.provider === fromProvider && run.model === fromModel) || homeState.state === "ok" || !isBigStepDown(fromModel, run.model, eff)) {
+    return { active: false, restricted: false, approved: false, fromProvider, fromModel, homeOk: homeState.state === "ok" };
+  }
+  const ok = store.getKv(`stepdown-ok:${chat.id}`);
+  const approved = Boolean(ok && ok.fromModel === fromModel && ok.toProvider === run.provider && ok.toModel === run.model);
+  return {
+    active: true,
+    restricted: !approved,
+    approved,
+    fromProvider,
+    fromModel,
+    fromName: `${fromModel} (${accountName(fromProvider)})`,
+    toProvider: run.provider,
+    toModel: run.model,
+    toName: `${run.model} (${accountName(run.provider)})`,
+    resetsAt: limitedUntil(fromProvider, fromModel),
+  };
+}
+function syncStepDown(chat) {
+  if (!chat?.id) return null;
+  const sd = stepDownFor(chat);
+  if (!sd || !sd.active) {
+    if (sd?.homeOk) {
+      if (store.getKv(`stepdown-ok:${chat.id}`)) store.deleteKv(`stepdown-ok:${chat.id}`);
+      if (store.getKv(`stepdown-wait:${chat.id}`)) store.deleteKv(`stepdown-wait:${chat.id}`);
+    }
+    restoreStepDownMode(chat.id);
+    runnerRef?.withdrawStepDown?.(chat.id);
+    return sd;
+  }
+  const rootId = store.rootChatId?.(chat.id) || chat.id;
+  if (sd.restricted && chat.id === rootId && ["agent", "auto", "edits"].includes(chat.mode || "agent") && !store.getKv(`stepdown-mode:${chat.id}`)) {
+    store.setKv(`stepdown-mode:${chat.id}`, { from: chat.mode || "agent", fromProvider: sd.fromProvider, fromModel: sd.fromModel, toModel: sd.toModel, at: new Date().toISOString() });
+    store.updateChat(chat.id, { mode: "ask" });
+    store.bus?.emit?.("chats", { type: "live", chatId: chat.id });
+  } else if (sd.approved) {
+    restoreStepDownMode(chat.id);
+  }
+  return sd;
 }
 const accountName = (id) => engineLabel(id);
 // The pin and the run, side by side, for the picker (GET /api/chats/:id/route): `pinned` is what the
@@ -2353,10 +2452,13 @@ const settleHeldMode = heldMode.settle;
 // Each note: { key, level: "info"|"warn", text }. (owner 2026-12-06: access is managed in one menu.)
 function chatAccess(chat) {
   chat = settleHeldMode(chat);
+  const sd = syncStepDown(chat);
+  chat = store.getChat(chat.id) || chat;
   const route = chatRoute(chat);
   const provider = route.run?.provider || DEFAULT_PROVIDER;
   const kind = kindOf(provider);
   const heldNow = chatTrust.heldReason(chat.id);
+  const stepDownHeld = Boolean(sd?.restricted);
   const profile = effectiveProfile(chat, provider, { rootCaller: chat.caller || "owner", held: Boolean(heldNow) });
   const isolated = profile === SECURITY_ISOLATED;
   const mode = chat.mode || "agent";
@@ -2366,16 +2468,18 @@ function chatAccess(chat) {
   if (isolated) notes.push({ key: "isolated", level: "warn", text: tr("در این اجرا شل، فایل‌های بیرون گفتگو و ابزارهای زیرساخت در دسترس نیستند.") });
   const auto = store.getKv(`mode-auto:${chat.id}`);
   if (held) notes.push({ key: "shell_held", level: "warn", text: tr("شل بسته است چون {reason}", { reason: held }) });
+  if (stepDownHeld) notes.push({ key: "step_down", level: "warn", text: tr("مدل اصلی ({from}) در دسترس نیست و جایگزین ضعیف‌تر ({to}) انتخاب شده است؛ تا تأیید شما یا برگشت مدل اصلی، دسترسی‌ها در حالت «دستی» محدودند.", { from: sd.fromModel, to: sd.toModel }) });
   if (auto && mode === "ask") notes.push({ key: "mode_auto", level: "warn", text: auto.from === "agent" ? tr("حالت خودکار از «بدون پرسیدن» به «دستی» رفت چون {reason}", { reason: auto.why }) : tr("حالت خودکار از «خودکار» به «دستی» رفت چون {reason}", { reason: auto.why }) });
   return {
     mode,
     engine: { id: provider, label: accountName(provider), model: route.run?.model || null, kind, profile },
-    tier: isolated ? "isolated" : held ? "held" : "full",
+    tier: isolated ? "isolated" : (held || stepDownHeld) ? "held" : "full",
     shell: !isolated && !held,
     notes,
   };
 }
 const runModel = routeModel;
+if (store.getKv("engine-switch-same-kind") != null) store.deleteKv("engine-switch-same-kind");
 rehomeProfiles();
 // The name a person sees for an engine account: the one it was given, else its kind and number
 // («Claude · 2»), never the raw id («claude-2»). The usage panels use it (owner 2026-10-19).
@@ -2724,7 +2828,6 @@ async function buildProvidersPayload({ includeModels = true } = {}) {
   return {
     providers: rankByState(list, (id) => stateOf(id), (p) => p.id),
     defaultEngine: defaultEngine(),
-    switchSameKind: switchSameKind(),
     kinds: KINDS,
     presets: OPENAI_PRESETS.map(({ id, label, baseUrl, securityProfile, defaultModel, models, multiKey, allowAnonymous }) => ({
       id,
@@ -3288,6 +3391,18 @@ const runner = createRunner({
   },
   askFallback: asksBeforeSwitch,
   moveNote: pinMoveNote,
+  stepDownFor: (chat) => stepDownFor(chat),
+  syncStepDown: (chat) => syncStepDown(chat),
+  approveStepDown: (chat, offer) => {
+    store.setKv(`stepdown-ok:${chat.id}`, { fromProvider: offer.fromProvider, fromModel: offer.fromModel, toProvider: offer.toProvider, toModel: offer.toModel, at: Date.now() });
+    store.deleteKv(`stepdown-wait:${chat.id}`);
+    restoreStepDownMode(chat.id);
+  },
+  waitStepDown: (chat, offer) => {
+    store.setKv(`stepdown-wait:${chat.id}`, { fromProvider: offer.fromProvider, fromModel: offer.fromModel, toProvider: offer.toProvider, toModel: offer.toModel, at: Date.now() });
+    store.deleteKv(`stepdown-ok:${chat.id}`);
+    restoreStepDownMode(chat.id);
+  },
   accountHop: (chat) => pickAccountHop(routedCandidates(chat), routeModel(chat), { enabled: accountEnabled, keyed: keyedAccount, usable: usableAccount, nameOf: accountName, kindOf, sameGroup: sameModelPool }),
   fallbackFor: (chat) => pickFallback(routedCandidates(chat), routeModel(chat), { usable: usableAccount, nameOf: accountName, kindOf }),
   autoContinue: () => genv("AUTO_CONTINUE", "on") !== "off",
@@ -3437,8 +3552,11 @@ const runner = createRunner({
     // modes keep them. Only for his own words: a chat that holds a group member's, a colleague's or
     // a peer's message (or was born from one) runs as «بپرس» (security audit 2026-10-29).
     if (rootCaller === "owner" && !unattended && chat.id === rootChatId) settleHeldMode(chat);
+    const stepDownNow = rootCaller === "owner" && !unattended ? syncStepDown(chat) : null;
+    if (stepDownNow?.restricted && chat.id === rootChatId) chat = store.getChat(chat.id) || chat;
+    const stepDownHeld = Boolean(stepDownNow?.restricted);
     const othersHeld = rootCaller === "owner" && !unattended && chatTrust.heldOthersWords(chat.id);
-    const ownerBypass = rootCaller === "owner" && !unattended && (store.getChat(rootChatId)?.mode || "agent") === "agent" && !othersHeld;
+    const ownerBypass = rootCaller === "owner" && !unattended && (store.getChat(rootChatId)?.mode || "agent") === "agent" && !othersHeld && !stepDownHeld;
     // A job the owner wrote, not «محدود»: his attended tools; gated calls ask him, or nothing asks in
     // «بدون پرسیدن» (jobs/owner-jobs.mjs). Every other run: asOwner = his own attended chain,
     // guardMode as before.
@@ -3501,10 +3619,6 @@ const runner = createRunner({
         mcpServers: createMcpServers(),
         providersApi: {
           list: ({ includeModels = false } = {}) => buildProvidersPayload({ includeModels }),
-          setGlobal: async ({ sameKind }) => {
-            if (sameKind) store.setKv("engine-switch-same-kind", "1");
-            else store.deleteKv("engine-switch-same-kind");
-          },
           add: async ({ kind, label, slug, plan, preset, baseUrl, endpoint, defaultModel, apiKey, codexCli }) => {
             const planObj = plan ? planOf(plan) : null;
             if (plan && (!planObj || kind !== PROVIDER_OPENAI)) throw new Error("plan فقط روی openai می‌تواند codex یا antigravity باشد."); // i18n-ignore: tool error for the model
@@ -3637,7 +3751,7 @@ const runner = createRunner({
     // once that tool exists): one tap gives the chat back to «بدون پرسیدن». The model is not trusted
     // to call it; a forwarded colleague line cost a day of per-command cards (2026-12-01, 5d3afd99).
     let reclaimShell = null;
-    if ((access.guardMode || othersHeld) && !teamRooted && !fullGrant) {
+    if ((access.guardMode || othersHeld || stepDownHeld) && !teamRooted && !fullGrant) {
       filtered = guardTools(filtered, {
         chatId: chat.id,
         asks,
@@ -3909,7 +4023,7 @@ const runner = createRunner({
       rootCaller, held: othersHeld, unattended: unattended || desk || inboxChat || readOnlySide || rootChat.sim || buildChat,
     });
     const isIsolatedRun = runSecurityProfile === SECURITY_ISOLATED;
-    const shellFree = freeShell({ unattended, desk, inboxChat, rootCaller, rootMode: rootChat.mode, fullGrant });
+    const shellFree = freeShell({ unattended, desk, inboxChat, rootCaller, rootMode: rootChat.mode, fullGrant }) && !stepDownHeld;
     const fileAccess = isIsolatedRun || othersHeld ? null : shellFree && !readOnlySide
       ? { read: ["/"], write: ["/"], deny: [], unrestricted: true }
       : access.asOwner && !desk && !inboxChat && !othersHeld
@@ -3946,7 +4060,14 @@ const runner = createRunner({
     const gitAuthor = fileAccess && !onHost ? await ownerGitAuthor() : null;
     // The mode is read again at each card: «بدون پرسیدن» picked while a long turn runs used to count from the
     // next turn only, so he kept answering cards (2026-12-24). New words from someone else still ask.
-    const askFreeNow = () => rootCaller === "owner" && !unattended && !ownerBypass && heldMode.askFree(chat.id, rootChatId);
+    const askFreeNow = () => {
+      if (rootCaller !== "owner" || unattended) return false;
+      const cur = store.getChat(chat.id) || chat;
+      if (stepDownFor(cur)?.restricted) return false;
+      const rootCur = store.getChat(rootChatId);
+      if ((rootCur?.mode || "agent") === "agent" && !chatTrust.heldOthersWords(chat.id)) return true;
+      return heldMode.askFree(chat.id, rootChatId);
+    };
     const approveFn = fileAccess
       ? (question, extra) => askFreeNow() ? Promise.resolve(true) : confirmWithOwner(store, asks, chat.id, question, extra).then((conf) => (conf?.answered ? isYes(conf) : "unanswered"))
       : null;
@@ -3985,7 +4106,7 @@ const runner = createRunner({
           readGuard: claudeCode.readGuard,
           instructionPaths,
           gitAuthor,
-          mode: readOnlySide ? "plan" : chat.mode || "agent",
+          mode: readOnlySide ? "plan" : stepDownHeld ? "ask" : chat.mode || "agent",
           approve: approveFn,
           readOnly: Boolean(readOnlySide),
         });
@@ -4214,6 +4335,7 @@ const runner = createRunner({
     };
   },
 });
+runnerRef = runner;
 // Every send to a team member's chat goes through their limits first (team.mjs: caps, effort ceiling).
 gateRunner(runner, openTeam(store));
 
@@ -5576,7 +5698,14 @@ const app = createApp({
   // (the way back from the automatic «دستی»): the mode menu is the one place that manages access.
   onClientError: (body) => sentry().captureClient(body),
   onModeChosen: (chat, mode) => {
+    store.deleteKv?.(`stepdown-mode:${chat.id}`);
     if ((chat.caller || "owner") === "owner" && ["agent", "auto"].includes(mode) && chatTrust.heldReason(chat.id)) chatTrust.allowShell(chat.id);
+  },
+  onModelChanged: (chat) => {
+    store.deleteKv?.(`stepdown-ok:${chat.id}`);
+    store.deleteKv?.(`stepdown-wait:${chat.id}`);
+    restoreStepDownMode(chat.id);
+    runner.withdrawStepDown?.(chat.id);
   },
   memberSpaces,
   // The engine-neutral «/» list: the chat's repo folder, for reading its command files (app.mjs).
@@ -6043,14 +6172,6 @@ const app = createApp({
       if (!id) return c.json({ error: "invalid account id" }, 400);
       warmEngineIcon(id);
       return c.json({ id }, 201);
-    });
-    // Engines page: the automatic switch moves only between accounts of one kind.
-    api.put("/api/engine-switch", async (c) => {
-      const body = await c.req.json().catch(() => ({}));
-      if (typeof body.sameKind !== "boolean") return c.json({ error: "sameKind must be true or false" }, 400);
-      if (body.sameKind) store.setKv("engine-switch-same-kind", "1");
-      else store.deleteKv("engine-switch-same-kind");
-      return c.json({ ok: true, sameKind: body.sameKind });
     });
     api.delete("/api/providers/:id", (c) => {
       const res = removeEngineAccount(c.req.param("id"));

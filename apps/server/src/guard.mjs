@@ -220,7 +220,7 @@ export function controlVerdict(name, args = {}) {
   const a = args || {};
   if (name === "mcp_server_add") return { approve: tr("افزودن سرور MCP به این نصب") };
   if (name === "incident_source_set") return { approve: tr("تغییر منبع داده/هشدار (آدرس و کلیدش)") };
-  if (name === "engine_manage" && ["add", "update", "signin", "remove", "settings"].includes(a.action)) return { approve: tr("تغییر موتورهای هوش مصنوعی ({action})", { action: a.action }) };
+  if (name === "engine_manage" && ["add", "update", "signin", "remove"].includes(a.action)) return { approve: tr("تغییر موتورهای هوش مصنوعی ({action})", { action: a.action }) };
   if (name === "connection_manage" && ["update", "add_bot", "remove", "set_proxy"].includes(a.action)) return { approve: tr("تغییر اتصال‌های پیام‌رسان/پروکسی ({action})", { action: a.action }) };
   if (name === "app_settings_set" && a.config && typeof a.config === "object" && Object.keys(a.config).length) return { approve: tr("تغییر تنظیمات برنامه: {keys}", { keys: Object.keys(a.config).slice(0, 6).join(tr("، ")) }) };
   return null;

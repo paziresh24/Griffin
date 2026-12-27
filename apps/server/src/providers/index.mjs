@@ -104,7 +104,8 @@ const FACTORY = {
 /** One provider object per engine account: accounts = [{ id, apiKey, baseUrl, model, reasoningEffort, endpoint, securityProfile }]. */
 export function createProviders({ accounts = [], builtinTools, demoSdk = null, dataDir = "" } = {}) {
   if (demoSdk) {
-    return Object.fromEntries(PROVIDER_IDS.map((id) => [id, demoProvider(id, demoSdk)]));
+    const byId = new Map(accounts.map((a) => [a.id, a]));
+    return Object.fromEntries(PROVIDER_IDS.map((id) => [id, demoProvider(id, demoSdk, byId.get(id))]));
   }
   const ctx = { dataDir };
   return Object.fromEntries(
@@ -114,13 +115,13 @@ export function createProviders({ accounts = [], builtinTools, demoSdk = null, d
   );
 }
 
-function demoProvider(id, demoSdk) {
+function demoProvider(id, demoSdk, account = null) {
   const kind = kindOf(id);
   return {
     id,
     kind,
     securityProfile: securityProfileOf({ id, kind }),
-    defaultModel: kind === PROVIDER_CLAUDE ? "sonnet" : kind === PROVIDER_OPENCODE ? "big-pickle" : "auto",
+    defaultModel: account?.model || (kind === PROVIDER_CLAUDE ? "sonnet" : kind === PROVIDER_OPENCODE ? "big-pickle" : "auto"),
     listModels: async () =>
       kind === PROVIDER_CLAUDE ? claudeModelList().map((m) => ({ ...m, provider: id })) : [{ id: "demo", name: "Demo", provider: id }],
     health: async () => ({ ok: true, status: 200, ms: 1 }),

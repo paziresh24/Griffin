@@ -208,49 +208,101 @@ export function fallbackQuestion(to, resetsAt, now = Date.now(), doneCount = 0) 
 export const saidYes = (selected, to) => Array.isArray(selected) && inEither((lang) => goLabel(to, lang), selected[0]);
 export const saidWait = (selected) => Array.isArray(selected) && inEither(waitIn, selected[0]);
 
-// Which candidate runs (index.mjs routeModel). auto: the first usable one (enabled, keyed, not at
-// its plan limit), so a limit moves the chat by itself. ask: a limited account is NOT skipped —
-// the chat stays on its own engine (and hits the limit again, which asks again) until the owner
-// says yes on the card, which pins the chat to the engine he chose.
-// broken(id): the account's login was refused — no waiting brings it back, so even ask mode moves on.
-export function pickRoute(list, { usable, enabled, keyed = () => true, ask = false, kindOf = (id) => id, sameGroup = null, broken = () => false, pinnedModel = null, equivalent = null, moveOn = false }) {
+// Big step down (owner 2026-12-27): when a fallback jumps to a much weaker model (e.g. Opus → DeepSeek Flash),
+// the run proceeds in ask mode and one card asks to approve normal permissions for it or wait.
+export const STEPDOWN_CARD_KIND = "step-down";
+export const STEPDOWN_OFFERS_KEY = "stepdown-offers";
+export const stepDownApproveLabel = (toName, lang) => tr("تأیید و ادامه با {name}", { name: toName }, lang);
+export const stepDownWaitLabel = (fromModel, lang) => tr("صبر تا برگشت {model}", { model: fromModel }, lang);
+
+export function stepDownQuestion({ fromName, fromModel, toName, resetsAt = 0, now = Date.now() }) {
+  const until = resetsAt && resetsAt > now ? tr("ساعت {time}", { ctx: "until", time: tehranAt(resetsAt, now) }) : tr("برگشت {model}", { model: fromModel });
+  return {
+    question: tr("دسترسی‌های این گفتگو فعلاً محدود شده‌اند: {from} در دسترس نیست و جایگزین خیلی ضعیف‌تر است ({to}). با دسترسی عادی با {to} ادامه بدهم یا تا {until} صبر کنم؟", { from: fromName, to: toName, until }),
+    options: [
+      {
+        label: stepDownApproveLabel(toName),
+        description: tr("دسترسی‌های عادی گفتگو تا برگشت {model} باز می‌ماند.", { model: fromModel }),
+      },
+      {
+        label: stepDownWaitLabel(fromModel),
+        description: tr("ادامهٔ مدل ضعیف‌تر متوقف می‌شود و تا برگشت {model} صبر می‌کند.", { model: fromModel }),
+      },
+    ],
+    kind: STEPDOWN_CARD_KIND,
+  };
+}
+
+export const saidStepDownApprove = (selected, offer) => Array.isArray(selected) && inEither((lang) => stepDownApproveLabel(offer.toName, lang), selected[0]);
+export const saidStepDownWait = (selected, offer) => Array.isArray(selected) && inEither((lang) => stepDownWaitLabel(offer.fromModel, lang), selected[0]);
+
+// Which candidate runs (index.mjs routeModel).
+// Switch order when a chat's engine can't serve (limit, auth, credit):
+//   (a) the same model on another usable account of the same provider (or matching pinned model);
+//   (b) else the nearest available model by score/tier (equivalentModel first, then nearest score/tier).
+export function pickRoute(list, {
+  usable,
+  enabled,
+  keyed = () => true,
+  ask = false,
+  kindOf = (id) => id,
+  sameGroup = null,
+  broken = () => false,
+  pinnedModel = null,
+  homeProvider = null,
+  equivalent = null,
+  compareNearest = null,
+  isStepDown = null,
+  holdStepDown = false,
+  moveOn = false,
+}) {
+  const pickNearest = (candidates, target) => {
+    if (!candidates.length) return null;
+    const idxMap = new Map(candidates.map((c, i) => [c, i]));
+    const eq = equivalent && target ? candidates.filter((c) => equivalent(c, target)) : [];
+    const pool = eq.length ? eq : candidates;
+    if (compareNearest && target) {
+      return [...pool].sort((a, b) => compareNearest(a, b, target) || idxMap.get(a) - idxMap.get(b))[0];
+    }
+    return pool[0];
+  };
+
+  const first = (homeProvider && list.find((c) => c.provider === homeProvider)) || list.find((c) => enabled(c.provider) && keyed(c.provider)) || list[0];
+  const pinnedModelId = pinnedModel || (first?.model && first.model !== "auto" ? first.model : null);
+
   if (ask) {
     const home = list.find((c) => enabled(c.provider) && keyed(c.provider));
-    // The same model on another usable account of the same pool is not a switch: taken without asking.
     if (home && !usable(home.provider, home)) {
       const alt = list.find((c) => usable(c.provider, c) && sameModelAccount(home, c, kindOf, sameGroup));
       if (alt) return alt;
-      if (broken(home.provider)) return list.find((c) => usable(c.provider, c)) || home;
+      if (broken(home.provider)) return pickNearest(list.filter((c) => usable(c.provider, c)), pinnedModelId) || home;
     }
     return home || list.find((c) => enabled(c.provider)) || list[0] || null;
   }
-  // A chat that pinned a model keeps it (owner 2026-11-28: «با اینکه مدل دیگه‌ای انتخاب شده ولی
-  // با یک مدل خیلی ضعیف‌تر کار پیش می‌ره»). Among the candidates running THAT model — its own
-  // account and its copies on the sibling accounts (keepPinnedModel) — the first usable one runs.
-  // When every one of them is at its plan limit or out of credit, still the chosen model: the
-  // account that frees soonest (rankByState put it first), so the run hits its limit and the card
-  // asks — never some account's weaker default. Another model is reached only when no account
-  // running the chosen one has anything to wait for (a refused login), or none runs it at all.
-  // `pinnedModel` is how index.mjs names the pin: the pinned account may already be filtered out of
-  // `list` as full, so it cannot always be read from the list; else the chat's own first candidate is it.
-  const first = list.find((c) => enabled(c.provider) && keyed(c.provider)) || list[0];
-  const pinnedModelId = pinnedModel || (first?.model && first.model !== "auto" ? first.model : null);
+
   const same = pinnedModelId ? list.filter((c) => c.model === pinnedModelId) : [];
+  const sameByProvider = sameGroup && first ? same.filter((c) => c.provider === first.provider || sameGroup(first.provider, c.provider)) : same;
   const waiting = same.filter((c) => enabled(c.provider) && keyed(c.provider) && !broken(c.provider));
   if (same.length && (same.some((c) => usable(c.provider, c)) || waiting.length)) {
-    const free = same.find((c) => usable(c.provider, c));
+    const free = sameByProvider.find((c) => usable(c.provider, c)) || same.find((c) => usable(c.provider, c));
     if (free) return free;
-    // Every account of the chosen model is spent (owner 2026-12-12: jobs sat for 58h on «Individual
-    // quota reached»): a free account running a model of the SAME tier (model-tier.mjs) takes the run
-    // before the chat waits for a reset. Never a weaker or a heavier model.
-    const twin = equivalent && list.find((c) => !same.includes(c) && usable(c.provider, c) && equivalent(c, pinnedModelId));
-    // moveOn (every chat but a consult): it does not wait for the reset (2026-12-22: every job pinned on a
-    // monthly plan spent for 11 more days failed, 21 of 24 runs): the next usable engine in the chat's own
-    // order runs it, and it is back on its model once that is open.
-    const next = moveOn && list.find((c) => usable(c.provider, c));
+    const otherUsable = list.filter((c) => !same.includes(c) && usable(c.provider, c));
+    const filtered = holdStepDown && isStepDown && pinnedModelId ? otherUsable.filter((c) => !isStepDown(c, pinnedModelId)) : otherUsable;
+    const twin = equivalent && pickNearest(filtered.filter((c) => equivalent(c, pinnedModelId)), pinnedModelId);
+    const next = moveOn && pickNearest(filtered, pinnedModelId);
     return twin || next || waiting[0];
   }
-  return list.find((c) => usable(c.provider, c)) || list.find((c) => enabled(c.provider)) || list[0] || null;
+  const allUsable = list.filter((c) => usable(c.provider, c));
+  if (!pinnedModelId && sameGroup && first) {
+    const samePoolUsable = allUsable.find((c) => c.provider === first.provider || sameGroup(first.provider, c.provider));
+    if (samePoolUsable) return samePoolUsable;
+  }
+  if (holdStepDown && isStepDown && pinnedModelId && first && !broken(first.provider)) {
+    const nonStepDown = allUsable.filter((c) => !isStepDown(c, pinnedModelId));
+    if (nonStepDown.length) return pickNearest(nonStepDown, pinnedModelId);
+    return list.find((c) => c.provider === first.provider) || list.find((c) => enabled(c.provider)) || first || null;
+  }
+  return pickNearest(allUsable, pinnedModelId) || list.find((c) => enabled(c.provider)) || list[0] || null;
 }
 
 // The same model on another account of the same kind, when the chat's own account (the first
@@ -285,15 +337,11 @@ export function pickFallback(list, current, { usable, nameOf, kindOf = (id) => i
   return { provider: next.provider, model: next.model, name, fromName };
 }
 
-// The automatic switch's reach (Engines page, owner 2026-11-14): the chat's first engine (home) always
-// stays; any other candidate stays only when its account takes part in the switch (auto) and, with
-// sameKind, when it is of home's kind. Nothing to compare without a home: the list as it is.
-// keep(c): a candidate that stays even when «same kind only» is on — a model of the same score as the chat's
-// own (model-tier.mjs): that is the stricter promise (owner 2026-12-16: every colleague's chat died on
-// «You've hit your 5-hour limit» because the only other Claude login was broken and «same kind» closed the rest).
-export function scopeSwitch(list, { home, auto, kind, sameKind, keep = () => false }) {
+// The automatic switch's reach (Engines page): the chat's first engine (home) always stays; any
+// other candidate stays only when its account takes part in the switch (auto).
+export function scopeSwitch(list, { home, auto }) {
   if (!home) return list;
-  return list.filter((c) => c.provider === home.provider || (auto(c.provider) && (!sameKind || kind(c.provider) === kind(home.provider) || keep(c))));
+  return list.filter((c) => c.provider === home.provider || auto(c.provider));
 }
 
 export function soonestFutureReset(times, { errorResetAt = null, now = Date.now() } = {}) {

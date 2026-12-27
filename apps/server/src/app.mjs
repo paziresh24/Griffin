@@ -104,7 +104,7 @@ const runningCommit = () => (bootCommit === undefined ? (bootCommit = readBuildC
 // compactedTurns): all but Claude Code (its own compaction) and Cursor (its SDK takes no seed).
 const griffinCompacts = (engine) => Boolean(engine) && engine !== "claude" && engine !== "cursor";
 
-export function createApp({ store, runner, heldToDefaults = () => false, modelUnavailable = () => false, concurrentAdvice = () => null, describeSearch = null, timelines = createTimelineCache({ store }), usageReads = usageAnswers(store), chatHits = (query, options) => store.searchChatHits(query, options), isValidRepo = () => false, defaultRepo = () => null, folderSwitch = null, asks, models = async () => [], usage = async () => ({ providers: [] }), contextWindowOf = () => null, contextPartsOf = () => null, compactAtOf = () => null, extraRoutes, auth, version = "dev", uploadsDir = join(tmpdir(), `griffin-uploads-${process.pid}`), movedHosts = [], publicUrl = "", onNoteRun = null, sideChat = () => true, privateShare = () => false, guestTelegram = null, onGuestActivity = null, nextStepReturns = () => false, enterKey = () => "enter", searchMessages = () => false, iconVersion = () => "", buildCommit = runningCommit(), sessionRecheckMs = 60_000, updates = null, previews = null, mentionNote = () => "", repoDirOf = null, memberSpaces = null, onModeChosen = () => {}, onClientError = () => {}, engineName = (id) => id, watchdog = null }) {
+export function createApp({ store, runner, heldToDefaults = () => false, modelUnavailable = () => false, concurrentAdvice = () => null, describeSearch = null, timelines = createTimelineCache({ store }), usageReads = usageAnswers(store), chatHits = (query, options) => store.searchChatHits(query, options), isValidRepo = () => false, defaultRepo = () => null, folderSwitch = null, asks, models = async () => [], usage = async () => ({ providers: [] }), contextWindowOf = () => null, contextPartsOf = () => null, compactAtOf = () => null, extraRoutes, auth, version = "dev", uploadsDir = join(tmpdir(), `griffin-uploads-${process.pid}`), movedHosts = [], publicUrl = "", onNoteRun = null, sideChat = () => true, privateShare = () => false, guestTelegram = null, onGuestActivity = null, nextStepReturns = () => false, enterKey = () => "enter", searchMessages = () => false, iconVersion = () => "", buildCommit = runningCommit(), sessionRecheckMs = 60_000, updates = null, previews = null, mentionNote = () => "", repoDirOf = null, memberSpaces = null, onModeChosen = () => {}, onModelChanged = () => {}, onClientError = () => {}, engineName = (id) => id, watchdog = null }) {
   const app = new Hono();
   const sendingByClientId = new Map(); // "<chatId>:<clientId>" -> the send still in flight
   const uploads = createUploads(uploadsDir);
@@ -1081,6 +1081,7 @@ export function createApp({ store, runner, heldToDefaults = () => false, modelUn
       /* no-op: use PATCH /api/agents/:id */
     }
     const updated = store.updateChat(chat.id, patch);
+    if ("model" in patch && patch.model !== chat.model) onModelChanged(updated);
     if (pageGrant) {
       const name = motherInfo(store, chat.id)?.name;
       await Promise.resolve(runner.send(chat.id, { text: name ? coverageOwnerNote(name, pageGrantNote()) : pageGrantNote(), from: { kind: "owner_web" }, intent: "queue" })).catch((error) => console.error(`[chats] page grant ${chat.id}: ${error.message}`));
@@ -1550,6 +1551,7 @@ export function createApp({ store, runner, heldToDefaults = () => false, modelUn
     if (askId) {
       // A plan-limit card (PLAN_FALLBACK=ask) is the runner's own; a stale one falls through to 409.
       if (runner.answerFallback?.(chat.id, askId, selected)) return c.json({ delivered: "tool" });
+      if (runner.answerStepDown?.(chat.id, askId, selected)) return c.json({ delivered: "tool" });
       if (asks?.answer(chat.id, { answer, selected, askId, stepGrant: body.stepGrant === true })) return c.json({ delivered: "tool" });
       return c.json({ error: tr("این سؤال دیگر باز نیست"), gone: true }, 409);
     }

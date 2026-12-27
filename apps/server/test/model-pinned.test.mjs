@@ -28,9 +28,9 @@ const kind = (id) => (/^antigravity\d*$/.test(id) ? "plan-antigravity" : id);
 const sharedPlan = { kind, samePool: (a, b) => kind(a) === kind(b) };
 function route(list, stateOf) {
   const home = list[0];
-  const scoped = scopeSwitch(list, { home, auto: () => true, kind, sameKind: true });
+  const scoped = scopeSwitch(list, { home, auto: () => true });
   const ranked = rankByState(scoped, stateOf);
-  return pickRoute(ranked, { usable: (id) => stateOf(id).state === "ok", enabled: () => true, kindOf: kind });
+  return pickRoute(ranked, { usable: (id) => stateOf(id).state === "ok", enabled: () => true, kindOf: kind, sameGroup: (a, b) => kind(a) === kind(b), homeProvider: home.provider, moveOn: true });
 }
 
 test("the list as built today: a limit on the pinned account runs the NEXT ACCOUNT'S DEFAULT MODEL", () => {
@@ -58,18 +58,15 @@ test("keepPinnedModel: with every sibling limited too, the other models still co
   const out = keepPinnedModel(raw, sharedPlan);
   const down = new Set(["antigravity3", "antigravity", "antigravity2", "antigravity4"]);
   const stateOf = (id) => (down.has(id) ? limited() : ok());
-  // switchSameKind on: the other vendors are out of the switch (as before this change); with all
-  // four accounts limited the run waits on the chosen model, on the account that frees first.
-  const scoped = scopeSwitch(out, { home: out[0], auto: () => true, kind, sameKind: true });
-  assert.ok(scoped.every((c) => kind(c.provider) === "plan-antigravity"));
-  const waited = pickRoute(rankByState(scoped, stateOf), { usable: (id) => stateOf(id).state === "ok", enabled: () => true, kindOf: kind });
+  // Without moveOn (e.g. consult): waits on the chosen model on the account that frees first.
+  const scoped = scopeSwitch(out, { home: out[0], auto: () => true });
+  const waited = pickRoute(rankByState(scoped, stateOf), { usable: (id) => stateOf(id).state === "ok", enabled: () => true, kindOf: kind, sameGroup: (a, b) => kind(a) === kind(b), homeProvider: out[0].provider });
   assert.equal(waited.model, "gemini-4-hydrogen");
-  // One sibling comes back: the chosen model runs there, not a default model of another sibling.
+  // One sibling comes back: the chosen model runs there, not another vendor's default model.
   const back = (id) => (id === "antigravity4" ? ok() : limited());
-  assert.equal(pickRoute(rankByState(scoped, back), { usable: (id) => back(id).state === "ok", enabled: () => true, kindOf: kind }).model, "gemini-4-hydrogen");
-  // switchSameKind off: the next vendor's default is reached, and only after every sibling.
-  const open = scopeSwitch(out, { home: out[0], auto: () => true, kind, sameKind: false });
-  assert.equal(pickRoute(rankByState(open, stateOf), { usable: (id) => stateOf(id).state === "ok", enabled: () => true, kindOf: kind }).model, "glm-5.3-flash");
+  assert.equal(pickRoute(rankByState(scoped, back), { usable: (id) => back(id).state === "ok", enabled: () => true, kindOf: kind, sameGroup: (a, b) => kind(a) === kind(b), homeProvider: out[0].provider, moveOn: true }).model, "gemini-4-hydrogen");
+  // With every sibling limited and moveOn: the next vendor's usable model is reached, after every sibling.
+  assert.equal(pickRoute(rankByState(scoped, stateOf), { usable: (id) => stateOf(id).state === "ok", enabled: () => true, kindOf: kind, sameGroup: (a, b) => kind(a) === kind(b), homeProvider: out[0].provider, moveOn: true }).model, "glm-5.3-flash");
   const at = (m) => out.findIndex((c) => c.model === m);
   assert.ok(Math.max(at("gemini-4-hydrogen")) < Math.min(at("gemini-3.1-pro"), at("glm-5.3-flash")), "every copy of the chosen model precedes any other model");
 });

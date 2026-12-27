@@ -4,7 +4,6 @@ import { copyText as writeClipboard } from "../copy.js";
 import { AnimatePresence, motion } from "motion/react";
 import {
   AlertCircle,
-  ArrowLeftRight,
   Building2,
   Check,
   ChevronDown,
@@ -284,16 +283,6 @@ export function ProvidersSection() {
   const defaultItem = providers.find((p) => p.isDefault);
   const openWizard = () => setAddingOpen(true);
 
-  const toggleSameKind = async (sameKind) => {
-    setData((d) => ({ ...d, switchSameKind: sameKind }));
-    try {
-      await api("/api/engine-switch", { method: "PUT", body: { sameKind } });
-      await load(true);
-    } catch (e) {
-      setData((d) => ({ ...d, switchSameKind: !sameKind }));
-      toast.error(e.message);
-    }
-  };
 
   return (
     <div className="space-y-4">
@@ -337,18 +326,6 @@ export function ProvidersSection() {
           </div>
         </div>
 
-        <div className="mt-3.5 flex items-center justify-between gap-3 border-t border-border/60 pt-3">
-          <div className="flex items-start gap-2 text-xs text-muted-foreground">
-            <ArrowLeftRight className="mt-0.5 size-3.5 shrink-0" />
-            <span>{t("جابه‌جایی خودکار فقط بین حساب‌های همان نوع (مثلاً کلاد به کلاد) انجام شود")}</span>
-          </div>
-          <UiSwitch
-            checked={Boolean(data.switchSameKind)}
-            onCheckedChange={toggleSameKind}
-            label={t("فقط حساب‌های همان نوع")}
-            size="sm"
-          />
-        </div>
       </div>
 
       {on.length === 0 ? (

@@ -14,7 +14,7 @@ import { UPGRADE_TOOL, upgradeNote } from "./model-upgrade.mjs";
 import { currentLang, num, tr } from "./i18n.mjs";
 import { endedTask } from "./task-notes.mjs";
 import { rememberWindow } from "./model-window.mjs";
-import { accountMoveNote, doneTools, droppedNote, ENGINE_UNAVAILABLE, resetFromText, FALLBACK_KEY, FALLBACK_OFFERS_KEY, fallbackNote, fallbackQuestion, saidWait, saidYes, storableMessage, withLeadNote } from "./plan-fallback.mjs";
+import { accountMoveNote, doneTools, droppedNote, ENGINE_UNAVAILABLE, resetFromText, FALLBACK_KEY, FALLBACK_OFFERS_KEY, fallbackNote, fallbackQuestion, saidStepDownApprove, saidStepDownWait, saidWait, saidYes, STEPDOWN_OFFERS_KEY, stepDownQuestion, storableMessage, withLeadNote } from "./plan-fallback.mjs";
 
 // Kept messages: the owner's message whose run ended in an error before anything
 // reached them (no text, no tool) is kept in the store's kv, oldest first, until a retry gets
@@ -191,6 +191,10 @@ export function createRunner({
   // on with ({ provider, model, name, fromName }) or null. Default: never ask (auto-fallback).
   askFallback = () => false,
   fallbackFor = () => null,
+  stepDownFor = () => null,
+  syncStepDown = () => null,
+  approveStepDown = () => {},
+  waitStepDown = () => {},
   // accountHop(chat) -> { from, account } when the chat runs on another account of the same model
   // because its own is at the plan limit: automatic even in ask mode (answer quality is the same),
   // but labelled so the owner sees which account answered. null otherwise.
@@ -603,6 +607,62 @@ export function createRunner({
     if (offer) closeCard(chatId, offer, { answered: false, reason: "withdrawn" });
     return Boolean(offer);
   }
+
+  // Open «big step down» cards (restricted ask mode until approved or own model returns).
+  const stepDownOffers = () => store.getKv?.(STEPDOWN_OFFERS_KEY) || {};
+  function forgetStepDownOffer(chatId) {
+    const all = stepDownOffers();
+    const offer = all[chatId];
+    if (!offer) return null;
+    delete all[chatId];
+    if (Object.keys(all).length) store.setKv(STEPDOWN_OFFERS_KEY, all);
+    else store.deleteKv(STEPDOWN_OFFERS_KEY);
+    return offer;
+  }
+  function withdrawStepDown(chatId) {
+    const offer = forgetStepDownOffer(chatId);
+    if (offer) closeCard(chatId, offer, { answered: false, reason: "withdrawn" });
+    return Boolean(offer);
+  }
+  function offerStepDown(chatId, runId, sd) {
+    const existing = stepDownOffers()[chatId];
+    if (existing && existing.fromModel === sd.fromModel && existing.toProvider === sd.toProvider && existing.toModel === sd.toModel) return;
+    withdrawStepDown(chatId);
+    const askId = randomUUID().replace(/-/g, "").slice(0, 8);
+    const callId = `stepdown-${askId}`;
+    const args = { ...stepDownQuestion(sd), askId };
+    store.setKv(STEPDOWN_OFFERS_KEY, { ...stepDownOffers(), [chatId]: { askId, callId, runId, fromProvider: sd.fromProvider, fromModel: sd.fromModel, fromName: sd.fromName, toProvider: sd.toProvider, toModel: sd.toModel, toName: sd.toName, resetsAt: sd.resetsAt || 0, args } });
+    store.appendEvent(chatId, runId, "tool.started", { callId, name: ASK_TOOL, args });
+  }
+  function answerStepDown(chatId, askId, selected = []) {
+    const offer = stepDownOffers()[chatId];
+    if (!offer || !askId || offer.askId !== askId) return false;
+    const approve = saidStepDownApprove(selected, offer);
+    const wait = saidStepDownWait(selected, offer);
+    if (!approve && !wait) return false;
+    forgetStepDownOffer(chatId);
+    const answer = String(selected[0] || "");
+    closeCard(chatId, offer, { answered: true, answer, selected: answer ? [answer] : [] });
+    const chat = store.getChat(chatId);
+    if (!chat) return true;
+    if (approve) {
+      approveStepDown(chat, offer);
+      live(chatId);
+      return true;
+    }
+    waitStepDown(chat, offer);
+    if (active.has(chatId)) void api.cancel(chatId).catch(() => {});
+    const resetsAt = Number(offer.resetsAt) || 0;
+    if (resetsAt > Date.now() && resumable(chat) && autoContinue()) {
+      const at = resetsAt + LIMIT_RESUME_SLACK_MS;
+      store.setKv(LIMIT_RESUME_KEY, { ...limitResumes(), [chatId]: { at, tries: 0, engine: offer.fromProvider } });
+      store.appendEvent(chatId, null, "note", { text: tr("تا برگشت {model} (حدود ساعت {time}) صبر می‌کند.", { model: offer.fromModel, time: when(at) }) });
+    } else {
+      store.appendEvent(chatId, null, "note", { text: tr("تا برگشت {model} صبر می‌کند.", { model: offer.fromModel }) });
+    }
+    live(chatId);
+    return true;
+  }
   // After a yes, the note the new engine reads before the first message it runs (an older kept
   // message, the stopped one, or the boot queue's): { note, provider }. Kept messages store the
   // owner's text only, so a retry elsewhere (back on the old engine) never carries a stale note.
@@ -700,8 +760,11 @@ export function createRunner({
 
   // Archived by any path (the page, the idle sweep, Telegram's mother/manager): the card closes now.
   store.bus?.on?.("chats", (change) => {
-    if (change?.type !== "updated" || !change.chatId || !offers()[change.chatId]) return;
-    if (store.getChat(change.chatId)?.archived) withdrawFallback(change.chatId);
+    if (change?.type !== "updated" || !change.chatId) return;
+    if (store.getChat(change.chatId)?.archived) {
+      if (offers()[change.chatId]) withdrawFallback(change.chatId);
+      if (stepDownOffers()[change.chatId]) withdrawStepDown(change.chatId);
+    }
   });
 
   // Boot: a card whose chat is gone, archived or no longer asks is closed; the others stay open.
@@ -709,6 +772,12 @@ export function createRunner({
     const chat = store.getChat(chatId);
     if (chat && !chat.archived && askFallback(chat)) continue;
     forgetOffer(chatId);
+    if (chat) closeCard(chatId, offer, { answered: false, reason: "withdrawn" });
+  }
+  for (const [chatId, offer] of Object.entries(stepDownOffers())) {
+    const chat = store.getChat(chatId);
+    if (chat && !chat.archived && stepDownFor(chat)?.restricted) continue;
+    forgetStepDownOffer(chatId);
     if (chat) closeCard(chatId, offer, { answered: false, reason: "withdrawn" });
   }
   const limitResumes = () => store.getKv?.(LIMIT_RESUME_KEY) || {};
@@ -883,14 +952,17 @@ export function createRunner({
   // permission card nobody there can answer.
   const sdkMode = (chat) => {
     const root = chat?.parent_chat_id ? rootCallerOf(store, chat) : chat?.caller;
-    return colleagueCaller(root) ? "agent" : chat?.mode || "agent";
+    if (colleagueCaller(root)) return "agent";
+    if (chat?.mode === "plan") return "plan";
+    if (stepDownFor(chat)?.restricted) return "ask";
+    return chat?.mode || "agent";
   };
   // A colleague chain's full access (colleague-access.mjs) is part of it: his yes, or its end, makes
   // every chat of that chain (also a sub-chat made before it) start its next turn with new tools.
   const grantLive = (chat) => fullAccessLive(store, chat.parent_chat_id ? store.rootChatId?.(chat.id) || chat.id : chat.id);
   // The mode itself, not «agent or auto»: «خودکار» (auto) runs without asking (ownerBypass in index.mjs), so
   // an agent made under «agent» kept asking after the switch, and one made under «auto» kept not asking.
-  const placement = (chat) => `${store.getChat(store.rootChatId?.(chat.id) || chat.id)?.mode || "agent"}|${genv("CLAUDE_HOST", "off")}|${chat.mode || "agent"}|${chat.repo || ""}|${Boolean(shellHeld(chat))}|${grantLive(chat)}`;
+  const placement = (chat) => `${store.getChat(store.rootChatId?.(chat.id) || chat.id)?.mode || "agent"}|${genv("CLAUDE_HOST", "off")}|${chat.mode || "agent"}|${chat.repo || ""}|${Boolean(shellHeld(chat))}|${Boolean(stepDownFor(chat)?.restricted)}|${grantLive(chat)}`;
   // The account that made a session: a session id must never be resumed under another account or engine
   // (e.g. handing Claude's session UUID to Antigravity ACP or vice versa threw «No conversation found with session ID»).
   const SESSION_OWNER = (chatId) => `session-owner:${chatId}`;
@@ -1504,9 +1576,11 @@ export function createRunner({
       log.error?.(`[runner] move note ${chatId}: ${noteError.message}`);
     }
     if (movedLine) store.appendEvent(chatId, null, "note", { text: movedLine });
+    const sd = syncStepDown(store.getChat(chatId) || chat);
+    const liveChat = store.getChat(chatId) || chat;
     store.appendEvent(chatId, runId, "run.started", {
       model: label.model,
-      mode: chat.mode,
+      mode: liveChat.mode,
       provider: label.provider,
       ...(label.effort ? { effort: label.effort } : {}),
       ...(keptId ? { retry: true } : {}),
@@ -1516,6 +1590,7 @@ export function createRunner({
       ...(limitMove ? { limitMove: true } : {}),
       ...(hopNow ? { movedFrom: { from: String(hopNow.from || ""), account: String(hopNow.account || "") } } : fallbackLabel(chatId, label.provider)),
     });
+    if (sd?.restricted) offerStepDown(chatId, runId, sd);
     execute(chatId, entry, message);
     return runId;
   }
@@ -1965,6 +2040,11 @@ export function createRunner({
       return offers()[chatId]?.askId || null;
     },
     withdrawFallback,
+    answerStepDown,
+    openStepDownCard(chatId) {
+      return stepDownOffers()[chatId]?.askId || null;
+    },
+    withdrawStepDown,
 
     // The suggested next message for the chat's composer, or null.
     suggestion(chatId) {

@@ -34,6 +34,9 @@ export function modelTier(id) {
 export const SCORE_BELOW = 3;
 export const SCORE_ABOVE = 10;
 export const SCORE_BAND = SCORE_BELOW;
+// Stepping down this many Intelligence Index points (or dropping to light tier when scores are absent)
+// restricts permissions until the owner approves the weaker model or the own model returns.
+export const BIG_DROP_SCORE = 15;
 // An engine's own model alias («syn:large:vision» = «Synthetic large (Kimi K3.1 Pro)») resolves through
 // its catalog label to the real model before the table is asked (index.mjs sets the labeler).
 let labeler = () => null;
@@ -204,4 +207,71 @@ export function equivalentTwins(list, { lists = () => [], allowed = () => true, 
     if (equivalentModel(home.model, c.model, effort) || c === home) at = i + 1;
   });
   return [...list.slice(0, at), ...twins, ...list.slice(at)];
+}
+
+// Compare scores consistently: when one model lacks the requested effort (e.g. a headline-only model vs
+// one with per-effort rows), compare headline scores so an effort mismatch never invents a fake gap.
+function comparableScores(a, b, effort = null) {
+  const ra = resolveScore(a, effort);
+  const rb = resolveScore(b, effort);
+  if (ra.score === null || rb.score === null) return { sp: null, sc: null };
+  if (ra.resolvedEffort === "fixed" || rb.resolvedEffort === "fixed" || (effort && ra.resolvedEffort !== rb.resolvedEffort)) {
+    return { sp: scoreOf(a, null), sc: scoreOf(b, null) };
+  }
+  return { sp: ra.score, sc: rb.score };
+}
+
+export function modelDistance(fromModel, toModel, effort = null) {
+  const heavy = isHeavyModel(toModel) && !isHeavyModel(fromModel) ? 1 : 0;
+  const eq = equivalentModel(fromModel, toModel, effort) ? 0 : 1;
+  const { sp, sc } = comparableScores(fromModel, toModel, effort);
+  if (sp !== null && sc !== null) return { heavy, eq, kind: 0, gap: Math.abs(sc - sp), weaker: sc < sp ? 1 : 0 };
+  const tp = modelTier(fromModel);
+  const tc = modelTier(toModel);
+  if (tp !== null && tc !== null) return { heavy, eq, kind: 1, gap: Math.abs(tc - tp), weaker: tc < tp ? 1 : 0 };
+  return { heavy, eq: 1, kind: 2, gap: Infinity, weaker: 1 };
+}
+
+export const compareModelDistance = (a, b) =>
+  (a.heavy - b.heavy) || (a.eq - b.eq) || (a.kind - b.kind) || (a.gap - b.gap) || (a.weaker - b.weaker);
+
+export function isBigStepDown(fromModel, toModel, effort = null) {
+  if (!fromModel || !toModel || fromModel === "auto" || toModel === "auto") return false;
+  if (bare(fromModel) === bare(toModel)) return false;
+  if (equivalentModel(fromModel, toModel, effort)) return false;
+  const { sp, sc } = comparableScores(fromModel, toModel, effort);
+  if (sp !== null && sc !== null) return sp - sc >= BIG_DROP_SCORE;
+  const tp = modelTier(fromModel);
+  const tc = modelTier(toModel);
+  if (tp !== null && tc !== null) return tp - tc >= 2 || (tp >= 2 && tc === 1);
+  return false;
+}
+
+// For every account that carries neither `home`'s model nor an equivalent one, offer its nearest
+// catalog model right before its default so a fallback never drops to a weak default when a stronger
+// model sits on the same account.
+export function nearestTwins(list, { lists = () => [], allowed = () => true, active = () => true, effort = null } = {}) {
+  const homeIdx = list.findIndex((c) => active(c.provider) && c.model && c.model !== "auto");
+  const home = list[homeIdx >= 0 ? homeIdx : 0];
+  if (!home || !home.model || home.model === "auto" || (scoreOf(home.model) === null && modelTier(home.model) === null)) return list;
+  const out = [];
+  const seen = new Set();
+  for (const c of list) {
+    if (!seen.has(c.provider) && c.provider !== home.provider && !equivalentModel(home.model, c.model, effort)) {
+      seen.add(c.provider);
+      const hasBetter = list.some((o) => o.provider === c.provider && (o.model === home.model || equivalentModel(home.model, o.model, effort)));
+      if (!hasBetter) {
+        const curDist = modelDistance(home.model, c.model, effort);
+        const picks = (lists(c.provider) || [])
+          .map((m) => (typeof m === "string" ? m : m?.id))
+          .filter((m) => m && m !== c.model && allowed(c.provider, m) && (!isHeavyModel(m) || isHeavyModel(home.model)))
+          .map((m) => ({ m, d: modelDistance(home.model, m, effort) }))
+          .filter(({ d }) => compareModelDistance(d, curDist) < 0)
+          .sort((a, b) => compareModelDistance(a.d, b.d));
+        if (picks[0]) out.push({ ...c, model: picks[0].m, effort: c.effort || home.effort });
+      }
+    }
+    out.push(c);
+  }
+  return out;
 }

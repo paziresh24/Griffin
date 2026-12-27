@@ -4,7 +4,7 @@ import { askLink } from "../ask.js";
 import { api, useRoute } from "../api.js";
 import { holdReload } from "../new-version.js";
 import { answerKey, useTouchPrimary } from "../touch.js";
-import { isFallbackCard } from "../fallback.js";
+import { isFallbackCard, isStepDownCard } from "../fallback.js";
 import { locale, num, t, isRtl } from "../i18n.js";
 
 // Card for the agent's ask_owner tool. While the tool call waits, the owner answers here and the
@@ -15,7 +15,9 @@ export function AskCard({ args = {}, result, isError, status, chatId: chatIdProp
   const routeChat = useRoute();
   const chatId = chatIdProp || routeChat;
   const options = Array.isArray(args.options) ? args.options.filter((o) => o?.label) : [];
-  const waiting = status?.type === "running" || result === undefined;
+  const stepDownCard = isStepDownCard(args);
+  const stepDownClosed = Boolean(result?.answered || result?.duplicate || (result && !result.cancelled));
+  const waiting = stepDownCard ? !stepDownClosed : (status?.type === "running" || result === undefined);
   const askId = askIdProp || (waiting ? args.askId || null : null);
   const answered = result?.answered ? result : null;
   const [selected, setSelected] = useState([]);
@@ -57,9 +59,10 @@ export function AskCard({ args = {}, result, isError, status, chatId: chatIdProp
   const toggle = (label) =>
     setSelected((current) => (current.includes(label) ? current.filter((l) => l !== label) : [...current, label]));
 
-  // A plan-limit card: options only, and a closed one is not clickable (isFallbackCard).
+  // A plan-limit or step-down card: options only, and a closed one is not clickable.
   const planCard = isFallbackCard(args);
-  const closed = Boolean(answered) || sent || (planCard && !waiting);
+  const optionsOnly = planCard || stepDownCard;
+  const closed = Boolean(answered) || sent || (optionsOnly && !waiting);
   const done = planCard && Array.isArray(args.done) ? args.done : [];
   return (
     <div className={`g-ask-card g-box my-2 rounded-lg border bg-card ${waiting && !closed ? (step ? "is-waiting border-warn/60" : "is-waiting border-primary/60") : ""}`}>
@@ -100,8 +103,8 @@ export function AskCard({ args = {}, result, isError, status, chatId: chatIdProp
           <Check className="g-ask-done size-4 shrink-0 text-ok" />
           {answered.answer}
         </p>
-      ) : planCard && !waiting && !sent ? (
-        <p className="px-3 pb-2.5 pt-1.5 text-sm text-muted-foreground">{t("این سؤال بسته شد؛ مدل عوض نشد.")}</p>
+      ) : optionsOnly && !waiting && !sent ? (
+        <p className="px-3 pb-2.5 pt-1.5 text-sm text-muted-foreground">{stepDownCard ? t("مدل اصلی برگشت یا مسیر عوض شد؛ این سؤال بسته شد.") : t("این سؤال بسته شد؛ مدل عوض نشد.")}</p>
       ) : sent ? (
         <p className="px-3 pb-2.5 pt-1.5 text-sm text-muted-foreground">
           {sent === "gone"
@@ -160,7 +163,7 @@ export function AskCard({ args = {}, result, isError, status, chatId: chatIdProp
                 : t("می‌توانی چند گزینه انتخاب کنی؛ بعد دکمهٔ ارسال را بزن.")}
             </p>
           ) : null}
-          {planCard ? null : <form
+          {optionsOnly ? null : <form
             className="flex items-end gap-2"
             onSubmit={(event) => {
               event.preventDefault();

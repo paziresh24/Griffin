@@ -176,5 +176,14 @@
   "💰 جمع کل از صبح: {tokens} توکن": "💰 Total since this morning: {tokens} tokens",
   "سلام وقت بخیر. از این به بعد گزارش مصرف اکانت Claude گروه شما، با سهم هر نفر و باز شدن لیمیت‌ها، هر چند ساعت از بات گریفین برایتان می‌آید. فقط یک بار این لینک را باز کنید و Start را بزنید:\n{link}\n\n— {name}": "Hello. From now on, your group's Claude account usage report, with each person's share and when the limits reopen, will come from the Griffin bot every few hours. Just open this link once and press Start:\n{link}\n\n— {name}",
   "💳 مصرف اکانت‌های Claude": "💳 Claude account usage",
-  "صبر کن": "Wait"
+  "صبر کن": "Wait",
+  "تأیید و ادامه با {name}": "Approve and continue with {name}",
+  "صبر تا برگشت {model}": "Wait for {model}",
+  "برگشت {model}": "{model} to return",
+  "دسترسی‌های این گفتگو فعلاً محدود شده‌اند: {from} در دسترس نیست و جایگزین خیلی ضعیف‌تر است ({to}). با دسترسی عادی با {to} ادامه بدهم یا تا {until} صبر کنم؟": "Permissions in this chat are currently restricted: {from} is unavailable and the fallback is much weaker ({to}). Continue with {to} using normal permissions, or wait until {until}?",
+  "دسترسی‌های عادی گفتگو تا برگشت {model} باز می‌ماند.": "Normal chat permissions stay open until {model} is back.",
+  "ادامهٔ مدل ضعیف‌تر متوقف می‌شود و تا برگشت {model} صبر می‌کند.": "Stops the weaker model and waits until {model} is back.",
+  "مدل اصلی ({from}) در دسترس نیست و جایگزین ضعیف‌تر ({to}) انتخاب شده است؛ تا تأیید شما یا برگشت مدل اصلی، دسترسی‌ها در حالت «دستی» محدودند.": "The primary model ({from}) is unavailable and a weaker fallback ({to}) is selected; permissions are restricted to ask mode until you approve or the primary model returns.",
+  "تا برگشت {model} (حدود ساعت {time}) صبر می‌کند.": "Waiting until {model} returns (around {time}).",
+  "تا برگشت {model} صبر می‌کند.": "Waiting until {model} returns."
 }

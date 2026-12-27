@@ -213,7 +213,6 @@ function isAdminRoute(method, path) {
 // the owner-only switches below, never the secrets vault, the owner's Telegram or the team's admins.
 function isInstallSettingsRoute(method, path) {
   if (/^\/api\/providers(\/|$)/.test(path)) return true;
-  if (path === "/api/engine-switch" && method === "PUT") return true;
   if (/^\/api\/doctor\/engine\/[^/]+$/.test(path) && method === "GET") return true;
   if ((path === "/api/usage" || path === "/api/usage/tokens") && method === "GET") return true;
   if (path === "/api/config" && (method === "GET" || method === "PATCH")) return true;
