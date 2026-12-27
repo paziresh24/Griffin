@@ -261,7 +261,7 @@ export const stopAllAppServers = () => {
 
 // ---------------------------------------------------------------- sign-in (official device code)
 
-export function createCodexCliAuth({ dataDir = "", binary = "", egressOf = () => null, spawnImpl, env = process.env, now = () => Date.now(), onConnected = () => {} } = {}) {
+export function createCodexCliAuth({ dataDir = "", binary = "", egressOf = () => null, spawnImpl, env = process.env, now = () => Date.now(), onConnected = () => {}, fetchImpl = fetch } = {}) {
   const flows = new Map(); // id -> { status, userCode, verificationUrl, loginId, error, off, expiresAt }
   const serverOf = (id) => appServerFor(id, { bin: resolveCodexBinary({ customBin: binary, env }), egress: egressOf(id), spawnImpl, env: { ...env, ...(dataDir ? { GRIFFIN_DATA: dataDir } : {}) } });
 
@@ -300,12 +300,19 @@ export function createCodexCliAuth({ dataDir = "", binary = "", egressOf = () =>
   };
 
   return {
-    async start(id) {
+    // method "browser": for a workspace whose admin turned device codes off. codex listens for the
+    // redirect on 127.0.0.1:1455 inside this host; the owner's browser can't reach it, so they paste the
+    // failed page's address and submit() hands it to codex here.
+    async start(id, _plan, { method } = {}) {
       this.cancel(id);
       const server = serverOf(id);
-      const r = await server.request("account/login/start", { type: "chatgptDeviceCode" });
-      if (!r?.userCode || !r?.verificationUrl) throw new Error(tr("codex کد ورود نداد"));
-      const flow = { plan: "codex", status: "pending", userCode: String(r.userCode), verificationUrl: String(r.verificationUrl), loginId: r.loginId, expiresAt: now() + 15 * 60_000, off: null };
+      const browser = method === "browser";
+      const r = await server.request("account/login/start", { type: browser ? "chatgpt" : "chatgptDeviceCode" });
+      if (browser ? !r?.authUrl : !r?.userCode || !r?.verificationUrl) throw new Error(tr("codex کد ورود نداد"));
+      const base = { plan: "codex", status: "pending", loginId: r.loginId, expiresAt: now() + 15 * 60_000, off: null };
+      const flow = browser
+        ? { ...base, url: String(r.authUrl), needsCodePaste: true, callback: new URL(r.authUrl).searchParams.get("redirect_uri") || "http://127.0.0.1:1455/auth/callback" }
+        : { ...base, userCode: String(r.userCode), verificationUrl: String(r.verificationUrl) };
       flow.off = server.onNotification((m) => {
         if (m.method !== "account/login/completed" || (m.params?.loginId && m.params.loginId !== flow.loginId)) return;
         finish(id, flow, m.params?.success ? { status: "ready" } : { status: "failed", error: String(m.params?.error || tr("ورود انجام نشد")) });
@@ -317,12 +324,27 @@ export function createCodexCliAuth({ dataDir = "", binary = "", egressOf = () =>
       const flow = flows.get(id);
       if (!flow) return { status: "idle" };
       if (flow.status === "pending" && now() >= flow.expiresAt) finish(id, flow, { status: "failed", error: tr("مهلت ۱۵ دقیقه‌ای کد تمام شد؛ دوباره شروع کنید.") });
-      return { plan: "codex", status: flow.status, userCode: flow.userCode, verificationUrl: flow.verificationUrl, ...(flow.error ? { error: flow.error } : {}), expiresAt: flow.expiresAt };
+      const how = flow.url ? { url: flow.url, needsCodePaste: true } : { userCode: flow.userCode, verificationUrl: flow.verificationUrl };
+      return { plan: "codex", status: flow.status, ...how, ...(flow.error ? { error: flow.error } : {}), expiresAt: flow.expiresAt };
     },
     identity,
     refreshIdentity,
-    async submit() {
-      throw new Error(tr("ورود کدکس با کد دستگاه است؛ کدی برای ثبت نیست."));
+    async submit(id, input) {
+      const flow = flows.get(id);
+      if (!flow?.url || flow.status !== "pending") throw new Error(tr("ورود کدکس با کد دستگاه است؛ کدی برای ثبت نیست."));
+      const raw = String(input || "").trim();
+      const query = new URLSearchParams(raw.includes("?") ? raw.slice(raw.indexOf("?") + 1) : raw);
+      if (!query.get("code")) throw new Error(tr("در متنی که گذاشتید کدی پیدا نشد؛ کل آدرس صفحهٔ برگشت (http://127.0.0.1:1455/...) را بگذارید."));
+      let res;
+      try {
+        res = await fetchImpl(`${flow.callback}?${query}`, { redirect: "manual", signal: AbortSignal.timeout(30_000) });
+      } catch (e) {
+        throw new Error(tr("کدکس جواب ورود را نگرفت ({reason})؛ «شروع دوباره» را بزنید.", { reason: String(e?.message || e).slice(0, 120) }));
+      }
+      // codex answers the callback with its success page or a redirect to it; anything else is its own error text.
+      if (res.status >= 400) throw new Error(tr("ورود کامل نشد ({reason})؛ «شروع دوباره» را بزنید.", { reason: (await res.text().catch(() => "")).slice(0, 120) || res.status }));
+      for (let i = 0; i < 50 && flow.status === "pending"; i++) await new Promise((r) => setTimeout(r, 100));
+      return this.status(id);
     },
     async logout(id) {
       await serverOf(id).request("account/logout", {}).catch(() => {});

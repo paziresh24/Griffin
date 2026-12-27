@@ -69,6 +69,36 @@ test("codex device sign-in: code shown, polled until OpenAI issues it, grant sav
   assert.match(exchange.body, /code_verifier=cv/);
 });
 
+test("codex browser sign-in: paste the return address, PKCE exchange, wrong state refused", async () => {
+  const secrets = memSecrets();
+  const calls = [];
+  const fetchImpl = async (url, init) => {
+    calls.push({ url, body: init.body });
+    if (url.endsWith("/oauth/token")) {
+      const exp = Math.floor(Date.now() / 1000) + 3600;
+      return json(200, { access_token: jwt({ exp }), refresh_token: "rt", id_token: jwt({ email: "me@x.io", "https://api.openai.com/auth": { chatgpt_account_id: "acc", chatgpt_plan_type: "team" } }) });
+    }
+    throw new Error(`unexpected ${url}`);
+  };
+  const auth = createSubscriptionAuth({ secrets, fetchImpl });
+  const flow = await auth.start("openai-codex", "codex", { method: "browser" });
+  assert.equal(flow.needsCodePaste, true);
+  const u = new URL(flow.url);
+  assert.equal(u.origin + u.pathname, "https://auth.openai.com/oauth/authorize");
+  assert.equal(u.searchParams.get("redirect_uri"), "http://127.0.0.1:1455/auth/callback");
+  assert.equal(u.searchParams.get("code_challenge_method"), "S256");
+  assert.equal(calls.length, 0, "no device code is asked for");
+  await assert.rejects(auth.submit("openai-codex", "http://127.0.0.1:1455/auth/callback?code=ac_abcdefghij&state=other"), /ورود دیگری/);
+  const done = await auth.submit("openai-codex", `http://127.0.0.1:1455/auth/callback?code=ac_abcdefghij&scope=openid&state=${u.searchParams.get("state")}`);
+  assert.equal(done.status, "ready");
+  const grant = parseGrant(secrets.get("engine/openai-codex"));
+  assert.equal(grant.plan, "codex");
+  assert.equal(grant.accountId, "acc");
+  assert.match(calls[0].body, /redirect_uri=http%3A%2F%2F127.0.0.1%3A1455%2Fauth%2Fcallback/);
+  assert.match(calls[0].body, /code=ac_abcdefghij/);
+  assert.match(calls[0].body, /code_verifier=/);
+});
+
 test("antigravity: paste the localhost address, project resolved, wrong state refused", async () => {
   const secrets = memSecrets();
   const fetchImpl = async (url) => {

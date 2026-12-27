@@ -177,6 +177,25 @@ describe("codex-cli sign-in (device code)", () => {
     assert.equal(connected, id);
     assert.equal((await auth.refreshIdentity(id)).email, "a@b.c");
   });
+
+  it("browser sign-in: the pasted return address is handed to codex's own callback", async () => {
+    const id = idOf("openai-t5b");
+    const hits = [];
+    const fetchImpl = async (url) => {
+      hits.push(url);
+      return { status: url.includes("state=s1") ? 200 : 400, text: async () => "State mismatch" };
+    };
+    const auth = createCodexCliAuth({ dataDir, spawnImpl: spawnWith({ FAKE_CALLBACK: "http://127.0.0.1:1455/auth/callback" }), env, fetchImpl });
+    const started = await auth.start(id, "codex", { method: "browser" });
+    assert.equal(started.needsCodePaste, true);
+    assert.match(started.url, /^https:\/\/auth\.openai\.com\/oauth\/authorize/);
+    assert.equal(started.userCode, undefined);
+    await assert.rejects(auth.submit(id, "no code here"), /کدی پیدا نشد/);
+    await assert.rejects(auth.submit(id, "http://127.0.0.1:1455/auth/callback?code=c1&state=other"), /State mismatch/);
+    await auth.submit(id, "http://127.0.0.1:1455/auth/callback?code=c1&scope=openid&state=s1");
+    assert.equal(hits.at(-1), "http://127.0.0.1:1455/auth/callback?code=c1&scope=openid&state=s1");
+    auth.cancel(id);
+  });
 });
 
 describe("codex-cli key account (a site that allows only Codex)", () => {
