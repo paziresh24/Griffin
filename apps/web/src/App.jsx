@@ -819,7 +819,7 @@ export default function App() {
       {browserRoute ? (
         <BrowserPanel key={browserRoute} chatId={browserRoute} exists standalone onClose={() => navigate(browserRoute)} />
       ) : page === "setup" ? (
-        <RouteBoundary resetKey="setup"><Suspense fallback={<PageLoading />}><SetupPage onClose={() => navigate(null)} theme={theme} onTheme={setTheme} /></Suspense></RouteBoundary>
+        <RouteBoundary resetKey="setup"><Suspense fallback={window.location.hash.startsWith("#/setup/first") ? <div className="g-stage h-dvh flex-1" aria-busy="true" /> : <PageLoading />}><SetupPage onClose={() => navigate(null)} theme={theme} onTheme={setTheme} /></Suspense></RouteBoundary>
       ) : page === "settings" && !nova ? (
         <RouteBoundary resetKey="settings"><Suspense fallback={<PageLoading />}><SettingsPage onBack={() => navigate(null)} onSection={setSettingsSection} theme={theme} onTheme={setTheme} /></Suspense></RouteBoundary>
       ) : (
