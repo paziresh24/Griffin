@@ -143,5 +143,8 @@
   "مدل دیگر": "Different model",
   "سقف {pool} پر تا {time}": "{pool} quota full until {time}",
   "Claude و GPT": "Claude and GPT",
-  "مصرف سهمیه (پرترین پنجره)": "Quota used (fullest window)"
+  "مصرف سهمیه (پرترین پنجره)": "Quota used (fullest window)",
+  "مدل {name}، حساب {account}": "Model {name}, account {account}",
+  "حساب اجرا": "Running account",
+  "برای جابه‌جایی، یک مدل روی {account} انتخاب کنید.": "To switch, choose a model on {account}."
 }

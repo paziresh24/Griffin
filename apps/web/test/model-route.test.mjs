@@ -109,3 +109,10 @@ test("model picker uses OrbitGlyph, groups «همه» by capability with heavy m
   assert.match(controls, /bg-card p-2\.5 text-xs text-card-foreground shadow-xl/, "hover card uses theme-native dark/light surface");
   assert.match(controls, /EFFORT_SHORT_EN = \{ low: "Low", medium: "Medium", high: "High", xhigh: "Xhigh", max: "Max" \}/, "effort chips: Claude's English words in both languages (owner 2026-12-21)");
 });
+
+test("an account click keeps the current model when available and exposes the running account", () => {
+  assert.match(controls, /m\.provider === id && m\.id === curId && !m\.off && usable\(id, m\)/);
+  assert.match(controls, /if \(sameModel && model !== [^\n]+\)\s*\{\s*pick\(/);
+  assert.match(controls, /activeAccount = accountName\(route\?\.run\?\.provider \|\| current/);
+  assert.match(controls, /t\("حساب اجرا"\)/);
+});

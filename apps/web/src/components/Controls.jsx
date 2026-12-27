@@ -618,6 +618,8 @@ export function ModelPicker({ model, onChange, agent = "griffin", compact = fals
   const name = model ? nameOf(pinnedAccount, pinnedId) : labels && runs.model ? nameOf(runs.provider, runs.model) : t("خودکار");
   const actualName = otherModel && route?.run?.model ? nameOf(route.run.provider, route.run.model) : null;
   const chipName = actualName && actualName !== name ? `${name} → ${actualName}` : name;
+  const activeAccount = accountName(route?.run?.provider || current, accounts, models);
+  const chipLabel = t("مدل {name}، حساب {account}", { name: chipName, account: activeAccount });
   const infoOf = (id) => accounts.find((a) => a.id === id);
   const ready = (id) => {
     const info = infoOf(id);
@@ -901,6 +903,11 @@ export function ModelPicker({ model, onChange, agent = "griffin", compact = fals
             className={rowStyle}
             onClick={() => {
               if (!can) return;
+              const sameModel = curId && models.find((m) => m.provider === id && m.id === curId && !m.off && usable(id, m));
+              if (sameModel && model !== `${id}:${sameModel.id}`) {
+                pick(`${id}:${sameModel.id}`);
+                return;
+              }
               setPicked((p) => ({ ...p, [browseFamily.key]: id }));
               setAcctOpen(false);
             }}
@@ -930,6 +937,13 @@ export function ModelPicker({ model, onChange, agent = "griffin", compact = fals
   ));
   const menuBody = (
     <div ref={menuRef} className="flex min-h-0 flex-1 flex-col">
+      <div className="flex min-w-0 items-center gap-1 px-3 pt-2 text-xs text-muted-foreground">
+        <span className="shrink-0">{t("حساب اجرا")}</span>
+        <b dir="ltr" className="truncate font-medium text-foreground" title={activeAccount}>{activeAccount}</b>
+      </div>
+      {picked[browseFamily.key] === browse && browse !== curProvider && !acctOpen ? (
+        <p className="px-3 pt-1.5 text-xs text-muted-foreground">{t("برای جابه‌جایی، یک مدل روی {account} انتخاب کنید.", { account: browseName })}</p>
+      ) : null}
       {moved ? (() => {
         // One line: what runs now and whether it is the same tier; account, scores and the reason in the tooltip (owner 2026-12-21: «خیلی متنیه»).
         const runScore = scoreFor(route.run.provider, route.run.model);
@@ -1064,13 +1078,14 @@ export function ModelPicker({ model, onChange, agent = "griffin", compact = fals
       <>
         <span className="inline-flex min-w-0 shrink-0">{<button onClick={() => onOpenChange(true)}
           type="button"
-          aria-label={t("مدل: {name}", { name })}
+          aria-label={chipLabel}
           title={`${name} · ${accountName(current, accounts, models)}${isBroken(current) ? t(" — کلید این موتور رد شده") : ""}${moved ? t(" — اجرا: {model} روی {account}{why}", { model: route.run.model, account: accountName(route.run.provider, accounts, models), why: route.why ? ` (${route.why})` : "" }) : ""}`}
           className={`g-text-btn press inline-flex min-w-0 shrink-0 items-center gap-1 text-muted-foreground transition-colors hover:text-foreground data-[state=open]:text-foreground h-8 ${otherModel ? "max-w-60" : "max-w-48"} px-1.5 text-xs`}
         >
           {isBroken(current) ? <BadKeyDot /> : null}
           {otherModel ? <span aria-hidden className="inline-block size-1.5 shrink-0 rounded-full bg-amber-500" /> : null}
           {!data || !agentData ? <span className="inline-block h-3 w-16 animate-pulse rounded bg-muted" aria-hidden /> : <SwapText text={chipName} className={model || otherModel ? "ltr" : ""} />}
+          {data && agentData ? <span dir="ltr" className="max-w-20 shrink-0 truncate border-s ps-1 text-[10px] text-muted-foreground" title={activeAccount}>{activeAccount}</span> : null}
         </button>}</span>
         <NovaSheet open={open} onOpenChange={onOpenChange} title={t("انتخاب مدل")}>
           <div className="g-nova-model-sheet">
@@ -1086,13 +1101,14 @@ export function ModelPicker({ model, onChange, agent = "griffin", compact = fals
       <Popover.Trigger asChild>
         <button
           type="button"
-          aria-label={t("مدل: {name}", { name: chipName })}
+          aria-label={chipLabel}
           title={`${name} · ${accountName(current, accounts, models)}${isBroken(current) ? t(" — کلید این موتور رد شده") : ""}${moved ? t(" — اجرا: {model} روی {account}{why}", { model: route.run.model, account: accountName(route.run.provider, accounts, models), why: route.why ? ` (${route.why})` : "" }) : ""}`}
           className={`g-text-btn press inline-flex min-w-0 shrink-0 items-center gap-1 text-muted-foreground transition-colors hover:text-foreground data-[state=open]:text-foreground h-8 ${otherModel ? "max-w-60" : "max-w-48"} px-1.5 text-xs`}
         >
           {isBroken(current) ? <BadKeyDot /> : null}
           {otherModel ? <span aria-hidden className="inline-block size-1.5 shrink-0 rounded-full bg-amber-500" /> : null}
           {!data || !agentData ? <span className="inline-block h-3 w-16 animate-pulse rounded bg-muted" aria-hidden /> : <SwapText text={chipName} className={model || otherModel ? "ltr" : ""} />}
+          {data && agentData ? <span dir="ltr" className="max-w-20 shrink-0 truncate border-s ps-1 text-[10px] text-muted-foreground" title={activeAccount}>{activeAccount}</span> : null}
         </button>
       </Popover.Trigger>
       <Popover.Portal>
