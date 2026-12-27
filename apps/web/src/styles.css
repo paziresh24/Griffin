@@ -4085,15 +4085,26 @@ html[data-look] .g-repo-top:has([data-state="open"]) {
 .g-stage-picker .overflow-y-auto { mask-image: linear-gradient(to top, transparent, black 1.5rem); }
 .g-stage-logo { width: clamp(6.5rem, 19dvh, 11rem); aspect-ratio: 1; }
 @media (max-width: 639px) { .g-stage-logo { width: clamp(5.5rem, 14dvh, 8rem); } }
-/* The 3D logo: a tile of stacked layers; 1cqw is 1% of its box, so the depth scales with the size. */
-.g-logo-3d { display: grid; place-items: center; perspective: 44rem; container-type: inline-size; }
-.g-logo-3d > div { position: relative; width: 80%; aspect-ratio: 1; transform-style: preserve-3d; will-change: transform; }
-.g-logo-3d > div > * { position: absolute; inset: 0; width: 100%; height: 100%; border-radius: 23.4%; }
-.g-logo-3d span { background: color-mix(in oklab, var(--tile-ink) 32%, var(--tile)); }
-.g-logo-3d span:first-child { box-shadow: 0 1.25rem 2.5rem -0.5rem color-mix(in oklab, black 45%, transparent); }
-.g-logo-3d b { background: linear-gradient(135deg, color-mix(in oklab, var(--tile-ink) 16%, var(--tile)), var(--tile)); }
-.g-logo-3d i { border: 1px solid color-mix(in oklab, var(--tile-ink) 40%, transparent); }
-.g-logo-shade { filter: blur(1px); }
+/* The stage's logo (StageLogo.jsx): the outer box leans to the pointer, the parts move inside it. */
+.g-mark { perspective: 60rem; animation: g-mark-in 0.6s cubic-bezier(0.22, 1, 0.36, 1); }
+.g-mark > div { width: 100%; height: 100%; transform: rotateX(calc(var(--lean-y, 0) * -6deg)) rotateY(calc(var(--lean-x, 0) * 8deg)); transition: transform 0.5s ease-out; }
+.g-mark svg { width: 100%; height: 100%; overflow: visible; }
+.g-mark img { width: 84%; margin: 8%; aspect-ratio: 1; border-radius: 23.4%; box-shadow: 0 1.25rem 2.5rem -0.75rem color-mix(in oklab, black 45%, transparent); }
+.g-mark-halo, .g-mark-turn { transform-origin: 32px 32px; }
+.g-mark-halo { animation: g-mark-breathe 5s ease-in-out infinite; }
+.g-mark-turn { animation: g-mark-turn 60s linear infinite; }
+.g-mark-pulse { stroke-dasharray: 3 40; opacity: 0; animation: g-mark-pulse 3.6s cubic-bezier(0.45, 0, 0.3, 1) infinite; }
+@keyframes g-mark-in { from { opacity: 0; scale: 0.85; } }
+@keyframes g-mark-breathe { 50% { transform: scale(1.14); opacity: 0.65; } }
+@keyframes g-mark-turn { to { transform: rotate(360deg); } }
+@keyframes g-mark-pulse {
+  0% { stroke-dashoffset: 3; opacity: 0; }
+  15%, 55% { opacity: 1; }
+  70%, 100% { stroke-dashoffset: -14; opacity: 0; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .g-mark, .g-mark-halo, .g-mark-turn, .g-mark-pulse { animation: none; }
+}
 /* The list scrolls inside its card where the stage fits the window; a phone scrolls the page. */
 @media (min-width: 640px) and (min-height: 700px) {
   .g-stage-picker { height: clamp(19rem, calc(100dvh - 19dvh - 16.5rem), 36rem); }
