@@ -1,5 +1,14 @@
 {
   "{name} در حال آپدیت یا ری‌استارت است": "{name} is updating or restarting",
   "معمولاً کمتر از یک دقیقه طول می‌کشد. گفتگوها و پیام‌هایتان سر جایشان می‌مانند؛ این صفحه خودش برمی‌گردد.": "This usually takes less than a minute. Your chats and messages stay where they are; this page comes back by itself.",
-  "وضعیت سرور و دلیلش را ببینید": "See the server's status and why"
+  "وضعیت سرور و دلیلش را ببینید": "See the server's status and why",
+  "{name} در حال به‌روزرسانی است": "{name} is updating",
+  "{name} در حال راه‌اندازی دوباره است": "{name} is restarting",
+  "میزبان {name} به‌تازگی راه‌اندازی شده است": "The {name} host recently restarted",
+  "فضای ذخیره‌سازی سرور پر است": "Server storage is full",
+  "پاسخ سرور کند است": "The server is responding slowly",
+  "سرویس {name} به بررسی سلامت پاسخ نمی‌دهد": "{name} is not responding to health checks",
+  "اتصال به {name} برقرار نیست": "Cannot connect to {name}",
+  "علت هنوز مشخص نیست. صفحه اتصال را دوباره بررسی می‌کند.": "The cause is still unknown. This page will check the connection again.",
+  "پس از برقراری اتصال، صفحه خودکار برمی‌گردد.": "This page will return automatically when the connection is restored."
 }

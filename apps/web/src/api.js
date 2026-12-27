@@ -448,7 +448,9 @@ if (typeof window !== "undefined") {
     if (kind !== "providers" && kind !== "settings" && kind !== "all") return;
     for (const path of [...polled.keys()]) {
       if (path.startsWith("/api/models?provider=all") || path === "/api/providers" || path === "/api/agents") {
-        askPolled(path).catch(() => {});
+        const pending = polledEntry(path).asking;
+        if (pending) pending.catch(() => {}).then(() => askPolled(path)).catch(() => {});
+        else askPolled(path).catch(() => {});
       }
     }
   });

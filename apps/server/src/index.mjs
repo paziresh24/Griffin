@@ -4876,10 +4876,27 @@ function modelsOf(id) {
   if (fresh) return Promise.resolve(modelCache.byProvider[id]);
   if (modelFetches.has(id)) return modelFetches.get(id);
   const gen = modelCacheGen;
+  const config = providerConfig(id);
+  let baseUrl;
+  try {
+    const url = new URL(config.baseUrl || claudeEndpoint(id)?.baseUrl || (id === PROVIDER_OPENAI ? genv("OPENAI_BASE_URL", "") : ""));
+    baseUrl = url.origin;
+  } catch {
+    // First-party accounts may not need a configured base URL.
+  }
+  const engine = {
+    kind: kindOf(id),
+    plan: planAccount(id)?.id,
+    acpAgent: config.acpAgent,
+    endpoint: claudeEndpoint(id)?.id,
+    preset: config.preset || openaiPresetOf(id, config)?.id,
+    baseUrl,
+  };
   const tag = (m) => ({
     ...m,
     provider: id,
     accountName: engineLabel(id),
+    engine,
     // Antigravity: the quota pool this model draws from (agy-quota.mjs), so the picker reads that pool's limit.
     ...(planAccount(id)?.id === "antigravity" ? { pool: agyFamilyOf(m.id) } : {}),
     ...(modelSwitchedOff(id, m.id) ? { off: true } : {}),

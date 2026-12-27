@@ -1853,7 +1853,7 @@ function Composer({ agentLabel, variant = "dock", mode = "agent", model = "", ag
   const barEnd = (
     <>
       {flags.fastChip ? <FastToggle /> : null}
-      <ComposerUsage chatId={chatId} running={running} provider={runAccount || null} model={model} bar={Boolean(flags.composerStats)} />
+      <ComposerUsage chatId={chatId} running={running} provider={runAccount || null} routedProvider={(running && activeRun?.provider) || route?.run?.provider || null} model={model} bar={Boolean(flags.composerStats)} />
     </>
   );
   const fastInMenu = flags.fastChip ? null : <FastSwitch />;

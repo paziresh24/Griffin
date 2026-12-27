@@ -406,8 +406,11 @@ export function ProvidersSection() {
         onClose={() => setAddingOpen(false)}
         data={data}
         onAdded={async (createdId) => {
+          if (createdId) window.dispatchEvent(new CustomEvent("griffin:settings-changed", { detail: { kind: "providers" } }));
           await load(true);
-          if (createdId) toast.success(t("موتور جدید به فهرست اضافه شد"));
+          if (createdId) {
+            toast.success(t("موتور جدید به فهرست اضافه شد"));
+          }
         }}
       />
     </div>

@@ -35,3 +35,14 @@ export function onInstalling(fn) {
   listeners.add(fn);
   return () => listeners.delete(fn);
 }
+
+/** A status-sidecar state is useful only while its probes are current. */
+export function outageState(summary, offline, now = Date.now()) {
+  if (offline) return "offline";
+  if (!Number.isFinite(summary?.checkedAt) || Math.abs(now - summary.checkedAt) > 60_000) return "unknown";
+  const { state, notes } = summary;
+  if (state === "updating" || state === "restarting" || state === "rebooted") return state;
+  if (state === "disk-full" || notes?.some((note) => note.key === "disk-full")) return "disk-full";
+  if (state === "down" || state === "slow") return state;
+  return "unknown";
+}

@@ -8,7 +8,7 @@ import { Command } from "cmdk";
 import { AnimatePresence, animate, motion, useMotionValue, useReducedMotion } from "motion/react";
 import { ArrowRightLeft, Check, ChevronDown, Search, ChevronLeft, ChevronRight, ChevronsUpDown, CircleHelp, FilePen, Hand, Infinity as InfinityIcon, Layers, List, ListTree, Moon, Plus, Sparkles, Sun, Bot } from "lucide-react";
 import { toast } from "sonner";
-import { api, peekPolled, refreshPolled, usePolling } from "../api.js";
+import { api, refreshPolled, usePolling } from "../api.js";
 import { useFlag, useLook } from "../ui-prefs.js";
 import { NovaSheet, useIsMobile } from "./NovaSheet.jsx";
 import { agentMeta, PROVIDER_META } from "../brand.js";
@@ -337,19 +337,6 @@ export function AgentPicker({ agent, onChange, onAdd = null, locked = false, cla
   );
 }
 
-// Engine accounts (label, on/off, key, limit) for the model menu. GET /api/providers probes every
-// account, so it is read only when a menu opens, at most once a minute per page.
-// Shared with the Engines page (api.js): asked for at the app's start, and again at once when an engine changes.
-let accountsCache = { at: 0, promise: null };
-function loadAccounts() {
-  const kept = peekPolled("/api/providers");
-  if (kept?.providers && Date.now() - accountsCache.at <= 60_000) return Promise.resolve(kept.providers);
-  if (!accountsCache.promise || Date.now() - accountsCache.at > 60_000) {
-    accountsCache = { at: Date.now(), promise: refreshPolled("/api/providers").then((d) => d?.providers || []).catch(() => kept?.providers || []) };
-  }
-  return accountsCache.promise;
-}
-if (typeof window !== "undefined") window.addEventListener("griffin:settings-changed", () => { accountsCache = { at: 0, promise: null }; });
 const KIND_NAME = { cursor: "Cursor", claude: "Claude", openai: "OpenAI-compatible" };
 const kindOfAccount = (id) => String(id || "").split("-")[0];
 // The server's name for the account (its label or login email, before «@»); before the accounts load,
@@ -576,7 +563,7 @@ export function ModelPicker({ model, onChange, agent = "griffin", compact = fals
   const ceiling = data?.scoreCeiling || 65;
   const [open, setOpen] = useState(false);
   const [view, setView] = useState({ kind: "models", account: null });
-  const [accounts, setAccounts] = useState(() => peekPolled("/api/providers")?.providers || []);
+  const accounts = usePolling("/api/providers", 60_000)?.providers || [];
   const [showOlder, setShowOlder] = useState(false);
   const menuRef = useRef(null);
   const listRef = useRef(null);
@@ -641,7 +628,9 @@ export function ModelPicker({ model, onChange, agent = "griffin", compact = fals
   const usable = (id, m = null) => ready(id) && !isBroken(id) && !limitedNow(infoOf(id), m);
   const families = [];
   for (const id of [...new Set([...accounts.map((a) => a.id), ...models.map((m) => m.provider)])]) {
-    const key = familyOf(infoOf(id), id);
+    const info = infoOf(id) || models.find((m) => m.provider === id)?.engine;
+    if (!info) continue;
+    const key = familyOf(info, id);
     let f = families.find((x) => x.key === key);
     if (!f) families.push((f = { key, ids: [] }));
     f.ids.push(id);
@@ -757,10 +746,6 @@ export function ModelPicker({ model, onChange, agent = "griffin", compact = fals
     window.location.hash = "#/settings/providers";
   };
 
-  useEffect(() => {
-    loadAccounts().then((list) => list.length && setAccounts(list));
-  }, []);
-
   const onOpenChange = (next) => {
     setOpen(next);
     setTip(null);
@@ -769,7 +754,6 @@ export function ModelPicker({ model, onChange, agent = "griffin", compact = fals
       setShowOlder(false);
       setAcctOpen(false);
       setFilter("");
-      loadAccounts().then(setAccounts);
     }
   };
   const pick = (id) => {
@@ -1166,10 +1150,7 @@ export function EffortPicker({ effort = "", model = "", agent = "griffin", onCha
   // «پیشنهادی» is the model's own default (Claude Code's per-model catalog, via /api/models), not one
   // fixed level; with no pinned model, the one the agent or the engine would use.
   const models = usePolling("/api/models?provider=all", 10 * 60_000)?.models || [];
-  const [accounts, setAccounts] = useState([]);
-  useEffect(() => {
-    loadAccounts().then(setAccounts);
-  }, []);
+  const accounts = usePolling("/api/providers", 60_000)?.providers || [];
   if (!account || kind === "cursor") return null;
   const pinnedId = String(model || "").includes(":") ? model.split(/:(.*)/s)[1] : "";
   const modelId = pinnedId || (runs.provider === account ? runs.model : "") || accounts.find((a) => a.id === account)?.defaultModel || "";
