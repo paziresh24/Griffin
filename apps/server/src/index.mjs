@@ -6254,7 +6254,8 @@ const app = createApp({
       const id = planOr404(c);
       if (!id) return noPlan(c);
       try {
-        return c.json(await signin(id).start(id, planAccount(id).id));
+        const body = await c.req.json().catch(() => ({}));
+        return c.json(await signin(id).start(id, planAccount(id).id, { method: body?.method === "browser" ? "browser" : "" }));
       } catch (error) {
         return c.json({ error: tr("صفحهٔ ورود باز نشد ({reason})؛ چند ثانیه بعد دوباره بزنید.", { reason: String(error?.message || error).slice(0, 200) }) }, 502);
       }

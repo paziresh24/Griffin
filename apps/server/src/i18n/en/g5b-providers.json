@@ -113,5 +113,8 @@
   "نام پوشهٔ ریپو معتبر نیست": "The repository folder name isn't valid",
   "«{folder}» از قبل هست": "\"{folder}\" already exists",
   "کلون نشد: {error}": "Clone failed: {error}",
-  "سرور Google درخواست مدل را وسط کار رد کرد و دو بار ادامه دادن هم جواب نداد؛ «ادامه بده» بفرستید. ({detail})": "Google's server dropped the model request mid-task, and continuing twice did not help; send \"continue\". ({detail})"
+  "سرور Google درخواست مدل را وسط کار رد کرد و دو بار ادامه دادن هم جواب نداد؛ «ادامه بده» بفرستید. ({detail})": "Google's server dropped the model request mid-task, and continuing twice did not help; send \"continue\". ({detail})",
+  "در متنی که گذاشتید کدی پیدا نشد؛ کل آدرس صفحهٔ برگشت (http://127.0.0.1:1455/...) را بگذارید.": "No code found in what you pasted; paste the whole address of the return page (http://127.0.0.1:1455/...).",
+  "کدکس جواب ورود را نگرفت ({reason})؛ «شروع دوباره» را بزنید.": "Codex did not take the sign-in answer ({reason}); press “Start again”.",
+  "ورود کامل نشد ({reason})؛ «شروع دوباره» را بزنید.": "Sign-in did not finish ({reason}); press “Start again”."
 }

@@ -31,6 +31,9 @@ import {
 const CODEX_ISSUER = "https://auth.openai.com";
 const CODEX_CLIENT_ID = "app_EMoamEEZ73f0CkXaXp7hrann";
 const CODEX_DEVICE_REDIRECT = `${CODEX_ISSUER}/deviceauth/callback`;
+// Browser sign-in, for workspaces whose admin turned device codes off: the same redirect the codex CLI registers.
+// Nothing listens there on the owner's computer, so the page fails to load and they paste its address back.
+const CODEX_BROWSER_REDIRECT = "http://127.0.0.1:1455/auth/callback";
 export const CODEX_BASE_URL = "https://chatgpt.com/backend-api/codex";
 
 // Google's "installed app" client of the Antigravity IDE; installed-app secrets are not secret by design.
@@ -358,6 +361,58 @@ export function createSubscriptionAuth({
     return publicFlow(flow);
   }
 
+  function codexBrowserStart(id) {
+    const verifier = b64url(crypto.randomBytes(32));
+    const state = b64url(crypto.randomBytes(16));
+    const url = new URL(`${CODEX_ISSUER}/oauth/authorize`);
+    for (const [k, v] of Object.entries({
+      response_type: "code",
+      client_id: CODEX_CLIENT_ID,
+      redirect_uri: CODEX_BROWSER_REDIRECT,
+      scope: "openid profile email offline_access",
+      code_challenge: b64url(crypto.createHash("sha256").update(verifier).digest()),
+      code_challenge_method: "S256",
+      id_token_add_organizations: "true",
+      codex_cli_simplified_flow: "true",
+      state,
+      originator: "codex_cli_rs",
+    })) url.searchParams.set(k, v);
+    const flow = { plan: "codex", method: "browser", status: "pending", url: url.toString(), verifier, state, needsCodePaste: true, expiresAt: now() + 15 * 60_000 };
+    flows.set(id, flow);
+    return publicFlow(flow);
+  }
+
+  async function codexBrowserSubmit(id, flow, input) {
+    if (now() >= flow.expiresAt) {
+      flows.delete(id);
+      throw new Error(tr("مهلت ورود تمام شد؛ دوباره شروع کنید."));
+    }
+    const got = pastedCode(input);
+    if (!got) throw new Error(tr("در متنی که گذاشتید کدی پیدا نشد؛ کل آدرس صفحهٔ برگشت (http://127.0.0.1:1455/...) را بگذارید."));
+    if (got.state && got.state !== flow.state) throw new Error(tr("این آدرس مال ورود دیگری است؛ «شروع دوباره» را بزنید و از همان صفحهٔ تازه وارد شوید."));
+    const tokens = await postFor(id, `${CODEX_ISSUER}/oauth/token`, {
+      form: { grant_type: "authorization_code", code: got.code, redirect_uri: CODEX_BROWSER_REDIRECT, client_id: CODEX_CLIENT_ID, code_verifier: flow.verifier },
+    });
+    if (!tokens.ok || !tokens.body?.access_token || !tokens.body?.refresh_token) throw new Error(httpError("token", tokens).message);
+    if (flows.get(id) !== flow) throw new Error(tr("ورودی در جریان نیست؛ دکمهٔ ورود را دوباره بزنید."));
+    codexSave(id, flow, tokens.body);
+    return publicFlow(flow);
+  }
+
+  function codexSave(id, flow, body) {
+    const who = codexIdentity(body.id_token);
+    finish(id, flow, {
+      plan: "codex",
+      access: body.access_token,
+      refresh: body.refresh_token,
+      idToken: body.id_token || "",
+      expires: expiryOf(body),
+      accountId: who.accountId,
+      email: who.email,
+      planType: who.planType,
+    });
+  }
+
   async function codexPoll(id, flow) {
     if (flows.get(id) !== flow || flow.status !== "pending") return;
     if (now() >= flow.expiresAt) return fail(flow, tr("مهلت ۱۵ دقیقه‌ای کد تمام شد؛ دوباره شروع کنید."));
@@ -373,18 +428,8 @@ export function createSubscriptionAuth({
       form: { grant_type: "authorization_code", code: r.body.authorization_code, redirect_uri: CODEX_DEVICE_REDIRECT, client_id: CODEX_CLIENT_ID, code_verifier: r.body.code_verifier },
     });
     if (!tokens.ok || !tokens.body?.access_token || !tokens.body?.refresh_token) return fail(flow, httpError("token", tokens).message);
-    const who = codexIdentity(tokens.body.id_token);
     if (flows.get(id) !== flow) return;
-    finish(id, flow, {
-      plan: "codex",
-      access: tokens.body.access_token,
-      refresh: tokens.body.refresh_token,
-      idToken: tokens.body.id_token || "",
-      expires: expiryOf(tokens.body),
-      accountId: who.accountId,
-      email: who.email,
-      planType: who.planType,
-    });
+    codexSave(id, flow, tokens.body);
   }
 
   // ---- Google Cloud Code OAuth (Antigravity Direct & Gemini CLI Direct) ----
@@ -1711,9 +1756,9 @@ export function createSubscriptionAuth({
   }
 
   return {
-    async start(id, plan) {
+    async start(id, plan, { method } = {}) {
       this.cancel(id);
-      if (plan === "codex") return codexStart(id);
+      if (plan === "codex") return method === "browser" ? codexBrowserStart(id) : codexStart(id);
       if (plan === "antigravity" || plan === "antigravity-oauth" || plan === "gemini-cli") return googleCloudStart(id, plan);
       if (plan === "mimo") return mimoStart(id);
       if (plan === "copilot") return copilotStart(id);
@@ -1736,6 +1781,7 @@ export function createSubscriptionAuth({
       if (flow.plan === "antigravity" || flow.plan === "antigravity-oauth" || flow.plan === "gemini-cli") {
         return googleCloudSubmit(id, flow, input);
       }
+      if (flow.plan === "codex" && flow.method === "browser") return codexBrowserSubmit(id, flow, input);
       if (flow.plan === "trae" || flow.plan === "trae-cn") {
         const params = parseCallbackQuery(input);
         if (!params || (!params.get("userJwt") && !params.get("refreshToken") && !params.get("error"))) {

@@ -315,5 +315,10 @@
   "سطح دسترسی: {level}": "Security profile: {level}",
   "آیکون را دوباره بگیر": "Fetch the icon again",
   "آیکون تازه شد": "Icon updated",
-  "سایت این موتور آیکونی نداد": "The engine's site gave no icon"
+  "سایت این موتور آیکونی نداد": "The engine's site gave no icon",
+  "ورود با مرورگر": "Sign in with browser",
+  "OpenAI گفت ورود با کد دستگاه بسته است؟": "OpenAI says device code sign-in is off?",
+  "با مرورگر وارد شوید": "Sign in with the browser",
+  "وارد حساب ChatGPT شوید؛ در پایان صفحه‌ای باز نمی‌شود و این طبیعی است": "Sign in to ChatGPT; the last page won't load, which is expected",
+  "ورود با مرورگر برای حساب‌هایی است که ادمین workspace ورود با کد دستگاه را بسته است.": "Browser sign-in is for accounts whose workspace admin turned device code sign-in off."
 }

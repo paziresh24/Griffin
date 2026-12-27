@@ -1702,6 +1702,12 @@ const PLAN_COPY = {
     enter: t("وارد حساب ChatGPT شوید و این کد دستگاه را وارد کنید"),
     hint: t("اگر OpenAI گفت ورود با کد دستگاه بسته است: در ChatGPT به Settings ← Security بروید و «Device code authorization for Codex» را روشن کنید."),
   },
+  "codex-browser": {
+    button: t("ورود با حساب ChatGPT"),
+    open: t("صفحهٔ ورود OpenAI را باز کنید"),
+    enter: t("وارد حساب ChatGPT شوید؛ در پایان صفحه‌ای باز نمی‌شود و این طبیعی است"),
+    hint: t("ورود با مرورگر برای حساب‌هایی است که ادمین workspace ورود با کد دستگاه را بسته است."),
+  },
   antigravity: {
     button: t("ورود با حساب Google (باینری رسمی agy)"),
     open: t("صفحهٔ ورود Google را باز کنید"),
@@ -1824,9 +1830,9 @@ function TransportToggle({ provider, onDone }) {
 const PASTE_PLANS = new Set(["antigravity", "antigravity-oauth", "gemini-cli", "google-ultra", "trae", "trae-cn"]);
 
 export function PlanSignin({ id, plan, signedIn = false, onDone }) {
-  const copy = PLAN_COPY[plan] || PLAN_COPY.codex;
   const [target, setTarget] = useState(null);
   const [flow, setFlow] = useState(null);
+  const copy = (flow?.url && plan === "codex" ? PLAN_COPY["codex-browser"] : PLAN_COPY[plan]) || PLAN_COPY.codex;
   const [code, setCode] = useState("");
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState("");
@@ -1855,12 +1861,12 @@ export function PlanSignin({ id, plan, signedIn = false, onDone }) {
     };
   }, [plan, target, flow?.status, flow?.qrImage]);
 
-  const start = async () => {
+  const start = async (method = "") => {
     setBusy(true);
     setProblem("");
     try {
       const account = typeof id === "function" ? await id() : id;
-      const r = await api(`/api/providers/${account}/plan-signin`, { method: "POST" });
+      const r = await api(`/api/providers/${account}/plan-signin`, { method: "POST", body: method ? { method } : {} });
       setTarget(account);
       setFlow(r);
       setCode("");
@@ -1917,9 +1923,12 @@ export function PlanSignin({ id, plan, signedIn = false, onDone }) {
               <Button size="sm" variant="ghost" icon={RotateCcw} onClick={restart}>{t("شروع دوباره")}</Button>
             </div>
           ) : (
-            <Button variant="primary" busy={busy} onClick={start}>
-              {busy ? null : <EngineLogo id={engineLogoId({ plan }) || plan} className="size-4" bare />} {copy.button}
-            </Button>
+            <div className="flex flex-wrap items-center gap-2">
+              <Button variant="primary" busy={busy} onClick={() => start()}>
+                {busy ? null : <EngineLogo id={engineLogoId({ plan }) || plan} className="size-4" bare />} {copy.button}
+              </Button>
+              {plan === "codex" ? <Button variant="ghost" size="sm" disabled={busy} onClick={() => start("browser")}>{t("ورود با مرورگر")}</Button> : null}
+            </div>
           )}
         </SigninStep>
         <SigninStep n={2} title={copy.enter} active={started}>
@@ -1928,6 +1937,12 @@ export function PlanSignin({ id, plan, signedIn = false, onDone }) {
               <span dir="ltr" className="rounded-lg border bg-muted/40 px-3 py-1.5 font-mono text-base font-semibold tracking-widest">{flow.userCode}</span>
               <Button size="sm" icon={Copy} onClick={() => copyText(flow.userCode, t("کد کپی شد"))}>{t("کپی کد")}</Button>
             </div>
+          ) : null}
+          {plan === "codex" && flow?.userCode ? (
+            <p className="text-xs leading-6 text-muted-foreground">
+              {t("OpenAI گفت ورود با کد دستگاه بسته است؟")}{" "}
+              <button type="button" className="font-medium text-primary underline-offset-4 hover:underline" disabled={busy} onClick={() => start("browser")}>{t("با مرورگر وارد شوید")}</button>
+            </p>
           ) : null}
           {flow?.qrImage ? (
             <div className="flex flex-col items-start gap-2">
