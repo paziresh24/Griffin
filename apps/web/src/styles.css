@@ -4083,12 +4083,17 @@ html[data-look] .g-repo-top:has([data-state="open"]) {
 /* What scrolls fades out above the button instead of being cut by a bar. */
 .g-stage-scroll,
 .g-stage-picker .overflow-y-auto { mask-image: linear-gradient(to top, transparent, black 1.5rem); }
-.g-stage-logo { width: clamp(6.5rem, 19dvh, 11rem); aspect-ratio: 68 / 72; }
+.g-stage-logo { width: clamp(6.5rem, 19dvh, 11rem); aspect-ratio: 1; }
 @media (max-width: 639px) { .g-stage-logo { width: clamp(5.5rem, 14dvh, 8rem); } }
-.g-logo-tile { display: grid; place-items: center; perspective: 40rem; }
-.g-logo-tile > div { position: relative; width: 62%; aspect-ratio: 1; transform-style: preserve-3d; }
-.g-logo-tile > div > * { position: absolute; inset: 0; width: 100%; height: 100%; border-radius: 22%; }
-.g-logo-tile span { background: color-mix(in oklch, var(--primary) 55%, black); }
+/* The 3D logo: a tile of stacked layers; 1cqw is 1% of its box, so the depth scales with the size. */
+.g-logo-3d { display: grid; place-items: center; perspective: 44rem; container-type: inline-size; }
+.g-logo-3d > div { position: relative; width: 80%; aspect-ratio: 1; transform-style: preserve-3d; will-change: transform; }
+.g-logo-3d > div > * { position: absolute; inset: 0; width: 100%; height: 100%; border-radius: 23.4%; }
+.g-logo-3d span { background: color-mix(in oklab, var(--tile-ink) 32%, var(--tile)); }
+.g-logo-3d span:first-child { box-shadow: 0 1.25rem 2.5rem -0.5rem color-mix(in oklab, black 45%, transparent); }
+.g-logo-3d b { background: linear-gradient(135deg, color-mix(in oklab, var(--tile-ink) 16%, var(--tile)), var(--tile)); }
+.g-logo-3d i { border: 1px solid color-mix(in oklab, var(--tile-ink) 40%, transparent); }
+.g-logo-shade { filter: blur(1px); }
 /* The list scrolls inside its card where the stage fits the window; a phone scrolls the page. */
 @media (min-width: 640px) and (min-height: 700px) {
   .g-stage-picker { height: clamp(19rem, calc(100dvh - 19dvh - 16.5rem), 36rem); }

@@ -11,7 +11,7 @@ import { askConfirm } from "../dialog.jsx";
 import { lang, num, setLang, t } from "../i18n.js";
 import { EnginePicker } from "./AddEngineDrawer.jsx";
 import { Preview, reloadBrandAssets, showLive } from "./BrandPicker.jsx";
-import { Logo3D, Tile3D } from "./Logo3D.jsx";
+import { Logo3D } from "./Logo3D.jsx";
 import { TelegramStep } from "./Setup.jsx";
 
 // First run (owner 2026-12-21: «این ویزارد نباید بهتر بشه یا حذف بشه؟»): three screens, one primary
@@ -74,7 +74,7 @@ export function SetupWizard({ onClose, start = null }) {
   const [providers, setProviders] = useState(null);
   const yoursRef = useRef(null); // step 2 saves itself on «ادامه»
   const scroller = useRef(null);
-  const [logo, setLogo] = useState(null); // step 2: a logo other than the hub, drawn as it is picked
+  const [logo, setLogo] = useState(null); // step 2: { ink } or { src, ink }, the logo being picked; null = Griffin's own
 
   useEffect(() => {
     api("/api/setup").then((s) => setEngineReady(!s.needsEngine), () => setEngineReady(false));
@@ -146,7 +146,7 @@ export function SetupWizard({ onClose, start = null }) {
 
       <div ref={scroller} role="main" className="g-stage-scroll min-h-0 flex-1 overflow-y-auto">
         <div className="mx-auto flex w-full max-w-3xl flex-col items-center px-4 pb-8">
-          {logo ? <Tile3D src={logo} turn={step} className="g-stage-logo" /> : <Logo3D turn={step} className="g-stage-logo" />}
+          <Logo3D {...logo} turn={step} className="g-stage-logo" />
           <AnimatePresence mode="wait" initial={false}>
             <motion.div key={step} {...move} className="flex w-full flex-col items-center">
               <h1 className="mt-3 text-center text-2xl font-semibold tracking-tight sm:text-3xl">{meta.title}</h1>
@@ -244,8 +244,10 @@ function YoursStep({ saveRef, onLogo }) {
   const palette = findPalette(paletteId) || PALETTES[0];
   const shown = name.trim() || BRAND.name || "G";
   const logoSrc = useMemo(() => svgDataUrl(renderLogo(logoId, palette, shown)), [logoId, palette, shown]);
-  // The stage's logo is the one being picked: the hub is drawn in 3D, any other as a tile.
-  useEffect(() => { onLogo(!custom && logoId !== "hub" ? logoSrc : null); }, [custom, logoId, logoSrc, onLogo]);
+  // The stage shows the logo being picked: the hub in the palette's colours, any other as its picture.
+  useEffect(() => {
+    onLogo(custom || (logoId === "hub" && palette.id === "griffin") ? null : logoId === "hub" ? { ink: palette.ink } : { src: logoSrc, ink: palette.ink });
+  }, [custom, logoId, logoSrc, palette, onLogo]);
   const mode = document.documentElement.classList.contains("dark") ? "dark" : "light";
 
   const shuffle = () => api(`/api/setup/random-name?not=${encodeURIComponent(name)}`).then((r) => { typed.current = true; setName(r.name); setLatin(r.latin || ""); }, (e) => toast.error(e.message));

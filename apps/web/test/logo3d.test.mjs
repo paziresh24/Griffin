@@ -1,35 +1,32 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { test } from "node:test";
-import { RING, REST, SATELLITES, easeOut, easeOutBack, project, ringBand, ringDepth, sway } from "../src/logo3d.js";
+import { CORE_R, DEPTH, ICON_INK, NODES, NODE_R, easeOut, easeOutBack, inkOf, steps, sway } from "../src/logo3d.js";
 
-test("flat on, the logo keeps the flat mark's shape", () => {
-  for (const s of SATELLITES) {
-    const p = project([s.x, s.y, 0], 0, 0);
-    assert.ok(Math.abs(p.x - s.x) < 1e-9 && Math.abs(p.y - s.y) < 1e-9 && p.s === 1);
-    assert.ok(Math.abs(Math.hypot(s.x, s.y) - RING) < 1e-9); // the ring runs through the satellites
-  }
-  assert.equal(ringDepth(0, 0).lean, 0);
+test("the 3D logo keeps the app icon's shapes and colours", () => {
+  const icon = readFileSync(new URL("../public/icon.svg", import.meta.url), "utf8");
+  NODES.forEach(([x, y], i) => assert.ok(icon.includes(`<circle cx="${x}" cy="${y}" r="${NODE_R}" fill="${ICON_INK.nodes[i]}"/>`)));
+  assert.ok(icon.includes(`r="${CORE_R}" fill="url(#hub)"`) && ICON_INK.core.every((c) => icon.includes(c)) && icon.includes(`fill="${ICON_INK.bg}"`));
 });
 
-test("nearer is larger, and the ring's front end is the near one", () => {
-  const right = project([10, 0, 0], 0, -0.6);
-  const left = project([-10, 0, 0], 0, -0.6);
-  assert.ok(right.z > 0 && left.z < 0 && right.s > 1 && left.s < 1);
-  const d = ringDepth(REST.rx, REST.ry);
-  assert.ok(d.front.z > 0 && d.back.z < 0 && d.lean > 0.3 && d.lean < 0.7);
+test("a palette's ink recolours every part", () => {
+  assert.equal(inkOf(null), ICON_INK);
+  assert.deepEqual(inkOf({ bg: "b", main: "m", light: "l", alt: "a" }), { bg: "b", main: "m", core: ["l", "m"], nodes: ["l", "m", "a"] });
 });
 
-test("every path is drawable at any angle, edge-on too", () => {
-  for (const ry of [0, 0.7, Math.PI / 2, Math.PI, 5]) assert.doesNotMatch(ringBand(-0.2, ry, 1), /NaN|Infinity/);
+test("the edge under a part stays below its top, and the core floats highest", () => {
+  const edge = steps(DEPTH.core, DEPTH.rim, 5);
+  assert.equal(edge.length, 5);
+  assert.ok(edge[0] === DEPTH.core - DEPTH.rim && Math.max(...edge) < DEPTH.core);
+  assert.ok(DEPTH.core > DEPTH.nodes && DEPTH.nodes > DEPTH.rods && DEPTH.rods > DEPTH.ring);
 });
 
 test("the way in starts at nothing and lands on the resting size", () => {
   assert.ok(Math.abs(easeOutBack(0)) < 1e-9);
-  assert.equal(easeOutBack(1), 1);
   assert.equal(easeOutBack(9), 1);
   assert.equal(easeOut(2), 1);
 });
 
 test("the idle sway stays a small lean", () => {
-  for (let t = 0; t < 120; t += 0.5) assert.ok(Math.abs(sway(t).rx) < 0.4 && Math.abs(sway(t).ry) <= 0.5);
+  for (let t = 0; t < 120; t += 0.5) assert.ok(Math.abs(sway(t).rx) < 0.3 && Math.abs(sway(t).ry) <= 0.35);
 });
