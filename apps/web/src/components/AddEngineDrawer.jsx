@@ -947,9 +947,8 @@ export function EnginePicker({ data, onAdded, onClose = null, heading = true, Ti
       });
       return createdId;
     }
-    const r = await api("/api/providers", { method: "POST", body });
+    const r = await api("/api/providers", { method: "POST", body: { ...body, pendingSignin: true } });
     setCreatedId(r.id);
-    await onAdded?.(null);
     return r.id;
   };
 

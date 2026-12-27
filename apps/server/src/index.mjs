@@ -2050,9 +2050,10 @@ const isAnonymousEngine = (id) => {
 // A transport "cli" account holds no secret of ours: the vendor's binary holds the sign-in (identity() answers from its last check).
 // An ACP registry agent configured with API-key env vars (engine-acp-env/<id>) is also keyed without needing terminal login.
 const hasAcpEnv = (id) => planAccount(id)?.id === "acp" && Object.keys(acpEnvOf(id)).length > 0;
-const keyedAccount = (id) => demo || (planAccount(id)?.id === "antigravity"
+const accountHasCredentials = (id) => planAccount(id)?.id === "antigravity"
   ? Boolean(agyCli.identity(id))
-  : Boolean(providerKey(id)) || Boolean(cliSignin(id)?.identity(id)) || hasAcpEnv(id) || isAnonymousEngine(id));
+  : Boolean(providerKey(id)) || Boolean(cliSignin(id)?.identity(id)) || hasAcpEnv(id) || isAnonymousEngine(id);
+const keyedAccount = (id) => demo || accountHasCredentials(id);
 // «Is any engine connected?» has one answer, the one the Engines page shows: an enabled account with a key,
 // a CLI sign-in, ACP env or an anonymous engine. The wizard (/api/setup), the doctor and the network card ask
 // this; /api/setup counted stored keys only, so a subscription-only install was sent back to the wizard.
@@ -2695,7 +2696,25 @@ function staleWhileRevalidate(key, run, fallback, ms = 8_000) {
   return withinTime(refresh(), ms, () => fallback(new Error("timeout")));
 }
 
+const SIGNIN_DRAFT_TTL_MS = 24 * 60 * 60 * 1000;
+
 async function buildProvidersPayload({ includeModels = true } = {}) {
+  const visible = accounts().filter(({ id, removed }) => {
+    if (removed) return false;
+    const cfg = providerConfig(id);
+    const { pendingSigninAt, ...settings } = cfg;
+    if (!pendingSigninAt) return true;
+    if (accountHasCredentials(id)) {
+      store.setKv(`provider:${id}`, JSON.stringify(settings));
+      return true;
+    }
+    if (Date.now() - pendingSigninAt >= SIGNIN_DRAFT_TTL_MS) {
+      claudeSigninHolder.current?.cancel(id);
+      if (planAccount(id)) signin(id).cancel(id);
+      removeEngineAccount(id);
+    }
+    return false;
+  });
   const profiles = store.listAgentProfiles();
   // Where each agent's next chat would run, asked once and not again for every account (22 accounts:
   // over a second of the server's one thread per answer).
@@ -2708,7 +2727,7 @@ async function buildProvidersPayload({ includeModels = true } = {}) {
   // reloads on each state change, so this must be one query per account, not four.
   const riskCache = new Map();
   const list = await Promise.all(
-    accounts().filter((a) => !a.removed).map(async (account) => {
+    visible.map(async (account) => {
       const { id, kind } = account;
       const p = providers[id];
       const cfg = providerConfig(id);
@@ -6149,6 +6168,9 @@ const app = createApp({
         ...(cleanProxy ? { proxyUrl: cleanProxy } : {}),
         ...(cleanTz ? { timezone: cleanTz } : {}),
       };
+      // The drawer needs an account id before starting interactive sign-in. Its placeholder
+      // is visible only after sign-in succeeds, and expires if the browser goes away.
+      if (body.pendingSignin === true) egressCfg.pendingSigninAt = Date.now();
       const config = Object.keys(egressCfg).length ? { ...(baseConfig || {}), ...egressCfg } : baseConfig;
       const id = addAccount(kind, {
         slug: String(body.slug || acp?.id || plan?.id || claudeEp?.id || body.preset || ""),
