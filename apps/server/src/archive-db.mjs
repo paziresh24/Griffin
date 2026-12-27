@@ -34,7 +34,7 @@ const MOVES_KEY = "archive:batches"; // main kv: batches so far (the blob sweep'
 // The batch in flight (one row at most), in the main file. Made on open by the server (openStore).
 export const MOVING_SQL = "CREATE TABLE IF NOT EXISTS main.archive_moving (chat_id TEXT NOT NULL, lo INTEGER NOT NULL, hi INTEGER NOT NULL, dir TEXT NOT NULL)";
 /** The condition an archive row `alias` needs to be read: not in the range of the batch in flight. */
-export const keepArchived = (alias) => `NOT EXISTS (SELECT 1 FROM main.archive_moving m WHERE m.chat_id = ${alias}.chat_id AND ${alias}.id BETWEEN m.lo AND m.hi)`;
+export const keepArchived = (alias, id = `${alias}.id`) => `NOT EXISTS (SELECT 1 FROM main.archive_moving m WHERE m.chat_id = ${alias}.chat_id AND ${id} BETWEEN m.lo AND m.hi)`;
 /** A SELECT on each file joined: arm(schema prefix, condition for its alias). One file when not `archived`. */
 export const inBothFiles = (archived) => (arm) => (archived ? `${arm("main.", () => "1")} UNION ALL ${arm("archive.", keepArchived)}` : arm("main.", () => "1"));
 

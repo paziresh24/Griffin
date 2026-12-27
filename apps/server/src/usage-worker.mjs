@@ -1,7 +1,9 @@
-// The usage reads on a thread and a read-only connection of their own (usage-read.mjs says why).
+// The usage reads and the message search, each on a thread and a read-only connection of its own
+// (usage-read.mjs and chat-search.mjs say why).
 import { isMainThread, parentPort, Worker, workerData } from "node:worker_threads";
 import { DatabaseSync } from "node:sqlite";
 import { attachArchive, inBothFiles } from "./archive-db.mjs";
+import { chatHits } from "./chat-search.mjs";
 import { usageAnswers, usageReads } from "./usage-read.mjs";
 
 const IDLE_MS = 10 * 60_000;
@@ -11,7 +13,7 @@ const IDLE_MS = 10 * 60_000;
  * functions on the server's own connection); one that is only slow does not — that read would hold the
  * server for as long — so after `waitMs` the question fails.
  */
-export function createUsageWorker({ file, fallback, waitMs = 180_000, idleMs = IDLE_MS, log = console }) {
+export function createUsageWorker({ file, fallback, waitMs = 180_000, idleMs = IDLE_MS, log = console, kind = "usage" }) {
   let worker = null;
   let idle = null;
   let off = 0; // no new worker before this (ms), after one failed
@@ -26,11 +28,11 @@ export function createUsageWorker({ file, fallback, waitMs = 180_000, idleMs = I
     for (const { retry } of [...waiting.values()]) retry();
   }
   function start() {
-    worker = new Worker(new URL(import.meta.url), { workerData: { usageFile: file } });
+    worker = new Worker(new URL(import.meta.url), { workerData: { usageFile: file, kind } });
     worker.unref();
     worker.on("message", ({ n, value, error }) => waiting.get(n)?.settle(error, value));
     const lost = (why) => {
-      log.error?.(`[usage] worker: ${why}`);
+      log.error?.(`[${kind}] worker: ${why}`);
       off = Date.now() + 60_000;
       stop();
     };
@@ -64,7 +66,7 @@ export function createUsageWorker({ file, fallback, waitMs = 180_000, idleMs = I
       if (error) reject(new Error(error));
       else resolve(value);
     };
-    const timer = setTimeout(() => settle(`usage read: no answer in ${Math.round(waitMs / 1000)} s`), waitMs);
+    const timer = setTimeout(() => settle(`${kind} read: no answer in ${Math.round(waitMs / 1000)} s`), waitMs);
     timer.unref?.();
     waiting.set(n, { settle, retry: () => (done(), here()) });
     worker.postMessage({ n, call, args });
@@ -72,9 +74,15 @@ export function createUsageWorker({ file, fallback, waitMs = 180_000, idleMs = I
   return { ...Object.fromEntries(Object.keys(fallback).map((call) => [call, ask(call)])), stop };
 }
 
+/** { hits(query, options) } of chat-search.mjs. A worker that dies fails its questions: a search never runs on the server's thread. */
+export const createSearchWorker = (options) => createUsageWorker({ waitMs: 120_000, ...options, kind: "search", fallback: { hits() { throw new Error("search worker restarting"); } } });
+
 if (!isMainThread && workerData?.usageFile) {
   const db = new DatabaseSync(workerData.usageFile, { readOnly: true });
-  const answers = usageAnswers(usageReads({ db, both: inBothFiles(attachArchive(db, workerData.usageFile, { create: false })) }));
+  const archived = attachArchive(db, workerData.usageFile, { create: false });
+  const answers = workerData.kind === "search"
+    ? { hits: (query, options) => chatHits(db, query, { ...options, archived }) }
+    : usageAnswers(usageReads({ db, both: inBothFiles(archived) }));
   parentPort.on("message", ({ n, call, args }) => {
     try {
       parentPort.postMessage({ n, value: answers[call](...args) });
