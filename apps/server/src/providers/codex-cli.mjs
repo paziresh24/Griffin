@@ -6,6 +6,7 @@ import readline from "node:readline";
 import { PROVIDER_OPENAI, SECURITY_TRUSTED } from "./ids.mjs";
 import { openMcpTurn } from "./mcp-bridge.mjs";
 import { toolReadOnly } from "../worker-tools.mjs";
+import { AUTO_FALLBACK_TEXT } from "../plan-fallback.mjs";
 import { genv } from "../env.mjs";
 import { hardenedEnv } from "../claude-safety.mjs";
 import { engineEnv } from "./isolation.mjs";
@@ -605,9 +606,14 @@ export function createCodexCliProvider({ id, defaultModel = DEFAULT_CODEX_CLI_MO
                   if (turn.status === "interrupted" || interrupted) return finish({ status: "cancelled" });
                   const err = turn.error || failure || {};
                   const name = errorInfoName(err.codexErrorInfo);
+                  const message = String(err.message || "codex turn failed");
+                  // A spent plan sometimes arrives with no codexErrorInfo at all, only the text
+                  // («You've hit your usage limit…») or HTTP 429: without a code the runner treated it as
+                  // an ordinary error and the turn died on that engine instead of moving to another one.
+                  const spent = limitCodes.has(name) || (name !== "unauthorized" && AUTO_FALLBACK_TEXT.test(message));
                   return finish({
                     status: "error",
-                    error: { message: String(err.message || "codex turn failed"), ...(limitCodes.has(name) ? { code: "plan_limit" } : name === "unauthorized" || /\b401\b|Unauthorized/.test(String(err.message || "")) ? { code: "auth" } : {}) },
+                    error: { message, ...(spent ? { code: "plan_limit", autoFallback: true } : name === "unauthorized" || /\b401\b|Unauthorized/.test(message) ? { code: "auth" } : {}) },
                   });
                 }
               }

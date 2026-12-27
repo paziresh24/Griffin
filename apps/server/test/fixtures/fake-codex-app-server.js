@@ -52,6 +52,10 @@ readline.createInterface({ input: process.stdin }).on("line", (line) => {
         }, 10);
       }
       setTimeout(() => {
+        if (text === "LIMITTEXT") {
+          note("error", { error: { message: "You’ve hit your usage limit. Upgrade to Pro or try again at 5:20 PM." }, willRetry: false });
+          return note("turn/completed", { turn: { id: "u1", status: "failed", error: { message: "You’ve hit your usage limit. Upgrade to Pro or try again at 5:20 PM." }, items: [] } });
+        }
         if (text === "FAIL") {
           note("error", { error: { message: "limit", codexErrorInfo: "usageLimitExceeded" }, willRetry: false });
           return note("turn/completed", { turn: { id: "u1", status: "failed", error: { message: "limit", codexErrorInfo: "usageLimitExceeded" }, items: [] } });
