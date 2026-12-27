@@ -1,7 +1,7 @@
 // A stand-in for `codex app-server` (JSON-RPC on stdio) with just the methods codex-cli.mjs uses.
 import readline from "node:readline";
 const out = (m) => process.stdout.write(`${JSON.stringify({ jsonrpc: "2.0", ...m })}\n`);
-let signedIn = false;
+let signedIn = process.env.FAKE_CODEX_SIGNED_IN === "1";
 let lastConfig = null;
 const waiting = new Map(); // server request id -> fn(result)
 readline.createInterface({ input: process.stdin }).on("line", (line) => {

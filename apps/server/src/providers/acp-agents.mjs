@@ -50,7 +50,8 @@ export async function prepareFlavor(agentId, { dataDir = "", prefer = "auto", en
   const dist = pickDistribution(agent, { prefer });
   if (!dist) throw Object.assign(new Error(tr("ایجنت «{id}» برای این سرور نسخهٔ اجرایی (binary یا npx) ندارد.", { id: agentId })), { code: "engine_unavailable" });
   const install = await installImpl(agent, dist, { root: registryRoot(dataDir, env), ...(fetchImpl ? { fetchImpl } : {}) });
-  return { agent, flavor: flavorFromInstall(agent, install) };
+  const installedAgent = install.version ? { ...agent, version: install.version } : agent;
+  return { agent: installedAgent, flavor: flavorFromInstall(installedAgent, install), retryAt: install.retryAt };
 }
 
 // Names an account may pass to the agent (an API key for an «env_var» sign-in, a proxy…): plain env names only.
@@ -79,16 +80,23 @@ export function createAcpRegistryProvider({
 } = {}) {
   let inner = null;
   let preparing = null;
-  const prepare = () =>
-    (preparing ||= (async () => {
-      const { flavor } = await prepareFlavor(agentId, { dataDir, prefer, env, loadRegistryImpl, installImpl, fetchImpl });
+  let retryAt = 0;
+  let installedVersion;
+  const prepare = () => {
+    if (inner && (!retryAt || Date.now() < retryAt)) return Promise.resolve(inner);
+    preparing ||= (async () => {
+      const { agent, flavor, retryAt: nextRetry } = await prepareFlavor(agentId, { dataDir, prefer, env, loadRegistryImpl, installImpl, fetchImpl });
+      retryAt = nextRetry || 0;
+      if (inner && installedVersion === agent.version) return inner;
+      installedVersion = agent.version;
       // The account's own names ride on the flavor: acpEnv keeps only the machine's part of `env`.
       inner = createAcpProvider({ ...flavor, env: { ...cleanEnv(extraEnv), ...flavor.env } }, { id, defaultModel: defaultModel || flavor.defaultModel, binary, dataDir, egress, securityProfile, spawnImpl, env, ...(settle ? { settle } : {}) });
       return inner;
-    })().catch((error) => {
-      preparing = null; // the next call tries again (a network that came back)
-      throw error;
-    }));
+    })().finally(() => {
+      preparing = null;
+    });
+    return preparing;
+  };
 
   const lazyAgent = (initialId, options) => {
     let agent = null;

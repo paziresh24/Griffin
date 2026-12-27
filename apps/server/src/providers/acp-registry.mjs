@@ -1,7 +1,6 @@
 import { createHash } from "node:crypto";
 import { execFile as nodeExecFile } from "node:child_process";
 import fs from "node:fs";
-import os from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
 
@@ -149,47 +148,108 @@ async function extract(archivePath, url, dir, { execFile }) {
   }
 }
 
-/**
- * Install one agent into its own folder and say how to run it: { command, args, env, dir }.
- * binary: download, check sha256, extract, find cmd inside the folder. npx: npm install the exact package
- * into the folder and run the bin it declares.
- */
-export async function installAgent(agent, dist, { root, fetchImpl = (...a) => globalThis.fetch(...a), execFile = (f, a, o) => execFileAsync(f, a, { timeout: 20 * 60_000, maxBuffer: 8 * 1024 * 1024, ...o }) } = {}) {
-  if (!dist) throw new Error(`${agent.id}: no distribution for this machine`);
-  const dir = installDirOf(root, agent);
+const INSTALL_BACKOFF_MS = 10 * 60_000;
+const STAGING_MAX_AGE_MS = 60 * 60_000;
+const installs = new Map();
+const failures = new Map();
+
+function installedCommand(dir, dist) {
   if (dist.kind === "binary") {
-    const cmdPath = insideOf(dir, dist.cmd);
-    if (!cmdPath) throw new Error("cmd leaves the install folder");
-    if (!fs.existsSync(cmdPath)) {
-      const body = await download(dist.archive, dist.sha256, { fetchImpl });
-      fs.rmSync(dir, { recursive: true, force: true });
-      fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
-      const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "acp-archive-"));
-      try {
-        const archivePath = path.join(tmp, "archive");
-        fs.writeFileSync(archivePath, body);
-        await extract(archivePath, dist.archive, dir, { execFile });
-      } finally {
-        fs.rmSync(tmp, { recursive: true, force: true });
-      }
-      if (!fs.existsSync(cmdPath)) throw new Error(`${dist.cmd} is not in the archive`);
-      fs.chmodSync(cmdPath, 0o755);
-    }
-    return { command: cmdPath, args: dist.args, env: dist.env, dir, version: agent.version };
+    const command = insideOf(dir, dist.cmd);
+    if (!command) throw new Error("cmd leaves the install folder");
+    return fs.existsSync(command) ? command : null;
   }
-  if (dist.kind === "npx") {
-    const pkg = dist.package;
-    const name = pkg.slice(0, pkg.lastIndexOf("@"));
+  const name = dist.package.slice(0, dist.package.lastIndexOf("@"));
+  try {
     const manifest = path.join(dir, "node_modules", name, "package.json");
-    if (!fs.existsSync(manifest)) {
-      fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
-      await execFile("npm", ["install", "--prefix", dir, "--no-audit", "--no-fund", "--loglevel=error", pkg]);
-    }
     const info = JSON.parse(fs.readFileSync(manifest, "utf8"));
-    const bins = typeof info.bin === "string" ? { [name.split("/").pop()]: info.bin } : info.bin || {};
-    const binName = Object.keys(bins).find((b) => b === name.split("/").pop()) || Object.keys(bins)[0];
-    if (!binName) throw new Error(`${pkg} declares no executable`);
-    return { command: path.join(dir, "node_modules", ".bin", binName), args: dist.args, env: dist.env, dir, version: agent.version };
+    const shortName = name.split("/").pop();
+    const bins = typeof info.bin === "string" ? { [shortName]: info.bin } : info.bin || {};
+    const bin = Object.hasOwn(bins, shortName) ? shortName : Object.keys(bins)[0];
+    const command = bin && insideOf(path.join(dir, "node_modules", ".bin"), bin);
+    return command && fs.existsSync(command) ? command : null;
+  } catch {
+    return null;
   }
-  throw new Error(`${dist.kind} agents are not run by Griffin`);
+}
+
+function previousInstall(dir, version, dist) {
+  const parent = path.dirname(dir);
+  if (!fs.existsSync(parent)) return null;
+  const versions = fs.readdirSync(parent, { withFileTypes: true })
+    .filter((entry) => entry.isDirectory() && SAFE_VERSION.test(entry.name) && entry.name.localeCompare(version, "en", { numeric: true }) < 0)
+    .map((entry) => entry.name)
+    .sort((a, b) => b.localeCompare(a, "en", { numeric: true }));
+  for (const previous of versions) {
+    const folder = path.join(parent, previous);
+    const command = installedCommand(folder, dist);
+    if (command) return { command, dir: folder, version: previous, args: dist.args, env: dist.env };
+  }
+  return null;
+}
+
+async function stageInstall(dir, dist, { fetchImpl, execFile, now }) {
+  const parent = path.dirname(dir);
+  fs.mkdirSync(parent, { recursive: true, mode: 0o700 });
+  // SIGKILL cannot run finally. A later attempt clears abandoned scratch folders; none are runnable.
+  for (const entry of fs.readdirSync(parent, { withFileTypes: true })) {
+    if (!entry.isDirectory() || !entry.name.startsWith(".install-")) continue;
+    const stale = path.join(parent, entry.name);
+    if (now() - fs.statSync(stale).mtimeMs >= STAGING_MAX_AGE_MS) fs.rmSync(stale, { recursive: true, force: true });
+  }
+  const temp = fs.mkdtempSync(path.join(parent, ".install-"));
+  try {
+    if (dist.kind === "binary") {
+      const body = await download(dist.archive, dist.sha256, { fetchImpl });
+      const archive = path.join(temp, ".archive");
+      fs.writeFileSync(archive, body);
+      await extract(archive, dist.archive, temp, { execFile });
+      fs.rmSync(archive);
+    } else {
+      await execFile("npm", ["install", "--prefix", temp, "--no-audit", "--no-fund", "--loglevel=error", dist.package]);
+    }
+    const command = installedCommand(temp, dist);
+    if (!command) throw new Error(dist.kind === "binary" ? `${dist.cmd} is not in the archive` : `${dist.package} has no installed executable`);
+    if (dist.kind === "binary") fs.chmodSync(command, 0o755);
+    // The target may be a partial install from an older release. Only replace after validation.
+    fs.rmSync(dir, { recursive: true, force: true });
+    fs.renameSync(temp, dir);
+    return path.join(dir, path.relative(temp, command));
+  } finally {
+    fs.rmSync(temp, { recursive: true, force: true });
+  }
+}
+
+/** Share installation and retry state across all accounts using this version. */
+export async function installAgent(agent, dist, { root, fetchImpl = (...a) => globalThis.fetch(...a), execFile = (f, a, o) => execFileAsync(f, a, { timeout: 20 * 60_000, maxBuffer: 8 * 1024 * 1024, ...o }), now = Date.now } = {}) {
+  if (!dist) throw new Error(`${agent.id}: no distribution for this machine`);
+  if (dist.kind !== "binary" && dist.kind !== "npx") throw new Error(`${dist.kind} agents are not run by Griffin`);
+  const dir = path.resolve(installDirOf(root, agent));
+  const pending = installs.get(dir);
+  if (pending) return pending;
+  const ready = (command) => ({ command, args: dist.args, env: dist.env, dir, version: agent.version });
+  const command = installedCommand(dir, dist);
+  if (command) return ready(command);
+
+  const fallback = () => previousInstall(dir, agent.version, dist);
+  const failed = failures.get(dir);
+  if (failed && failed.until > now()) {
+    const previous = fallback();
+    if (previous) return { ...previous, retryAt: failed.until };
+    throw failed.error;
+  }
+  const job = stageInstall(dir, dist, { fetchImpl, execFile, now })
+    .then((installed) => {
+      failures.delete(dir);
+      return ready(installed);
+    }, (error) => {
+      const retryAt = now() + INSTALL_BACKOFF_MS;
+      failures.set(dir, { error, until: retryAt });
+      const previous = fallback();
+      if (previous) return { ...previous, retryAt };
+      throw error;
+    })
+    .finally(() => installs.delete(dir));
+  installs.set(dir, job);
+  return job;
 }

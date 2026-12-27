@@ -555,11 +555,16 @@ test("unfinished interactive sign-ins stay out of Engines and expire", async (t)
   const store = openStore(path.join(dir, "griffin.sqlite"));
   store.setKv("engines", JSON.stringify([
     { id: "openai-expired", enabled: true },
+    { id: "openai-expiredcli", enabled: true },
     { id: "openai-existing", enabled: false },
   ]));
   store.setKv("provider:openai-expired", JSON.stringify({ pendingSigninAt: Date.now() - 25 * 60 * 60 * 1000 }));
+  store.setKv("provider:openai-expiredcli", JSON.stringify({ plan: "codex", transport: "cli", pendingSigninAt: Date.now() - 25 * 60 * 60 * 1000 }));
   store.close();
-  const { api, stop } = await startServer(dir);
+  const fixture = new URL("./fixtures/fake-codex-app-server.js", import.meta.url).href;
+  const fakeCodex = path.join(dir, "codex.mjs");
+  fs.writeFileSync(fakeCodex, `#!${process.execPath}\nprocess.env.FAKE_CODEX_SIGNED_IN = "1";\nawait import(${JSON.stringify(fixture)});\n`, { mode: 0o700 });
+  const { api, stop } = await startServer(dir, { GRIFFIN_CODEX_BIN: fakeCodex });
   t.after(async () => {
     await stop();
     fs.rmSync(dir, { recursive: true, force: true });
@@ -580,6 +585,14 @@ test("unfinished interactive sign-ins stay out of Engines and expire", async (t)
   assert.ok(initial.includes("openai-existing"));
   const replacement = await api("POST", "/api/providers", { ...body, slug: "expired" });
   assert.equal(replacement.json.id, "openai-expired");
+  const cliReplacement = await api("POST", "/api/providers", { ...body, slug: "expiredcli" });
+  assert.equal(cliReplacement.json.id, "openai-expiredcli2", "a cold CLI draft must never be deleted");
+  let connected = initial;
+  for (let attempt = 0; attempt < 20 && !connected.includes("openai-expiredcli"); attempt++) {
+    await sleep(100);
+    connected = await list();
+  }
+  assert.ok(connected.includes("openai-expiredcli"), "a signed-in CLI account is visible after the cold identity probe");
 
   const saved = await api("PATCH", `/api/providers/${draft.json.id}`, { apiKey: "test-key" });
   assert.ok(saved.status < 300, saved.text);

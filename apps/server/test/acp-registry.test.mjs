@@ -67,9 +67,19 @@ describe("ACP registry", () => {
     const sha256 = createHash("sha256").update(body).digest("hex");
     const agent = { id: "bin-agent", version: "1.0.0" };
     const dist = { kind: "binary", archive: "https://example.com/a.tar.gz", cmd: "./bin-agent", args: ["acp"], env: {}, sha256 };
-    const fetchImpl = async () => ({ ok: true, headers: { get: () => String(body.length) }, arrayBuffer: async () => body });
+    let downloads = 0;
+    let extracts = 0;
+    const fetchImpl = async () => (downloads++, { ok: true, headers: { get: () => String(body.length) }, arrayBuffer: async () => body });
+    const execFile = async (file, args) => {
+      extracts++;
+      execFileSync(file, args);
+    };
     const root = path.join(tmp, "root");
-    const got = await installAgent(agent, dist, { root, fetchImpl });
+    const installed = await Promise.all(Array.from({ length: 20 }, () => installAgent(agent, dist, { root, fetchImpl, execFile })));
+    const [got] = installed;
+    assert.equal(downloads, 1);
+    assert.equal(extracts, 1);
+    assert.ok(installed.every((entry) => entry.command === got.command));
     assert.equal(fs.existsSync(got.command), true);
     assert.deepEqual(got.args, ["acp"]);
     await assert.rejects(() => installAgent({ id: "bad", version: "1.0.0" }, { ...dist, sha256: "b".repeat(64) }, { root, fetchImpl }), /checksum mismatch/);
@@ -79,15 +89,42 @@ describe("ACP registry", () => {
   it("installs an npm agent into its own folder and runs the bin it declares", async () => {
     const agent = { id: "kimi-code", version: "2.8.1" };
     const calls = [];
+    const root = path.join(tmp, "npmroot");
+    const dist = { kind: "npx", package: "@moonshot-ai/kimi-code@2.8.1", args: ["acp"], env: {} };
     const execFile = async (file, args) => {
       calls.push([file, ...args]);
       const dir = args[args.indexOf("--prefix") + 1];
       const pkgDir = path.join(dir, "node_modules", "@moonshot-ai", "kimi-code");
       fs.mkdirSync(pkgDir, { recursive: true });
       fs.writeFileSync(path.join(pkgDir, "package.json"), JSON.stringify({ name: "@moonshot-ai/kimi-code", bin: { kimi: "cli.js" } }));
+      assert.equal(fs.existsSync(path.join(root, agent.id, agent.version)), false);
+      const binDir = path.join(dir, "node_modules", ".bin");
+      fs.mkdirSync(binDir);
+      fs.writeFileSync(path.join(binDir, "kimi"), "");
     };
-    const got = await installAgent(agent, { kind: "npx", package: "@moonshot-ai/kimi-code@2.8.1", args: ["acp"], env: {} }, { root: path.join(tmp, "npmroot"), execFile });
+    const installed = await Promise.all(Array.from({ length: 20 }, () => installAgent(agent, dist, { root, execFile })));
+    const [got] = installed;
+    assert.equal(calls.length, 1);
     assert.equal(calls[0][0], "npm");
+    assert.ok(installed.every((entry) => entry.command === got.command));
+
+    const update = { ...agent, version: "2.9.0" };
+    const missing = { ...dist, package: "@moonshot-ai/kimi-code@2.9.0" };
+    let now = Date.now();
+    let attempts = 0;
+    const fail = async () => {
+      attempts++;
+      throw new Error("offline");
+    };
+    const options = { root, now: () => now, execFile: fail };
+    const previous = await installAgent(update, missing, options);
+    assert.equal(previous.version, agent.version);
+    assert.deepEqual(fs.readdirSync(path.join(root, agent.id)), [agent.version]);
+    assert.deepEqual(await installAgent(update, missing, options), previous);
+    assert.equal(attempts, 1);
+    now += 10 * 60_000;
+    await installAgent(update, missing, options);
+    assert.equal(attempts, 2);
     assert.equal(path.basename(got.command), "kimi");
     assert.deepEqual(got.args, ["acp"]);
   });
