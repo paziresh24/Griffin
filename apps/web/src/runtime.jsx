@@ -13,6 +13,7 @@ import { quoteStore, sendBody } from "./quotes.js";
 import { retryableRunId } from "./side.js";
 import { collectChapters } from "./chat-tools.js";
 import { noteMessage } from "./telegram.js";
+import { foldTaskNotes } from "./task-notes.js";
 import { guestMessage } from "./guest.js";
 import { FileAttachmentAdapter, ImageAttachmentAdapter, attachmentPayload, countProblem, createUploads, filesShown } from "./attachments.js";
 import { t } from "./i18n.js";
@@ -161,7 +162,7 @@ export function GriffinRuntime({ chatId, timeline: given, source, settings, kept
   // those two messages only, so just they are converted again when the marks move.
   const lastRunId = lastRun?.id;
   const marked = useMemo(
-    () => messages.map((m) => (m.id === lastRunId || m.id === retryId ? { ...m, [MARKS]: { last: m.id === lastRunId, retry: m.id === retryId } } : m)),
+    () => foldTaskNotes(messages).map((m) => (m.id === lastRunId || m.id === retryId ? { ...m, [MARKS]: { last: m.id === lastRunId, retry: m.id === retryId } } : m)),
     [messages, lastRunId, retryId],
   );
   const onErrorRef = useRef(onError);

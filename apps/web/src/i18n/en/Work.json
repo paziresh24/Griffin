@@ -12,5 +12,10 @@
   "{m} دقیقه و {s} ثانیه": "{m} min {s} sec",
   "{m} دقیقه": "{m} min",
   "در حال فکر کردن…": "Thinking…",
-  "در حال اجرای یک ابزار…": "Running a tool…"
+  "در حال اجرای یک ابزار…": "Running a tool…",
+  "{n} کار پس‌زمینه": "{n} background tasks",
+  "{n} ناموفق": "{n} failed",
+  "کد خروج {n}": "Exit code {n}",
+  "پایان خروجی": "End of the output",
+  "کار پس‌زمینه: {name}": "Background task: {name}"
 }

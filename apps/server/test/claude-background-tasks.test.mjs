@@ -86,6 +86,12 @@ function fakeClaude() {
     proc.switches = [];
     iter.setModel = async (m) => proc.switches.push(`model:${m}`);
     iter.setPermissionMode = async (m) => proc.switches.push(`mode:${m}`);
+    // As Claude Code 2 does it: the bare status, then at once the notification with the output file.
+    proc.failTask = (taskId, { notify = true } = {}) => {
+      proc.tasks.delete(taskId);
+      emit({ type: "system", subtype: "task_updated", task_id: taskId, patch: { status: "failed", end_time: 1 }, session_id: id });
+      if (notify) emit({ type: "system", subtype: "task_notification", task_id: taskId, status: "failed", summary: `Background command "x" failed with exit code 3`, output_file: "/tmp/x.output", session_id: id });
+    };
     proc.finishTask = (taskId, summary = "done") => {
       proc.tasks.delete(taskId);
       emit({ type: "system", subtype: "task_notification", task_id: taskId, status: "completed", summary, session_id: id });
@@ -118,6 +124,22 @@ test("on: the process and its background task outlive the turn; the next message
   const second = await (await agent.send("ادامه")).wait();
   assert.equal(second.status, "finished");
   assert.equal(fake.processes.length, 1, "no second process on the same session");
+  agent.close();
+});
+
+test("on: an end said twice is told once, with its output file; the bare status alone is still told", async () => {
+  const fake = fakeClaude();
+  const events = [];
+  const agent = createClaudeProvider({ apiKey: "sk-ant-api-test", queryImpl: fake.queryImpl }).create(fullOwner({ backgroundTasks: true }));
+  agent.setBackgroundListener((event) => event.type === "ended" && events.push(event));
+  await (await agent.send("bg b1")).wait();
+  await (await agent.send("bg b2")).wait();
+  fake.processes[0].failTask("b1");
+  await until(() => events.length === 1);
+  assert.deepEqual([events[0].task.id, events[0].status, events[0].outputFile], ["b1", "failed", "/tmp/x.output"]);
+  fake.processes[0].failTask("b2", { notify: false });
+  await until(() => events.length === 2);
+  assert.deepEqual([events[1].task.id, events[1].status, events[1].outputFile], ["b2", "failed", null]);
   agent.close();
 });
 
