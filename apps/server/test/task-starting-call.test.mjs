@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { withStartingCall } from "../src/app.mjs";
+import { withStartingCall } from "../src/task-notes.mjs";
 
 // A live background task has no output file yet: its row opens on the call that started it.
 const store = (rows) => ({ db: { prepare: () => ({ all: () => rows.map((data) => ({ data: JSON.stringify(data) })) }) } });

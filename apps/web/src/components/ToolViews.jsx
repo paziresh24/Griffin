@@ -64,7 +64,7 @@ function LinkButton({ href, children }) {
 
 // A block of output: a slim header (name · line count · copy), the text wrapped (never a sideways
 // scroll), and «show N more lines» when it is long. fromEnd keeps the last lines (a job log's end).
-function OutputBox({ title, text, tone, limit = 14, fromEnd = false, empty = t("بدون خروجی") }) {
+export function OutputBox({ title, text, tone, limit = 14, fromEnd = false, empty = t("بدون خروجی") }) {
   const [all, setAll] = useState(false);
   const body = String(text ?? "");
   const clip = fromEnd ? tailLines(body, limit) : clipLines(body, limit);

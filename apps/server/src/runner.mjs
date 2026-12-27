@@ -12,6 +12,7 @@ import { explainEgress } from "./egress-down.mjs";
 import { colleagueCaller, fullAccessLive } from "./colleague-access.mjs";
 import { UPGRADE_TOOL, upgradeNote } from "./model-upgrade.mjs";
 import { currentLang, num, tr } from "./i18n.mjs";
+import { endedTask } from "./task-notes.mjs";
 import { rememberWindow } from "./model-window.mjs";
 import { accountMoveNote, doneTools, droppedNote, ENGINE_UNAVAILABLE, resetFromText, FALLBACK_KEY, FALLBACK_OFFERS_KEY, fallbackNote, fallbackQuestion, saidWait, saidYes, storableMessage, withLeadNote } from "./plan-fallback.mjs";
 
@@ -279,7 +280,10 @@ export function createRunner({
         if (!stopping) saveBg(chatId, event.tasks);
         store.bus?.emit?.("chats", { type: "live", chatId });
       } else if (event.type === "ended") {
-        const summary = event.summary ? `: ${event.summary.slice(0, 500)}` : "";
+        const chat = store.getChat(chatId);
+        if (!chat) return undefined;
+        const ended = endedTask(store, chat, event);
+        const summary = ended.summary ? `: ${ended.summary.slice(0, 500)}` : "";
         // Its output file (a background shell's log) stays readable by task id, never by path.
         if (event.outputFile) {
           const files = taskOutputs.get(chatId) || new Map();
@@ -287,7 +291,7 @@ export function createRunner({
           while (files.size > 30) files.delete(files.keys().next().value);
           taskOutputs.set(chatId, files);
         }
-        store.appendEvent(chatId, null, "note", { text: tr("کار پس‌زمینه {status} ({task}){summary}", { status: BG_STATUS[event.status] ? tr(BG_STATUS[event.status]) : event.status, task: taskName(event.task), summary }), ...(event.outputFile ? { taskId: event.task.id } : {}) });
+        store.appendEvent(chatId, null, "note", { text: tr("کار پس‌زمینه {status} ({task}){summary}", { status: BG_STATUS[event.status] ? tr(BG_STATUS[event.status]) : event.status, task: taskName(event.task), summary }), task: ended });
       } else if (event.type === "lost" && !stopping) {
         store.appendEvent(chatId, null, "note", { text: tr("این کارهای پس‌زمینه با بسته شدن Claude Code متوقف شدند: {tasks}", { tasks: event.tasks.map(taskName).join(tr("، ")) }) });
       } else if (event.type === "crons") {

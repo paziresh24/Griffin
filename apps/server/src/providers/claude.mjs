@@ -941,20 +941,53 @@ export function makeAgent(sessionId, options, { apiKey, defaultModel, lastLimits
   }
   const tasksChanged = (p) => tellBackground({ type: "tasks", tasks: taskList(p) });
 
+  const END_HOLD_MS = 1_000;
+  function sayHeldEnd(p, id) {
+    const held = p.ending.get(id);
+    if (!held) return;
+    clearTimeout(held.timer);
+    p.ending.delete(id);
+    tellBackground({ type: "ended", task: held.task, status: held.status, summary: "", outputFile: null });
+  }
+
   function trackTask(p, msg) {
     if (msg?.type !== "system") return null;
     const ambient = Boolean(msg.ambient || msg.skip_transcript);
     const lateBackground = msg.subtype === "task_updated" && msg.patch?.is_backgrounded === true && !p.tasks.has(String(msg.task_id));
     if (((msg.subtype === "task_started" && msg.is_backgrounded !== false) || lateBackground) && msg.task_id && !ambient) {
-      p.tasks.set(String(msg.task_id), { id: String(msg.task_id), description: String(msg.description || msg.patch?.description || "").slice(0, 300), type: msg.task_type || null, toolUseId: msg.tool_use_id ? String(msg.tool_use_id) : null, subagentType: msg.subagent_type ? String(msg.subagent_type) : null, startedAt: Date.now() });
+      const begun = p.foreground.get(String(msg.task_id)) || {}; // moved to the background later: that message names nothing
+      p.foreground.delete(String(msg.task_id));
+      const said = { ...begun, ...msg };
+      p.tasks.set(String(msg.task_id), { id: String(msg.task_id), description: String(said.description || msg.patch?.description || "").slice(0, 300), type: said.task_type || null, toolUseId: said.tool_use_id ? String(said.tool_use_id) : null, subagentType: said.subagent_type ? String(said.subagent_type) : null, startedAt: Date.now() });
       tasksChanged(p);
       return null;
     }
+    if (msg.subtype === "task_started" && msg.task_id && !ambient) {
+      p.foreground.set(String(msg.task_id), { description: msg.description, task_type: msg.task_type, tool_use_id: msg.tool_use_id, subagent_type: msg.subagent_type });
+      return null;
+    }
     const ended = msg.subtype === "task_notification" || (msg.subtype === "task_updated" && ["completed", "failed", "stopped", "killed"].includes(msg.patch?.status));
-    if (!ended || !p.tasks.has(String(msg.task_id))) return null;
-    const task = p.tasks.get(String(msg.task_id));
-    p.tasks.delete(task.id);
-    tasksChanged(p);
+    if (!ended) return null;
+    p.foreground.delete(String(msg.task_id));
+    // Claude Code says an end twice: task_updated (the status alone), then at once task_notification with
+    // the summary and the output file. The first is held for the second, or every end came without its output.
+    const held = p.ending.get(String(msg.task_id));
+    if (held) {
+      if (msg.subtype !== "task_notification") return null;
+      clearTimeout(held.timer);
+      p.ending.delete(held.task.id);
+    } else if (!p.tasks.has(String(msg.task_id))) return null;
+    const task = held?.task || p.tasks.get(String(msg.task_id));
+    if (!held) {
+      p.tasks.delete(task.id);
+      tasksChanged(p);
+    }
+    if (msg.subtype === "task_updated") {
+      const timer = setTimeout(() => sayHeldEnd(p, task.id), END_HOLD_MS);
+      timer.unref?.();
+      p.ending.set(task.id, { task, status: msg.patch.status, timer });
+      return { held: true };
+    }
     return { task, status: msg.status || msg.patch?.status || "completed", summary: String(msg.summary || "").slice(0, 2_000), outputFile: typeof msg.output_file === "string" && msg.output_file ? msg.output_file : null };
   }
 
@@ -1102,7 +1135,7 @@ export function makeAgent(sessionId, options, { apiKey, defaultModel, lastLimits
           continue;
         }
         // A task that ended is said in the chat, during a turn or between turns.
-        if (ended) tellBackground({ type: "ended", ...ended });
+        if (ended && !ended.held) tellBackground({ type: "ended", ...ended });
         // Claude Code usually answers a finished task in a turn of its own; the owner's next message
         // waits for that turn's result, or for it to go quiet (startNext).
         if (ended && !route) p.cliTurn = true;
@@ -1194,6 +1227,7 @@ export function makeAgent(sessionId, options, { apiKey, defaultModel, lastLimits
       p.route?.finish({ status: p.abort.signal.aborted ? "cancelled" : "finished" });
       for (const route of p.waiting) route.finish({ status: "error", error: { message: tr("Claude Code بسته شد پیش از این پیام") } });
       p.waiting = [];
+      for (const id of [...p.ending.keys()]) sayHeldEnd(p, id);
       if (p.tasks.size) {
         tellBackground({ type: "lost", tasks: taskList(p) });
         p.tasks.clear();
@@ -1287,7 +1321,7 @@ export function makeAgent(sessionId, options, { apiKey, defaultModel, lastLimits
       return run;
     }
     const input = pushIterable();
-    const p = { q: null, input, abort, me, closeMe, mcp, settings, lastResultOwn: false, tasks: new Map(), route, waiting: [], cliTurn: false, closing: false, idleTimer: null, nextTimer: null, lastMessageAt: Date.now(), lastSendOptions: null };
+    const p = { q: null, input, abort, me, closeMe, mcp, settings, lastResultOwn: false, tasks: new Map(), foreground: new Map(), ending: new Map(), route, waiting: [], cliTurn: false, closing: false, idleTimer: null, nextTimer: null, lastMessageAt: Date.now(), lastSendOptions: null };
     route.started = true;
     proc = p;
     (async () => {

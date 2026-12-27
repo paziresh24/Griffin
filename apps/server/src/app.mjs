@@ -54,6 +54,7 @@ import { promptSha, publicSuggestion, setSideAllowEdits, settleSuggestion, sideA
 import { fitPdfBudget, MAX_FILES, notePdfs, parseFiles, pdfKey, unnotePdfs } from "./attachments.mjs";
 import { noteOwnerOrder, ownerLabel } from "./guard.mjs";
 import { isReminder, reminderMessage } from "./later.mjs";
+import { withStartingCall } from "./task-notes.mjs";
 import { buildPrompt, parseAnswer, wordFallback, DIGEST_CHATS, MAX_PICKS } from "./describe-search.mjs";
 
 // A chat's mode: «agent» and «plan», and for Claude the permission modes of providers/claude.mjs.
@@ -64,33 +65,6 @@ const MAX_TEXT = 20_000;
 const LIST_REUSE_MS = 10_000;
 const TASK_OUTPUT_TAIL = 64 * 1024;
 
-// The live background tasks, each with `detail`: the masked command / prompt of the tool call that
-// started it (its tool_use_id), found among the chat's newest tool.started events (events_chat index).
-export function withStartingCall(store, chatId, tasks) {
-  const wanted = new Set(tasks.map((t) => t.toolUseId).filter(Boolean));
-  const found = new Map();
-  if (wanted.size) {
-    try {
-      const rows = store.db.prepare("SELECT id, data FROM chat_events WHERE chat_id = ? AND type = 'tool.started' ORDER BY id DESC LIMIT 200").all(chatId);
-      for (const row of rows) {
-        let data = null;
-        try {
-          data = JSON.parse(row.data);
-        } catch {
-          continue;
-        }
-        if (!wanted.has(String(data?.callId))) continue;
-        const args = data.args || {};
-        const text = [args.command, args.prompt, args.description].find((v) => typeof v === "string" && v.trim());
-        if (text) found.set(String(data.callId), maskText(text).slice(0, 1200));
-        if (found.size === wanted.size) break;
-      }
-    } catch {
-      /* no detail: the row still shows its kind and time */
-    }
-  }
-  return tasks.map((t) => (t.toolUseId && found.has(t.toolUseId) ? { ...t, detail: found.get(t.toolUseId) } : t));
-}
 // i18n-dynamic-start
 const NO_MCP_SESSION = "هیچ جلسهٔ باز Claude Code نیست؛ در یک گفتگو پیامی بفرستید تا سرورهای MCP بالا بیایند، بعد دوباره ببینید.";
 // i18n-dynamic-end

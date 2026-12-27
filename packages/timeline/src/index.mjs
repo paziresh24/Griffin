@@ -212,7 +212,7 @@ function reduceMessages(messages, event) {
   if (event.type === "tg.note") return append(messages, { ...data, id: `n${event.id}`, role: "note", at: event.at });
   // A note the server writes into the chat itself (runner, worktree clean-up, idle archive, the
   // tool builder…): a system row like a desk note. It used to fold into nothing and was never shown.
-  if (event.type === "note") return typeof data.text === "string" && data.text ? append(messages, { id: `n${event.id}`, role: "note", kind: "note", text: data.text, at: event.at }) : messages;
+  if (event.type === "note") return typeof data.text === "string" && data.text ? append(messages, { id: `n${event.id}`, role: "note", kind: "note", text: data.text, at: event.at, ...(data.task && typeof data.task === "object" ? { task: data.task } : {}) }) : messages;
   if (event.type === "guest.note") return append(messages, { id: `g${event.id}`, role: "guest", text: data.text || "", from: data.from || "", at: event.at });
   // A queued message reached the agent or was dropped: its «در صف» label follows.
   if (event.type === "user.queue") {
