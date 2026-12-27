@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { allEngines, chatEngine, contextNear, contextRows, footRing, fullest, ringLevel, windowPercent } from "../src/usage-ring.js";
+import { allEngines, chatEngine, contextNear, contextRows, footRing, fullest, ringLevel, ringWindow, windowPercent } from "../src/usage-ring.js";
 
 const usage = {
   providers: [
@@ -105,4 +105,15 @@ test("the breakdown: three big rows, «سایر» with its parts, the reserve an
   assert.equal(segments.reduce((n, s) => n + s.tokens, 0), 500_000);
   // An engine with only messages: no «سایر», no reserve.
   assert.deepEqual(contextRows([{ key: "messages", tokens: 5 }, { key: "free", tokens: 95 }]).main.map((r) => r.key), ["messages", "free"]);
+});
+
+test("the ring uses the account-wide weekly percentage even when another window is fuller", () => {
+  const reading = chatEngine({ providers: [{ id: "claude-2", windows: [
+    { id: "five_hour", percentage: 18 },
+    { id: "seven_day", percentage: 1 },
+    { id: "seven_day_opus", percentage: 12 },
+  ] }] }, "claude-2");
+  assert.equal(reading.worst.pct, 18);
+  assert.equal(ringWindow(reading).pct, 1);
+  assert.equal(ringWindow({ windows: [], worst: { pct: 18 } }).pct, 18);
 });

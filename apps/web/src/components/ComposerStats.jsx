@@ -8,7 +8,7 @@ import { EngineLogo } from "./EngineLogo.jsx";
 import { NovaSheet, useIsMobile } from "./NovaSheet.jsx";
 import { isRtl, num, t, tWindow } from "../i18n.js";
 import { clockLabel } from "../elapsed.js";
-import { contextNear, contextRows, footRing, ringLevel } from "../usage-ring.js";
+import { ringWindow, contextNear, contextRows, footRing, ringLevel } from "../usage-ring.js";
 
 // The server's live resources (GET /api/host) behind the sidebar's alert line (HostNotice); the
 // composer's context bar with its breakdown (GET /api/chats/:id/context); the usage ring at the sidebar's
@@ -493,7 +493,7 @@ const useEngineOnScreen = () => useSyncExternalStore(subscribeOnScreen, () => on
 
 /** The composer's readout: the context bar (`bar`: the «نوار زمینه» flag). It also tells the sidebar's ring which
  *  engine this chat runs on: the account the context answer names, or the model pinned in the picker. */
-export function ComposerUsage({ chatId, running, provider = null, model = "", bar = true }) {
+export function ComposerUsage({ chatId, running, provider = null, routedProvider = null, model = "", bar = true }) {
   const [ctx, setCtx] = useState(null);
   const sawRun = useRef(false);
   const loadContext = useCallback(() => {
@@ -520,7 +520,7 @@ export function ComposerUsage({ chatId, running, provider = null, model = "", ba
     }
   }, [running, loadContext]);
   const pinned = String(model || "").includes(":");
-  const engine = (pinned ? provider : ctx?.provider || provider) || null;
+  const engine = routedProvider || (pinned ? provider : ctx?.provider || provider) || null;
   useEffect(() => showEngine(engine), [engine]);
   useEffect(() => () => showEngine(null), []);
   return bar && chatId ? (
@@ -607,7 +607,7 @@ function EnginesUsage({ provider = null, onLeave, titled = true }) {
   );
 }
 
-/** The sidebar foot's ring, where «ارسال باگ» was: the chat's engine (its fullest window, its logo in the
+/** The sidebar foot's ring, where «ارسال باگ» was: the chat's engine (its weekly or fullest available window, its logo in the
  *  middle), else the fullest engine of all; a red dot when an engine needs signing in. Its panel lists every
  *  engine, the ring's first. Nothing while there is no engine to show. With the list hidden it sits in the chat's
  *  header (App.jsx): `side`/`align` place the panel, `className` sizes the ring. */
@@ -617,7 +617,7 @@ export function UsageFoot({ onNavigate, side = "top", align = "end", className =
   const provider = useEngineOnScreen();
   const { engine, signIn } = footRing(usage, provider);
   if (!engine) return null;
-  const pct = engine.worst?.pct ?? null;
+  const pct = ringWindow(engine)?.pct ?? null;
   const label = [pct == null ? t("مصرف {engine}", { engine: engine.label }) : t("مصرف {engine}: {n}٪", { engine: engine.label, n: fa(pct) }), signIn ? t("یک موتور ورود دوباره می‌خواهد") : null].filter(Boolean).join(" · ");
   return (
     <UsageRing pct={pct} label={label} title={t("مصرف موتورها")} dot={signIn} side={side} align={align} className={className} center={<EngineLogo id={engine.logo} iconSrc={engine.iconSrc} name={engine.label} className="size-full" bare />}>

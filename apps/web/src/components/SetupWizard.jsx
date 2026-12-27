@@ -209,7 +209,7 @@ function ModelStep({ ready, providers, onConnected }) {
   }
   return (
     <div className="g-stage-card g-stage-picker flex flex-col overflow-hidden">
-      <EnginePicker data={providers} heading={false} onAdded={(id) => { if (id) { onConnected(); setAdding(false); } }} />
+      <EnginePicker data={providers} heading={false} onAdded={(id) => { if (id) { window.dispatchEvent(new CustomEvent("griffin:settings-changed", { detail: { kind: "providers" } })); onConnected(); setAdding(false); } }} />
     </div>
   );
 }

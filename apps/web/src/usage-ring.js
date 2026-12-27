@@ -94,3 +94,9 @@ export function contextRows(categories = []) {
   ].filter((r) => r.tokens > 0 || r.key === "messages" || r.key === "free");
   return { main, segments: main.filter((r) => r.tokens > 0).map(({ key, tokens }) => ({ key, tokens })) };
 }
+
+/** Use the account-wide weekly window where available. Other plans still show their fullest window. */
+export function ringWindow(engine) {
+  return engine?.windows?.find((w) => w.pct != null && (w.id === "seven_day" || w.id === "weekly" || w.label === "weekly" || w.label === "هفتگی")) // i18n-ignore: legacy API label, compared only
+    || engine?.worst || null;
+}

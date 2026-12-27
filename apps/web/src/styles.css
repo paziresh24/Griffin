@@ -532,7 +532,7 @@ body {
 .kc-ring-dial { position: relative; display: block; width: 24px; height: 24px; }
 .kc-ring-dial > svg { display: block; width: 100%; height: 100%; transform: rotate(-90deg); fill: none; stroke-width: 2; }
 .kc-ring-dial > svg circle { stroke: var(--line-strong); transition: stroke-dasharray 400ms cubic-bezier(0.2, 0, 0, 1); }
-.kc-ring-dial > svg circle[data-fill] { stroke: var(--meter-fill); stroke-linecap: round; }
+.kc-ring-dial > svg circle[data-fill] { stroke: var(--meter-fill); stroke-linecap: butt; }
 .kc-ring[data-level="warn"] circle[data-fill] { stroke: var(--warn-text); }
 .kc-ring[data-level="bad"] circle[data-fill] { stroke: var(--bad); }
 /* An even 14 px box on whole pixels of the 24 px dial: its mark never lands on a half pixel. */
