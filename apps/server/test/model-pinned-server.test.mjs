@@ -549,3 +549,39 @@ test("a job runs on a live non-subscription engine, ignores any leftover same-ki
   assert.equal(r.json.job.model, null);
   assert.equal(r.json.job.options.modelOk, undefined);
 });
+
+test("unfinished interactive sign-ins stay out of Engines and expire", async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "griffin-signin-draft-"));
+  const store = openStore(path.join(dir, "griffin.sqlite"));
+  store.setKv("engines", JSON.stringify([
+    { id: "openai-expired", enabled: true },
+    { id: "openai-existing", enabled: false },
+  ]));
+  store.setKv("provider:openai-expired", JSON.stringify({ pendingSigninAt: Date.now() - 25 * 60 * 60 * 1000 }));
+  store.close();
+  const { api, stop } = await startServer(dir);
+  t.after(async () => {
+    await stop();
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+
+  const body = { kind: "openai", baseUrl: "http://127.0.0.1:9/v1", model: "test-model", pendingSignin: true };
+  const draft = await api("POST", "/api/providers", { ...body, slug: "freshdraft" });
+  assert.equal(draft.status, 201, draft.text);
+  const list = async () => {
+    const response = await api("GET", "/api/providers");
+    assert.equal(response.status, 200, response.text);
+    return response.json.providers.map(({ id }) => id);
+  };
+
+  const initial = await list();
+  assert.ok(!initial.includes(draft.json.id));
+  assert.ok(!initial.includes("openai-expired"));
+  assert.ok(initial.includes("openai-existing"));
+  const replacement = await api("POST", "/api/providers", { ...body, slug: "expired" });
+  assert.equal(replacement.json.id, "openai-expired");
+
+  const saved = await api("PATCH", `/api/providers/${draft.json.id}`, { apiKey: "test-key" });
+  assert.ok(saved.status < 300, saved.text);
+  assert.ok((await list()).includes(draft.json.id));
+});
