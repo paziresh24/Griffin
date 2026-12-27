@@ -1300,6 +1300,7 @@ const subscriptions = createSubscriptionAuth({
   secrets,
   egressOf: accountEgressOf,
   onConnected: (id) => {
+    completeSigninDraft(id);
     if (accounts().some((a) => a.id === id && !a.enabled)) saveAccounts(accounts().map((a) => (a.id === id ? { ...a, enabled: true } : a)));
     syncConnectedLabel(id);
     clearEngineMarks(id);
@@ -1310,6 +1311,7 @@ const oauthMint = createOAuthMint({
   secrets,
   egressOf: accountEgressOf,
   onMinted: (id, meta = {}) => {
+    completeSigninDraft(id);
     if (accounts().some((a) => a.id === id && (!a.enabled || a.removed))) {
       saveAccounts(accounts().map((a) => (a.id === id ? { ...a, removed: false, enabled: true } : a)));
     }
@@ -1341,6 +1343,7 @@ const codexCli = createCodexCliAuth({
   dataDir: DATA,
   egressOf: (id) => ({ proxyUrl: providerConfig(id).proxyUrl || "", timezone: providerConfig(id).timezone || "" }),
   onConnected: (id) => {
+    completeSigninDraft(id);
     if (accounts().some((a) => a.id === id && !a.enabled)) saveAccounts(accounts().map((a) => (a.id === id ? { ...a, enabled: true } : a)));
     syncConnectedLabel(id);
     clearEngineMarks(id);
@@ -1354,6 +1357,7 @@ const googleUltraCli = createGoogleUltraAuth({
   egressOf: (id) => ({ proxyUrl: providerConfig(id).proxyUrl || "", timezone: providerConfig(id).timezone || "" }),
   memory: { get: (id) => store.getKv(`google-ultra-signed-in:${id}`) === true, set: (id, signedIn) => store.setKv(`google-ultra-signed-in:${id}`, Boolean(signedIn)) },
   onConnected: (id) => {
+    completeSigninDraft(id);
     if (accounts().some((a) => a.id === id && !a.enabled)) saveAccounts(accounts().map((a) => (a.id === id ? { ...a, enabled: true } : a)));
     syncConnectedLabel(id);
     clearEngineMarks(id);
@@ -1364,6 +1368,7 @@ const agyCli = createAgyAuth({
   dataDir: DATA,
   egressOf: (id) => ({ proxyUrl: providerConfig(id).proxyUrl || "", timezone: providerConfig(id).timezone || "" }),
   onConnected: (id) => {
+    completeSigninDraft(id);
     store.deleteKv(`agy-verified:${id}`);
     // Possibly another Google login: the old one's reading and last limit are not this one's.
     store.deleteKv(`limitseen:${id}`);
@@ -1380,6 +1385,7 @@ const acpCli = createAcpRegistryAuth({
   memory: { get: (id) => store.getKv(`acp-signed-in:${id}`) === true, set: (id, signedIn) => store.setKv(`acp-signed-in:${id}`, Boolean(signedIn)) },
   egressOf: (id) => ({ proxyUrl: providerConfig(id).proxyUrl || "", timezone: providerConfig(id).timezone || "" }),
   onConnected: (id) => {
+    completeSigninDraft(id);
     if (accounts().some((a) => a.id === id && !a.enabled)) saveAccounts(accounts().map((a) => (a.id === id ? { ...a, enabled: true } : a)));
     syncConnectedLabel(id);
     clearEngineMarks(id);
@@ -2698,23 +2704,34 @@ function staleWhileRevalidate(key, run, fallback, ms = 8_000) {
 
 const SIGNIN_DRAFT_TTL_MS = 24 * 60 * 60 * 1000;
 
-async function buildProvidersPayload({ includeModels = true } = {}) {
-  const visible = accounts().filter(({ id, removed }) => {
-    if (removed) return false;
-    const cfg = providerConfig(id);
-    const { pendingSigninAt, ...settings } = cfg;
-    if (!pendingSigninAt) return true;
+function completeSigninDraft(id) {
+  const { pendingSigninAt, ...settings } = providerConfig(id);
+  if (pendingSigninAt) store.setKv(`provider:${id}`, JSON.stringify(settings));
+}
+
+async function sweepSigninDrafts() {
+  for (const { id, removed } of accounts()) {
+    const { pendingSigninAt } = providerConfig(id);
+    if (removed || !pendingSigninAt) continue;
     if (accountHasCredentials(id)) {
-      store.setKv(`provider:${id}`, JSON.stringify(settings));
-      return true;
+      completeSigninDraft(id);
+      continue;
     }
-    if (Date.now() - pendingSigninAt >= SIGNIN_DRAFT_TTL_MS) {
-      claudeSigninHolder.current?.cancel(id);
-      if (planAccount(id)) signin(id).cancel(id);
-      removeEngineAccount(id);
+    if (Date.now() - pendingSigninAt < SIGNIN_DRAFT_TTL_MS) continue;
+    const cli = cliSignin(id);
+    if (cli) {
+      // A cold or failed CLI probe is indistinguishable from no grant. Keep that draft;
+      // deleting the account would also delete the program's own login directory.
+      if (await cli.refreshIdentity?.(id) && providerConfig(id).pendingSigninAt === pendingSigninAt) completeSigninDraft(id);
+      continue;
     }
-    return false;
-  });
+    if (subscriptions.pending(id) || claudeSigninHolder.current?.pending(id) || oauthMint.status(id).status === "pending") continue;
+    removeEngineAccount(id);
+  }
+}
+
+async function buildProvidersPayload({ includeModels = true } = {}) {
+  const visible = accounts().filter(({ id, removed }) => !removed && (!providerConfig(id).pendingSigninAt || accountHasCredentials(id)));
   const profiles = store.listAgentProfiles();
   // Where each agent's next chat would run, asked once and not again for every account (22 accounts:
   // over a second of the server's one thread per answer).
@@ -6238,6 +6255,7 @@ const app = createApp({
                 removeLoginDir(DATA, id);
                 throw new Error("Claude did not accept this login — sign in again");
               }
+              completeSigninDraft(id);
             },
           }),
       onToken: async (id, token) => {
@@ -6252,6 +6270,7 @@ const app = createApp({
           reconfigureProviders();
           throw new Error("Claude did not accept the token that sign-in produced — sign in again");
         }
+        completeSigninDraft(id);
       },
     });
     claudeSigninHolder.current = claudeSignin;
@@ -7534,6 +7553,9 @@ const server = createDualServer((req, res) => (localOnly(req) ? listener(req, re
 server.listen(PORT, HOST, () => {
   console.log(`[griffin] listening on ${HOST}:${PORT} (http${server.tls ? " + https" : ""})`);
   booted();
+  const sweepDrafts = () => sweepSigninDrafts().catch((error) => console.error("[engine sign-in drafts]", error));
+  sweepDrafts();
+  setInterval(sweepDrafts, 60 * 60_000).unref();
 });
 
 // The owner's most recently active chats are folded into memory soon after boot, so the first open
