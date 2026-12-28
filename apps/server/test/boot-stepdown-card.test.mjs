@@ -11,7 +11,7 @@ import { freePort } from "./host-update-rig.mjs";
 
 // A restart with a step-down card still open: the runner's boot pass asks stepDownFor about that chat while
 // index.mjs is still loading. It read the model cache before its declaration and every restart crashed
-// (ReferenceError: Cannot access 'modelCache' before initialization; Iris down 2026-12-28).
+// (ReferenceError: Cannot access 'modelCache' before initialization; an install stayed down until patched by hand, 2026-12-28).
 const SRC = new URL("../src/index.mjs", import.meta.url).pathname;
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
