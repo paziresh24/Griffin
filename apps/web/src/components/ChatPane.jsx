@@ -1,6 +1,6 @@
 import { Suspense, lazy, useCallback, useEffect, useReducer, useRef, useState } from "react";
 import { Popover } from "radix-ui";
-import { Check, ChevronDown, Columns2, GitCompare, Globe, LayoutGrid, ListChecks, Loader2, Maximize2, MessagesSquare, PanelBottom, PanelLeft, Pin, Plus, RefreshCw, Rows2, Square, SquareTerminal, X } from "lucide-react";
+import { Check, ChevronDown, Columns2, GitCompare, Globe, Layers, LayoutGrid, ListChecks, Loader2, Maximize2, MessagesSquare, PanelBottom, PanelLeft, Pin, Plus, RefreshCw, Rows2, Square, SquareTerminal, X } from "lucide-react";
 import { useBackClose } from "../lib/back-stack.js";
 import { useIsMobile } from "./NovaSheet.jsx";
 import { toast } from "sonner";
@@ -16,6 +16,8 @@ import { lastRun } from "@griffin/timeline";
 import { nowLine } from "./Work.jsx";
 
 // The tracker loads with the pane or the phone's sheet, not with every chat (bundle-budget.mjs).
+// The artifacts list loads when its tab opens.
+const ArtifactsPanel = lazy(() => import("./ArtifactsPanel.jsx").then((m) => ({ default: m.ArtifactsPanel })));
 const PlanTracker = lazy(() => import("./PlanTracker.jsx").then((m) => ({ default: m.PlanTracker })));
 
 /** The tracker with what the run is doing right now, and the engine's own list under the current step. */
@@ -37,6 +39,7 @@ const VIEW = {
   changes: { label: () => t("تغییرات"), Icon: GitCompare },
   terminal: { label: () => t("ترمینال"), Icon: SquareTerminal },
   browser: { label: () => t("مرورگر"), Icon: Globe },
+  artifacts: { label: () => t("آرتیفکت‌ها"), Icon: Layers },
   side: { label: () => t("چت کناری"), Icon: MessagesSquare },
 };
 
@@ -437,6 +440,7 @@ export function ChatPane({ chatId, chat = null, messages = null, pane, dispatch,
     if (id === "changes") return <ChangesView chatId={chatId} onSend={onSend} tile />;
     if (id === "terminal") return <Terminals key={chatId} chatId={chatId} />;
     if (id === "browser") return <BrowserPanel key={chatId} chatId={chatId} exists={browserExists} embedded tile onClose={close} />;
+    if (id === "artifacts") return <Suspense fallback={null}><ArtifactsPanel key={chatId} chatId={chatId} /></Suspense>;
     if (id === "side") return <SidePanel {...sideProps} embedded />;
     return null;
   };
@@ -591,6 +595,7 @@ export function ChatPane({ chatId, chat = null, messages = null, pane, dispatch,
             {tab === "changes" ? <ChangesView chatId={chatId} onSend={onSend} onClose={nova ? close : null} extraAction={novaSelfHeader ? novaAddBtn : null} /> : null}
             {terminalSeen ? <div className={tab === "terminal" ? "flex min-h-0 flex-1 flex-col" : "hidden"}><Terminals key={chatId} chatId={chatId} /></div> : null}
             {tab === "browser" ? <BrowserPanel key={chatId} chatId={chatId} exists={browserExists} embedded onClose={close} extraAction={novaSelfHeader ? novaAddBtn : null} /> : null}
+            {tab === "artifacts" ? <Suspense fallback={null}><ArtifactsPanel key={chatId} chatId={chatId} /></Suspense> : null}
             {tab === "side" ? <SidePanel {...sideProps} embedded /> : null}
           </>
         )}

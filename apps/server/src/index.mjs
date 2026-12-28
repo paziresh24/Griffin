@@ -113,6 +113,7 @@ import { BUILD_TOOL, createToolBuilder, guardGriffinMerge } from "./tool-builder
 import { OWNER_CHAT_TOOLS_CONFIG, createOwnerChatToolkit, isOwnerChat, offersOwnerChatTools } from "./owner-chat-tools.mjs";
 import { compactedTurns } from "./fork.mjs";
 import { compactDue, KEEP_TURNS, summarizeTurns, summarySeed } from "./compaction.mjs";
+import { createLinkPreviews, registerLinkRoutes } from "./link-preview.mjs";
 import { TELEGRAM_LEDGER_CONFIG, ledgerRecorder, ledgerTools } from "./telegram-ledger.mjs";
 import { watchListTools } from "./integrations/telegram-watch-list.mjs";
 import { INBOX_PROMPT, createInbox, createInboxTools, dmMode, inboxRoutes, restrictForInbox } from "./telegram-inbox.mjs";
@@ -5751,6 +5752,7 @@ store.bus.on("person.message", ({ personId, direction, text }) => {
 // Single-quote for a POSIX shell: wrap and escape embedded quotes.
 const shq = (v) => `'${String(v).replaceAll("'", "'\\''")}'`;
 
+const linkPreview = createLinkPreviews({ callTool: (name, args) => callBrokerTool(name, args, 15_000) });
 const callBrokerTool = async (name, args, timeoutMs = 60_000) => {
   const { status, body } = await brokerRequest(toolSource.socketPath, "POST", `/tools/${name}`, args, timeoutMs);
   if (status !== 200 || !body?.ok) throw new Error(body?.error || `broker http ${status}`);
@@ -5972,6 +5974,8 @@ const app = createApp({
       chat?.id || note.chatId,
     ),
   extraRoutes: (api) => {
+    // Rich links in messages (link-preview.mjs): a GitLab/GitHub card, a file of the working folder.
+    registerLinkRoutes(api, { store, preview: linkPreview, rootsOf: (chat) => [chatDir(chat), WORKSPACE] });
     // Telegram inbox: queue status (owner session only, like every /api/* route).
     inboxRoutes(api, inbox, { store, setMode: (mode) => { config.set({ TELEGRAM_DM_MODE: mode }); store.bus.emit("chats", { type: "config" }); } });
     // A chat's repo picker: the clones under REPOS_ROOT; a new one is cloned by the broker.
