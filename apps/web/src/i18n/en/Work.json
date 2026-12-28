@@ -18,5 +18,17 @@
   "کد خروج {n}": "Exit code {n}",
   "پایان خروجی": "End of the output",
   "کار پس‌زمینه: {name}": "Background task: {name}",
-  "{n} یادداشت سیستم": "{n} system notes"
+  "{n} یادداشت سیستم": "{n} system notes",
+  "گفتگو خودکار فشرده شد": "Chat compacted automatically",
+  "گفتگو فشرده شد": "Chat compacted",
+  "نوبت قبل {n} هزار توکن": "last turn {n}k tokens",
+  "دیدن خلاصه": "show summary",
+  "بستن خلاصه": "hide summary",
+  "خواستهٔ اصلی": "Primary request and intent",
+  "پیام‌های مالک": "Owner's messages",
+  "قانون‌ها و تصمیم‌ها": "Standing rules and decisions",
+  "کارهای انجام‌شده": "Work done",
+  "خطاها و اصلاح‌ها": "Errors and fixes",
+  "کارهای باز": "Open tasks",
+  "قدم فعلی و بعدی": "Current step and next step"
 }

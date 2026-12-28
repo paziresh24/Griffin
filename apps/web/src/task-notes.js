@@ -51,7 +51,20 @@ export function foldTaskNotes(messages) {
 // way into «۳ یادداشت سیستم» (owner 2026-12-28). Cards that ask for something (a report, a proposal, a watch
 // alert, an «unwatched» with its button) and task groups stay as they are; a single note stays a single line.
 const OWN_CARD = new Set(["watch", "proposal", "report", "unwatched", "tasks"]);
-export const plainNote = (m) => m?.role === "note" && !OWN_CARD.has(m.kind) && !taskOf(m) && String(m.text || "").trim() !== "";
+export const plainNote = (m) => m?.role === "note" && !OWN_CARD.has(m.kind) && !taskOf(m) && !compactOf(m) && String(m.text || "").trim() !== "";
+
+// The note a compaction leaves (server index.mjs compactChat): «**<head>**\n\n<summary>». Drawn as one line that
+// opens to the summary, never as the whole summary in the thread (owner 2026-12-28: «این چیه دیگه»).
+const COMPACT = /^\*\*((?:گفتگو (?:خودکار )?فشرده شد|The conversation was compacted)[^*\n]*)\*\*\s*\n\n([\s\S]+)$/; // i18n-ignore: the server's words
+const LATIN = { "۰": 0, "۱": 1, "۲": 2, "۳": 3, "۴": 4, "۵": 5, "۶": 6, "۷": 7, "۸": 8, "۹": 9 }; // i18n-ignore: parses the server's words
+export function compactOf(message) {
+  if (message?.role !== "note" || message.kind !== "note") return null;
+  const m = COMPACT.exec(String(message.text || ""));
+  if (!m) return null;
+  const digits = /([۰-۹0-9][۰-۹0-9٬,]*)\s*(?:هزار|k)/.exec(m[1]); // i18n-ignore: parses the server's words
+  const k = digits ? Number(digits[1].replace(/[٬,]/g, "").replace(/[۰-۹]/g, (d) => LATIN[d])) : 0; // i18n-ignore: parses the server's words
+  return { head: m[1].trim(), summary: m[2].trim(), auto: /خودکار|automatically/.test(m[1]), k }; // i18n-ignore: parses the server's words
+}
 const noteGroups = new WeakMap();
 
 /** foldTaskNotes, then each run of two or more plain notes as one { kind: "notes", notes }. */

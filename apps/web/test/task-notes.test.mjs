@@ -53,3 +53,16 @@ test("other one-line notes in a row fold into one; a single one, a card and a ta
   const plain = [note("x1", "تنها"), { id: "u1", role: "user", text: "hi" }];
   assert.equal(foldNotes(plain), plain, "nothing to fold keeps the array");
 });
+
+test("a compaction note is read as one line with its summary, and never folds with other notes", async () => {
+  const { compactOf, foldNotes } = await import("../src/task-notes.js");
+  const text = "**گفتگو خودکار فشرده شد: نوبت قبل حدود ۵۸۳ هزار توکن کانتکست فرستاده بود. نوبت بعد از این خلاصه و چند پیام آخر شروع می‌شود؛ متن کامل گفتگو سر جایش است.**\n\n## Primary request and intent\nمالک کار را پیش می‌برد.";
+  const c = compactOf(note("c1", text));
+  assert.equal(c.auto, true);
+  assert.equal(c.k, 583);
+  assert.match(c.summary, /^## Primary request/);
+  assert.equal(compactOf(note("c2", "**The conversation was compacted. The next turn starts from this summary.**\n\nSummary")).auto, false);
+  assert.equal(compactOf(note("c3", "بعد از ۳ روز بی‌کاری بایگانی شد.")), null);
+  const out = foldNotes([note("p1", "یک"), note("c1", text), note("p2", "دو")]);
+  assert.deepEqual(out.map((m) => m.kind), ["note", "note", "note"]);
+});
