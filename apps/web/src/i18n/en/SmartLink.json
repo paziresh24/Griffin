@@ -14,5 +14,8 @@
   "باز کردن گفتگو": "Open the chat",
   "از {name}": "by {name}",
   "{n} جاب ناموفق": "{n} failed jobs",
-  "جزئیات این مورد خوانده نشد.": "Its details could not be read."
+  "جزئیات این مورد خوانده نشد.": "Its details could not be read.",
+  "پیوند کپی شد": "Link copied",
+  "کپی نشد": "Copy failed",
+  "کپی": "Copy"
 }

@@ -17,5 +17,6 @@
   "{n} ناموفق": "{n} failed",
   "کد خروج {n}": "Exit code {n}",
   "پایان خروجی": "End of the output",
-  "کار پس‌زمینه: {name}": "Background task: {name}"
+  "کار پس‌زمینه: {name}": "Background task: {name}",
+  "{n} یادداشت سیستم": "{n} system notes"
 }

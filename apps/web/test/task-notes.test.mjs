@@ -31,3 +31,25 @@ test("an old note keeps its summary, and a bare id never stands as a name", () =
   assert.match(rowTitle(taskOf(note("n1", "کار پس‌زمینه تمام شد (bjekkfhzr)"))), /ترمینال/);
   assert.equal(rowTitle({ id: "b1", name: "", command: "npm test\nexit" }), "npm test");
 });
+
+test("other one-line notes in a row fold into one; a single one, a card and a task group stay as they are", async () => {
+  const { foldNotes } = await import("../src/task-notes.js");
+  const messages = [
+    note("p1", "chat d59: worktree /workspace/repos/_wt/chat-d59 was missing - re-added on its branch chat/d59"),
+    note("p2", "بعد از ۳ روز بی‌کاری بایگانی شد."),
+    { id: "w1", role: "note", kind: "watch", text: "needs you", at: "2026-12-27T11:00:00Z" },
+    note("p3", "حساب عوض شد"),
+    { id: "a1", role: "assistant", parts: [] },
+    note("t1", "کار پس‌زمینه تمام شد (build)"),
+    note("p4", "یک"),
+    note("p5", "دو"),
+    note("p6", "سه"),
+  ];
+  const out = foldNotes(messages);
+  assert.deepEqual(out.map((m) => [m.id, m.kind || m.role]), [["p1", "notes"], ["w1", "watch"], ["p3", "note"], ["a1", "assistant"], ["t1", "tasks"], ["p4", "notes"]]);
+  assert.deepEqual(out[0].notes.map((n) => n.id), ["p1", "p2"]);
+  assert.equal(out[5].notes.length, 3);
+  assert.equal(foldNotes(messages)[0], out[0], "the same group while its notes are the same");
+  const plain = [note("x1", "تنها"), { id: "u1", role: "user", text: "hi" }];
+  assert.equal(foldNotes(plain), plain, "nothing to fold keeps the array");
+});

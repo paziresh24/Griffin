@@ -1,8 +1,8 @@
 import { useState } from "react";
-import { ChevronDown, SquareTerminal } from "lucide-react";
+import { ChevronDown, Info, SquareTerminal } from "lucide-react";
 import { num, t } from "../i18n.js";
-import { failedCount, groupTitle, hasDetail, rowTitle } from "../task-notes.js";
-import { clock } from "../telegram.js";
+import { failedCount, groupTitle, hasDetail, notesTitle, rowTitle } from "../task-notes.js";
+import { clock, noteLine } from "../telegram.js";
 import { OutputBox, ShellCommand } from "./ToolViews.jsx";
 
 const Chevron = ({ open }) => <ChevronDown className={`size-3.5 shrink-0 transition-transform duration-200 ${open ? "rotate-180" : ""}`} />;
@@ -57,6 +57,33 @@ export function TaskNotes({ tasks }) {
       </button>
       {open && only && opens ? <div className="mt-1 rounded-xl border pt-3"><TaskDetail task={only} /></div> : null}
       {open && !only ? <ul className="mt-1 divide-y overflow-hidden rounded-xl border">{tasks.map((task, i) => <TaskRow key={`${task.id}-${i}`} task={task} />)}</ul> : null}
+    </div>
+  );
+}
+
+// Other one-line notes in a row (task-notes.js foldNotes): one quiet line, «۳ یادداشت سیستم», that opens to the
+// notes themselves, each with its time; the newest says what happened last right in the line.
+export function NoteGroup({ notes }) {
+  const [open, setOpen] = useState(false);
+  const last = notes[notes.length - 1];
+  return (
+    <div>
+      <button type="button" onClick={() => setOpen(!open)} aria-expanded={open} className="g-worklog-head flex max-w-full items-center gap-2 rounded-lg py-1 pe-2 text-sm text-muted-foreground transition-colors hover:text-foreground">
+        <Info className="size-3.5 shrink-0" />
+        <span className="shrink-0">{notesTitle(notes)}</span>
+        {!open ? <span className="min-w-0 truncate text-xs opacity-80" dir="auto">{noteLine(last)}</span> : null}
+        <Chevron open={open} />
+      </button>
+      {open ? (
+        <ul className="mt-1 divide-y overflow-hidden rounded-xl border">
+          {notes.map((note, i) => (
+            <li key={`${note.id}-${i}`} className="flex items-start gap-2 px-3 py-2 text-xs leading-5 text-muted-foreground">
+              <span className="min-w-0 flex-1 whitespace-pre-wrap break-words" dir="auto">{noteLine(note)}</span>
+              {note.at ? <span className="shrink-0 tabular-nums">{clock(note.at)}</span> : null}
+            </li>
+          ))}
+        </ul>
+      ) : null}
     </div>
   );
 }
