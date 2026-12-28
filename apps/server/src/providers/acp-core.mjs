@@ -205,6 +205,21 @@ export function createAcpConnection({ flavor, bin, env, args, prepare = () => {}
 // or no sign-in at all, shows up as an error at session/new).
 export const authMethodOf = (flavor, conn) => flavor.authMethodId || conn.authMethods.find((m) => !m.type || m.type === "agent")?.id || "";
 
+// One authenticate at a time per agent process. agy cancels an earlier call when a second arrives (-32800
+// «Sign-in was cancelled»): a chat that started while the background sign-in check ran failed with it. Callers
+// at the same moment share one call, and a cancelled one is asked once more.
+const authInFlight = new WeakMap();
+export function authenticateOnce(conn, methodId) {
+  const cur = authInFlight.get(conn);
+  if (cur) return cur;
+  const call = conn
+    .request("authenticate", { methodId })
+    .catch((error) => (error?.rpc?.code === -32800 ? conn.request("authenticate", { methodId }) : Promise.reject(error)))
+    .finally(() => authInFlight.delete(conn));
+  authInFlight.set(conn, call);
+  return call;
+}
+
 // ------------------------------------------------------------ permissions
 
 // An ACP permission request lists options ({optionId, kind: allow_once|allow_always|reject_once|reject_always}).
@@ -376,7 +391,7 @@ export function createAcpAuth(flavor, { dataDir = "", binary = "", egressOf = ()
     try {
       await conn.ensure();
       const methodId = authMethodOf(flavor, conn);
-      if (methodId) await conn.request("authenticate", { methodId });
+      if (methodId) await authenticateOnce(conn, methodId);
       else {
         // An agent with only a terminal sign-in (Kimi Code) cannot be asked to authenticate: opening a session
         // is the check — «Authentication required» (-32000) means not signed in.
@@ -632,7 +647,7 @@ export function createAcpProvider(flavor, { id, defaultModel = flavor.defaultMod
       const c = conn();
       await c.ensure();
       const methodId = authMethodOf(flavor, c);
-      if (methodId) await c.request("authenticate", { methodId });
+      if (methodId) await authenticateOnce(c, methodId);
       return true;
     } catch (error) {
       const detail = String(error?.message || "");
