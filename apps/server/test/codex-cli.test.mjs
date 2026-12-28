@@ -191,6 +191,15 @@ describe("codex-cli sign-in (device code)", () => {
     assert.equal(auth.status(id).status, "ready");
   });
 
+  it("a previously signed-in identity from a cold cache does not complete a new login", async () => {
+    const id = idOf("openai-t5c");
+    const auth = createCodexCliAuth({ dataDir, spawnImpl: spawnWith({ FAKE_CODEX_SIGNED_IN: "1", FAKE_SILENT_LOGIN: "1" }), env });
+    assert.equal((await auth.start(id)).status, "pending");
+    await auth.refreshIdentity(id);
+    assert.equal(auth.status(id).status, "pending");
+    auth.cancel(id);
+  });
+
   it("browser sign-in: the pasted return address is handed to codex's own callback", async () => {
     const id = idOf("openai-t5b");
     const hits = [];

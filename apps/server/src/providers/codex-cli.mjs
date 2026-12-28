@@ -306,10 +306,11 @@ export function createCodexCliAuth({ dataDir = "", binary = "", egressOf = () =>
     async start(id, _plan, { method } = {}) {
       this.cancel(id);
       const server = serverOf(id);
+      const before = (await refreshIdentity(id))?.email || null;
       const browser = method === "browser";
       const r = await server.request("account/login/start", { type: browser ? "chatgpt" : "chatgptDeviceCode" });
       if (browser ? !r?.authUrl : !r?.userCode || !r?.verificationUrl) throw new Error(tr("codex کد ورود نداد"));
-      const base = { plan: "codex", status: "pending", loginId: r.loginId, expiresAt: now() + 15 * 60_000, off: null, before: idents.get(id)?.value?.email || null, checkedAt: 0 };
+      const base = { plan: "codex", status: "pending", loginId: r.loginId, expiresAt: now() + 15 * 60_000, off: null, before, checkedAt: -Infinity };
       const flow = browser
         ? { ...base, url: String(r.authUrl), needsCodePaste: true, callback: new URL(r.authUrl).searchParams.get("redirect_uri") || "http://127.0.0.1:1455/auth/callback" }
         : { ...base, userCode: String(r.userCode), verificationUrl: String(r.verificationUrl) };
