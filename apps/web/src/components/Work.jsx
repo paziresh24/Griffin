@@ -14,7 +14,7 @@ export { formatDuration };
 // send_to_person: every message that reached a colleague keeps its «📤» card in sight; owner_task:
 // the chore the board links to (its run often ends with no answer, so it was all folded away);
 // consult: another model's answer, which the agent usually works on after (folded away otherwise).
-const RESULT_TOOLS = new Set(["show_media", "browser_screenshot", "s3_get", "visualize", "artifact", "preview_start", "ask_owner", "ask_requester", "ask_agent", "consult", "send_to_person", "owner_task", "settings_suggest"]);
+const RESULT_TOOLS = new Set(["show_media", "s3_get", "visualize", "artifact", "ask_owner", "ask_requester", "ask_agent", "consult", "send_to_person", "owner_task", "settings_suggest"]);
 
 // Splits an assistant run into the work log (thinking, tool calls, narration between them) and the
 // answer (text after the last working tool, plus charts/files/questions wherever they appeared).
@@ -68,13 +68,19 @@ function askTwins(parts) {
 // thread to draw (chat-tools.js answerItems), and otherwise not shown.
 const DRAWN_PARTS = new Set(["text", "reasoning", "tool"]);
 
+// A browser screenshot is the result to look at when the run ends with it, and one step among many while the
+// agent is still clicking around (a design check takes dozens): it never marks where the work ends, so the
+// ones taken after the last real step land in the answer and the earlier ones stay folded (owner 2026-12-28).
+const TAIL_RESULT_TOOLS = new Set(["browser_screenshot"]);
+const tailResult = (part) => part?.type === "tool" && TAIL_RESULT_TOOLS.has(part.name);
+
 export function splitRun(parts) {
   const twins = askTwins(parts || []);
   const visible = (parts || []).filter((part) => DRAWN_PARTS.has(part?.type) && !(TWINNED.has(part.name) && twins.has(part.callId)));
   const other = (parts || []).filter((part) => part && !DRAWN_PARTS.has(part.type));
   let lastWork = -1;
   visible.forEach((part, i) => {
-    if (part.type === "tool" && !isResult(part)) lastWork = i;
+    if (part.type === "tool" && !isResult(part) && !tailResult(part)) lastWork = i;
   });
   const work = [];
   const answer = [];
