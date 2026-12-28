@@ -1151,7 +1151,7 @@ export function createApp({ store, runner, heldToDefaults = () => false, modelUn
     if (COMPACT_COMMAND.test(input.text || "") && !input.images?.length && !input.files?.length && griffinCompacts(runner.engineOf?.(chat))) {
       if (runner.isActive(chat.id)) return c.json({ error: "busy" }, 409);
       store.setAgentId(chat.id, null);
-      addTurn(store, chat.id, input.text.trim(), tr("در حال نوشتن خلاصهٔ گفتگو؛ نوبت بعد از آن خلاصه و چند پیام آخر شروع می‌شود."));
+      addTurn(store, chat.id, input.text.trim(), tr("در حال نوشتن خلاصهٔ گفتگو؛ نوبت بعد از آن خلاصه و چند پیام آخر شروع می‌شود."), { clientId });
       // The summary itself (index.mjs compactChat): written by a model, posted as a note when done.
       onCompact(chat.id);
       return c.json({ delivered: "compacted" }, 202);
