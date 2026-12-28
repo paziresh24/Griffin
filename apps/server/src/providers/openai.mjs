@@ -774,6 +774,18 @@ export function createOpenAIProvider({
     return value;
   }
 
+  // A grant can be revoked before its expiry (a sign-in or a password change elsewhere). The run path
+  // renews it on a 401 (planResponse below); the model list, the health check and the usage read did not,
+  // so the Engines page called a working account «not connected» while its chats ran. Same rule here.
+  async function withPlanGrant(fn) {
+    try {
+      return await fn(await credentials());
+    } catch (error) {
+      if (error?.status !== 401) throw error;
+      return fn(await credentials({ force: true }));
+    }
+  }
+
   // One request on a subscription engine; a 401 gets one forced token refresh and a second try.
   async function planResponse(payload, { signal, sessionId }) {
     for (let attempt = 0; ; attempt += 1) {
@@ -1503,9 +1515,8 @@ export function createOpenAIProvider({
     plan: transport ? plan : null,
     async listModels() {
       if (transport) {
-        const grant = await credentials();
-        if (transport.catalog) return (await planCatalog(grant, { fresh: true })).models.map((m) => ({ ...m, provider: PROVIDER_OPENAI }));
-        return (await transport.models(grant, { baseUrl: root, fetchImpl: fetchFn })).map((m) => ({ ...m, provider: PROVIDER_OPENAI }));
+        if (transport.catalog) return withPlanGrant(async (grant) => (await planCatalog(grant, { fresh: true })).models.map((m) => ({ ...m, provider: PROVIDER_OPENAI })));
+        return withPlanGrant(async (grant) => (await transport.models(grant, { baseUrl: root, fetchImpl: fetchFn })).map((m) => ({ ...m, provider: PROVIDER_OPENAI })));
       }
       const curated = (Array.isArray(curatedModels) ? curatedModels : []).map((m) =>
         typeof m === "string" ? { id: m, name: m, provider: PROVIDER_OPENAI } : { id: String(m.id), name: String(m.name || m.id), provider: PROVIDER_OPENAI },
@@ -1574,8 +1585,7 @@ export function createOpenAIProvider({
       // A subscription engine: the sign-in still renews and the plan's backend answers with its models.
       if (transport) {
         try {
-          const grant = await credentials();
-          const list = await transport.models(grant, { baseUrl: root, fetchImpl: fetchFn });
+          const list = await withPlanGrant((grant) => transport.models(grant, { baseUrl: root, fetchImpl: fetchFn }));
           return { ok: true, status: 200, ms: Date.now() - started, models: list.length };
         } catch (error) {
           return { ok: false, status: error?.status ?? null, error: error?.code === "auth" ? "http_401" : error?.status ? `http_${error.status}` : String(error?.cause?.code || error?.message || error), ms: Date.now() - started };
@@ -1667,8 +1677,7 @@ export function createOpenAIProvider({
       // A subscription engine: the plan's own windows (Codex wham/usage, Antigravity's per-model quota).
       if (transport?.usage) {
         try {
-          const grant = await credentials();
-          return { provider: PROVIDER_OPENAI, windows: await transport.usage(grant, { baseUrl: root, fetchImpl: fetchFn }) };
+          return { provider: PROVIDER_OPENAI, windows: await withPlanGrant((grant) => transport.usage(grant, { baseUrl: root, fetchImpl: fetchFn })) };
         } catch (error) {
           return { error: error?.status ? `http ${error.status}` : String(error?.message || error) };
         }
