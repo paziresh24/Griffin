@@ -1,9 +1,10 @@
-// A per-account cap on turns running at once. A subscription's own CLI (Codex, Antigravity, an ACP agent) is
-// one person's plan: many chats firing together is what looks like a farm and what vendors throttle (GLM's
-// plan serves only 2-4 at a time). The turn that finds the account full waits its place; the cap is
-// GRIFFIN_SUBSCRIPTION_MAX_TURNS (default 2), 0 = no cap.
+// A per-account cap on turns running at once for a subscription's own CLI (Codex, Antigravity, an ACP agent):
+// many chats firing together on one person's plan is what vendors throttle (GLM's plan served only 2-4 at a
+// time). Off by default since 2026-12-28 (owner: «کلا صف رو خاموشش کن»): with jobs on the same account, the
+// cap of 2 left people's own chats «connecting» behind them for minutes. GRIFFIN_SUBSCRIPTION_MAX_TURNS=N turns
+// it back on for an install whose vendor throttles; 0 or unset = no cap.
 
-export const DEFAULT_MAX_TURNS = 2;
+export const DEFAULT_MAX_TURNS = 0;
 
 export function maxTurnsFromEnv(env = process.env) {
   const raw = env.GRIFFIN_SUBSCRIPTION_MAX_TURNS;
