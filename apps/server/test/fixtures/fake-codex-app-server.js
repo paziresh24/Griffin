@@ -20,6 +20,8 @@ readline.createInterface({ input: process.stdin }).on("line", (line) => {
       // Browser sign-in: the real codex then waits for the redirect on 127.0.0.1:1455; the test plays that part.
       if (m.params?.type === "chatgpt") return ok({ type: "chatgpt", loginId: "L2", authUrl: `https://auth.openai.com/oauth/authorize?state=s1&redirect_uri=${encodeURIComponent(process.env.FAKE_CALLBACK || "http://127.0.0.1:1455/auth/callback")}` });
       ok({ type: "chatgptDeviceCode", loginId: "L1", verificationUrl: "https://auth.openai.com/codex/device", userCode: "ABCD-1234" });
+      // The sign-in lands but codex never sends «login completed».
+      if (process.env.FAKE_SILENT_LOGIN === "1") return setTimeout(() => { signedIn = true; }, 30);
       return setTimeout(() => { signedIn = true; out({ method: "account/login/completed", params: { loginId: "L1", success: true, error: null } }); }, 30);
     case "model/list": return ok({ data: [{ id: "gpt-x", displayName: "GPT X", hidden: false }] });
     case "thread/start": case "thread/resume":
