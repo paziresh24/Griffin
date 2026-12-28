@@ -2347,7 +2347,12 @@ function stepDownFor(chat) {
   const pinned = pinOf(chat);
   const fromProvider = pinned?.provider || home?.provider || null;
   const fromModel = pinned?.model || (home?.model && home.model !== "auto" ? home.model : null);
-  const run = routeModel(chat);
+  // While a turn runs, the step-down is about the model that turn is on, not where a next turn would
+  // route: an approval of «go on with DeepSeek» stopped counting as soon as the route moved (the account
+  // reached a limit, another came back), and the same turn asked again for every command — 93 cards
+  // after one «تأیید و ادامه» (2026-12-28).
+  const live = runnerRef?.isActive?.(chat.id) ? store.lastRunStarted?.(chat.id) : null;
+  const run = live?.provider && live.model && live.model !== "auto" ? { provider: live.provider, model: live.model } : routeModel(chat);
   const eff = effortOf(chat?.effort) || DEFAULT_EFFORT;
   if (!fromProvider || !fromModel || !run?.provider || !run?.model || run.model === "auto") {
     return { active: false, restricted: false, approved: false, fromProvider, fromModel, homeOk: false };
@@ -2357,7 +2362,10 @@ function stepDownFor(chat) {
     return { active: false, restricted: false, approved: false, fromProvider, fromModel, homeOk: homeState.state === "ok" };
   }
   const ok = store.getKv(`stepdown-ok:${chat.id}`);
-  const approved = Boolean(ok && ok.fromModel === fromModel && ok.toProvider === run.provider && ok.toModel === run.model);
+  // The owner approved going on without {fromModel} on a weaker model: it holds when the route moves to a
+  // sibling account or an equal model, and asks again only for a further big drop below what he approved
+  // (an exact account+model match lost the approval on any hop, and the running turn asked for every command).
+  const approved = Boolean(ok && ok.fromModel === fromModel && (ok.toModel === run.model || equivalentModel(ok.toModel, run.model, eff) || !isBigStepDown(ok.toModel, run.model, eff)));
   return {
     active: true,
     restricted: !approved,
@@ -3801,8 +3809,11 @@ const runner = createRunner({
         store,
         caller: rootCaller,
         reclaim: othersHeld ? (why) => reclaimShell?.(why) ?? null : null,
-        allowPass: ownJob,
-        mode: colleagueRoot ? "escalate" : access.guardMode || "ask",
+        // Held only for a step-down (the owner's own chat): his approval mid-turn frees the rest of this turn
+        // too, as askFreeNow does for the shell (the turn's tools were built held).
+        allowPass: (name, args) =>
+          ownJob(name, args) ||
+          (stepDownHeld && !othersHeld && !access.guardMode && (store.getChat(rootChatId)?.mode || "agent") === "agent" && !stepDownFor(store.getChat(chat.id) || chat)?.restricted),
         // The install's control plane (MCP servers, engines, connections, incident sources, config) asks
         // here too: a held chat or an auto-made feedback chat never changes it on someone else's words.
         verdictOf: (name, args) => modules.verdictOf(name) ?? classify(name, args) ?? controlVerdict(name, args),
@@ -4955,7 +4966,9 @@ function modelsOf(id) {
     let retrySoon = false;
     try {
       const raw = await providers[id].listModels();
-      const shared = config.acpAgent === "kimi-code" ? kimiCatalogByAccount.get(id) : null;
+      // The account's own settings (providerConfig), not the app config: that one has no acpAgent, so the
+      // shared Kimi catalog was never merged and a refreshed model left the picker on the next fetch.
+      const shared = providerConfig(id).acpAgent === "kimi-code" ? kimiCatalogByAccount.get(id) : null;
       const known = new Map((shared || []).map((m) => [m.id, m]));
       for (const model of raw) known.set(model.id, model);
       list = [...known.values()].map(tag);
@@ -4991,6 +5004,7 @@ function refreshEngineModels(id) {
   const group = catalogRefreshGroup(id);
   const pending = catalogRefreshes.get(group);
   if (pending) return pending;
+  const gen = modelCacheGen;
   const job = (async () => {
     const ids = accounts().filter((a) => !a.removed && a.enabled && providers[a.id] && catalogRefreshGroup(a.id) === group).map((a) => a.id);
     let list;
@@ -5006,6 +5020,8 @@ function refreshEngineModels(id) {
       list = await providers[id].listModels({ fresh: true });
     }
     await Promise.all(synced.map((account) => modelFetches.get(account)?.catch(() => {})));
+    // A reconfigure during the fetch cleared the cache for new providers: this list belongs to the old ones.
+    if (gen !== modelCacheGen) return { models: list.length, accounts: synced.length };
     for (const account of synced) {
       const tag = modelTagOf(account);
       const merged = new Map((group === "kimi-code" ? modelCache.byProvider[account] || [] : []).map((m) => [m.id, m]));

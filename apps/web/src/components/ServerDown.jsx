@@ -3,7 +3,7 @@ import { CircleAlert, HardDrive, Loader2, RotateCw, WifiOff, X } from "lucide-re
 import { BRAND } from "../brand.js";
 import { isRtl, locale, t } from "../i18n.js";
 import { createDownWatch } from "../server-down.js";
-import { outageState } from "../status-banner.js";
+import { DOWN_AFTER_MS, outageState, statusHref } from "../status-banner.js";
 import { useAction } from "../action.js";
 
 // Covers the page while the server is away (server-down.js); distinguishes browser offline from
@@ -129,6 +129,12 @@ export function ServerDown() {
             {t("بررسی الان")}
           </button>
         </div>
+        {/* No reading from /_status (an install without the status proxy): the status page still says why. */}
+        {state === "unknown" && BRAND.statusUrl && elapsed * 1000 >= DOWN_AFTER_MS ? (
+          <a href={statusHref(BRAND.statusUrl)} className="press mt-4 inline-flex min-h-11 items-center justify-center rounded-lg bg-primary px-4 text-sm font-medium text-primary-foreground hover:opacity-90">
+            {t("وضعیت سرور و دلیلش را ببینید")}
+          </a>
+        ) : null}
       </div>
     </div>
   );

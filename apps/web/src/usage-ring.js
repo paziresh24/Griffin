@@ -97,6 +97,9 @@ export function contextRows(categories = []) {
 
 /** Use the account-wide weekly window where available. Other plans still show their fullest window. */
 export function ringWindow(engine) {
+  // A window that is full blocks the account now (the 5-hour one at 100%): the ring says so, not the week's 30%.
+  const full = engine?.windows?.find((w) => w.pct != null && w.pct >= 100);
+  if (full) return full;
   return engine?.windows?.find((w) => w.pct != null && (w.id === "seven_day" || w.id === "weekly" || w.label === "weekly" || w.label === "هفتگی")) // i18n-ignore: legacy API label, compared only
     || engine?.worst || null;
 }

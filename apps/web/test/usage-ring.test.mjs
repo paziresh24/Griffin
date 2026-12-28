@@ -117,3 +117,11 @@ test("the ring uses the account-wide weekly percentage even when another window 
   assert.equal(ringWindow(reading).pct, 1);
   assert.equal(ringWindow({ windows: [], worst: { pct: 18 } }).pct, 18);
 });
+
+test("a full window wins over the weekly one: the account is blocked now", () => {
+  const reading = chatEngine({ providers: [{ id: "claude-2", windows: [
+    { id: "five_hour", percentage: 100 },
+    { id: "seven_day", percentage: 30 },
+  ] }] }, "claude-2");
+  assert.equal(ringWindow(reading).pct, 100);
+});

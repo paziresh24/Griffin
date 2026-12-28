@@ -84,7 +84,7 @@ export function createAcpRegistryProvider({
   let installedVersion;
   const prepare = () => {
     if (inner && (!retryAt || Date.now() < retryAt)) return Promise.resolve(inner);
-    preparing ||= (async () => {
+    const start = () => (preparing ||= (async () => {
       const { agent, flavor, retryAt: nextRetry } = await prepareFlavor(agentId, { dataDir, prefer, env, loadRegistryImpl, installImpl, fetchImpl });
       retryAt = nextRetry || 0;
       if (inner && installedVersion === agent.version) return inner;
@@ -94,8 +94,14 @@ export function createAcpRegistryProvider({
       return inner;
     })().finally(() => {
       preparing = null;
-    });
-    return preparing;
+    }));
+    // A retry of a failed install (npm can hang for its 20-minute timeout) runs in the background while the
+    // version already installed keeps serving: before, every turn on the account waited for it.
+    if (inner) {
+      start().catch(() => {});
+      return Promise.resolve(inner);
+    }
+    return start();
   };
 
   const lazyAgent = (initialId, options) => {

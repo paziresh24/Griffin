@@ -1914,6 +1914,8 @@ export function createApp({ store, runner, heldToDefaults = () => false, modelUn
     if (member && Array.isArray(list)) {
       const allowed = memberEngines(store.getAppUser?.(member.id));
       if (allowed.length) list = list.filter((m) => !m?.provider || allowed.includes(m.provider) || allowed.includes(`${m.provider}:${m.id}`));
+      // The engine's address (an in-house gateway's host) is the owner's: the logo needs only the kind.
+      list = list.map((m) => (m?.engine?.baseUrl ? { ...m, engine: { ...m.engine, baseUrl: undefined } } : m));
     }
     // Each model carries its Artificial Analysis Intelligence Index (model-tier.mjs; null when the table
     // does not know it), so the picker shows the rank without leaving the app.
