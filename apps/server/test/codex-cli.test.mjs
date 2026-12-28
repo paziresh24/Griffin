@@ -178,6 +178,19 @@ describe("codex-cli sign-in (device code)", () => {
     assert.equal((await auth.refreshIdentity(id)).email, "a@b.c");
   });
 
+  it("a sign-in codex saved without «login completed» still finishes (asked who is signed in)", async () => {
+    const id = idOf("openai-t5s");
+    let t = 1_000_000;
+    const auth = createCodexCliAuth({ dataDir, spawnImpl: spawnWith({ FAKE_SILENT_LOGIN: "1" }), env, now: () => t });
+    const started = await auth.start(id);
+    assert.equal(started.status, "pending");
+    for (let i = 0; i < 60 && auth.status(id).status === "pending"; i++) {
+      t += 6_000; // past the 5 s between checks
+      await new Promise((r) => setTimeout(r, 50));
+    }
+    assert.equal(auth.status(id).status, "ready");
+  });
+
   it("browser sign-in: the pasted return address is handed to codex's own callback", async () => {
     const id = idOf("openai-t5b");
     const hits = [];

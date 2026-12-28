@@ -309,7 +309,7 @@ export function createCodexCliAuth({ dataDir = "", binary = "", egressOf = () =>
       const browser = method === "browser";
       const r = await server.request("account/login/start", { type: browser ? "chatgpt" : "chatgptDeviceCode" });
       if (browser ? !r?.authUrl : !r?.userCode || !r?.verificationUrl) throw new Error(tr("codex کد ورود نداد"));
-      const base = { plan: "codex", status: "pending", loginId: r.loginId, expiresAt: now() + 15 * 60_000, off: null };
+      const base = { plan: "codex", status: "pending", loginId: r.loginId, expiresAt: now() + 15 * 60_000, off: null, before: idents.get(id)?.value?.email || null, checkedAt: 0 };
       const flow = browser
         ? { ...base, url: String(r.authUrl), needsCodePaste: true, callback: new URL(r.authUrl).searchParams.get("redirect_uri") || "http://127.0.0.1:1455/auth/callback" }
         : { ...base, userCode: String(r.userCode), verificationUrl: String(r.verificationUrl) };
@@ -324,6 +324,15 @@ export function createCodexCliAuth({ dataDir = "", binary = "", egressOf = () =>
       const flow = flows.get(id);
       if (!flow) return { status: "idle" };
       if (flow.status === "pending" && now() >= flow.expiresAt) finish(id, flow, { status: "failed", error: tr("مهلت ۱۵ دقیقه‌ای کد تمام شد؛ دوباره شروع کنید.") });
+      // codex saved the sign-in but its «login completed» never reached us (owner 2026-12-28: «این تیک که روشن
+      // باشه هیچی نمیگه» while chats already ran on it): ask codex who is signed in, at most every 5 s, and
+      // finish when it names someone other than whoever was signed in when this flow started.
+      if (flow.status === "pending" && now() - flow.checkedAt >= 5_000) {
+        flow.checkedAt = now();
+        refreshIdentity(id).then((who) => {
+          if (who?.email && who.email !== flow.before && flows.get(id) === flow && flow.status === "pending") finish(id, flow, { status: "ready" });
+        });
+      }
       const how = flow.url ? { url: flow.url, needsCodePaste: true } : { userCode: flow.userCode, verificationUrl: flow.verificationUrl };
       return { plan: "codex", status: flow.status, ...how, ...(flow.error ? { error: flow.error } : {}), expiresAt: flow.expiresAt };
     },
