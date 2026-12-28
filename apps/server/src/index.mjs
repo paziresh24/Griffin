@@ -3311,6 +3311,10 @@ const chatDir = (chat) => {
   return fs.existsSync(shared) ? shared : null;
 };
 
+// Declared before the runner: its boot pass over open step-down cards asks stepDownFor, which reads this
+// cache; declared further down it crashed every restart that had such a card open (TDZ).
+let modelCache = { at: 0, byProvider: {}, atBy: {} };
+let modelCacheGen = 0; // bumped on every clear: a fetch begun before it does not refill the cache
 const runner = createRunner({
   store,
   // The chat's working folder for the engine-neutral «/» commands: its own worktree when it has
@@ -4983,8 +4987,6 @@ function seedTurns(chat) {
   ];
 }
 
-let modelCache = { at: 0, byProvider: {}, atBy: {} };
-let modelCacheGen = 0; // bumped on every clear: a fetch begun before it does not refill the cache
 const modelFetches = new Map(); // account id -> in-flight listModels: ten callers for one account share one fetch
 const MODELS_FRESH_MS = 10 * 60_000;
 const MODELS_RETRY_MS = 30_000;
