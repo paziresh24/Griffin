@@ -1,5 +1,6 @@
 import { useState } from "react";
-import { ChevronDown, Info, SquareTerminal } from "lucide-react";
+import { ChevronDown, FoldVertical, Info, SquareTerminal } from "lucide-react";
+import { Markdown } from "./Markdown.jsx";
 import { num, t } from "../i18n.js";
 import { failedCount, groupTitle, hasDetail, notesTitle, rowTitle } from "../task-notes.js";
 import { clock, noteLine } from "../telegram.js";
@@ -83,6 +84,45 @@ export function NoteGroup({ notes }) {
             </li>
           ))}
         </ul>
+      ) : null}
+    </div>
+  );
+}
+
+// The summary's sections are written in English for the model (server compaction.mjs); the owner reads them in
+// the UI's language.
+const SECTIONS = [
+  ["Primary request and intent", () => t("خواستهٔ اصلی")],
+  ["Owner's messages", () => t("پیام‌های مالک")],
+  ["Standing rules and decisions", () => t("قانون‌ها و تصمیم‌ها")],
+  ["Work done", () => t("کارهای انجام‌شده")],
+  ["Errors and fixes", () => t("خطاها و اصلاح‌ها")],
+  ["Open tasks", () => t("کارهای باز")],
+  ["Current step and next step", () => t("قدم فعلی و بعدی")],
+];
+const localSections = (text) => SECTIONS.reduce((out, [en, local]) => out.replace(new RegExp(`^(#{1,3})\\s*${en.replace(/'/g, "['’]")}\\s*$`, "gm"), (_, h) => `${h} ${local()}`), text);
+
+// The note a compaction leaves (task-notes.js compactOf): one quiet line, «گفتگو خودکار فشرده شد · ۵۸۳ هزار توکن»,
+// that opens to the summary the next turn starts from, drawn as markdown in a box of its own height.
+export function CompactNote({ info }) {
+  const [open, setOpen] = useState(false);
+  const title = info.auto ? t("گفتگو خودکار فشرده شد") : t("گفتگو فشرده شد");
+  return (
+    <div>
+      <button type="button" onClick={() => setOpen(!open)} aria-expanded={open} className="g-worklog-head flex max-w-full items-center gap-2 rounded-lg py-1 pe-2 text-sm text-muted-foreground transition-colors hover:text-foreground">
+        <FoldVertical className="size-3.5 shrink-0" />
+        <span className="shrink-0">{title}</span>
+        {info.k ? <span className="min-w-0 truncate text-xs opacity-80">{t("نوبت قبل {n} هزار توکن", { n: num(info.k) })}</span> : null}
+        <span className="shrink-0 text-xs opacity-80">{open ? t("بستن خلاصه") : t("دیدن خلاصه")}</span>
+        <Chevron open={open} />
+      </button>
+      {open ? (
+        <div className="mt-1 rounded-xl border px-4 py-3">
+          <p className="mb-2 text-xs leading-5 text-muted-foreground" dir="auto">{info.head}</p>
+          <div className="max-h-[60vh] overflow-y-auto text-sm [&_h1]:mt-3 [&_h1]:text-base [&_h1]:font-semibold [&_h2]:mt-3 [&_h2]:text-base [&_h2]:font-semibold [&_h3]:mt-2 [&_h3]:text-sm [&_h3]:font-semibold">
+            <Markdown dir="auto">{localSections(info.summary)}</Markdown>
+          </div>
+        </div>
       ) : null}
     </div>
   );

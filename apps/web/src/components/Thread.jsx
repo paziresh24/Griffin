@@ -28,7 +28,8 @@ import { openImageLightbox } from "./ImageLightbox.jsx";
 import { ATTACH_EVENT } from "../annotate.js";
 import { NovaCheckIcon, NovaCopyIcon, NovaNewIcon, NovaSendIcon } from "./NovaIcons.jsx";
 import { statusLabel, statusTone, systemNote } from "../system-note.js";
-import { NoteGroup, TaskNotes } from "./TaskNotes.jsx";
+import { CompactNote, NoteGroup, TaskNotes } from "./TaskNotes.jsx";
+import { compactOf } from "../task-notes.js";
 import { SelectionActions } from "./SelectionActions.jsx";
 import { QuoteList, QuotedText } from "./QuoteChip.jsx";
 import { ChatRecord, ComposerAssist, FastSwitch, MentionBackdrop, FastToggle, ForkButton, useNextStep } from "./ComposerAssist.jsx";
@@ -442,7 +443,7 @@ function SystemMessage() {
   if (!note) return null;
   return (
     <MessagePrimitive.Root className="my-2">
-      {note.kind === "tasks" ? <TaskNotes tasks={note.tasks} /> : note.kind === "notes" ? <NoteGroup notes={note.notes} /> : <NoteRow note={note} />}
+      {note.kind === "tasks" ? <TaskNotes tasks={note.tasks} /> : note.kind === "notes" ? <NoteGroup notes={note.notes} /> : compactOf(note) ? <CompactNote info={compactOf(note)} /> : <NoteRow note={note} />}
     </MessagePrimitive.Root>
   );
 }
