@@ -49,6 +49,26 @@ const DEFAULT_BASH_TIMEOUT = 120_000;
 const MAX_BASH_TIMEOUT = 600_000;
 // The output redirect matters: a background job that keeps the pipes open holds the call until its timeout.
 export const BASH_BACKGROUND_HINT = "narrow the command, or start it in the background (nohup … > /tmp/job.log 2>&1 &) and read the log in a later call.";
+
+// Waiting in the foreground for CI, a deploy or a rollout (`sleep 120`, `until …; do sleep 30; done`) holds the
+// whole chat: the person sees nothing for half an hour (a DeepSeek run slept 36 minutes in 24 calls while
+// Griffin's own rules said not to, owner 2026-12-28). A short pause is fine; a long one or a wait loop is refused
+// with the way to do it instead.
+export const LONG_WAIT_SECONDS = 60;
+const SLEEP_ARG = /\bsleep\s+((?:\d+(?:\.\d+)?[smhd]?\s*)+)/g;
+const secondsOf = (arg) => arg.trim().split(/\s+/).reduce((sum, part) => {
+  const m = /^(\d+(?:\.\d+)?)([smhd]?)$/.exec(part);
+  return m ? sum + Number(m[1]) * ({ "": 1, s: 1, m: 60, h: 3600, d: 86400 })[m[2]] : sum;
+}, 0);
+export function longWait(command) {
+  const text = String(command || "");
+  const loop = /\b(?:while|until)\b[\s\S]*\bdo\b[\s\S]*\bsleep\b/.test(text) || /\bwatch\s+(?:-n\s*\d+\s+)?\S/.test(text);
+  let total = 0;
+  for (const m of text.matchAll(SLEEP_ARG)) total += secondsOf(m[1]);
+  return loop || total >= LONG_WAIT_SECONDS ? { loop, seconds: Math.round(total) } : null;
+}
+export const LONG_WAIT_REFUSAL =
+  "Not run: this waits in the foreground and holds the whole chat (the person sees nothing meanwhile). Do not sleep or poll for CI, a pipeline, a deploy or a rollout. Tell the person now what you did and where it stands, set the `later` tool (for example in: \"10m\", text: what to check then) and end your turn: it wakes this chat at that time. A pause under 60 seconds is fine; for a long job, start it in the background (nohup … > /tmp/job.log 2>&1 &) and read its log in a later call.";
 const MAX_READ_LINES = 500;
 const MAX_READ_CHARS = 40_000;
 const MAX_GLOB_RESULTS = 200;
@@ -517,6 +537,7 @@ export function createLocalTools({
       if (denied) return err(denied);
       const command = String(args?.command || "").trim();
       if (!command) return err("command is required.");
+      if (longWait(command)) return err(LONG_WAIT_REFUSAL);
       const timeoutMs = Math.min(Math.max(Number(args?.timeout) || DEFAULT_BASH_TIMEOUT, 1_000), MAX_BASH_TIMEOUT);
       const res = await runShellCommand({
         command,
