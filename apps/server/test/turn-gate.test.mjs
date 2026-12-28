@@ -44,9 +44,10 @@ test("turn gate: ending a run frees the place; 0 means no cap; env parsing", asy
   const open = createTurnGate(0);
   for (let i = 0; i < 5; i++) await open.acquire();
   assert.equal(open.active, 5);
-  assert.equal(maxTurnsFromEnv({}), 2);
+  assert.equal(maxTurnsFromEnv({}), 0, "no cap unless an install asks for one");
+  assert.equal(maxTurnsFromEnv({ GRIFFIN_SUBSCRIPTION_MAX_TURNS: "2" }), 2);
   assert.equal(maxTurnsFromEnv({ GRIFFIN_SUBSCRIPTION_MAX_TURNS: "0" }), 0);
-  assert.equal(maxTurnsFromEnv({ GRIFFIN_SUBSCRIPTION_MAX_TURNS: "x" }), 2);
+  assert.equal(maxTurnsFromEnv({ GRIFFIN_SUBSCRIPTION_MAX_TURNS: "x" }), 0);
 });
 
 test("turn gate: a send that throws gives the place back", async () => {
