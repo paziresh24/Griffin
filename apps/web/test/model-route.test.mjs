@@ -113,6 +113,14 @@ test("model picker uses OrbitGlyph, groups «همه» by capability with heavy m
 test("an account click keeps the current model when available and exposes the running account", () => {
   assert.match(controls, /m\.provider === id && m\.id === curId && !m\.off && usable\(id, m\)/);
   assert.match(controls, /if \(sameModel && model !== [^\n]+\)\s*\{\s*pick\(/);
-  assert.match(controls, /activeAccount = accountName\(route\?\.run\?\.provider \|\| current/);
+  assert.match(controls, /activeAccountId = route\?\.run\?\.provider \|\| current/);
   assert.match(controls, /t\("حساب اجرا"\)/);
+});
+
+
+test("after choosing an account, its menu does not offer models from a sibling account", () => {
+  assert.match(controls, /const explicit = picked\[f\.key\] === sel/);
+  assert.match(controls, /const accountIds = explicit \? \[sel\] :/);
+  assert.match(controls, /for \(const id of accountIds\)/);
+  assert.match(controls, /activeAccountNumber\.toLocaleString\(locale\)/);
 });
