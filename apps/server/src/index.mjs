@@ -203,6 +203,7 @@ import { AGY_ACCESS_BLOCKED, createAgyAuth } from "./providers/agy-acp.mjs";
 import { AGY_FAMILIES, agyExhausted, agyFamilyName, agyFamilyOf } from "./agy-quota.mjs";
 import { createCodexCliAuth, stopAllAppServers } from "./providers/codex-cli.mjs";
 import { stopAllAcpConnections } from "./providers/acp-core.mjs";
+import { refreshKimiCatalog } from "./providers/kimi-catalog.mjs";
 import { accountLoginDir, isLoginDirKey, linkSharedEntries, loginDirKey, loginDirOf, mainConfigDir, removeLoginDir } from "./claude-account-dir.mjs";
 import { loginState } from "./claude-login-guard.mjs";
 import { createTokenKeeper } from "./claude-token-keeper.mjs";
@@ -1546,6 +1547,7 @@ function reconfigureProviders() {
   modelCache = { at: 0, byProvider: {}, atBy: {} };
   modelCacheGen += 1;
   modelFetches.clear();
+  kimiCatalogByAccount.clear();
   for (const a of accounts()) {
     if (a.removed) continue;
     cliSignin(a.id)?.identity(a.id); // warm the sign-in check so a cli account is not «no key» for its first second
@@ -2797,6 +2799,7 @@ async function buildProvidersPayload({ includeModels = true } = {}) {
         })(),
         poolCount: Array.isArray(cfg.fallbackEndpoints) ? cfg.fallbackEndpoints.length : 0,
         preset: cfg.preset || openaiPresetOf(id, cfg)?.id || "",
+        modelRefreshGroup: catalogRefreshGroup(id),
         allowAnonymous: isAnonymousEngine(id),
         fallbackEndpoints: (() => {
           const list = Array.isArray(cfg.fallbackEndpoints) ? cfg.fallbackEndpoints : [];
@@ -4904,14 +4907,12 @@ let modelCacheGen = 0; // bumped on every clear: a fetch begun before it does no
 const modelFetches = new Map(); // account id -> in-flight listModels: ten callers for one account share one fetch
 const MODELS_FRESH_MS = 10 * 60_000;
 const MODELS_RETRY_MS = 30_000;
+const kimiCatalogByAccount = new Map();
+const catalogRefreshes = new Map();
 // One account's list, cached on its own. Before (2026-12-02) every call rebuilt EVERY account's list when the
 // shared cache was empty — a page with N cards fired N×N fetches after each add/remove, one slow engine held
 // them all past the page's 8 s cut, and the card showed «no models» until a later refresh.
-function modelsOf(id) {
-  const fresh = modelCache.atBy[id] && Date.now() - modelCache.atBy[id] < MODELS_FRESH_MS && modelCache.byProvider[id];
-  if (fresh) return Promise.resolve(modelCache.byProvider[id]);
-  if (modelFetches.has(id)) return modelFetches.get(id);
-  const gen = modelCacheGen;
+function modelTagOf(id) {
   const config = providerConfig(id);
   let baseUrl;
   try {
@@ -4928,7 +4929,7 @@ function modelsOf(id) {
     preset: config.preset || openaiPresetOf(id, config)?.id,
     baseUrl,
   };
-  const tag = (m) => ({
+  return (m) => ({
     ...m,
     provider: id,
     accountName: engineLabel(id),
@@ -4938,12 +4939,22 @@ function modelsOf(id) {
     ...(modelSwitchedOff(id, m.id) ? { off: true } : {}),
     ...(!m.more && /(?:^|\/)glm-.*(?:flash|air|lite)/i.test(m.id) ? { more: true } : {}),
   });
+}
+function modelsOf(id) {
+  const fresh = modelCache.atBy[id] && Date.now() - modelCache.atBy[id] < MODELS_FRESH_MS && modelCache.byProvider[id];
+  if (fresh) return Promise.resolve(modelCache.byProvider[id]);
+  if (modelFetches.has(id)) return modelFetches.get(id);
+  const gen = modelCacheGen;
+  const tag = modelTagOf(id);
   const job = (async () => {
     let list;
     let retrySoon = false;
     try {
       const raw = await providers[id].listModels();
-      list = raw.map(tag);
+      const shared = config.acpAgent === "kimi-code" ? kimiCatalogByAccount.get(id) : null;
+      const known = new Map((shared || []).map((m) => [m.id, m]));
+      for (const model of raw) known.set(model.id, model);
+      list = [...known.values()].map(tag);
       // A provider still on its fallback list (Qoder before its live catalog answers) is re-read soon.
       retrySoon = Boolean(raw.provisional);
     } catch (error) {
@@ -4964,6 +4975,47 @@ function modelsOf(id) {
   modelFetches.set(id, job);
   return job;
 }
+function catalogRefreshGroup(id) {
+  const cfg = providerConfig(id);
+  if (cfg.acpAgent === "kimi-code") return "kimi-code";
+  const endpoint = claudeEndpoint(id);
+  if (endpoint && endpoint.id !== "custom") return `claude-endpoint:${endpoint.id}`;
+  // A subscription or keyed gateway can expose different models to different accounts.
+  return id;
+}
+function refreshEngineModels(id) {
+  const group = catalogRefreshGroup(id);
+  const pending = catalogRefreshes.get(group);
+  if (pending) return pending;
+  const job = (async () => {
+    const ids = accounts().filter((a) => !a.removed && a.enabled && providers[a.id] && catalogRefreshGroup(a.id) === group).map((a) => a.id);
+    let list;
+    let synced = ids;
+    if (group === "kimi-code") {
+      const homes = [id, ...ids.filter((other) => other !== id)].map((account) => ({
+        id: account, home: path.join(DATA, "acp-state", "kimi-code", account, "home"),
+      }));
+      ({ models: list, synced } = await refreshKimiCatalog(homes));
+      if (!synced.length) throw new Error("Kimi model configuration could not be updated");
+      for (const account of synced) kimiCatalogByAccount.set(account, list);
+    } else {
+      list = await providers[id].listModels({ fresh: true });
+    }
+    await Promise.all(synced.map((account) => modelFetches.get(account)?.catch(() => {})));
+    for (const account of synced) {
+      const tag = modelTagOf(account);
+      const merged = new Map((group === "kimi-code" ? modelCache.byProvider[account] || [] : []).map((m) => [m.id, m]));
+      for (const m of list) merged.set(m.id, tag(m));
+      modelCache.byProvider[account] = [...merged.values()];
+      modelCache.atBy[account] = Date.now();
+    }
+    modelCache.at = Date.now();
+    return { models: list.length, accounts: synced.length };
+  })().finally(() => catalogRefreshes.delete(group));
+  catalogRefreshes.set(group, job);
+  return job;
+}
+
 async function models(provider = null) {
   const want = provider ? normalizeProvider(provider) : null;
   // Only accounts that exist and are on: a removed or switched-off base account (cursor, openai = GLM)
@@ -5959,6 +6011,15 @@ const app = createApp({
         return c.json({ ...payload, providers: payload.providers.filter((p) => ids.has(p.id)), ...(payload.defaultEngine && !ids.has(payload.defaultEngine) ? { defaultEngine: payload.providers.find((p) => ids.has(p.id))?.id || null } : {}) });
       }
       return c.json(payload);
+    });
+    api.post("/api/providers/:id/models/refresh", async (c) => {
+      const id = c.req.param("id");
+      if (!providers[id] || !accountEnabled(id) || !keyedAccount(id)) return c.json({ error: tr("اول حساب موتور را وصل کنید.") }, 409);
+      try {
+        return c.json(await refreshEngineModels(id));
+      } catch (error) {
+        return c.json({ error: String(error?.message || error).slice(0, 180) }, 502);
+      }
     });
     api.post("/api/providers/:id/usage", async (c) => {
       const id = c.req.param("id");

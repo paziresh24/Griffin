@@ -179,9 +179,10 @@ export const pageOf = (id, pages = SETTINGS_PAGES) => pages.find((page) => page.
 // تنظیم» lands (SettingsSuggest.jsx) — a setting's key or a flag's (settings-catalog.js `focus`).
 const SETTINGS_LINK = /^#\/settings\/([a-z-]{2,32})(?:\/([A-Za-z][A-Za-z0-9_]{1,40}))?$/;
 /** The section an address names: "#/settings/providers" → "providers"; "#/settings" names none. */
-export const linkedSection = (hash) => sectionId(SETTINGS_LINK.exec(hash || "")?.[1]);
+const PROVIDER_EDIT_LINK = /^#\/settings\/providers\/edit\/[^/]+$/;
+export const linkedSection = (hash) => PROVIDER_EDIT_LINK.test(hash) ? "providers" : sectionId(SETTINGS_LINK.exec(hash || "")?.[1]);
 /** The row an address names: "#/settings/chat/ENTER_KEY" → "ENTER_KEY"; null for none. */
-export const linkedRow = (hash) => (linkedSection(hash) ? SETTINGS_LINK.exec(hash)[2] || null : null);
+export const linkedRow = (hash) => (linkedSection(hash) ? SETTINGS_LINK.exec(hash)?.[2] || null : null);
 /** The address of a section, and of one row in it. */
 export const settingsLink = (section, row = null) => `#/settings/${section}${row ? `/${row}` : ""}`;
 

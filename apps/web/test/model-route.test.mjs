@@ -62,10 +62,10 @@ test("the Engines page has a switch per model of an account, sends the list with
   assert.match(providers, /t\("\{n\} مدل خاموش", \{ n: p\.offModels\.length\.toLocaleString\(locale\) \}\)/);
 });
 
-test("non-frontier (more) models stay behind «قدیمی‌تر» and search reaches every service", () => {
+test("unpinned non-frontier (more) models stay behind «قدیمی‌تر» and search reaches every service", () => {
   const picker = controls.slice(controls.indexOf("export function ModelPicker("));
-  assert.match(picker, /const listed = entries\.filter\(\(e\) => !e\.more\);/);
-  assert.match(picker, /const olderBrowsing = listed\.length \? entries\.filter\(\(e\) => e\.more\) : \[\];/);
+  assert.match(picker, /const listed = entries\.filter\(\(e\) => !e\.more \|\| e\.favorite\);/);
+  assert.match(picker, /const olderBrowsing = listed\.length \? entries\.filter\(\(e\) => e\.more && !e\.favorite\) : \[\];/);
   assert.match(picker, /shown\.map\(\(f\) => \(\{ f, own: entriesOf\(f\)\.filter\(matches\) \}\)\)/, "search reaches every service, older models included");
 });
 
