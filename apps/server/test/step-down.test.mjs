@@ -141,7 +141,7 @@ test("big step down (Opus -> DeepSeek Flash): restricts permissions to ask mode 
   const openaiServer = http.createServer((req, res) => {
     let raw = "";
     req.on("data", (d) => (raw += d));
-    req.on("end", () => {
+    req.on("end", async () => {
       if (req.url?.endsWith("/models")) {
         res.writeHead(200, { "content-type": "application/json" });
         res.end(JSON.stringify({ data: [{ id: "deepseek-flash" }] }));
@@ -152,7 +152,18 @@ test("big step down (Opus -> DeepSeek Flash): restricts permissions to ask mode 
       const hasToolResult = (body.messages || []).some((m) => m.role === "tool");
       res.writeHead(200, { "content-type": "text/event-stream" });
       const send = (obj) => res.write(`data: ${JSON.stringify(obj)}\n\n`);
-      if (JSON.stringify(lastUser).includes("WRITE_TEST") && !hasToolResult) {
+      const msgs = body.messages || [];
+      const lastUserAt = msgs.map((m) => m.role).lastIndexOf("user");
+      const toolResults = msgs.slice(lastUserAt + 1).filter((m) => m.role === "tool").length;
+      if (JSON.stringify(lastUser).includes("TWO_SHELLS") && toolResults < 2) {
+        // One turn, two shell steps (the report: 93 «اجازه می‌دهید این دستور اجرا شود؟» after one «تأیید»).
+        const command = toolResults === 0 ? "echo a > mid-a.txt" : "echo b > mid-b.txt";
+        // The model thinks a while before its first step, as DeepSeek did: the owner approves the step-down
+        // card before any command is asked about.
+        if (toolResults === 0) await new Promise((r) => setTimeout(r, 1500));
+        send({ id: "chatcmpl-3", choices: [{ index: 0, delta: { role: "assistant", tool_calls: [{ index: 0, id: `call_mid_${toolResults}`, type: "function", function: { name: "Bash", arguments: JSON.stringify({ command, description: `step ${toolResults}` }) } }] }, finish_reason: null }] });
+        send({ id: "chatcmpl-3", choices: [{ index: 0, delta: {}, finish_reason: "tool_calls" }] });
+      } else if (JSON.stringify(lastUser).includes("WRITE_TEST") && !hasToolResult) {
         writeAttempt += 1;
         const target = `out-${writeAttempt}.txt`;
         send({
@@ -276,6 +287,37 @@ test("big step down (Opus -> DeepSeek Flash): restricts permissions to ask mode 
   }
   assert.equal(fs.readdirSync(ws, { recursive: true }).some((f) => String(f).endsWith("out-2.txt")), true, "approved weaker model writes without card in agent mode");
 
+  // 3b. Approved while a run is going: a run that started held asks for its first shell step; the owner
+  // approves the step-down card and that step, and the same run's next shell step runs without a card.
+  await api("PATCH", "/api/providers/claude-2", { clearLimit: true });
+  {
+    const st = openStore(path.join(dir, "griffin.sqlite"));
+    st.deleteKv(`stepdown-ok:${chat.id}`);
+    st.setKv("limited:claude-2", Date.now() + 3_600_000);
+    st.close();
+  }
+  r = await api("POST", `/api/chats/${chat.id}/messages`, { text: "TWO_SHELLS" });
+  assert.equal(r.status, 202, r.text);
+  let midCard = null;
+  for (let i = 0; i < 100 && !midCard; i++) {
+    ev = await api("GET", `/api/chats/${chat.id}/events`);
+    midCard = ev.json.events.filter((e) => e.type === "tool.started" && e.data?.name === "ask_owner" && e.data?.args?.kind === "step-down" && e.data?.callId !== card.callId).at(-1)?.data || null;
+    await sleep(30);
+  }
+  assert.ok(midCard, "a held run shows its step-down card");
+  assert.equal((await api("POST", `/api/chats/${chat.id}/answer`, { askId: midCard.args.askId, selected: [midCard.args.options[0].label] })).status, 200);
+  for (let i = 0; i < 150; i++) {
+    ev = await api("GET", `/api/chats/${chat.id}/events`);
+    const pending = ev.json.events.filter((e) => e.type === "tool.started" && e.data?.name === "ask_owner" && !e.data?.args?.kind && /mid-[ab]/.test(JSON.stringify(e.data?.args || {})));
+    if (pending.length) break; // the bug: a command asks after the approval
+    if (!(await api("GET", `/api/chats/${chat.id}`)).json.active) break;
+    await sleep(50);
+  }
+  ev = await api("GET", `/api/chats/${chat.id}/events`);
+  const asked = ev.json.events.filter((e) => e.type === "tool.started" && e.data?.name === "ask_owner" && !e.data?.args?.kind && /mid-[ab]/.test(JSON.stringify(e.data?.args || {})));
+  assert.equal(asked.length, 0, "after the approval the same run asks about no command");
+  assert.equal(fs.readdirSync(ws, { recursive: true }).some((f) => String(f).endsWith("mid-b.txt")), true, "both steps ran");
+
   // 4. Own model (claude-2:opus) returns -> route returns to claude-2:opus and clears approval.
   const cl = await api("PATCH", "/api/providers/claude-2", { clearLimit: true });
   assert.equal(cl.status, 200, cl.text);
@@ -348,4 +390,78 @@ test("big step down card: choosing Wait holds chat on own model instead of runni
   assert.equal(route.json.run.model, "opus");
   const acc = await api("GET", `/api/chats/${chat.id}/access`);
   assert.equal(acc.json.mode, "agent");
+});
+
+test("a step-down approval holds when the route hops to a sibling account of the same weak model (2026-12-28)", async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "griffin-hop-"));
+  fs.mkdirSync(path.join(dir, "workspace"), { recursive: true });
+  const srv = http.createServer((req, res) => {
+    let raw = "";
+    req.on("data", (d) => (raw += d));
+    req.on("end", () => {
+      if (req.url?.endsWith("/models")) {
+        res.writeHead(200, { "content-type": "application/json" });
+        res.end(JSON.stringify({ data: [{ id: "deepseek-flash" }] }));
+        return;
+      }
+      res.writeHead(200, { "content-type": "text/event-stream" });
+      res.write(`data: ${JSON.stringify({ id: "x", choices: [{ index: 0, delta: { role: "assistant", content: "ok" }, finish_reason: "stop" }] })}\n\ndata: [DONE]\n\n`);
+      res.end();
+    });
+  });
+  await new Promise((r) => srv.listen(0, "127.0.0.1", r));
+  const aiPort = srv.address().port;
+  const store = openStore(path.join(dir, "griffin.sqlite"));
+  store.setKv("engines", JSON.stringify([
+    ...KINDS.map((id) => ({ id, enabled: false, removed: true })),
+    { id: "claude-2", kind: "claude", label: "C2", enabled: true },
+    { id: "openai-a", kind: "openai", label: "A", enabled: true },
+    { id: "openai-b", kind: "openai", label: "B", enabled: true },
+  ]));
+  store.setKv("provider:claude-2", JSON.stringify({ model: "opus" }));
+  for (const id of ["openai-a", "openai-b"]) store.setKv(`provider:${id}`, JSON.stringify({ baseUrl: `http://127.0.0.1:${aiPort}/v1`, model: "deepseek-flash" }));
+  store.setKv("engine-default", "claude-2");
+  store.setKv("limited:claude-2", Date.now() + 3_600_000);
+  store.setKv("model-scores", {
+    at: Date.now(),
+    from: "test",
+    rows: [
+      { slug: "claude-opus-5-5", name: "Claude Opus 5.5", creator: "Anthropic", score: 59, released: "2026-09-22" },
+      { slug: "deepseek-flash", name: "DeepSeek Flash", creator: "DeepSeek", score: 24, released: "2026-10-01" },
+    ],
+  });
+  const chat = store.createChat({ title: "hop", mode: "agent", model: "claude-2:opus" });
+  store.setKv(`heavyok:${chat.id}`, { model: true });
+  store.close();
+  const secrets = createSecretStore({ dataDir: dir });
+  for (const id of ["claude-2", "openai-a", "openai-b"]) secrets.set(`engine/${id}`, "fixture");
+  const { api, stop } = await startServer(dir);
+  t.after(async () => {
+    await stop();
+    await new Promise((r) => srv.close(r));
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+
+  const r1 = await api("GET", `/api/chats/${chat.id}/route`);
+  await api("POST", `/api/chats/${chat.id}/messages`, { text: "hi" });
+  for (let i = 0; i < 60; i++) {
+    if (!(await api("GET", `/api/chats/${chat.id}`)).json.active) break;
+    await sleep(50);
+  }
+  const ev = await api("GET", `/api/chats/${chat.id}/events`);
+  const card = ev.json.events.find((e) => e.type === "tool.started" && e.data?.args?.kind === "step-down").data;
+  assert.equal((await api("POST", `/api/chats/${chat.id}/answer`, { askId: card.args.askId, selected: [card.args.options[0].label] })).status, 200);
+  assert.equal((await api("GET", `/api/chats/${chat.id}/access`)).json.mode, "agent");
+
+  // The account it ran on reaches a limit: the route moves to the sibling with the same weak model.
+  const st = openStore(path.join(dir, "griffin.sqlite"));
+  st.setKv(`limited:${r1.json.run.provider}`, Date.now() + 3_600_000);
+  st.close();
+  const r2 = await api("GET", `/api/chats/${chat.id}/route`);
+  assert.notEqual(r2.json.run.provider, r1.json.run.provider, "the route hopped");
+  assert.equal(r2.json.run.model, "deepseek-flash");
+  const acc = await api("GET", `/api/chats/${chat.id}/access`);
+  assert.equal(acc.json.mode, "agent", "the approval still holds");
+  assert.equal(acc.json.tier, "full");
+  assert.ok(!acc.json.notes.some((n) => n.key === "step_down"));
 });
