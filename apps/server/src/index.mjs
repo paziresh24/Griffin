@@ -4966,7 +4966,9 @@ function modelsOf(id) {
     let retrySoon = false;
     try {
       const raw = await providers[id].listModels();
-      const shared = config.acpAgent === "kimi-code" ? kimiCatalogByAccount.get(id) : null;
+      // The account's own settings (providerConfig), not the app config: that one has no acpAgent, so the
+      // shared Kimi catalog was never merged and a refreshed model left the picker on the next fetch.
+      const shared = providerConfig(id).acpAgent === "kimi-code" ? kimiCatalogByAccount.get(id) : null;
       const known = new Map((shared || []).map((m) => [m.id, m]));
       for (const model of raw) known.set(model.id, model);
       list = [...known.values()].map(tag);
@@ -5002,6 +5004,7 @@ function refreshEngineModels(id) {
   const group = catalogRefreshGroup(id);
   const pending = catalogRefreshes.get(group);
   if (pending) return pending;
+  const gen = modelCacheGen;
   const job = (async () => {
     const ids = accounts().filter((a) => !a.removed && a.enabled && providers[a.id] && catalogRefreshGroup(a.id) === group).map((a) => a.id);
     let list;
@@ -5017,6 +5020,8 @@ function refreshEngineModels(id) {
       list = await providers[id].listModels({ fresh: true });
     }
     await Promise.all(synced.map((account) => modelFetches.get(account)?.catch(() => {})));
+    // A reconfigure during the fetch cleared the cache for new providers: this list belongs to the old ones.
+    if (gen !== modelCacheGen) return { models: list.length, accounts: synced.length };
     for (const account of synced) {
       const tag = modelTagOf(account);
       const merged = new Map((group === "kimi-code" ? modelCache.byProvider[account] || [] : []).map((m) => [m.id, m]));
