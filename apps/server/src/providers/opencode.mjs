@@ -78,6 +78,9 @@ export function writeOpenCodeInstructions(configDir, options = {}) {
   return [file];
 }
 
+// OpenCode's own words for a spent allowance (free models, Go, Zen balance).
+export const OPENCODE_SPENT = /free usage limit|usage limit reached|subscribe to opencode go|insufficient (?:balance|credits)/i;
+
 export function createOpenCodeProvider({
   id = PROVIDER_OPENCODE,
   apiKey = "",
@@ -468,6 +471,9 @@ export function createOpenCodeProvider({
                 message: String(error?.message || error),
                 ...(error?.code === "plan_limit" || error?.code === "auth"
                   ? { code: error.code, ...(error.autoFallback !== undefined ? { autoFallback: error.autoFallback } : {}), ...(error.resetsAt ? { resetsAt: error.resetsAt } : {}) }
+                  // A spent free allowance («Free usage limit reached … subscribe to OpenCode Go … or switch models»)
+                  // is a spent plan: the chat moves to another engine. It came as a 429 or with no status, and stayed put.
+                  : OPENCODE_SPENT.test(String(error?.message || "")) ? { code: "plan_limit", autoFallback: true }
                   : error?.status === 429 ? { code: "plan_limit", autoFallback: false } : {}),
               },
             });
