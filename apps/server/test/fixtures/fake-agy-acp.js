@@ -72,6 +72,11 @@ let sessions = 0;
           upd(sid, { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "The account error you quoted is: ⚠ This service has been disabled in this account for violation of Terms of Service. Please submit an appeal to continue using this product." } });
           return ok({ stopReason: "end_turn" });
         }
+        if (text === "REPLYTHENSILENT") {
+          // A whole answer, then the turn is never closed (agy 2026-12-28 after ask_owner).
+          upd(sid, { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "The merge request is open and its tests passed; waiting for your approval to merge." } });
+          return;
+        }
         if (process.env.FAKE_STALL_FILE) {
           // The first process takes the prompt and never answers (a cut model stream); the restarted one answers.
           if (!fs.existsSync(process.env.FAKE_STALL_FILE)) { fs.writeFileSync(process.env.FAKE_STALL_FILE, "1"); return; }

@@ -68,6 +68,17 @@ describe("agy-acp provider", () => {
     // A running tool is not silence: nothing is cut while one is open (the fake never answers; cancel ends the turn).
   });
 
+  it("a turn that goes silent right after a whole reply ends as finished, not «went silent»", async () => {
+    const p = createAgyAcpProvider({ id: idOf("openai-stall2"), dataDir, spawnImpl, env, settle: { stallMs: 300, stallCheckMs: 30 } });
+    const events = [];
+    const run = await p.create({ cwd: dataDir }).send("REPLYTHENSILENT", { onDelta: (d) => events.push(d.update) });
+    assert.deepEqual(await run.wait(), { status: "finished" });
+    assert.match(events.filter((e) => e.type === "text-delta").map((e) => e.text).join(""), /waiting for your approval/);
+    // Not restarted and told to carry on (the fake would answer that prompt with «hello» and a tool call).
+    assert.doesNotMatch(events.filter((e) => e.type === "text-delta").map((e) => e.text).join(""), /hello/);
+    assert.ok(!events.some((e) => e.type === "tool-call-started"));
+  });
+
   it("shows a bridged tool by its plain name, not mcp__server__tool", async () => {
     const p = createAgyAcpProvider({ id: idOf("openai-a8"), dataDir, spawnImpl, env });
     const events = [];

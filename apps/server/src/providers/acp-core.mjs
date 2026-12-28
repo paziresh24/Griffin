@@ -848,6 +848,9 @@ export function createAcpProvider(flavor, { id, defaultModel = flavor.defaultMod
             const watch = newSettleWatch(settleCfg.now);
             // Silence watchdog state: when the agent last said anything, and the tools it started and has not finished.
             let lastSeenAt = Date.now();
+            // What the agent has said since its last tool or thought: a turn that goes silent right after a
+            // whole reply has nothing left to do (see guarded below).
+            let replySinceTool = "";
             let streamUsage = null;
             // The window the agent itself reports (ACP usage_update `size`): carried on the turn's usage, the
             // runner remembers it for the gauge and the Engines page (model-window.mjs rememberWindow).
@@ -859,6 +862,8 @@ export function createAcpProvider(flavor, { id, defaultModel = flavor.defaultMod
               const u = flavor.normalizeUpdate ? flavor.normalizeUpdate(m.params.update || {}) : m.params.update || {};
               watch.seen(u);
               lastSeenAt = Date.now();
+              if (u.sessionUpdate === "agent_message_chunk" && u.content?.type === "text") replySinceTool += String(u.content.text || "");
+              else if (u.sessionUpdate === "tool_call" || u.sessionUpdate === "tool_call_update" || (u.sessionUpdate === "agent_thought_chunk" && String(u.content?.text || "").trim())) replySinceTool = "";
               if (u.sessionUpdate === "usage_update") {
                 const candidate = usageOf(u.usage || u);
                 if (candidate) streamUsage = candidate;
@@ -940,6 +945,15 @@ export function createAcpProvider(flavor, { id, defaultModel = flavor.defaultMod
                     const tick = setInterval(() => {
                       if (!cancelled && openTools.size === 0 && Date.now() - lastSeenAt > stallMs) {
                         clearInterval(tick);
+                        // agy wrote its whole answer (2026-12-28: «…منتظر تأیید شما هستم.» after ask_owner) and then never
+                        // closed the turn: resuming and telling it to «carry on» twice, then failing with «went silent»,
+                        // lost a finished turn and the owner's pending answer. A turn whose last words are a reply of
+                        // its own ends as finished; the agent is told to drop the open turn.
+                        if (replySinceTool.trim().length >= (settleCfg.replyDoneChars ?? 40)) {
+                          try { c.notify("session/cancel", { sessionId }); } catch {}
+                          console.warn(`[acp] ${flavor.key} silent ${Math.round(stallMs / 1000)} s after a full reply; turn ends as finished`);
+                          return resolve({ stopReason: "end_turn", silentAfterReply: true });
+                        }
                         reject(Object.assign(new Error(`${flavor.key} went silent for ${Math.round(stallMs / 1000)} s`), { stalled: true }));
                       }
                     }, settleCfg.stallCheckMs ?? 5_000);
