@@ -996,7 +996,8 @@ export function openStore(file, { seedProvider, coalesceMs = Number(process.env.
         COALESCE(p.fa_name, p.display_name, pu.label, CASE WHEN c.caller LIKE 'peer:%' THEN substr(c.caller, 6) END) AS owner_label
       FROM chats c
       LEFT JOIN persons p ON p.id = c.person_id
-      LEFT JOIN peer_users pu ON c.caller = 'peer:' || pu.id
+      -- Keep the peer primary key bare so SQLite can look up one row per chat.
+      LEFT JOIN peer_users pu ON pu.id = CASE WHEN substr(c.caller, 1, 5) = 'peer:' THEN substr(c.caller, 6) END
       LEFT JOIN runs r ON r.id = (SELECT id FROM runs WHERE chat_id = c.id ORDER BY started_at DESC LIMIT 1)
       WHERE c.archived = @archived AND c.user_id IS NULL AND c.side_of IS NULL AND c.sim = 0
         -- A Telegram general issue's thread (integrations/mother.mjs SHARED) is a main-list chat too.

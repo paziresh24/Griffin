@@ -28,3 +28,26 @@ test("a busy peer's archived chats do not push the owner's archived chats out of
   assert.ok(archive.filter((c) => c.caller === "peer:team-bot").length <= 800, "the peer keeps its own cap");
   assert.ok(store.listChats({ archived: true }).some((c) => c.id === mine.id), "chat_list's source still has it");
 });
+
+test("the sidebar looks up the peer label by primary key and preserves caller fallbacks", (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "griffin-list-peer-"));
+  const store = openStore(path.join(dir, "db.sqlite"));
+  t.after(() => {
+    store.close();
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+  store.createPeerUser({ id: "worker", label: "Worker label" });
+  const peer = store.createChat({ title: "Test chat", caller: "peer:worker" });
+  const unknown = store.createChat({ title: "Test chat", caller: "peer:removed" });
+  const other = store.createChat({ title: "Test chat", caller: "ops:worker" });
+  const rows = new Map(store.listChatsBySource().map((chat) => [chat.id, chat]));
+  assert.equal(rows.get(peer.id).owner_label, "Worker label");
+  assert.equal(rows.get(unknown.id).owner_label, "removed");
+  assert.equal(rows.get(other.id).owner_label, null);
+
+  const source = fs.readFileSync(new URL("../src/db.mjs", import.meta.url), "utf8");
+  const sql = source.match(/listChatsBySource: db\.prepare\(`([\s\S]*?)`\)/)[1]
+    .replace(/\$\{(?:OWNER|OTHER)_LIST_CAP\}/g, "5000");
+  const plan = store.db.prepare("EXPLAIN QUERY PLAN " + sql).all({ archived: 0 });
+  assert.ok(plan.some(({ detail }) => /SEARCH pu USING .*\(id=\?\)/.test(detail)));
+});
