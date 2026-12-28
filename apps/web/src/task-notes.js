@@ -47,6 +47,40 @@ export function foldTaskNotes(messages) {
   return out;
 }
 
+// Other one-line notes in a row («worktree … re-added», «بایگانی شد», a hop to another account…) fold the same
+// way into «۳ یادداشت سیستم» (owner 2026-12-28). Cards that ask for something (a report, a proposal, a watch
+// alert, an «unwatched» with its button) and task groups stay as they are; a single note stays a single line.
+const OWN_CARD = new Set(["watch", "proposal", "report", "unwatched", "tasks"]);
+export const plainNote = (m) => m?.role === "note" && !OWN_CARD.has(m.kind) && !taskOf(m) && String(m.text || "").trim() !== "";
+const noteGroups = new WeakMap();
+
+/** foldTaskNotes, then each run of two or more plain notes as one { kind: "notes", notes }. */
+export function foldNotes(messages) {
+  const folded = foldTaskNotes(messages);
+  if (!folded?.some((m, i) => plainNote(m) && plainNote(folded[i + 1]))) return folded;
+  const out = [];
+  for (let i = 0; i < folded.length; i += 1) {
+    let end = i;
+    while (plainNote(folded[i]) && end + 1 < folded.length && plainNote(folded[end + 1])) end += 1;
+    if (end === i) {
+      out.push(folded[i]);
+      continue;
+    }
+    const last = folded[end];
+    const held = noteGroups.get(last);
+    if (held && held.id === folded[i].id && held.notes.length === end - i + 1) out.push(held);
+    else {
+      const notes = folded.slice(i, end + 1);
+      const group = { id: folded[i].id, role: "note", kind: "notes", text: notesTitle(notes), at: last.at, notes };
+      noteGroups.set(last, group);
+      out.push(group);
+    }
+    i = end;
+  }
+  return out;
+}
+export const notesTitle = (notes) => t("{n} یادداشت سیستم", { n: num(notes.length) });
+
 export const failedCount = (tasks) => tasks.filter((task) => task.status === "failed").length;
 export const groupTitle = (tasks) => t("{n} کار پس‌زمینه", { n: num(tasks.length) });
 /** A row's name: its description, else the first line of its command, else what it is. */

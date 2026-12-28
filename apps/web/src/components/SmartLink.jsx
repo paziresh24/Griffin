@@ -1,7 +1,8 @@
 import { useContext, useEffect, useState } from "react";
 import { LinkChat } from "../link-chat.js";
 import { Popover } from "radix-ui";
-import { CircleDot, ExternalLink, File, FileCode, FileText, FileX, Film, FolderGit2, GitCommitHorizontal, GitMerge, GitPullRequest, Image, MessagesSquare, Music, Workflow } from "lucide-react";
+import { CircleDot, Copy, ExternalLink, Globe, File, FileCode, FileText, FileX, Film, FolderGit2, GitCommitHorizontal, GitMerge, GitPullRequest, Image, MessagesSquare, Music, Workflow } from "lucide-react";
+import { toast } from "sonner";
 import { api, navigate } from "../api.js";
 import { isRtl, num, t } from "../i18n.js";
 import { linkKind, refLabel } from "../link-kind.js";
@@ -278,10 +279,68 @@ export function SmartLink({ href, children, node: _node, className, ...rest }) {
   if (link.type === "file") return <FileChip link={link}>{children}</FileChip>;
   if (link.type === "chat") return <ChatChip link={link}>{children}</ChatChip>;
   if (link.type === "gitlab" || link.type === "github") return <RepoChip link={link}>{children}</RepoChip>;
+  if (!/^https?:\/\//i.test(String(href || ""))) {
+    return (
+      <a {...rest} href={href} className={className || PLAIN} data-streamdown="link" rel="noreferrer" target="_blank">
+        {children}
+      </a>
+    );
+  }
+  return <PlainLink href={href} className={className}>{children}</PlainLink>;
+}
+
+// Any other web link: the address above it, with «کپی» and «باز کردن», as Streamdown's own link did before
+// this file took its place (owner 2026-12-28: «چرا دیگه پیام کپی و باز کردن نمیاد؟»). Ctrl/⌘/middle click
+// still opens it straight away.
+function PlainLink({ href, className, children }) {
+  const [open, setOpen] = useState(false);
+  let host = "";
+  try {
+    host = new URL(href).host;
+  } catch {
+    /* shown as written */
+  }
+  const copy = () => {
+    navigator.clipboard?.writeText(href).then(() => toast.success(t("پیوند کپی شد")), () => toast.error(t("کپی نشد")));
+    setOpen(false);
+  };
   return (
-    <a {...rest} href={href} className={className || PLAIN} data-streamdown="link" rel="noreferrer" target="_blank">
-      {children}
-    </a>
+    <Popover.Root open={open} onOpenChange={setOpen}>
+      <Popover.Trigger asChild>
+        <a
+          href={href}
+          className={className || PLAIN}
+          data-streamdown="link"
+          rel="noopener noreferrer"
+          target="_blank"
+          onClick={(event) => {
+            if (event.ctrlKey || event.metaKey || event.shiftKey || event.button === 1) {
+              event.stopPropagation();
+              return;
+            }
+            // Radix skips its own toggle on a click that is already prevented, so it is toggled here.
+            event.preventDefault();
+            setOpen((was) => !was);
+          }}
+        >
+          {children}
+        </a>
+      </Popover.Trigger>
+      <Card label={host || href}>
+        <div className="flex min-w-0 items-center gap-2 text-[11px] text-muted-foreground">
+          <Globe className="size-3.5 shrink-0" aria-hidden />
+          <bdi dir="ltr" className="min-w-0 truncate">{host || href}</bdi>
+        </div>
+        <bdi dir="ltr" className="block max-h-24 overflow-auto break-all rounded-lg bg-muted/50 px-2 py-1.5 font-mono text-[11px] leading-5 text-foreground">{href}</bdi>
+        <div className="flex items-center gap-2">
+          <OpenButton href={href} />
+          <button type="button" onClick={copy} className="press inline-flex h-8 items-center gap-1.5 rounded-lg border px-2.5 text-xs font-medium text-foreground hover:bg-muted">
+            <Copy className="size-3.5" aria-hidden />
+            {t("کپی")}
+          </button>
+        </div>
+      </Card>
+    </Popover.Root>
   );
 }
 
