@@ -128,6 +128,7 @@ test("a pinned model survives a plan limit on its account; a switched-off model 
   assert.equal(r.json.run?.model, "gemini-4-hydrogen", "…on the model the person chose, not the account's default gemini-3-flash");
   assert.equal(r.json.same, false);
   assert.match(r.json.why, /سقف/);
+  assert.equal(r.json.retired, undefined, "a plan limit is a fallback the chip warns about");
 
   // The same chat once the limit is over: back on its own account.
   const store = openStore(path.join(dir, "griffin.sqlite"));
@@ -137,6 +138,13 @@ test("a pinned model survives a plan limit on its account; a switched-off model 
   assert.equal(r.json.run?.provider, "openai-antigravity");
   assert.equal(r.json.same, true);
   assert.equal(r.json.why, null);
+
+  // The owner turns the chat's own account off: the chip names what runs, no «X → Y» (owner 2026-12-28).
+  r = await api("PATCH", "/api/providers/openai-antigravity", { enabled: false });
+  assert.equal(r.status, 200, r.text);
+  r = await api("GET", `/api/chats/${chatId}/route`);
+  assert.equal(r.json.run?.provider, "openai-antigravity2");
+  assert.equal(r.json.retired, true);
 });
 
 test("a new chat is not pinned on a model no account can serve right now (owner 2026-12-12)", async (t) => {

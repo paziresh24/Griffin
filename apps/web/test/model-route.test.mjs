@@ -25,7 +25,7 @@ test("when the run is not the pinned model, the chip and the menu say which mode
   const picker = controls.slice(controls.indexOf("export function ModelPicker("));
   assert.match(picker, /route = null \}\) \{/, "route is optional: other callers keep working");
   assert.match(picker, /const pin = pinnedOf\(model\);/, "the pin is read from the chat's own model");
-  assert.match(picker, /const otherModel = moved && !keptModel;/, "the same model on a sibling account is not a downgrade");
+  assert.match(picker, /const otherModel = moved && !keptModel(?: && !retired)?;/, "the same model on a sibling account is not a downgrade");
   assert.match(picker, /t\("فعلاً با"\)\}<\/span>\s*<b[^>]*>\{route\.run\.model\}<\/b>/, "the menu names the model that runs");
   assert.match(picker, /\{route\.why \? <span[^>]*>\{route\.why\}<\/span> : null\}/, "…and the server's reason (the plan limit, the refused login)");
   assert.match(picker, /same \? t\("هم‌رده"\) : t\("مدل دیگر"\)/, "a short tag says whether it is the same tier or a different model");
@@ -123,4 +123,12 @@ test("after choosing an account, its menu does not offer models from a sibling a
   assert.match(controls, /const accountIds = explicit \? \[sel\] :/);
   assert.match(controls, /for \(const id of accountIds\)/);
   assert.match(controls, /activeAccountNumber\.toLocaleString\(locale\)/);
+});
+
+test("a chat whose own account the owner removed or turned off shows the model that runs, without «X → Y»", () => {
+  const picker = controls.slice(controls.indexOf("export function ModelPicker("));
+  assert.match(picker, /const retired = Boolean\(moved && route\?\.retired\)/);
+  assert.match(picker, /const otherModel = moved && !keptModel && !retired/, "no amber dot and no arrow");
+  assert.match(picker, /const name = retired \? nameOf\(route\.run\.provider, route\.run\.model\)/, "the chip names the running model");
+  assert.match(picker, /\{moved && !retired \? \(\(\) => \{/, "no «runs on another model» line in the menu");
 });

@@ -2402,6 +2402,9 @@ function chatRoute(chat) {
   const run = routeModel(chat);
   const runModelId = run?.model && run.model !== "auto" ? run.model : null;
   const same = Boolean(pinned) && run?.provider === pinned.provider && runModelId === pinned.model;
+  // The chat's own account was removed or turned off by the owner: not a fallback to warn about, the chip
+  // names what runs (owner 2026-12-28: «کلادم رو خاموش کردم ولی هنوز … نوشته سانت → هیدروژن»).
+  const retired = Boolean(pinned) && !same && !accounts().some((a) => a.id === pinned.provider && !a.removed && a.enabled !== false);
   const isRunning = Boolean(chat?.id && runner?.isActive?.(chat.id));
   const live = isRunning ? store.lastRunStarted?.(chat.id) : null;
   const activeRun = isRunning && live?.provider
@@ -2434,6 +2437,7 @@ function chatRoute(chat) {
     run: run ? { provider: run.provider, model: runModelId, effort: run.effort || null } : null,
     same,
     why,
+    ...(retired ? { retired: true } : {}),
     ...(activeRun ? { activeRun } : {}),
   };
 }
