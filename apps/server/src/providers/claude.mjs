@@ -527,13 +527,13 @@ export function createClaudeProvider({ apiKey, defaultModel = "sonnet", queryImp
     },
     // The folder of this account's full Claude Code login (claude-resets.mjs); none for a setup-token or key.
     loginDir: () => (endpoint ? null : isLoginDirKey(apiKey) ? loginDirOf(apiKey) : apiKey === CLAUDE_CODE_LOGIN ? mainConfigDir() : null),
-    async listModels({ waitMs = 6_000 } = {}) {
+    async listModels({ waitMs = 6_000, fresh = false } = {}) {
       if (endpoint) return endpoint.models.map(({ id, name, defaultEffort, efforts, contextWindow }) => ({ id, name, provider: PROVIDER_CLAUDE, ...(efforts?.length ? { efforts } : {}), ...(defaultEffort ? { defaultEffort } : {}), ...(contextWindow ? { contextWindow } : {}) }));
       const base = claudeModelList();
       const withProvider = (list) => list.map((m) => ({ ...m, provider: PROVIDER_CLAUDE }));
       // A subscription login's menu depends on its plan; an API key keeps the built-in aliases.
       if (!signedIn()) return withProvider(base);
-      if (!live.models || Date.now() - live.modelsAt > 60 * 60_000) {
+      if (fresh || !live.models || Date.now() - live.modelsAt > 60 * 60_000) {
         // One ask at a time; a slow CLI does not hold the menu: it shows the aliases and the next open has the rest.
         live.modelsAsk ??= cliModels(20_000).then((list) => {
           if (Array.isArray(list) && list.length) {

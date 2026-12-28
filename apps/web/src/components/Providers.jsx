@@ -348,6 +348,7 @@ export function ProvidersSection() {
               key={p.id}
               p={p}
               groupSiblings={providers.filter((other) => sameEngineGroup(p, other)).length}
+              refreshModels={p.hasKey && (!p.modelRefreshGroup || providers.find((other) => other.enabled && other.hasKey && other.modelRefreshGroup === p.modelRefreshGroup)?.id === p.id)}
               presets={data.presets || []}
               claudeEndpoints={data.claudeEndpoints || []}
               zaiQuota={p.id === zaiCard}
@@ -579,7 +580,7 @@ function ProfileMenu({ p, disabled, onPick }) {
   return (
     <DropdownMenu.Root dir={isRtl ? "rtl" : "ltr"}>
       <DropdownMenu.Trigger asChild>
-        <button type="button" disabled={disabled} title={hint} aria-label={t("سطح دسترسی: {level}", { level: name })} className={`press ${badge} hover:opacity-85 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50`}>
+        <button type="button" disabled={disabled} title={hint} aria-label={t("سطح دسترسی: {level}", { level: name })} className={`press ${badge} max-sm:min-h-6 hover:opacity-85 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50`}>
           {name}
           <ChevronDown className="size-3" />
         </button>
@@ -605,7 +606,7 @@ function ProfileMenu({ p, disabled, onPick }) {
   );
 }
 
-function EngineCard({ p, groupSiblings = 0, presets, claudeEndpoints, editing, onEdit, onClose, reload, zaiQuota = false }) {
+function EngineCard({ p, groupSiblings = 0, refreshModels = false, presets, claudeEndpoints, editing, onEdit, onClose, reload, zaiQuota = false }) {
   const shouldProbeOnMount = Boolean(p.enabled && p.hasKey);
   const [busy, setBusy] = useState(false);
   const [checking, setChecking] = useState(shouldProbeOnMount);
@@ -793,7 +794,7 @@ function EngineCard({ p, groupSiblings = 0, presets, claudeEndpoints, editing, o
                 <button
                   type="button"
                   onClick={() => setRenaming(true)}
-                  className="group inline-flex min-w-0 items-center gap-1.5 text-right text-sm font-semibold hover:text-primary"
+                  className="group inline-flex min-w-0 items-center gap-1.5 text-start text-sm font-semibold hover:text-primary max-sm:min-h-6"
                   title={t("تغییر نام نمایشی")}
                 >
                   <span className="truncate">{accountLabel(p)}</span>
@@ -883,7 +884,7 @@ function EngineCard({ p, groupSiblings = 0, presets, claudeEndpoints, editing, o
             onCheckedChange={toggle}
             disabled={busy}
             label={t("روشن کردن {name}", { name: accountLabel(p) })}
-            size="sm"
+            size="md"
           />
         </div>
       </div>
@@ -1048,6 +1049,17 @@ function EngineCard({ p, groupSiblings = 0, presets, claudeEndpoints, editing, o
             <button type="button" onClick={testNow} disabled={checking || busy} className={actionBtn}>
               {checking ? <Loader2 className="size-3.5 animate-spin" /> : <Check className="size-3.5" />}
               {t("آزمایش اتصال")}
+            </button>
+          ) : null}
+
+          {refreshModels ? (
+            <button type="button" disabled={busy} className={`${actionBtn} max-sm:min-h-11`} onClick={run(async () => {
+              await api(`/api/providers/${encodeURIComponent(p.id)}/models/refresh`, { method: "POST" });
+              window.dispatchEvent(new CustomEvent("griffin:settings-changed", { detail: { kind: "providers" } }));
+              toast.success(t("فهرست مدل‌ها تازه شد"));
+            })}>
+              <RefreshCw className="size-3.5" aria-hidden />
+              {t("تازه‌سازی مدل‌ها")}
             </button>
           ) : null}
 
