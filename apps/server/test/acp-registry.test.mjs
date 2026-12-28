@@ -154,6 +154,39 @@ describe("registry-backed engine", () => {
     assert.equal(provider.flavorReady, true);
   });
 
+  it("a retry after a failed install runs in the background while the installed version keeps serving", async () => {
+    const agentRow = parseRegistry(registry)[0];
+    let calls = 0;
+    let release;
+    const hung = new Promise((r) => (release = r));
+    const provider = createAcpRegistryProvider({
+      id: "openai-reg1b",
+      agentId: "kimi-code",
+      settle: { debounceMs: 60, quietLimitMs: 800, unlearnedLimitMs: 600, pollMs: 20 },
+      dataDir: tmp,
+      env: { ...process.env, GRIFFIN_DATA: tmp },
+      spawnImpl: (_bin, args, opts) => spawn(process.execPath, [fake, ...args], opts),
+      loadRegistryImpl: async () => ({ agents: [agentRow] }),
+      // First install: works, but the newer version failed and asks for a retry right away. The retry hangs
+      // (npm on a cut network) until the test releases it.
+      installImpl: async () => {
+        calls += 1;
+        if (calls > 1) await hung;
+        return { command: "kimi", args: ["acp"], env: { FAKE_SIGNED_IN: "1" }, retryAt: Date.now() - 1 };
+      },
+    });
+    ids.push(["acp-kimi-code", "openai-reg1b"]);
+    const first = await (await provider.create({ cwd: tmp }).send("hello")).wait();
+    assert.deepEqual(first, { status: "finished" });
+    const second = await Promise.race([
+      (await provider.create({ cwd: tmp }).send("hello")).wait(),
+      new Promise((r) => setTimeout(() => r("blocked"), 40_000)),
+    ]);
+    release();
+    assert.deepEqual(second, { status: "finished" }, "the turn ran on the installed version instead of waiting for the retry");
+    assert.equal(calls, 2, "the retry still ran");
+  });
+
   it("an agent the registry does not have fails clearly and is retried next time", async () => {
     const provider = createAcpRegistryProvider({ id: "openai-reg2", agentId: "nope", dataDir: tmp, env: process.env, loadRegistryImpl: async () => ({ agents: [] }) });
     const res = await (await provider.create({ cwd: tmp }).send("hi")).wait();
