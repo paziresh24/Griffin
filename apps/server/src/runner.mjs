@@ -198,6 +198,8 @@ export function createRunner({
   // ({ tokens, window, provider, model }), kept per chat (CTX_KEY) so it survives a restart.
   compactDue = () => false,
   compactChat = async () => false,
+  // How long a turn waits for its chat's summary before going on without it (agentFor).
+  compactWaitMs = 45_000,
   stepDownFor = () => null,
   syncStepDown = () => null,
   approveStepDown = () => {},
@@ -1030,6 +1032,7 @@ export function createRunner({
     return agent;
   }
 
+  const compacting = new Map(); // chatId -> the summary being written for its next session (agentFor)
   async function agentFor(chat, { forceFresh = false } = {}) {
     usedAt.set(chat.id, Date.now());
     if (forceFresh) return createFresh(chat);
@@ -1037,10 +1040,21 @@ export function createRunner({
     const ctx = chat.agent_id ? store.getKv?.(`${CTX_KEY}${chat.id}`) : null;
     if (ctx && compactDue(chat, ctx)) {
       const runId = active.get(chat.id)?.runId;
+      let job = compacting.get(chat.id);
+      if (!job) {
+        job = compactChat(chat, ctx).catch(() => false);
+        compacting.set(chat.id, job);
+      }
       if (runId) store.appendEvent(chat.id, runId, "run.phase", { phase: "summarizing" });
-      const done = await compactChat(chat, ctx).catch(() => false);
-      store.deleteKv?.(`${CTX_KEY}${chat.id}`);
-      if (done) return createFresh(store.getChat(chat.id) || chat);
+      // The summary is written by a helper engine that may queue behind the account's other turns: one took
+      // 11 minutes on a busy install and the owner's turn sat «connecting» the whole time (2026-12-28). The turn
+      // waits a short while; past that it goes on in its session and the summary serves the next turn.
+      const done = await Promise.race([job, new Promise((resolve) => setTimeout(() => resolve(undefined), compactWaitMs).unref?.())]);
+      if (done !== undefined) {
+        compacting.delete(chat.id);
+        store.deleteKv?.(`${CTX_KEY}${chat.id}`);
+        if (done) return createFresh(store.getChat(chat.id) || chat);
+      }
     }
     const cached = chat.agent_id ? agents.get(agentKey(chat, chat.agent_id)) : null;
     // Rebuild cached permissions when the chat or its root changes mode.

@@ -4299,7 +4299,7 @@ const runner = createRunner({
       memory,
     });
     // A compaction still being written (a «/compact» a moment ago): the fresh session starts from its summary.
-    if (!chat.agent_id && compactions.has(chat.id)) await Promise.race([compactions.get(chat.id), new Promise((r) => setTimeout(r, 200_000))]).catch(() => {});
+    if (!chat.agent_id && compactions.has(chat.id)) await Promise.race([compactions.get(chat.id), new Promise((r) => setTimeout(r, 45_000))]).catch(() => {});
     const seedMessages = chat.agent_id ? null : seedTurns(chat);
     // «چرا؟»: what this session starts with, kept on the chat (manifest.mjs). Never fails the run.
     try {
