@@ -586,12 +586,18 @@ export default function App() {
     if (Object.keys(shown).length) setChanged({ id, fields: { ...(before?.fields || {}), ...shown } });
     return api(`/api/chats/${id}`, { method: "PATCH", body })
       .then((data) => {
-        if (!data?.chat) return;
+        if (!data?.chat) return false;
         setChanged({ id: data.chat.id, fields: Object.fromEntries(keys.filter((k) => k in data.chat).map((k) => [k, data.chat[k]])) });
+        return true;
       })
       .catch((error) => {
         setChanged(before);
-        setError(error);
+        if ("model" in body && error.body?.error === "busy") {
+          toast.error(t("گفتگو در حال اجراست. بعد از پایان پاسخ، حساب را عوض کنید."));
+        } else {
+          setError(error);
+        }
+        return false;
       });
   };
 
@@ -611,7 +617,7 @@ export default function App() {
       // Switching the model inside a started chat re-reads the whole chat without cache once (owner's colleague, 2026-11-02).
       const switching = chat && patch.model != null && patch.model !== (chat.model || "");
       if (switching && !heavy.length && !(await askConfirm(t("عوض کردن مدل وسط گفتگو یک بار کل گفتگو را بدون کش پردازش می‌کند و هزینه دارد. ادامه می‌دهی؟")))) return;
-      if (chat) await patchChat(heavy.length ? { ...patch, confirm: true } : patch);
+      if (chat && !(await patchChat(heavy.length ? { ...patch, confirm: true } : patch))) return;
       setDraft((d) => ({ ...d, ...patch }));
       if (patch.model != null && !isHeavyModel(patch.model)) writeSetting(STORAGE.model, patch.model || "");
       if (patch.effort != null && !isHeavyEffort(patch.effort)) writeSetting(STORAGE.effort, patch.effort || "");

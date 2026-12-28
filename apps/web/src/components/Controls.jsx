@@ -618,7 +618,8 @@ export function ModelPicker({ model, onChange, agent = "griffin", compact = fals
   const name = model ? nameOf(pinnedAccount, pinnedId) : labels && runs.model ? nameOf(runs.provider, runs.model) : t("خودکار");
   const actualName = otherModel && route?.run?.model ? nameOf(route.run.provider, route.run.model) : null;
   const chipName = actualName && actualName !== name ? `${name} → ${actualName}` : name;
-  const activeAccount = accountName(route?.run?.provider || current, accounts, models);
+  const activeAccountId = route?.run?.provider || current;
+  const activeAccount = accountName(activeAccountId, accounts, models);
   const chipLabel = t("مدل {name}، حساب {account}", { name: chipName, account: activeAccount });
   const infoOf = (id) => accounts.find((a) => a.id === id);
   const ready = (id) => {
@@ -639,6 +640,8 @@ export function ModelPicker({ model, onChange, agent = "griffin", compact = fals
   }
   // A service with no account switched on is not offered; only this chat's own pin keeps it in view.
   const shown = families.filter((f) => f.ids.some(ready) || (Boolean(model) && f.ids.includes(current)));
+  const activeFamily = families.find((f) => f.ids.includes(activeAccountId));
+  const activeAccountNumber = activeFamily ? activeFamily.ids.indexOf(activeAccountId) + 1 : 0;
   // A service with one account switched on is named after it («Xingchi Codex»), not its host.
   const familyLabel = (f) => {
     const on = f.ids.filter(ready);
@@ -660,7 +663,9 @@ export function ModelPicker({ model, onChange, agent = "griffin", compact = fals
   const entriesOf = (f) => {
     const sel = accountIn(f);
     const byId = new Map();
-    for (const id of [sel, ...f.ids.filter((x) => x !== sel)]) {
+    const explicit = picked[f.key] === sel;
+    const accountIds = explicit ? [sel] : [sel, ...f.ids.filter((x) => x !== sel)];
+    for (const id of accountIds) {
       for (const m of models) {
         if (m.provider !== id) continue;
         const pinnedHere = Boolean(model) && pinnedAccount === id && pinnedId === m.id;
@@ -1085,7 +1090,7 @@ export function ModelPicker({ model, onChange, agent = "griffin", compact = fals
           {isBroken(current) ? <BadKeyDot /> : null}
           {otherModel ? <span aria-hidden className="inline-block size-1.5 shrink-0 rounded-full bg-amber-500" /> : null}
           {!data || !agentData ? <span className="inline-block h-3 w-16 animate-pulse rounded bg-muted" aria-hidden /> : <SwapText text={chipName} className={model || otherModel ? "ltr" : ""} />}
-          {data && agentData ? <span dir="ltr" className="max-w-20 shrink-0 truncate border-s ps-1 text-[10px] text-muted-foreground" title={activeAccount}>{activeAccount}</span> : null}
+          {data && agentData && activeAccountNumber > 0 ? <span aria-hidden className="shrink-0 rounded bg-muted px-1 text-[10px] tabular-nums text-muted-foreground" title={activeAccount}>{activeAccountNumber.toLocaleString(locale)}</span> : null}
         </button>}</span>
         <NovaSheet open={open} onOpenChange={onOpenChange} title={t("انتخاب مدل")}>
           <div className="g-nova-model-sheet">
@@ -1108,7 +1113,7 @@ export function ModelPicker({ model, onChange, agent = "griffin", compact = fals
           {isBroken(current) ? <BadKeyDot /> : null}
           {otherModel ? <span aria-hidden className="inline-block size-1.5 shrink-0 rounded-full bg-amber-500" /> : null}
           {!data || !agentData ? <span className="inline-block h-3 w-16 animate-pulse rounded bg-muted" aria-hidden /> : <SwapText text={chipName} className={model || otherModel ? "ltr" : ""} />}
-          {data && agentData ? <span dir="ltr" className="max-w-20 shrink-0 truncate border-s ps-1 text-[10px] text-muted-foreground" title={activeAccount}>{activeAccount}</span> : null}
+          {data && agentData && activeAccountNumber > 0 ? <span aria-hidden className="shrink-0 rounded bg-muted px-1 text-[10px] tabular-nums text-muted-foreground" title={activeAccount}>{activeAccountNumber.toLocaleString(locale)}</span> : null}
         </button>
       </Popover.Trigger>
       <Popover.Portal>
