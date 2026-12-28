@@ -1,4 +1,5 @@
-import { createContext, useContext, useEffect, useState } from "react";
+import { useContext, useEffect, useState } from "react";
+import { LinkChat } from "../link-chat.js";
 import { Popover } from "radix-ui";
 import { CircleDot, ExternalLink, File, FileCode, FileText, FileX, Film, FolderGit2, GitCommitHorizontal, GitMerge, GitPullRequest, Image, MessagesSquare, Music, Workflow } from "lucide-react";
 import { api, navigate } from "../api.js";
@@ -6,7 +7,6 @@ import { isRtl, num, t } from "../i18n.js";
 import { linkKind, refLabel } from "../link-kind.js";
 
 // The chat a message belongs to: a working-folder file is read through that chat's route.
-export const LinkChat = createContext(null);
 
 // A link in a message drawn as what it points at (link-kind.js, owner 2026-12-28): a working-folder file,
 // another chat, or a GitLab/GitHub merge request, pull request, issue, pipeline, commit or project. A chip

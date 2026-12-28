@@ -13,7 +13,7 @@ import { ChatFind } from "./ChatFind.jsx";
 import { formatAnsweredAt, formatDuration, splitRun, toolProps, WorkLog } from "./Work.jsx";
 import { cleanMarkdownText, textDir } from "../dir.js";
 import { Markdown } from "./Markdown.jsx";
-import { LinkChat } from "./SmartLink.jsx";
+import { LinkChat } from "../link-chat.js";
 import { filesLine, rewindChoices, textBackToBox } from "../rewind.js";
 import { EffortPicker, ModeToggle, ModelPicker, useRunAccount } from "./Controls.jsx";
 import { toast } from "sonner";

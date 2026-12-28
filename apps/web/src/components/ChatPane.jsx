@@ -10,13 +10,14 @@ import { isRtl, num, t } from "../i18n.js";
 import { useLook } from "../ui-prefs.js";
 import { NovaMascot } from "./NovaMascot.jsx";
 import { BrowserPanel } from "./BrowserPanel.jsx";
-import { ArtifactsPanel } from "./ArtifactsPanel.jsx";
 import { SidePanel } from "./SideChat.jsx";
 import { Terminal, useTermTabs } from "./Workbench.jsx";
 import { lastRun } from "@griffin/timeline";
 import { nowLine } from "./Work.jsx";
 
 // The tracker loads with the pane or the phone's sheet, not with every chat (bundle-budget.mjs).
+// The artifacts list loads when its tab opens.
+const ArtifactsPanel = lazy(() => import("./ArtifactsPanel.jsx").then((m) => ({ default: m.ArtifactsPanel })));
 const PlanTracker = lazy(() => import("./PlanTracker.jsx").then((m) => ({ default: m.PlanTracker })));
 
 /** The tracker with what the run is doing right now, and the engine's own list under the current step. */
@@ -439,7 +440,7 @@ export function ChatPane({ chatId, chat = null, messages = null, pane, dispatch,
     if (id === "changes") return <ChangesView chatId={chatId} onSend={onSend} tile />;
     if (id === "terminal") return <Terminals key={chatId} chatId={chatId} />;
     if (id === "browser") return <BrowserPanel key={chatId} chatId={chatId} exists={browserExists} embedded tile onClose={close} />;
-    if (id === "artifacts") return <ArtifactsPanel key={chatId} chatId={chatId} />;
+    if (id === "artifacts") return <Suspense fallback={null}><ArtifactsPanel key={chatId} chatId={chatId} /></Suspense>;
     if (id === "side") return <SidePanel {...sideProps} embedded />;
     return null;
   };
@@ -594,7 +595,7 @@ export function ChatPane({ chatId, chat = null, messages = null, pane, dispatch,
             {tab === "changes" ? <ChangesView chatId={chatId} onSend={onSend} onClose={nova ? close : null} extraAction={novaSelfHeader ? novaAddBtn : null} /> : null}
             {terminalSeen ? <div className={tab === "terminal" ? "flex min-h-0 flex-1 flex-col" : "hidden"}><Terminals key={chatId} chatId={chatId} /></div> : null}
             {tab === "browser" ? <BrowserPanel key={chatId} chatId={chatId} exists={browserExists} embedded onClose={close} extraAction={novaSelfHeader ? novaAddBtn : null} /> : null}
-            {tab === "artifacts" ? <ArtifactsPanel key={chatId} chatId={chatId} /> : null}
+            {tab === "artifacts" ? <Suspense fallback={null}><ArtifactsPanel key={chatId} chatId={chatId} /></Suspense> : null}
             {tab === "side" ? <SidePanel {...sideProps} embedded /> : null}
           </>
         )}
