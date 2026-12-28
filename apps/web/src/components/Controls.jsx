@@ -3,10 +3,10 @@ import { useEffect, useRef, useState } from "react";
 import { EngineLogo, engineLogoId, engineIconSrc } from "./EngineLogo.jsx";
 import { ENGINE_LOGOS } from "../engine-logos.js";
 import { createPortal, flushSync } from "react-dom";
-import { Popover } from "radix-ui";
+import { ContextMenu, Popover } from "radix-ui";
 import { Command } from "cmdk";
 import { AnimatePresence, animate, motion, useMotionValue, useReducedMotion } from "motion/react";
-import { ArrowRightLeft, Check, ChevronDown, Search, ChevronLeft, ChevronRight, ChevronsUpDown, CircleHelp, FilePen, Hand, Infinity as InfinityIcon, Layers, List, ListTree, Moon, Plus, Sparkles, Sun, Bot } from "lucide-react";
+import { ArrowDown, ArrowUp, Eye, EyeOff, Pin, PinOff, RefreshCw, SlidersHorizontal, ArrowRightLeft, Check, ChevronDown, Search, ChevronLeft, ChevronRight, ChevronsUpDown, CircleHelp, FilePen, Hand, Infinity as InfinityIcon, Layers, List, ListTree, Moon, Plus, Sparkles, Sun, Bot } from "lucide-react";
 import { toast } from "sonner";
 import { api, refreshPolled, usePolling } from "../api.js";
 import { useFlag, useLook } from "../ui-prefs.js";
@@ -553,6 +553,43 @@ function ModelScoreTooltip({ tip, ceiling, sameRank }) {
   );
 }
 
+const pickerPrefsKey = "griffin.modelPickerMenu";
+const emptyPickerPrefs = { favorites: [], hidden: [], order: [] };
+let pickerPrefs = emptyPickerPrefs;
+try {
+  const saved = JSON.parse(localStorage.getItem(pickerPrefsKey));
+  pickerPrefs = Object.fromEntries(Object.keys(emptyPickerPrefs).map((key) => [
+    key, Array.isArray(saved?.[key]) ? saved[key].filter((value) => typeof value === "string") : [],
+  ]));
+} catch {}
+
+function PickerContext({ children, actions, onOpen }) {
+  return (
+    <ContextMenu.Root modal={false} onOpenChange={(open) => { if (open) onOpen(); }}>
+      <ContextMenu.Trigger asChild onKeyDown={(event) => {
+        if (event.key !== "ContextMenu" && !(event.shiftKey && event.key === "F10")) return;
+        event.preventDefault();
+        event.stopPropagation();
+        const target = event.currentTarget;
+        const rect = target.getBoundingClientRect();
+        target.dispatchEvent(new MouseEvent("contextmenu", {
+          bubbles: true, cancelable: true, clientX: rect.left + rect.width / 2, clientY: rect.bottom,
+        }));
+      }}>{children}</ContextMenu.Trigger>
+      <ContextMenu.Portal>
+        <ContextMenu.Content data-picker-context dir={document.documentElement.dir || "ltr"} className="g-menu z-[100] min-w-44 rounded-lg border bg-card p-1 text-sm text-foreground shadow-xl" collisionPadding={8}>
+          {actions.map(({ label, icon: Icon, run, disabled }) => (
+            <ContextMenu.Item key={label} disabled={disabled} onSelect={run} className="flex min-h-9 cursor-default items-center gap-2 rounded-md px-2 outline-none data-[highlighted]:bg-muted data-[disabled]:opacity-40 max-sm:min-h-11">
+              <Icon className="size-4 shrink-0" aria-hidden />
+              {label}
+            </ContextMenu.Item>
+          ))}
+        </ContextMenu.Content>
+      </ContextMenu.Portal>
+    </ContextMenu.Root>
+  );
+}
+
 export function ModelPicker({ model, onChange, agent = "griffin", compact = false, icons = false, footer = null, mobileFooter = null, effort = "", onEffortChange = null, route = null }) {
   const agentData = usePolling("/api/agents", 60_000);
   const profile = agentData?.agents?.find((a) => a.id === agent);
@@ -561,6 +598,22 @@ export function ModelPicker({ model, onChange, agent = "griffin", compact = fals
   const data = usePolling(`/api/models?provider=all&effort=${scoreEffort}`, 10 * 60_000);
   const models = (data?.models || []).filter((m) => m.id !== "default");
   const ceiling = data?.scoreCeiling || 65;
+  const [prefs, setPrefs] = useState(() => pickerPrefs);
+  const [refreshing, setRefreshing] = useState(false);
+  useEffect(() => {
+    const sync = () => setPrefs(pickerPrefs);
+    window.addEventListener("griffin:picker-prefs", sync);
+    return () => window.removeEventListener("griffin:picker-prefs", sync);
+  }, []);
+  const savePrefs = (patch) => {
+    pickerPrefs = { ...pickerPrefs, ...patch };
+    try { localStorage.setItem(pickerPrefsKey, JSON.stringify(pickerPrefs)); } catch {}
+    window.dispatchEvent(new Event("griffin:picker-prefs"));
+  };
+  const entryKey = (family, id) => JSON.stringify([family, id]);
+  const toggleFavorite = (key) => savePrefs({
+    favorites: prefs.favorites.includes(key) ? prefs.favorites.filter((id) => id !== key) : [...prefs.favorites, key],
+  });
   const [open, setOpen] = useState(false);
   const [view, setView] = useState({ kind: "models", account: null });
   const accounts = usePolling("/api/providers", 60_000)?.providers || [];
@@ -640,6 +693,16 @@ export function ModelPicker({ model, onChange, agent = "griffin", compact = fals
   }
   // A service with no account switched on is not offered; only this chat's own pin keeps it in view.
   const shown = families.filter((f) => f.ids.some(ready) || (Boolean(model) && f.ids.includes(current)));
+  const railRank = (key) => prefs.order.indexOf(key) < 0 ? Infinity : prefs.order.indexOf(key);
+  shown.sort((a, b) => railRank(a.key) - railRank(b.key));
+  const moveFamily = (family, offset) => {
+    const order = shown.map((f) => f.key);
+    const from = order.indexOf(family);
+    const to = from + offset;
+    if (from < 0 || to < 0 || to >= order.length) return;
+    [order[from], order[to]] = [order[to], order[from]];
+    savePrefs({ order: [...order, ...prefs.order.filter((key) => !order.includes(key))] });
+  };
   const activeFamily = families.find((f) => f.ids.includes(activeAccountId));
   const activeAccountNumber = activeFamily ? activeFamily.ids.indexOf(activeAccountId) + 1 : 0;
   // A service with one account switched on is named after it («Xingchi Codex»), not its host.
@@ -670,6 +733,7 @@ export function ModelPicker({ model, onChange, agent = "griffin", compact = fals
         if (m.provider !== id) continue;
         const pinnedHere = Boolean(model) && pinnedAccount === id && pinnedId === m.id;
         if (m.off && !pinnedHere) continue;
+        if (prefs.hidden.includes(entryKey(f.key, m.id))) continue;
         let e = byId.get(m.id);
         if (!e) byId.set(m.id, (e = { id: m.id, m, more: Boolean(m.more), has: [] }));
         e.has.push(id);
@@ -680,8 +744,8 @@ export function ModelPicker({ model, onChange, agent = "griffin", compact = fals
       const waiting = target ? [] : e.has.filter((id) => ready(id) && !isBroken(id) && limitedNow(infoOf(id), e.m));
       const until = waiting.length ? Math.min(...waiting.map((id) => limitUntil(infoOf(id), e.m))) : null;
       const selected = Boolean(model) && pinnedId === e.id && e.has.includes(pinnedAccount);
-      return { ...e, target, until, selected, name: humanModelName(e.m, f.key) };
-    });
+      return { ...e, target, until, selected, favorite: prefs.favorites.includes(entryKey(f.key, e.id)), name: humanModelName(e.m, f.key) };
+    }).sort((a, b) => Number(b.favorite) - Number(a.favorite));
   };
   const isAllView = view.family === "__all__";
   const browseFamily = shown.find((f) => f.key === (view.family && view.family !== "__all__" ? view.family : familyOf(infoOf(current), current))) || shown[0] || { key: "", ids: [] };
@@ -690,9 +754,9 @@ export function ModelPicker({ model, onChange, agent = "griffin", compact = fals
   const browseInfo = browsingInfo;
   const entries = browseFamily.ids.length ? entriesOf(browseFamily) : [];
   // The main list shows only frontier/non-more models; dated/legacy/flash ones stay under «قدیمی‌تر» (or search).
-  const listed = entries.filter((e) => !e.more);
+  const listed = entries.filter((e) => !e.more || e.favorite);
   const visibleRows = listed.length ? listed : entries;
-  const olderBrowsing = listed.length ? entries.filter((e) => e.more) : [];
+  const olderBrowsing = listed.length ? entries.filter((e) => e.more && !e.favorite) : [];
   const needle = filter.trim().toLowerCase();
   // Cross-provider «همه» list: every visible model across every shown service, grouped by capability/level.
   const allViewEntries = (() => {
@@ -700,7 +764,7 @@ export function ModelPicker({ model, onChange, agent = "griffin", compact = fals
     const out = [];
     for (const f of shown) {
       const fEntries = entriesOf(f);
-      const fListed = fEntries.filter((e) => !e.more);
+      const fListed = fEntries.filter((e) => !e.more || e.favorite);
       for (const e of fListed.length ? fListed : fEntries) out.push({ ...e, family: f });
     }
     return out;
@@ -716,8 +780,10 @@ export function ModelPicker({ model, onChange, agent = "griffin", compact = fals
     const offList = list.filter((e) => !e.target);
     const byScore = (a, b) => (b.m.score ?? -1) - (a.m.score ?? -1);
     const sections = [];
+    const favorites = readyList.filter((e) => e.favorite).sort(byScore);
+    if (favorites.length) sections.push({ id: "favorites", title: t("سنجاق‌شده‌ها"), pip: "bg-primary", items: favorites });
     for (const g of GROUP_META) {
-      const items = readyList.filter((e) => modelGroupId(e.id, e.m.score, ceiling) === g.id).sort(byScore);
+      const items = readyList.filter((e) => !e.favorite && modelGroupId(e.id, e.m.score, ceiling) === g.id).sort(byScore);
       if (items.length) sections.push({ ...g, items });
     }
     if (offList.length) {
@@ -738,7 +804,7 @@ export function ModelPicker({ model, onChange, agent = "griffin", compact = fals
     : groupInProvider
     ? groupEntries(visibleRows.map((e) => ({ ...e, family: browseFamily })))
     : null;
-  const byScoreDesc = (a, b) => (b.m.score ?? -1) - (a.m.score ?? -1);
+  const byScoreDesc = (a, b) => Number(b.favorite) - Number(a.favorite) || (b.m.score ?? -1) - (a.m.score ?? -1);
   const flatProviderRows = visibleRows.some((e) => e.m.score != null) ? [...visibleRows].sort(byScoreDesc) : visibleRows;
   const rows = needle
     ? []
@@ -747,10 +813,24 @@ export function ModelPicker({ model, onChange, agent = "griffin", compact = fals
     : flatProviderRows.filter((e) => e.target);
   const defaultId = browsingInfo?.defaultModel || (browse === runs.provider ? runs.model : "") || "";
   const matches = (e) => modelMatches(e.m, needle, labels) || e.name.toLowerCase().includes(needle);
-  const openEngines = () => {
+  const openEngines = (account) => {
     setTip(null);
     setOpen(false);
-    window.location.hash = "#/settings/providers";
+    window.location.hash = typeof account === "string" ? `#/settings/providers/edit/${encodeURIComponent(account)}` : "#/settings/providers";
+  };
+
+  const refreshFamily = async (id) => {
+    setRefreshing(true);
+    try {
+      await api(`/api/providers/${encodeURIComponent(id)}/models/refresh`, { method: "POST" });
+      window.dispatchEvent(new CustomEvent("griffin:settings-changed", { detail: { kind: "providers" } }));
+      await refreshPolled(`/api/models?provider=all&effort=${scoreEffort}`);
+      toast.success(t("فهرست مدل‌ها تازه شد"));
+    } catch (error) {
+      toast.error(t("تازه‌سازی مدل‌ها انجام نشد"), { description: error.message });
+    } finally {
+      setRefreshing(false);
+    }
   };
 
   const onOpenChange = (next) => {
@@ -769,6 +849,7 @@ export function ModelPicker({ model, onChange, agent = "griffin", compact = fals
     setOpen(false);
   };
   const onKeyDown = (e) => {
+    if (e.target?.closest?.("[data-picker-context]")) return;
     const typing = e.target.tagName === "INPUT";
     // Up/Down walk the model rows from the search box and from each other.
     if (e.key === "ArrowDown" || e.key === "ArrowUp") {
@@ -800,7 +881,7 @@ export function ModelPicker({ model, onChange, agent = "griffin", compact = fals
   const searchGroups = needle ? shown.map((f) => ({ f, own: entriesOf(f).filter(matches) })).filter((g) => g.own.length) : [];
   const typedId = filter.trim();
   // A model id the list lacks, on an OpenAI-compatible endpoint (not a plan or a CLI agent): offered when the search finds nothing.
-  const offerTyped = Boolean(needle) && !searchGroups.length && kindOfAccount(browse) === "openai" && !browsingInfo?.plan && !browsingInfo?.acpAgent;
+  const offerTyped = Boolean(needle) && !searchGroups.length && kindOfAccount(browse) === "openai" && !browsingInfo?.plan && !browsingInfo?.acpAgent && !prefs.hidden.includes(entryKey(browseFamily.key, typedId));
   const dot = (id) => (isBroken(id) ? "bg-red-500" : !ready(id) ? "bg-muted-foreground/40" : limitedNow(infoOf(id)) ? "bg-amber-500" : "bg-emerald-500");
   const showTip = (entry, el) => {
     // No hover tips on touch: the tip drawn on the first tap made iOS ask for a second one.
@@ -810,9 +891,13 @@ export function ModelPicker({ model, onChange, agent = "griffin", compact = fals
   const modelRow = (e, i, numbered, f = browseFamily, showMark = false) => {
     const off = !e.target;
     const elsewhere = !showMark && e.target && e.target !== accountIn(f) && f.ids.filter(ready).length > 1;
+    const key = entryKey(f.key, e.id);
     return (
+      <PickerContext key={key} onOpen={() => setTip(null)} actions={[
+        { label: e.favorite ? t("برداشتن سنجاق") : t("سنجاق کردن مدل"), icon: e.favorite ? PinOff : Pin, run: () => toggleFavorite(key) },
+        { label: t("پنهان کردن مدل"), icon: EyeOff, run: () => savePrefs({ hidden: [...prefs.hidden, key] }) },
+      ]}>
       <button
-        key={`${f.key}:${e.id}`}
         type="button"
         data-model-row
         className={rowStyle}
@@ -830,18 +915,30 @@ export function ModelPicker({ model, onChange, agent = "griffin", compact = fals
         {off ? <span className={tag}>{e.until ? t("تا {time}", { time: untilText(e.until) }) : t("در دسترس نیست")}</span> : null}
         {!off && elsewhere ? <span className={`${muted} ltr max-w-[6rem] truncate`}>{accountName(e.target, accounts, models)}</span> : null}
         <span className="flex-1" />
+        {e.favorite ? <Pin className="size-3.5 shrink-0 text-muted-foreground" aria-label={t("سنجاق‌شده")} /> : null}
         <OrbitGlyph score={e.m.score} id={e.id} ceiling={ceiling} />
         <span className="flex w-4 shrink-0 justify-center">{e.selected ? <Check className="size-4 text-primary" /> : null}</span>
         <span className="hidden w-4 shrink-0 text-center sm:block">{numbered && !off && i >= 0 && i < 9 ? <kbd className="font-sans text-[11px] text-muted-foreground">{(i + 1).toLocaleString(locale)}</kbd> : null}</span>
       </button>
+      </PickerContext>
     );
   };
   const railButton = (f) => {
     const on = !needle && !isAllView && browseFamily.key === f.key;
     const label = familyLabel(f);
+    const index = shown.indexOf(f);
+    const account = accountIn(f);
+    const refreshAccount = [account, ...f.ids].find((id) => infoOf(id)?.hasKey && infoOf(id)?.enabled);
+    const hiddenHere = new Set(models.filter((m) => f.ids.includes(m.provider)).map((m) => entryKey(f.key, m.id)));
     return (
+      <PickerContext key={f.key} onOpen={() => setTip(null)} actions={[
+        { label: t("تنظیمات پروایدر"), icon: SlidersHorizontal, run: () => openEngines(account) },
+        { label: t("تازه‌سازی مدل‌ها"), icon: RefreshCw, disabled: refreshing || !refreshAccount || isMember(), run: () => refreshFamily(refreshAccount) },
+        { label: t("یک خانه جلوتر"), icon: ArrowUp, disabled: index === 0, run: () => moveFamily(f.key, -1) },
+        { label: t("یک خانه عقب‌تر"), icon: ArrowDown, disabled: index === shown.length - 1, run: () => moveFamily(f.key, 1) },
+        ...(prefs.hidden.some((key) => hiddenHere.has(key)) ? [{ label: t("نمایش مدل‌های پنهان"), icon: Eye, run: () => savePrefs({ hidden: prefs.hidden.filter((key) => !hiddenHere.has(key)) }) }] : []),
+      ]}>
       <button
-        key={f.key}
         type="button"
         onClick={() => { setFilter(""); setShowOlder(false); setAcctOpen(false); setTip(null); setView({ kind: "models", family: f.key }); listRef.current?.scrollTo?.({ top: 0 }); }}
         title={f.ids.some(usable) ? label : `${label} · ${f.ids.some((id) => ready(id) && !isBroken(id) && limitedNow(infoOf(id))) ? t("سقف پر") : t("در دسترس نیست")}`}
@@ -854,6 +951,7 @@ export function ModelPicker({ model, onChange, agent = "griffin", compact = fals
         {/* Where this chat's model lives, seen from any other service. */}
         {model && f.ids.includes(current) ? <span aria-hidden className="absolute start-1 top-1 size-1.5 rounded-full bg-primary" /> : null}
       </button>
+      </PickerContext>
     );
   };
   const readyAccounts = browseFamily.ids.filter(ready);
@@ -1117,7 +1215,7 @@ export function ModelPicker({ model, onChange, agent = "griffin", compact = fals
         </button>
       </Popover.Trigger>
       <Popover.Portal>
-        <Popover.Content align="end" side="top" sideOffset={8} onKeyDown={onKeyDown} collisionPadding={16} className="g-menu pop z-50 flex max-h-[min(30rem,var(--radix-popover-content-available-height))] w-[26rem] max-w-[calc(100vw-1rem)] flex-col overflow-hidden rounded-xl border bg-card shadow-xl">
+        <Popover.Content align="end" side="top" sideOffset={8} onKeyDown={onKeyDown} onInteractOutside={(event) => { if (event.target?.closest?.("[data-picker-context]")) event.preventDefault(); }} collisionPadding={16} className="g-menu pop z-50 flex max-h-[min(30rem,var(--radix-popover-content-available-height))] w-[26rem] max-w-[calc(100vw-1rem)] flex-col overflow-hidden rounded-xl border bg-card shadow-xl">
           {menuBody}
         </Popover.Content>
       </Popover.Portal>

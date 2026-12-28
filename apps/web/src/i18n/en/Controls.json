@@ -146,5 +146,17 @@
   "مصرف سهمیه (پرترین پنجره)": "Quota used (fullest window)",
   "مدل {name}، حساب {account}": "Model {name}, account {account}",
   "حساب اجرا": "Running account",
-  "برای جابه‌جایی، یک مدل روی {account} انتخاب کنید.": "To switch, choose a model on {account}."
+  "برای جابه‌جایی، یک مدل روی {account} انتخاب کنید.": "To switch, choose a model on {account}.",
+  "سنجاق‌شده‌ها": "Pinned models",
+  "سنجاق‌شده": "Pinned",
+  "برداشتن سنجاق": "Unpin",
+  "سنجاق کردن مدل": "Pin model",
+  "پنهان کردن مدل": "Hide model",
+  "تنظیمات پروایدر": "Provider settings",
+  "تازه‌سازی مدل‌ها": "Refresh models",
+  "فهرست مدل‌ها تازه شد": "Models refreshed",
+  "تازه‌سازی مدل‌ها انجام نشد": "Could not refresh models",
+  "یک خانه جلوتر": "Move earlier",
+  "یک خانه عقب‌تر": "Move later",
+  "نمایش مدل‌های پنهان": "Show hidden models"
 }

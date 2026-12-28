@@ -238,7 +238,14 @@ export function ProvidersSection() {
   // The list is asked for at the app's start: the page draws the last answer at once and refreshes behind it.
   const [data, setData] = useState(() => peekPolled("/api/providers"));
   const [failed, setFailed] = useState(null);
-  const [editing, setEditing] = useState(null);
+  const [editing, setEditing] = useState(() => {
+    const match = /^#\/settings\/providers\/edit\/([^/]+)$/.exec(window.location.hash);
+    try { return match ? decodeURIComponent(match[1]) : null; } catch { return null; }
+  });
+  useEffect(() => {
+    if (!editing || !data?.providers?.some((p) => p.id === editing)) return;
+    document.getElementById(`provider-settings-${editing}`)?.scrollIntoView?.({ block: "nearest" });
+  }, [editing, data]);
   const [showOff, setShowOff] = useState(false);
   // "#/settings/providers/add" (the home's «Connect a model» once setup is done) opens the drawer at once.
   const [addingOpen, setAddingOpen] = useState(() => {
@@ -759,7 +766,7 @@ function EngineCard({ p, groupSiblings = 0, refreshModels = false, presets, clau
   const actionBtn = buttonClass("secondary", "sm");
 
   return (
-    <div data-engine={p.id} className={`rounded-2xl border bg-card transition-colors ${p.isDefault ? "border-primary/35 shadow-xs" : "border-border/80"} ${!p.enabled ? "opacity-75" : ""}`}>
+    <div id={`provider-settings-${p.id}`} data-engine={p.id} className={`rounded-2xl border bg-card transition-colors ${p.isDefault ? "border-primary/35 shadow-xs" : "border-border/80"} ${!p.enabled ? "opacity-75" : ""}`}>
       {/* Header row */}
       <div className="flex flex-wrap items-start justify-between gap-3 p-4 pb-3">
         <div className="flex min-w-0 flex-1 items-start gap-3">
