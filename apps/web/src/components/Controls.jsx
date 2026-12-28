@@ -607,7 +607,10 @@ export function ModelPicker({ model, onChange, agent = "griffin", compact = fals
   const moved = Boolean(route && pin && route.run?.model && !(route.run.provider === pin.provider && route.run.model === pin.model));
   // The same model on another account of its kind IS the chosen model (keepPinnedModel): fine, no warning.
   const keptModel = moved && pin.model === route.run?.model;
-  const otherModel = moved && !keptModel;
+  // Its own account removed or turned off by the owner (route.retired): no «X → Y» and no amber dot, the chip
+  // names the model that runs.
+  const retired = Boolean(moved && route?.retired);
+  const otherModel = moved && !keptModel && !retired;
   const account = accounts.find((a) => a.id === current);
   // The chip writes the model as a person says it, as the menu does.
   const nameOf = (accountId, id) => {
@@ -615,7 +618,7 @@ export function ModelPicker({ model, onChange, agent = "griffin", compact = fals
     return humanModelName(row || { id }, familyOf(accounts.find((a) => a.id === accountId), accountId));
   };
   // Flag modelLabels: no «خودکار» on the chip — it names the model that will run (the agent's own).
-  const name = model ? nameOf(pinnedAccount, pinnedId) : labels && runs.model ? nameOf(runs.provider, runs.model) : t("خودکار");
+  const name = retired ? nameOf(route.run.provider, route.run.model) : model ? nameOf(pinnedAccount, pinnedId) : labels && runs.model ? nameOf(runs.provider, runs.model) : t("خودکار");
   const actualName = otherModel && route?.run?.model ? nameOf(route.run.provider, route.run.model) : null;
   const chipName = actualName && actualName !== name ? `${name} → ${actualName}` : name;
   const activeAccountId = route?.run?.provider || current;
@@ -949,7 +952,7 @@ export function ModelPicker({ model, onChange, agent = "griffin", compact = fals
       {picked[browseFamily.key] === browse && browse !== curProvider && !acctOpen ? (
         <p className="px-3 pt-1.5 text-xs text-muted-foreground">{t("برای جابه‌جایی، یک مدل روی {account} انتخاب کنید.", { account: browseName })}</p>
       ) : null}
-      {moved ? (() => {
+      {moved && !retired ? (() => {
         // One line: what runs now and whether it is the same tier; account, scores and the reason in the tooltip (owner 2026-12-21: «خیلی متنیه»).
         const runScore = scoreFor(route.run.provider, route.run.model);
         const same = pinScore !== null && runScore !== null ? sameRank(runScore) : !otherModel;
