@@ -10,8 +10,10 @@ import { isOwnersMessage } from "./owner-chat-tools.mjs";
 import { normalizeProvider } from "./providers/ids.mjs";
 
 // A finished turn added outside a run: the owner's text (when given) and a short answer.
-export function addTurn(store, chatId, userText, answer) {
-  if (userText) store.appendEvent(chatId, null, "user", { text: userText, images: 0 });
+export function addTurn(store, chatId, userText, answer, { clientId = null } = {}) {
+  // The composer's clientId: the message it already shows is this one. Without it the sent «/compact» never
+  // confirmed and the chat looked as if nothing had happened (owner 2026-12-28).
+  if (userText) store.appendEvent(chatId, null, "user", { text: userText, images: 0, ...(clientId ? { clientId } : {}) });
   const runId = store.startRun(chatId);
   store.appendEvent(chatId, runId, "run.started", {});
   store.appendEvent(chatId, runId, "text", { text: answer });
