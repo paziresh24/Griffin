@@ -13,6 +13,7 @@ import { ChatFind } from "./ChatFind.jsx";
 import { formatAnsweredAt, formatDuration, splitRun, toolProps, WorkLog } from "./Work.jsx";
 import { cleanMarkdownText, textDir } from "../dir.js";
 import { Markdown } from "./Markdown.jsx";
+import { LinkChat } from "./SmartLink.jsx";
 import { filesLine, rewindChoices, textBackToBox } from "../rewind.js";
 import { EffortPicker, ModeToggle, ModelPicker, useRunAccount } from "./Controls.jsx";
 import { toast } from "sonner";
@@ -246,6 +247,8 @@ export function Thread({
   const chatContext = useMemo(() => ({ chatId, readOnly, settled }), [chatId, readOnly]);
   return (
     <ChatContext.Provider value={chatContext}>
+    {/* Working-folder file links read through this chat (SmartLink.jsx); a read-only view has no route to them. */}
+    <LinkChat.Provider value={readOnly ? null : chatId}>
     <ThreadPrimitive.Root data-griffin-chat="" className="relative flex h-full min-h-0 flex-col">
       {header}
       {compact || !chatId ? null : <ChatFind chatId={chatId} />}
@@ -273,6 +276,7 @@ export function Thread({
         onLoadEarlier={onLoadEarlier}
       />
     </ThreadPrimitive.Root>
+    </LinkChat.Provider>
     </ChatContext.Provider>
   );
 }

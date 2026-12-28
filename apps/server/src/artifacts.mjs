@@ -64,6 +64,17 @@ export function saveArtifact(store, chatId, { action, id, title, type, content, 
   return { artifact: { id: artifactId, title: name, type: kind, version, mediaId, bytes: data.length } };
 }
 
+/** A chat's artifacts, newest first, each at its latest version (the chat's «آرتیفکت‌ها» panel). */
+export function artifactRows(store, chatId) {
+  const all = listArtifacts(store, chatId);
+  return Object.entries(all)
+    .map(([id, entry]) => {
+      const last = entry.versions?.at(-1) || {};
+      return { id, title: entry.title, type: entry.type, version: last.version || 1, mediaId: last.mediaId, bytes: last.bytes || 0, at: last.at || null };
+    })
+    .sort((a, b) => String(b.at || "").localeCompare(String(a.at || "")));
+}
+
 // i18n-ignore-start: tool text for the model
 export function artifactTool({ store, chatId }) {
   return {

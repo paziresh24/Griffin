@@ -2,7 +2,7 @@
 // A view is one tab of the pane; one may be pinned: it stays first, has no close, the panel opens on
 // it, and the top button of the chat shows it. Kept on this device, the same for every chat.
 
-export const PANE_VIEWS = ["plan", "changes", "terminal", "browser", "side"];
+export const PANE_VIEWS = ["plan", "changes", "terminal", "browser", "artifacts", "side"];
 const ALL_VIEWS = PANE_VIEWS;
 export const emptyPane = () => ({ open: false, tabs: ["plan"], tab: "plan", pinned: "plan" });
 

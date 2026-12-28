@@ -1,6 +1,6 @@
 import { Suspense, lazy, useCallback, useEffect, useReducer, useRef, useState } from "react";
 import { Popover } from "radix-ui";
-import { Check, ChevronDown, Columns2, GitCompare, Globe, LayoutGrid, ListChecks, Loader2, Maximize2, MessagesSquare, PanelBottom, PanelLeft, Pin, Plus, RefreshCw, Rows2, Square, SquareTerminal, X } from "lucide-react";
+import { Check, ChevronDown, Columns2, GitCompare, Globe, Layers, LayoutGrid, ListChecks, Loader2, Maximize2, MessagesSquare, PanelBottom, PanelLeft, Pin, Plus, RefreshCw, Rows2, Square, SquareTerminal, X } from "lucide-react";
 import { useBackClose } from "../lib/back-stack.js";
 import { useIsMobile } from "./NovaSheet.jsx";
 import { toast } from "sonner";
@@ -10,6 +10,7 @@ import { isRtl, num, t } from "../i18n.js";
 import { useLook } from "../ui-prefs.js";
 import { NovaMascot } from "./NovaMascot.jsx";
 import { BrowserPanel } from "./BrowserPanel.jsx";
+import { ArtifactsPanel } from "./ArtifactsPanel.jsx";
 import { SidePanel } from "./SideChat.jsx";
 import { Terminal, useTermTabs } from "./Workbench.jsx";
 import { lastRun } from "@griffin/timeline";
@@ -37,6 +38,7 @@ const VIEW = {
   changes: { label: () => t("تغییرات"), Icon: GitCompare },
   terminal: { label: () => t("ترمینال"), Icon: SquareTerminal },
   browser: { label: () => t("مرورگر"), Icon: Globe },
+  artifacts: { label: () => t("آرتیفکت‌ها"), Icon: Layers },
   side: { label: () => t("چت کناری"), Icon: MessagesSquare },
 };
 
@@ -437,6 +439,7 @@ export function ChatPane({ chatId, chat = null, messages = null, pane, dispatch,
     if (id === "changes") return <ChangesView chatId={chatId} onSend={onSend} tile />;
     if (id === "terminal") return <Terminals key={chatId} chatId={chatId} />;
     if (id === "browser") return <BrowserPanel key={chatId} chatId={chatId} exists={browserExists} embedded tile onClose={close} />;
+    if (id === "artifacts") return <ArtifactsPanel key={chatId} chatId={chatId} />;
     if (id === "side") return <SidePanel {...sideProps} embedded />;
     return null;
   };
@@ -591,6 +594,7 @@ export function ChatPane({ chatId, chat = null, messages = null, pane, dispatch,
             {tab === "changes" ? <ChangesView chatId={chatId} onSend={onSend} onClose={nova ? close : null} extraAction={novaSelfHeader ? novaAddBtn : null} /> : null}
             {terminalSeen ? <div className={tab === "terminal" ? "flex min-h-0 flex-1 flex-col" : "hidden"}><Terminals key={chatId} chatId={chatId} /></div> : null}
             {tab === "browser" ? <BrowserPanel key={chatId} chatId={chatId} exists={browserExists} embedded onClose={close} extraAction={novaSelfHeader ? novaAddBtn : null} /> : null}
+            {tab === "artifacts" ? <ArtifactsPanel key={chatId} chatId={chatId} /> : null}
             {tab === "side" ? <SidePanel {...sideProps} embedded /> : null}
           </>
         )}

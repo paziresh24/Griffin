@@ -30,7 +30,7 @@ test("closing the view on screen falls to the pinned one", () => {
 
 test("plus offers only what is not open", () => {
   const s = { tabs: ["plan", "changes"] };
-  assert.deepEqual(missingViews(s), ["terminal", "browser", "side"]);
+  assert.deepEqual(missingViews(s), ["terminal", "browser", "artifacts", "side"]);
   assert.deepEqual(missingViews(s, ["plan", "changes", "terminal"]), ["terminal"]);
   assert.deepEqual(missingViews({ tabs: [...PANE_VIEWS] }), []);
 });

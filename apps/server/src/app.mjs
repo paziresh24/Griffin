@@ -16,7 +16,7 @@ import { genv } from "./env.mjs";
 import { usageByModel } from "@griffin/timeline";
 import { autoTitle } from "./titles.mjs";
 import { servingHeaders } from "./media.mjs";
-import { artifactPage } from "./artifacts.mjs";
+import { artifactPage, artifactRows } from "./artifacts.mjs";
 import { AGENTS, DEFAULT_AGENT } from "./agents/registry.mjs";
 import { DEFAULT_PROVIDER, normalizeProvider, PROVIDERS } from "./providers/index.mjs";
 import { contextCategories, modelContextWindow } from "./model-window.mjs";
@@ -1616,6 +1616,13 @@ export function createApp({ store, runner, heldToDefaults = () => false, modelUn
   });
 
   registerOwnerShareRoutes(app, { store, guestTelegram, publicUrl, enabled: privateShare });
+
+  // The chat's «آرتیفکت‌ها» panel: its artifacts at their latest version (artifacts.mjs).
+  app.get("/api/chats/:id/artifacts", (c) => {
+    const chat = store.getChat(c.req.param("id"));
+    if (!chat) return c.json({ error: "not found" }, 404);
+    return c.json({ artifacts: artifactRows(store, chat.id) });
+  });
 
   app.get("/api/chats/:id/media", (c) => {
     const chat = store.getChat(c.req.param("id"));

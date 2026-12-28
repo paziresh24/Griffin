@@ -1,0 +1,18 @@
+{
+  "ادغام‌شده": "Merged",
+  "لغوشده": "Canceled",
+  "ردشده": "Skipped",
+  "درخواست ادغام": "Merge request",
+  "ایشو": "Issue",
+  "{n} مگابایت": "{n} MB",
+  "{n} کیلوبایت": "{n} KB",
+  "پیش‌نمایش فایل {name}": "Preview of {name}",
+  "این فایل در پوشهٔ کاری این گفتگو پیدا نشد.": "This file was not found in this chat's working folder.",
+  "فایل برای پیش‌نمایش بزرگ است.": "The file is too large to preview.",
+  "فایل متنی نیست.": "Not a text file.",
+  "فایل PDF؛ با «باز کردن» در زبانهٔ تازه دیده می‌شود.": "A PDF; «Open» shows it in a new tab.",
+  "باز کردن گفتگو": "Open the chat",
+  "از {name}": "by {name}",
+  "{n} جاب ناموفق": "{n} failed jobs",
+  "جزئیات این مورد خوانده نشد.": "Its details could not be read."
+}
