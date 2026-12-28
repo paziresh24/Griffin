@@ -1818,13 +1818,14 @@ export function openStore(file, { seedProvider, coalesceMs = Number(process.env.
     // withData: user turns also carry their event (id, data) — a fork copies who wrote each one.
     // Read back from the end, only as far as `limit` turns need: the whole log of a long chat (467k
     // events, nearly all thinking) held the server for 3.5 s at each fresh session.
-    priorTurns(chatId, { limit = 40, throughId = null, withData = false, pageSize = 2000 } = {}) {
-      const page = db.prepare("SELECT id, run_id, type, data, at FROM chat_events WHERE chat_id = ? AND id < ? AND type IN ('user', 'user.queue', 'text') ORDER BY id DESC LIMIT ?");
+    // afterId: only what came after that event (a compaction's summary covers the rest, compaction.mjs).
+    priorTurns(chatId, { limit = 40, throughId = null, afterId = 0, withData = false, pageSize = 2000 } = {}) {
+      const page = db.prepare("SELECT id, run_id, type, data, at FROM chat_events WHERE chat_id = ? AND id < ? AND id > ? AND type IN ('user', 'user.queue', 'text') ORDER BY id DESC LIMIT ?");
       store.flushPendingEvents();
       let events = [];
       let before = throughId ? Number(throughId) + 1 : Number.MAX_SAFE_INTEGER;
       for (let size = pageSize; ; size *= 2) {
-        const rows = page.all(String(chatId), before, size);
+        const rows = page.all(String(chatId), before, Number(afterId) || 0, size);
         events = [...rows.map(rowToEvent).reverse(), ...events];
         const turns = turnsOf(events, withData);
         // More than `limit`: the oldest one, maybe cut by the page's edge, is never among those returned.

@@ -64,6 +64,14 @@ readline.createInterface({ input: process.stdin }).on("line", (line) => {
           note("error", { error: { message: "limit", codexErrorInfo: "usageLimitExceeded" }, willRetry: false });
           return note("turn/completed", { turn: { id: "u1", status: "failed", error: { message: "limit", codexErrorInfo: "usageLimitExceeded" }, items: [] } });
         }
+        if (text === "SECOND_TURN") {
+          // A turn on a thread that already used 900k: two requests of 120k context each, as Codex reports them
+          // (the thread's running total, and the last request).
+          note("item/agentMessage/delta", { itemId: "a", delta: "ok" });
+          note("thread/tokenUsage/updated", { tokenUsage: { total: { inputTokens: 1_020_000, cachedInputTokens: 900_000, outputTokens: 5_100, totalTokens: 1_025_100 }, last: { inputTokens: 120_000, cachedInputTokens: 100_000, outputTokens: 100, totalTokens: 120_100 }, modelContextWindow: 272000 } });
+          note("thread/tokenUsage/updated", { tokenUsage: { total: { inputTokens: 1_140_000, cachedInputTokens: 1_010_000, outputTokens: 5_300, totalTokens: 1_145_300 }, last: { inputTokens: 120_000, cachedInputTokens: 110_000, outputTokens: 200, totalTokens: 120_200 }, modelContextWindow: 272000 } });
+          return note("turn/completed", { turn: { id: "u1", status: "completed", items: [] } });
+        }
         note("item/agentMessage/delta", { itemId: "a", delta: "hel" });
         note("item/agentMessage/delta", { itemId: "a", delta: "lo" });
         note("item/started", { item: { id: "c1", type: "mcpToolCall", server: "griffin", tool: "echo", arguments: { x: 1 }, status: "inProgress" } });

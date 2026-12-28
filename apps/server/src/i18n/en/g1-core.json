@@ -207,5 +207,8 @@
   "شناسهٔ اعلان نامعتبر است.": "Invalid notice id.",
   "این اعلان بسته نمی‌شود.": "This notice can't be dismissed.",
   "این اعلان «بعداً» ندارد.": "This notice can't be snoozed.",
-  "فقط مالک نصب سطح دسترسی موتور (معتمد / ایزوله) را تغییر می‌دهد.": "Only the install owner changes an engine's security profile (trusted / isolated)."
+  "فقط مالک نصب سطح دسترسی موتور (معتمد / ایزوله) را تغییر می‌دهد.": "Only the install owner changes an engine's security profile (trusted / isolated).",
+  "در حال نوشتن خلاصهٔ گفتگو؛ نوبت بعد از آن خلاصه و چند پیام آخر شروع می‌شود.": "Writing a summary of the conversation; the next turn starts from it and the last few messages.",
+  "گفتگو خودکار فشرده شد: نوبت قبل حدود {k} هزار توکن کانتکست فرستاده بود. نوبت بعد از این خلاصه و چند پیام آخر شروع می‌شود؛ متن کامل گفتگو سر جایش است.": "The conversation was compacted automatically: the last turn sent about {k}k tokens of context. The next turn starts from this summary and the last few messages; the full transcript stays in the chat.",
+  "گفتگو فشرده شد. نوبت بعد از این خلاصه و چند پیام آخر شروع می‌شود؛ متن کامل گفتگو سر جایش است.": "The conversation was compacted. The next turn starts from this summary and the last few messages; the full transcript stays in the chat."
 }

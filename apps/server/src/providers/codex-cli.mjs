@@ -454,6 +454,15 @@ export function codexSandboxMode(securityProfile, env = process.env, { hasBwrap 
   return bwrap ? "workspace-write" : "danger-full-access";
 }
 
+// a − b for Codex's TokenUsage counters, never below zero.
+function minusUsage(a = {}, b = {}) {
+  const out = {};
+  for (const key of ["inputTokens", "cachedInputTokens", "outputTokens", "reasoningOutputTokens", "totalTokens", "cacheWriteInputTokens"]) {
+    if (a[key] != null) out[key] = Math.max(0, (Number(a[key]) || 0) - (Number(b[key]) || 0));
+  }
+  return out;
+}
+
 export function createCodexCliProvider({ id, defaultModel = DEFAULT_CODEX_CLI_MODEL, binary = "", dataDir = "", egress = null, securityProfile = SECURITY_TRUSTED, spawnImpl, env = process.env, setupDeadlineMs, apiKey = "", baseUrl = "", fetchImpl = globalThis.fetch } = {}) {
   // apiKey + baseUrl: a key account — Codex (the only client such a site allows) talks to baseUrl with the key.
   const keyed = Boolean(apiKey && baseUrl);
@@ -584,6 +593,12 @@ export function createCodexCliProvider({ id, defaultModel = DEFAULT_CODEX_CLI_MO
 
             let usage = null;
             let ctxWindow = 0;
+            // Codex reports the THREAD's running total (and the last request): the turn's own usage is the
+            // total minus where it stood before the turn's first request, and the context it sent is that
+            // last request's input. Reporting the total as the turn's made every turn bill the whole thread
+            // again (a long chat «used» 105M tokens) and the context gauge could never see the real size.
+            let base = null;
+            let lastRequest = null;
             let failure = null;
             const items = new Map();
             // Codex asks to confirm a Griffin tool → whether this turn runs it (see requestHandler).
@@ -624,7 +639,9 @@ export function createCodexCliProvider({ id, defaultModel = DEFAULT_CODEX_CLI_MO
                   break;
                 }
                 case "thread/tokenUsage/updated":
+                  if (p.tokenUsage?.total && !base && Number(p.tokenUsage.last?.inputTokens) > 0) base = minusUsage(p.tokenUsage.total, p.tokenUsage.last);
                   usage = p.tokenUsage?.total || usage;
+                  lastRequest = p.tokenUsage?.last || lastRequest;
                   // Codex's own window for the model (ThreadTokenUsage.modelContextWindow).
                   ctxWindow = Number(p.tokenUsage?.modelContextWindow) > 0 ? Math.floor(Number(p.tokenUsage.modelContextWindow)) : ctxWindow;
                   break;
@@ -633,7 +650,11 @@ export function createCodexCliProvider({ id, defaultModel = DEFAULT_CODEX_CLI_MO
                   break;
                 case "turn/completed": {
                   const turn = p.turn || {};
-                  if (usage) emit({ type: "turn-ended", usage: { input: usage.inputTokens - (usage.cachedInputTokens || 0), output: usage.outputTokens, cacheRead: usage.cachedInputTokens || 0, cacheWrite: usage.cacheWriteInputTokens || 0, ...(ctxWindow ? { contextWindow: ctxWindow } : {}) } });
+                  if (usage) {
+                    const own = base ? minusUsage(usage, base) : usage;
+                    const context = Number(lastRequest?.inputTokens) || 0;
+                    emit({ type: "turn-ended", usage: { input: own.inputTokens - (own.cachedInputTokens || 0), output: own.outputTokens, cacheRead: own.cachedInputTokens || 0, cacheWrite: own.cacheWriteInputTokens || 0, ...(context ? { context } : {}), ...(ctxWindow ? { contextWindow: ctxWindow } : {}) } });
+                  }
                   if (turn.status === "completed") return finish({ status: "finished" });
                   if (turn.status === "interrupted" || interrupted) return finish({ status: "cancelled" });
                   const err = turn.error || failure || {};

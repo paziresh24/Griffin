@@ -80,6 +80,8 @@ const LIMIT_RESUME_SLACK_MS = 60_000;
 // not a card per chat on his board); a reset further than this is a wrong date, not a wait.
 const LIMIT_RESUME_MAX_WAIT_MS = 8 * 24 * 60 * 60_000;
 const LIMIT_RESUME_KEY = "limit-resume";
+// What a chat's last turn sent ({ tokens, window, provider, model }): read before its next turn (compactDue).
+const CTX_KEY = "ctx:";
 export const WAKE_REFUSED_TEXT = "(خودکار) نوبتی که بعد از تمام شدن یک کار پس‌زمینه خودت شروع کردی بی‌جواب ماند. ببین کارهای پس‌زمینه کجا مانده‌اند؛ هر کدام با سقف حساب یا خطا ایستاده از همان‌جا ادامه بده و نتیجه را بگو."; // i18n-ignore: prompt for the model
 export const LIMIT_RESUME_TEXT = "(خودکار) سقف مصرف باز شد. از همان‌جا که کار ماند ادامه بده."; // i18n-ignore: prompt for the model
 const clock = (ms) => new Intl.DateTimeFormat(currentLang() === "fa" ? "fa-IR" : "en-US", { hour: "2-digit", minute: "2-digit", hour12: false }).format(new Date(ms));
@@ -191,6 +193,11 @@ export function createRunner({
   // on with ({ provider, model, name, fromName }) or null. Default: never ask (auto-fallback).
   askFallback = () => false,
   fallbackFor = () => null,
+  // compactDue(chat, ctx) -> true when the chat's session should restart from a compaction before its
+  // next turn; compactChat(chat, ctx) writes it (index.mjs). ctx = what its last turn sent
+  // ({ tokens, window, provider, model }), kept per chat (CTX_KEY) so it survives a restart.
+  compactDue = () => false,
+  compactChat = async () => false,
   stepDownFor = () => null,
   syncStepDown = () => null,
   approveStepDown = () => {},
@@ -1026,6 +1033,15 @@ export function createRunner({
   async function agentFor(chat, { forceFresh = false } = {}) {
     usedAt.set(chat.id, Date.now());
     if (forceFresh) return createFresh(chat);
+    // A long session on an engine that resends it all: summarized first, then a fresh session from it.
+    const ctx = chat.agent_id ? store.getKv?.(`${CTX_KEY}${chat.id}`) : null;
+    if (ctx && compactDue(chat, ctx)) {
+      const runId = active.get(chat.id)?.runId;
+      if (runId) store.appendEvent(chat.id, runId, "run.phase", { phase: "summarizing" });
+      const done = await compactChat(chat, ctx).catch(() => false);
+      store.deleteKv?.(`${CTX_KEY}${chat.id}`);
+      if (done) return createFresh(store.getChat(chat.id) || chat);
+    }
     const cached = chat.agent_id ? agents.get(agentKey(chat, chat.agent_id)) : null;
     // Rebuild cached permissions when the chat or its root changes mode.
     const currentProvider = sdkFor(chat);
@@ -1134,7 +1150,15 @@ export function createRunner({
     const sdkMessage = withNote(chatId, message);
     const emit = (type, data) => {
       entry.lastEventAt = Date.now();
-      if (type === "usage") rememberWindow(entry.provider, data?.model || entry.model, data?.contextWindow);
+      if (type === "usage") {
+        rememberWindow(entry.provider, data?.model || entry.model, data?.contextWindow);
+        // The context the last request sent: an engine's own `context` (Codex), else OpenAI's prompt_tokens
+        // (cache included), else input + cache (ACP agents report the cached part apart). The next turn is
+        // compacted first when it is too much (compactDue).
+        const tokens = Number(data?.context) || Number(data?.prompt_tokens) || (Number(data?.input) || 0) + (Number(data?.cacheRead) || 0) + (Number(data?.cacheWrite) || 0);
+        if (tokens) entry.ctx = { tokens, window: Number(data?.contextWindow) || 0, provider: entry.provider, model: data?.model || entry.model };
+      }
+      if (type === "run.finished" && entry.ctx) store.setKv?.(`${CTX_KEY}${chatId}`, entry.ctx);
       store.appendEvent(chatId, runId, type, data);
     };
     let status = "error";
