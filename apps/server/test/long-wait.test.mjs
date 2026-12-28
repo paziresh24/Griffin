@@ -6,7 +6,7 @@ import path from "node:path";
 import { createLocalTools, longWait, LONG_WAIT_REFUSAL } from "../src/providers/local-tools.mjs";
 
 test("long foreground waits and wait loops are caught; short pauses are not", () => {
-  for (const cmd of ["sleep 120; echo ok", "sleep 2m", "sleep 45; echo a; sleep 30", "until curl -s x; do sleep 5; done", "while true; do kubectl get pods; sleep 10; done", "watch -n 5 kubectl get pods", "sleep 1h"]) {
+  for (const cmd of ["sleep 120; echo ok", "sleep 2m", "sleep 45; echo a; sleep 30", "until curl -s x; do sleep 5; done", "while true; do kubectl get pods; sleep 10; done", "watch -n 5 kubectl get pods", "for i in $(seq 1 24); do curl -s x; sleep 20; done", "sleep 1h"]) {
     assert.ok(longWait(cmd), cmd);
   }
   for (const cmd of ["sleep 5 && kubectl get pods", "sleep 30; curl -s localhost:3000/healthz", "ls -la", "git log --oneline -3", "echo sleepy"]) {

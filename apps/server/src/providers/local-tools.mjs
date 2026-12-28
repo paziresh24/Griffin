@@ -62,7 +62,7 @@ const secondsOf = (arg) => arg.trim().split(/\s+/).reduce((sum, part) => {
 }, 0);
 export function longWait(command) {
   const text = String(command || "");
-  const loop = /\b(?:while|until)\b[\s\S]*\bdo\b[\s\S]*\bsleep\b/.test(text) || /\bwatch\s+(?:-n\s*\d+\s+)?\S/.test(text);
+  const loop = /\b(?:while|until|for)\b[\s\S]*\bdo\b[\s\S]*\bsleep\b/.test(text) || /\bwatch\s+(?:-n\s*\d+\s+)?\S/.test(text);
   let total = 0;
   for (const m of text.matchAll(SLEEP_ARG)) total += secondsOf(m[1]);
   return loop || total >= LONG_WAIT_SECONDS ? { loop, seconds: Math.round(total) } : null;
