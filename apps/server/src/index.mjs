@@ -112,6 +112,7 @@ import { initSentry, installSentryHandlers, sentry } from "./sentry.mjs";
 import { BUILD_TOOL, createToolBuilder, guardGriffinMerge } from "./tool-builder.mjs";
 import { OWNER_CHAT_TOOLS_CONFIG, createOwnerChatToolkit, isOwnerChat, offersOwnerChatTools } from "./owner-chat-tools.mjs";
 import { compactedTurns } from "./fork.mjs";
+import { compactDue, KEEP_TURNS, summarizeTurns, summarySeed } from "./compaction.mjs";
 import { TELEGRAM_LEDGER_CONFIG, ledgerRecorder, ledgerTools } from "./telegram-ledger.mjs";
 import { watchListTools } from "./integrations/telegram-watch-list.mjs";
 import { INBOX_PROMPT, createInbox, createInboxTools, dmMode, inboxRoutes, restrictForInbox } from "./telegram-inbox.mjs";
@@ -3433,6 +3434,9 @@ const runner = createRunner({
     return soonestFutureReset(kin, { errorResetAt: named });
   },
   askFallback: asksBeforeSwitch,
+  // A long session on an engine that resends all of it is compacted before its next turn (compaction.mjs).
+  compactDue: (chat, ctx) => autoCompactDue(chat, ctx),
+  compactChat: (chat, ctx) => compactChat(chat.id, { auto: true, tokens: ctx?.tokens }),
   moveNote: pinMoveNote,
   stepDownFor: (chat) => stepDownFor(chat),
   syncStepDown: (chat) => syncStepDown(chat),
@@ -4278,6 +4282,8 @@ const runner = createRunner({
       skills,
       memory,
     });
+    // A compaction still being written (a «/compact» a moment ago): the fresh session starts from its summary.
+    if (!chat.agent_id && compactions.has(chat.id)) await Promise.race([compactions.get(chat.id), new Promise((r) => setTimeout(r, 200_000))]).catch(() => {});
     const seedMessages = chat.agent_id ? null : seedTurns(chat);
     // «چرا؟»: what this session starts with, kept on the chat (manifest.mjs). Never fails the run.
     try {
@@ -4891,9 +4897,68 @@ async function ownerGitAuthor() {
   return value;
 }
 
+// A compaction (compaction.mjs): a model-written summary of the chat up to `upTo`, kept in kv so a fresh
+// session starts from it, and shown in the chat as a note. One at a time per chat; a session that starts
+// while one runs waits for it (agentOptions).
+const compactions = new Map(); // chatId -> Promise<boolean>
+const COMPACT_KEY = (chatId) => `compact-summary:${chatId}`;
+function compactChat(chatId, { auto = false, tokens = 0 } = {}) {
+  if (compactions.has(chatId)) return compactions.get(chatId);
+  const job = (async () => {
+    const prev = store.getKv(COMPACT_KEY(chatId));
+    const upTo = store.lastEventId(chatId);
+    const turns = store.priorTurns(chatId, { limit: 100_000, afterId: prev?.upTo || 0 });
+    if (!turns.length) return false;
+    const started = Date.now();
+    const summary = await summarizeTurns(turns, {
+      previous: prev?.text || "",
+      generate: (prompt) => helperText(prompt, { task: "compact", timeoutMs: 180_000 }),
+    }).catch((error) => (console.error(`[compact] ${chatId}: ${error?.message || error}`), ""));
+    if (!summary) {
+      console.error(`[compact] ${chatId}: no engine wrote a summary; the next session keeps the trimmed recap`);
+      return false;
+    }
+    store.setKv(COMPACT_KEY(chatId), { text: summary, upTo, at: new Date().toISOString(), auto });
+    const head = auto
+      ? tr("گفتگو خودکار فشرده شد: نوبت قبل حدود {k} هزار توکن کانتکست فرستاده بود. نوبت بعد از این خلاصه و چند پیام آخر شروع می‌شود؛ متن کامل گفتگو سر جایش است.", { k: Math.round((Number(tokens) || 0) / 1000).toLocaleString("fa-IR") })
+      : tr("گفتگو فشرده شد. نوبت بعد از این خلاصه و چند پیام آخر شروع می‌شود؛ متن کامل گفتگو سر جایش است.");
+    store.appendEvent(chatId, null, "note", { text: `**${head}**\n\n${summary}` });
+    console.log(`[compact] ${chatId}: ${turns.length} turns summarized in ${Math.round((Date.now() - started) / 1000)}s${auto ? " (auto)" : ""}`);
+    return true;
+  })().finally(() => compactions.delete(chatId));
+  compactions.set(chatId, job);
+  return job;
+}
+// Before a turn resumes its session: the context its last turn sent against the model's window, on an
+// engine that resends all of it (not Claude Code or Cursor, which compact themselves). Plan accounts
+// compact earlier: each turn costs their quota the whole context (a 1M-token Codex chat, 2026-12-28).
+function autoCompactDue(chat, ctx) {
+  if (!ctx?.tokens || genv("AUTO_COMPACT", "on") === "off") return false;
+  const kind = kindOf(ctx.provider);
+  if (kind === PROVIDER_CLAUDE || kind === PROVIDER_CURSOR) return false;
+  return compactDue({
+    tokens: ctx.tokens,
+    // The same window the context gauge shows (app.mjs): the engine's own, else the model family's.
+    window: ctx.window || modelContextWindow({ model: ctx.model, configWindow: windowOf(ctx.provider, ctx.model), envWindow: process.env.GRIFFIN_CONTEXT_WINDOW }),
+    plan: Boolean(planAccount(ctx.provider)),
+    atFraction: Number(genv("AUTO_COMPACT_AT", "0.8")) || 0.8,
+    planTokens: Number(genv("AUTO_COMPACT_PLAN_TOKENS", "300000")),
+  });
+}
+
 function seedTurns(chat) {
-  const own = compactedTurns(store.priorTurns(chat.id));
-  while (own.at(-1)?.role === "user") own.pop();
+  // After a compaction: its summary, the last turns it covered word for word, then what came since.
+  // Without one (or while no engine could write it): the trimmed recap of «/compact» (fork.mjs).
+  const compacted = store.getKv(COMPACT_KEY(chat.id));
+  const own = compacted?.text
+    ? summarySeed({
+        summary: compacted.text,
+        tail: store.priorTurns(chat.id, { limit: KEEP_TURNS, throughId: compacted.upTo }),
+        after: store.priorTurns(chat.id, { limit: 200, afterId: compacted.upTo }),
+      })
+    : compactedTurns(store.priorTurns(chat.id));
+  // The message this turn answers goes as the prompt, not in the seed (the summary itself always stays).
+  while (own.at(-1)?.role === "user" && !(compacted?.text && own.length === 1)) own.pop();
   if (!chat.side_of) return own;
   const main = store.getChat(chat.side_of);
   return [
@@ -5827,6 +5892,9 @@ const app = createApp({
   // The /context breakdown: Griffin's estimate of what a chat's turns send, and where its engine compacts.
   contextPartsOf: (chatId) => contextParts.get(chatId) || null,
   compactAtOf: (id, window) => providers[id]?.compactAt?.(window) ?? null,
+  onCompact: (chatId) => {
+    compactChat(chatId).catch(() => {});
+  },
   previews,
   uploadsDir: path.join(DATA, "uploads"),
   updates,

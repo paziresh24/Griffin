@@ -68,6 +68,18 @@ describe("codex-cli provider", () => {
     assert.deepEqual(res, { status: "finished" });
   });
 
+  it("a turn reports its own usage and the context its last request sent, not the thread's running total", async () => {
+    const p = createCodexCliProvider({ id: idOf("openai-t1u"), dataDir, spawnImpl, env });
+    const events = [];
+    const run = await p.create({ cwd: dataDir }).send("SECOND_TURN", { onDelta: (d) => events.push(d.update) });
+    assert.deepEqual(await run.wait(), { status: "finished" });
+    const usage = events.find((e) => e.type === "turn-ended").usage;
+    // Before the turn the thread stood at 900k input (1_020_000 − the first request's 120_000).
+    assert.equal(usage.input + usage.cacheRead, 240_000, "two requests of 120k, not the thread's 1.14M");
+    assert.equal(usage.context, 120_000, "what the last request sent");
+    assert.equal(usage.output, 300);
+  });
+
   it("maps a usage limit to plan_limit", async () => {
     const p = createCodexCliProvider({ id: idOf("openai-t2"), dataDir, spawnImpl, env });
     const run = await p.create({ cwd: dataDir }).send("FAIL");

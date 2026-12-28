@@ -104,7 +104,7 @@ const runningCommit = () => (bootCommit === undefined ? (bootCommit = readBuildC
 // compactedTurns): all but Claude Code (its own compaction) and Cursor (its SDK takes no seed).
 const griffinCompacts = (engine) => Boolean(engine) && engine !== "claude" && engine !== "cursor";
 
-export function createApp({ store, runner, heldToDefaults = () => false, modelUnavailable = () => false, concurrentAdvice = () => null, describeSearch = null, timelines = createTimelineCache({ store }), usageReads = usageAnswers(store), chatHits = (query, options) => store.searchChatHits(query, options), isValidRepo = () => false, defaultRepo = () => null, folderSwitch = null, asks, models = async () => [], usage = async () => ({ providers: [] }), contextWindowOf = () => null, contextPartsOf = () => null, compactAtOf = () => null, extraRoutes, auth, version = "dev", uploadsDir = join(tmpdir(), `griffin-uploads-${process.pid}`), movedHosts = [], publicUrl = "", onNoteRun = null, sideChat = () => true, privateShare = () => false, guestTelegram = null, onGuestActivity = null, nextStepReturns = () => false, enterKey = () => "enter", searchMessages = () => false, iconVersion = () => "", buildCommit = runningCommit(), sessionRecheckMs = 60_000, updates = null, previews = null, mentionNote = () => "", repoDirOf = null, memberSpaces = null, onModeChosen = () => {}, onModelChanged = () => {}, onClientError = () => {}, engineName = (id) => id, watchdog = null }) {
+export function createApp({ store, runner, heldToDefaults = () => false, modelUnavailable = () => false, concurrentAdvice = () => null, describeSearch = null, timelines = createTimelineCache({ store }), usageReads = usageAnswers(store), chatHits = (query, options) => store.searchChatHits(query, options), isValidRepo = () => false, defaultRepo = () => null, folderSwitch = null, asks, models = async () => [], usage = async () => ({ providers: [] }), contextWindowOf = () => null, contextPartsOf = () => null, compactAtOf = () => null, onCompact = () => {}, extraRoutes, auth, version = "dev", uploadsDir = join(tmpdir(), `griffin-uploads-${process.pid}`), movedHosts = [], publicUrl = "", onNoteRun = null, sideChat = () => true, privateShare = () => false, guestTelegram = null, onGuestActivity = null, nextStepReturns = () => false, enterKey = () => "enter", searchMessages = () => false, iconVersion = () => "", buildCommit = runningCommit(), sessionRecheckMs = 60_000, updates = null, previews = null, mentionNote = () => "", repoDirOf = null, memberSpaces = null, onModeChosen = () => {}, onModelChanged = () => {}, onClientError = () => {}, engineName = (id) => id, watchdog = null }) {
   const app = new Hono();
   const sendingByClientId = new Map(); // "<chatId>:<clientId>" -> the send still in flight
   const uploads = createUploads(uploadsDir);
@@ -1151,7 +1151,9 @@ export function createApp({ store, runner, heldToDefaults = () => false, modelUn
     if (COMPACT_COMMAND.test(input.text || "") && !input.images?.length && !input.files?.length && griffinCompacts(runner.engineOf?.(chat))) {
       if (runner.isActive(chat.id)) return c.json({ error: "busy" }, 409);
       store.setAgentId(chat.id, null);
-      addTurn(store, chat.id, input.text.trim(), tr("گفتگو فشرده شد: نوبت بعد با متن گفتگو (بدون ابزارها و نتیجه‌هایشان) از نو شروع می‌شود."));
+      addTurn(store, chat.id, input.text.trim(), tr("در حال نوشتن خلاصهٔ گفتگو؛ نوبت بعد از آن خلاصه و چند پیام آخر شروع می‌شود."));
+      // The summary itself (index.mjs compactChat): written by a model, posted as a note when done.
+      onCompact(chat.id);
       return c.json({ delivered: "compacted" }, 202);
     }
     // The run is parked on a question to the owner: a typed message answers it instead of waiting
