@@ -5,7 +5,7 @@ import { WAKE_TOOLS, followThroughNudge, leavesWorkOpen } from "./follow-through
 import { DESIGN_GATE_ROUNDS, designGateNudge, mergeDesign, newDesignState, nextDesignRound, observeDesign } from "./design-gate.mjs";
 import { inertText, maskText } from "./redact.mjs";
 import { fileMeta, forEngine, isInline, keepOnDisk, mergeMessages, toSdkMessage } from "./attachments.mjs";
-import { expandSlash } from "./slash-commands.mjs";
+import { expandExtensionSlash, expandSlash } from "./slash-commands.mjs";
 import { ASK_TOOL } from "./asks.mjs";
 import { rootCallerOf } from "./agents/profiles.mjs";
 import { explainEgress } from "./egress-down.mjs";
@@ -162,6 +162,7 @@ const nudgeGraceOf = (staleMs) => Math.min(5 * 60_000, Math.max(1, Math.floor(st
 // (onDelta) and is appended to the store; the UI and the final answer are derived from those events.
 export function createRunner({
   store,
+  extensionCommands = () => [],
   // How long a turn waits for another process to finish renewing the account's token before its retry.
   // 60 s: long enough for the token keeper (claude-token-keeper.mjs, 45 s) to clear a dead holder's lock.
   oauthRefreshWaitMs = 60_000,
@@ -1680,7 +1681,7 @@ export function createRunner({
       // expanding there too would double them). The chat still shows the text as typed.
       const sdk = sdkFor(store.getChat(chatId));
       const nonClaude = Boolean(sdk?.kind) && sdk.kind !== "claude";
-      const expanded = ownerText && nonClaude ? expandSlash(text, dirOf(store.getChat(chatId))) : null;
+      const expanded = ownerText ? expandExtensionSlash(text, extensionCommands()) ?? (nonClaude ? expandSlash(text, dirOf(store.getChat(chatId))) : null) : null;
       // inertText() inserts U+200B strictly for Claude CLI's @file / /cmd parser; applying it to non-Claude engines corrupts code, paths & decorators.
       const bodyText = expanded ?? (ownerText || nonClaude ? text : inertText(text));
       const message = toSdkMessage({ text: `${bodyText}${note ? `\n\n${note}` : ""}`, images, files, inert: !nonClaude });

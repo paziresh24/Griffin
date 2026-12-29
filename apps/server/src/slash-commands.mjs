@@ -108,9 +108,34 @@ export function publicCommands(list) {
  * Returns null when the text is not a repo command of this dir (the engine gets it as typed).
  */
 export function expandSlash(text, dir) {
-  const m = /^\s*\/([a-zA-Z0-9_-]+)\s*([\s\S]*)$/.exec(String(text || ""));
-  if (!m || !dir) return null;
-  const cmd = repoCommands(dir).find((c) => c.name === m[1].toLowerCase());
+  return dir ? expandCommand(text, repoCommands(dir), "از ریپوی این گفتگو") : null; // i18n-ignore: prompt for the model
+}
+
+/** An extension's commands ([{name: "<id>:<cmd>", file} | {name, content, description, argumentHint}]) as commands. */
+export function extensionCommands(list) {
+  const one = (c) => {
+    if (c.file) {
+      const cmd = readCommandFile(c.file);
+      return cmd && { ...cmd, name: c.name };
+    }
+    if (!c.content) return null;
+    return { name: c.name, description: String(c.description || "").slice(0, 200), argumentHint: String(c.argumentHint || ""), body: String(c.content).slice(0, MAX_BODY_CHARS) };
+  };
+  return (list || []).map(one).filter(Boolean);
+}
+
+/**
+ * An extension's «/id:command args» → its prompt, on every engine: no engine knows these commands by
+ * itself (Claude Code's own session does not load Griffin's extensions). null when it is not one.
+ */
+export function expandExtensionSlash(text, list) {
+  return expandCommand(text, extensionCommands(list), "از یک افزونه"); // i18n-ignore: prompt for the model
+}
+
+function expandCommand(text, commands, from) {
+  const m = /^\s*\/([a-zA-Z0-9_-]+(?::[a-zA-Z0-9_-]+)?)\s*([\s\S]*)$/.exec(String(text || ""));
+  if (!m) return null;
+  const cmd = commands.find((c) => c.name === m[1].toLowerCase());
   if (!cmd) return null;
   const args = (m[2] || "").trim();
   let body = cmd.body;
@@ -122,5 +147,5 @@ export function expandSlash(text, dir) {
     });
     if (!/\$ARGUMENTS|\$[1-9]/.test(cmd.body)) body = `${body}\n\n${args}`; // no placeholder: append
   }
-  return `[دستور /${cmd.name} از ریپوی این گفتگو — به‌جای پیام شما اجرا می‌شود]\n\n${body}`; // i18n-ignore: prompt for the model
+  return `[دستور /${cmd.name} ${from} — به‌جای پیام شما اجرا می‌شود]\n\n${body}`; // i18n-ignore: prompt for the model
 }

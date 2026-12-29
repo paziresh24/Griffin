@@ -35,7 +35,7 @@ import { compress } from "hono/compress";
 import { streamSSE } from "hono/streaming";
 import { BusyError, fastWanted, keptIds, ownerTyped, setFastWanted } from "./runner.mjs";
 import { branchName, branchOfTree } from "./worktrees.mjs";
-import { publicCommands, repoCommands } from "./slash-commands.mjs";
+import { extensionCommands as extensionCommandList, publicCommands, repoCommands } from "./slash-commands.mjs";
 import { deliverPeer, thirdPartyKey } from "./related.mjs";
 import { proposalKey, routeKey } from "./proposals.mjs";
 import { COMPACT_COMMAND, addTurn, forkChat } from "./fork.mjs";
@@ -104,7 +104,7 @@ const runningCommit = () => (bootCommit === undefined ? (bootCommit = readBuildC
 // compactedTurns): all but Claude Code (its own compaction) and Cursor (its SDK takes no seed).
 const griffinCompacts = (engine) => Boolean(engine) && engine !== "claude" && engine !== "cursor";
 
-export function createApp({ store, runner, heldToDefaults = () => false, modelUnavailable = () => false, concurrentAdvice = () => null, describeSearch = null, timelines = createTimelineCache({ store }), usageReads = usageAnswers(store), chatHits = (query, options) => store.searchChatHits(query, options), isValidRepo = () => false, defaultRepo = () => null, folderSwitch = null, asks, models = async () => [], usage = async () => ({ providers: [] }), contextWindowOf = () => null, contextPartsOf = () => null, compactAtOf = () => null, onCompact = () => {}, extraRoutes, auth, version = "dev", uploadsDir = join(tmpdir(), `griffin-uploads-${process.pid}`), movedHosts = [], publicUrl = "", onNoteRun = null, sideChat = () => true, privateShare = () => false, guestTelegram = null, onGuestActivity = null, nextStepReturns = () => false, enterKey = () => "enter", searchMessages = () => false, iconVersion = () => "", buildCommit = runningCommit(), sessionRecheckMs = 60_000, updates = null, previews = null, mentionNote = () => "", repoDirOf = null, memberSpaces = null, onModeChosen = () => {}, onModelChanged = () => {}, onClientError = () => {}, engineName = (id) => id, watchdog = null }) {
+export function createApp({ store, runner, heldToDefaults = () => false, modelUnavailable = () => false, concurrentAdvice = () => null, describeSearch = null, timelines = createTimelineCache({ store }), usageReads = usageAnswers(store), chatHits = (query, options) => store.searchChatHits(query, options), isValidRepo = () => false, defaultRepo = () => null, folderSwitch = null, asks, models = async () => [], usage = async () => ({ providers: [] }), contextWindowOf = () => null, contextPartsOf = () => null, compactAtOf = () => null, onCompact = () => {}, extraRoutes, auth, version = "dev", uploadsDir = join(tmpdir(), `griffin-uploads-${process.pid}`), movedHosts = [], publicUrl = "", onNoteRun = null, sideChat = () => true, privateShare = () => false, guestTelegram = null, onGuestActivity = null, nextStepReturns = () => false, enterKey = () => "enter", searchMessages = () => false, iconVersion = () => "", buildCommit = runningCommit(), sessionRecheckMs = 60_000, updates = null, previews = null, mentionNote = () => "", repoDirOf = null, extensionCommands = () => [], memberSpaces = null, onModeChosen = () => {}, onModelChanged = () => {}, onClientError = () => {}, engineName = (id) => id, watchdog = null }) {
   const app = new Hono();
   const sendingByClientId = new Map(); // "<chatId>:<clientId>" -> the send still in flight
   const uploads = createUploads(uploadsDir);
@@ -1670,7 +1670,9 @@ export function createApp({ store, runner, heldToDefaults = () => false, modelUn
     const own = engine === "claude"
       ? runner.commandsFor?.(chat) || []
       : publicCommands(repoCommands(repoDirOf?.(chat)));
-    return c.json({ engine, commands: [...own, ...local.filter((l) => !own.some((o) => o.name === l.name))] });
+    // An extension's commands (<id>:<name>) on every engine: expanded by the runner, not by the engine.
+    const ext = authUser ? [] : publicCommands(extensionCommandList(extensionCommands())); // the owner's, like the expansion
+    return c.json({ engine, commands: [...own, ...ext, ...local.filter((l) => !own.some((o) => o.name === l.name))] });
   });
 
   // «ادامه در گفتگوی تازه از اینجا»: a new chat holding this chat's conversation up to the end of one

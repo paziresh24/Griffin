@@ -146,6 +146,7 @@ import { guardPlanTools } from "./providers/plan-mode-guard.mjs";
 import { hostTarget, ownerHost, runsOnHost } from "./providers/host-spawn.mjs";
 import { instructionPathsFor } from "./chat-origin.mjs";
 import { createModuleHost } from "./modules/host.mjs";
+import { createExtensions } from "./extensions/registry.mjs";
 import { filterToolsByProfile, publicProfile, rootCallerOf, rootChatOf, APP_TOOL_NAMES, CALLER_LABELS, SELF_MGMT_TOOLS, unique as uniqueTools } from "./agents/profiles.mjs";
 import { createIncidentStore, createIntake, incidentBucket, incidentView, isTeamReport, vaultAlerts } from "./incidents/index.mjs";
 import { createIncidentTools, createOpsRoom, formatChange } from "./incidents/opsroom.mjs";
@@ -441,6 +442,18 @@ const modules = await createModuleHost({
   jobs: () => jobs,
   // api.complete for a module that declared requires.ai (tickets summarises with it).
   complete: (prompt) => titleText(prompt),
+});
+
+// Extensions (docs/plugins.md): Claude Code plugin folders read natively. The modules and the bundled
+// skills are listed with them as built-in extensions; their files stay where they are.
+const SERVER_VERSION = JSON.parse(fs.readFileSync(new URL("../package.json", import.meta.url), "utf8")).version;
+const extensions = createExtensions({
+  dataDir: DATA,
+  version: SERVER_VERSION,
+  builtins: () => [
+    ...modules.list().map((m) => ({ id: m.id, name: m.title, description: m.description, version: m.version, kind: "module" })),
+    { id: "griffin-skills", name: "Skillهای همراه گریفین", kind: "skills", skills: listSkills({ userDir: null }).map((s) => ({ name: s.name })) }, // i18n-ignore: product name
+  ],
 });
 modules.seedAgents();
 {
@@ -3317,6 +3330,8 @@ let modelCache = { at: 0, byProvider: {}, atBy: {} };
 let modelCacheGen = 0; // bumped on every clear: a fetch begun before it does not refill the cache
 const runner = createRunner({
   store,
+  // «/<extension>:<command>»: expanded for every engine (no engine loads Griffin's extensions itself).
+  extensionCommands: () => extensions.commandFiles(),
   // The chat's working folder for the engine-neutral «/» commands: its own worktree when it has
   // one, else the shared checkout. Sync and cheap; worktree creation still happens on a run.
   dirOfChat: (chat) => chatDir(chat),
@@ -3918,7 +3933,8 @@ const runner = createRunner({
     // (Settings → MCP servers, sharing.mjs), on every engine — a member's Claude run reads them through this tool
     // too (it loads no user-scope skills of its own); nobody else gets any.
     const sharedSkills = memberOwnChain && memberRowNow ? new Set(skillSharing(store).forRole(roleOf(memberRowNow), listSkills({ userDir: USER_SKILLS_DIR }).filter((s) => s.source === "user")).map((s) => s.name)) : null;
-    const skillScope = access.asOwner ? { userDir: USER_SKILLS_DIR } : sharedSkills?.size ? { userDir: USER_SKILLS_DIR, allow: (name) => sharedSkills.has(name) } : { userDir: null };
+    // Extension skills: the owner's chats (a member enables his own once shared installs get per-user extensions).
+    const skillScope = access.asOwner ? { userDir: USER_SKILLS_DIR, extra: extensions.skillRoots() } : sharedSkills?.size ? { userDir: USER_SKILLS_DIR, allow: (name) => sharedSkills.has(name) } : { userDir: null };
     filtered[SKILL_TOOL] = skillTool(skillScope);
     // The design process (design-check.mjs, design-critique.mjs): where someone builds UI — the owner's chains and
     // a member's own chat, which opens only the member's files. The page runs in the sandbox's browser (browser_*'s,
@@ -4270,7 +4286,8 @@ const runner = createRunner({
     // branch, its folder, its open work elsewhere, live phone/Chrome state), and last the mode notes
     // that override every rule above («بدون پرسیدن», a full-access grant).
     // Claude Code lists its skills by itself; every other engine reads them through `skill`.
-    const skillsBlock = !usingClaudeCode && SKILL_TOOL in filtered ? skillsPromptBlock(listSkills(skillScope)) : "";
+    // Claude Code does not load extension skills itself: it is told about those through `skill` too.
+    const skillsBlock = SKILL_TOOL in filtered ? skillsPromptBlock(listSkills(skillScope).filter((s) => !usingClaudeCode || s.source === "extension")) : "";
     const knowledgeText = knowledgeBlock(ruleOptions);
     const rules =
       buildRules({ ...ruleOptions, knowledgeRoot: null }) +
@@ -5904,6 +5921,7 @@ const app = createApp({
   memberSpaces,
   // The engine-neutral «/» list: the chat's repo folder, for reading its command files (app.mjs).
   repoDirOf: chatDir,
+  extensionCommands: () => extensions.commandFiles(),
   // The same chats modelCandidates clamps: what the picker shows is what runs (model-policy.mjs).
   heldToDefaults: (chat, provider) => modelHold() && plainClaude(provider) && !consultOf(store, chat.id),
   // The context gauge's window: windowOf (the owner's number, else what the engine reported, else its model
@@ -6778,6 +6796,32 @@ const app = createApp({
       const name = c.req.param("name");
       if (!ownSkills().some((s) => s.name === name)) return c.json({ error: "not found" }, 404);
       return mcpReply(c, () => ({ share: skillShare.set(name, body.share) }));
+    });
+    // Extensions (docs/plugins.md): the owner installs from a git address at a pinned commit, or (developer
+    // mode) from a folder on this server; nothing in one runs on install.
+    const extView = ({ dir: _dir, skills = [], commands = [], ...e }) => ({ ...e, skills: skills.map((s) => s.name), commands: commands.map((x) => x.name) });
+    api.get("/api/extensions", (c) => mcpReply(c, () => ({ version: SERVER_VERSION, extensions: extensions.list().map(extView) })));
+    api.post("/api/extensions", async (c) => {
+      const body = await c.req.json().catch(() => ({}));
+      try {
+        const ext = extensions.install({ url: body.url, sha: body.sha, path: body.path, replace: body.replace === true });
+        store.bus.emit("chats", { type: "extensions" });
+        return c.json({ extension: extView(ext) }, 201);
+      } catch (error) {
+        return c.json({ error: error.message }, error.code === "exists" ? 409 : 400);
+      }
+    });
+    api.patch("/api/extensions/:id", async (c) => {
+      const body = await c.req.json().catch(() => ({}));
+      const ext = extensions.setEnabled(c.req.param("id"), body.enabled !== false);
+      if (!ext) return c.json({ error: "not found" }, 404);
+      store.bus.emit("chats", { type: "extensions" });
+      return c.json({ extension: extView(ext) });
+    });
+    api.delete("/api/extensions/:id", (c) => {
+      const ok = extensions.remove(c.req.param("id"));
+      if (ok) store.bus.emit("chats", { type: "extensions" });
+      return ok ? c.json({ ok: true }) : c.json({ error: "not found" }, 404);
     });
     api.delete("/api/mcp-servers/:name", (c) => mcpReply(c, () => {
       mcpOauth.forget(c.req.param("name"));

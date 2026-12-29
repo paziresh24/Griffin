@@ -12,7 +12,8 @@ export const BUNDLED_SKILLS_DIR = path.join(path.dirname(fileURLToPath(import.me
 // The mark of a copy the app made (and may refresh or remove); a folder without it is the person's own.
 export const BUNDLED_MARK = ".griffin-bundled";
 export const SKILL_TOOL = "skill";
-const NAME = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
+// <extension>:<skill> for a skill an extension brings (extensions/registry.mjs).
+const NAME = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}(:[A-Za-z0-9][A-Za-z0-9._-]{0,63})?$/;
 const READ_MAX = 120_000;
 const DESCRIPTION_MAX = 400;
 
@@ -55,7 +56,7 @@ const entries = (root) => {
  * Every skill: the person's Claude skills folder first, then the bundled ones it does not shadow.
  * `allow(name)`: which of the owner's own installed skills a member sees (sharing.mjs); bundled ones always.
  */
-export function listSkills({ userDir, bundledDir = BUNDLED_SKILLS_DIR, allow = null }) {
+export function listSkills({ userDir, bundledDir = BUNDLED_SKILLS_DIR, allow = null, extra = [] }) {
   const seen = new Map();
   for (const [root, source] of [[userDir, "user"], [bundledDir, "bundled"]]) {
     if (!root) continue;
@@ -69,13 +70,24 @@ export function listSkills({ userDir, bundledDir = BUNDLED_SKILLS_DIR, allow = n
       seen.set(name, { name, description, source: kind, dir });
     }
   }
+  // Skills of the enabled extensions ([{name: "<id>:<skill>", dir}]): their names carry the extension id,
+  // so they never shadow a skill above or each other.
+  for (const { name, dir } of extra) {
+    if (seen.has(name) || !NAME.test(name)) continue;
+    try {
+      const meta = parseFrontmatter(fs.readFileSync(path.join(dir, "SKILL.md"), "utf8").slice(0, 8000));
+      seen.set(name, { name, description: String(meta.description || "").replace(/\s+/g, " ").trim().slice(0, DESCRIPTION_MAX), source: "extension", dir });
+    } catch {
+      /* removed while listing */
+    }
+  }
   return [...seen.values()];
 }
 
 /** A skill's SKILL.md or one file under its folder; never a path outside that folder. */
-export function readSkill({ userDir, bundledDir = BUNDLED_SKILLS_DIR, allow = null, name, file = "SKILL.md" }) {
+export function readSkill({ userDir, bundledDir = BUNDLED_SKILLS_DIR, allow = null, extra = [], name, file = "SKILL.md" }) {
   if (!NAME.test(String(name || ""))) throw new Error("invalid skill name");
-  const skill = listSkills({ userDir, bundledDir, allow }).find((s) => s.name === name);
+  const skill = listSkills({ userDir, bundledDir, allow, extra }).find((s) => s.name === name);
   if (!skill) throw new Error(`no skill named "${name}"`);
   const rel = String(file || "SKILL.md").replace(/\\/g, "/");
   if (path.isAbsolute(rel) || rel.split("/").includes("..")) throw new Error("file must be a relative path inside the skill folder");
@@ -157,7 +169,7 @@ export function skillsPromptBlock(list, max = 30) {
 }
 
 /** The `skill` tool: list the skills or read one. Read-only. */
-export function skillTool({ userDir, bundledDir = BUNDLED_SKILLS_DIR, allow = null }) {
+export function skillTool({ userDir, bundledDir = BUNDLED_SKILLS_DIR, allow = null, extra = [] }) {
   const ok = (value) => ({ content: [{ type: "text", text: JSON.stringify(value) }] });
   const fail = (error) => ({ isError: true, content: [{ type: "text", text: JSON.stringify({ error: String(error?.message || error) }) }] });
   return {
@@ -174,8 +186,8 @@ export function skillTool({ userDir, bundledDir = BUNDLED_SKILLS_DIR, allow = nu
     },
     async execute(args) {
       try {
-        if (!args?.name || args.action === "list") return ok({ skills: listSkills({ userDir, bundledDir, allow }).map(({ dir, ...s }) => s) });
-        return ok(readSkill({ userDir, bundledDir, allow, name: args.name, file: args.file }));
+        if (!args?.name || args.action === "list") return ok({ skills: listSkills({ userDir, bundledDir, allow, extra }).map(({ dir, ...s }) => s) });
+        return ok(readSkill({ userDir, bundledDir, allow, extra, name: args.name, file: args.file }));
       } catch (error) {
         return fail(error);
       }
