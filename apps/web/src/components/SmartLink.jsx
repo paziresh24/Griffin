@@ -12,7 +12,10 @@ import { linkKind, refLabel } from "../link-kind.js";
 // A link in a message drawn as what it points at (link-kind.js, owner 2026-12-28): a working-folder file,
 // another chat, or a GitLab/GitHub merge request, pull request, issue, pipeline, commit or project. A chip
 // opens a small card above itself (never a full-screen view) with a preview and «باز کردن».
-const CHIP = "g-chip inline-flex max-w-full items-center gap-1 rounded-md border bg-muted/40 px-1.5 align-middle text-[0.86em] font-medium text-foreground no-underline transition-colors hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring [&_svg]:size-3.5 [&_svg]:shrink-0 [&_svg]:text-muted-foreground";
+// A link chip reads as a link in running text: the accent's tint, border and icon (the colour plain
+// links already use, and each look's own accent), the label in the text colour so it stays readable
+// in both themes. Owner 2026-12-29: the grey chips were lost in the text.
+const CHIP = "g-chip inline-flex max-w-full items-center gap-1 rounded-md border border-primary/30 bg-primary/10 px-1.5 align-middle text-[0.86em] font-medium text-foreground no-underline transition-colors hover:border-primary/55 hover:bg-primary/20 dark:border-primary/40 dark:bg-primary/15 dark:hover:bg-primary/25 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring [&_svg]:size-3.5 [&_svg]:shrink-0 [&_svg]:text-primary";
 const PLAIN = "wrap-anywhere font-medium text-primary underline";
 
 const STATES = {
