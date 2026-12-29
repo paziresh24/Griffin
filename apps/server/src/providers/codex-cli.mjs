@@ -553,7 +553,7 @@ export function createCodexCliProvider({ id, defaultModel = DEFAULT_CODEX_CLI_MO
             const gitEnv = codexGitEnv(options.gitAuthor);
             if (Object.keys(gitEnv).length) config["shell_environment_policy.set"] = gitEnv;
             const bindTools = async (sessionId) => {
-              mcp = await openMcpTurn({ root: home, chatId: options.chatId, sessionId, tools });
+              mcp = await openMcpTurn({ root: home, chatId: options.chatId, sessionId, tools, redact: (options.runSecurityProfile ?? securityProfile) !== SECURITY_TRUSTED });
               config.mcp_servers = mcp.command
                 ? { griffin: { command: mcp.command[0], args: mcp.command.slice(1), tool_timeout_sec: MCP_TOOL_TIMEOUT_SEC } }
                 : {};

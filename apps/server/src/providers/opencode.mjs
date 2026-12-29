@@ -236,6 +236,8 @@ export function createOpenCodeProvider({
         // The owner's pictures: attached with -f (opencode reads them as the message's images). They were
         // dropped before (2026-12-29), so a picture sent to a Gemini/OpenCode chat «never arrived».
         const images = typeof message === "string" ? [] : (message?.images || []).filter((image) => image?.data);
+        // PDFs too (forEngine keeps them for this engine; they were dropped the same way).
+        const pdfs = typeof message === "string" ? [] : (message?.files || []).filter((file) => file?.data && /pdf/i.test(String(file.mimeType || "")));
         const promptText = seed?.length ? acpSeedPrompt(seed, asked) : asked;
         seed = null;
 
@@ -263,7 +265,7 @@ export function createOpenCodeProvider({
           fs.mkdirSync(sandboxCwd, { recursive: true, mode: 0o700 });
 
           try {
-            mcp = await openMcpTurn({ root: path.join(homeBase, ".config", "opencode"), chatId: options.chatId, sessionId, tools: isolatedTools });
+            mcp = await openMcpTurn({ root: path.join(homeBase, ".config", "opencode"), chatId: options.chatId, sessionId, tools: isolatedTools, redact: (options.runSecurityProfile ?? profile) !== SECURITY_TRUSTED });
             if (abort.signal.aborted) return finish({ status: "cancelled" });
             const hasTools = Boolean(mcp.command);
 
@@ -333,6 +335,12 @@ export function createOpenCodeProvider({
               const ext = String(image.mimeType || "image/png").split("/")[1]?.replace(/[^a-z0-9]/gi, "") || "png";
               const file = path.join(configHome, `picture-${i + 1}.${ext}`);
               fs.writeFileSync(file, Buffer.from(String(image.data), "base64"), { mode: 0o600 });
+              args.push("-f", file);
+            });
+            pdfs.forEach((pdf, i) => {
+              const name = String(pdf.name || `file-${i + 1}.pdf`).replace(/[^\w.\-]/g, "_").replace(/^\.+/, "") || `file-${i + 1}.pdf`;
+              const file = path.join(configHome, `${i + 1}-${name.endsWith(".pdf") ? name : `${name}.pdf`}`);
+              fs.writeFileSync(file, Buffer.from(String(pdf.data), "base64"), { mode: 0o600 });
               args.push("-f", file);
             });
 

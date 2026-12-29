@@ -98,12 +98,13 @@ it("the owner's pictures go to opencode as attached files, after the message", a
   };
   try {
     const oc = createOpenCodeProvider({ id: "openai-opencode", dataDir: tmp, defaultModel: "opencode/deepseek-v4.1-flash-free", spawnImpl });
-    const result = await (await oc.create({}).send({ text: "what is this?", images: [{ data: Buffer.from("PNGDATA").toString("base64"), mimeType: "image/png" }] })).wait();
+    const result = await (await oc.create({}).send({ text: "what is this?", images: [{ data: Buffer.from("PNGDATA").toString("base64"), mimeType: "image/png" }], files: [{ name: "Q3 report.pdf", mimeType: "application/pdf", data: Buffer.from("%PDF").toString("base64") }] })).wait();
     assert.equal(result.status, "finished");
     const at = args.indexOf("-f");
     assert.ok(at > args.indexOf("what is this?"), "the file comes after the message, so -f cannot take the message");
     assert.match(args[at + 1], /picture-1\.png$/);
     assert.equal(String(bytes), "PNGDATA");
+    assert.match(args[args.lastIndexOf("-f") + 1], /1-Q3_report\.pdf$/, "the PDF is attached too, its name kept");
     await new Promise((resolve) => setTimeout(resolve, 50)); // the turn's cleanup runs right after wait() settles
     assert.equal(fs.existsSync(args[at + 1]), false, "removed with the turn");
   } finally {

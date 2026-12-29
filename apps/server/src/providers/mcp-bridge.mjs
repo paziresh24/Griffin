@@ -129,7 +129,7 @@ export const PERSON_WAIT_EARLY =
 export const AGENT_WAIT_EARLY =
   "The other agent is still working on it. Its answer will come to you as the next message in this chat. Do not ask it again: finish what does not depend on it, then say in one line what you are waiting for and end this turn.";
 
-export async function startIsolatedMcpServer(isolatedTools, { proxy = null, schema = null, waitLimitMs = 0 } = {}) {
+export async function startIsolatedMcpServer(isolatedTools, { proxy = null, schema = null, waitLimitMs = 0, redact = true } = {}) {
   const shapeSchema = schema === "gemini" ? geminiSafeSchema : (s) => s;
   // An agent whose MCP client cuts a call at a fixed time (Kimi: 60 s) answered a third of its Bash calls
   // with a bare «MCP error -32001: Request timed out» (90/270, 2026-12-21): Bash's own limit is 120 s and
@@ -181,7 +181,11 @@ export async function startIsolatedMcpServer(isolatedTools, { proxy = null, sche
         const cut = new Promise((resolve) => (timer = setTimeout(() => resolve(text(stillRunning(name, waitLimitMs), true)), waitLimitMs)));
         running = Promise.race([call, cut]).finally(() => clearTimeout(timer));
       }
-      const redacted = redactForModel(await running, maskText);
+      // redact: false on a trusted engine, which gets what Claude's in-process tools give (2026-12-29: on
+      // Gemini/agy infisical_get answered «***», so a non-Claude chat could not use any secret). An isolated
+      // engine keeps the mask (and its tools are masked by applyIsolatedToolPolicy as well).
+      const result = await running;
+      const redacted = redact ? redactForModel(result, maskText) : result;
       if (redacted && typeof redacted === "object" && Array.isArray(redacted.content)) return redacted;
       return text(typeof redacted === "string" ? redacted : JSON.stringify(redacted ?? ""));
     } catch (error) {
@@ -304,7 +308,7 @@ function writeBinding(file, binding) {
   }
 }
 
-export async function openMcpTurn({ root, chatId, sessionId, tools, proxy = null, restartLegacy = false, schema = null, waitLimitMs = 0 }) {
+export async function openMcpTurn({ root, chatId, sessionId, tools, proxy = null, restartLegacy = false, schema = null, waitLimitMs = 0, redact = true }) {
   root = path.resolve(root);
   const directory = path.join(root, "mcp-sessions");
   const bridge = path.join(root, "mcp-bridge.mjs");
@@ -344,7 +348,7 @@ export async function openMcpTurn({ root, chatId, sessionId, tools, proxy = null
     // Clear a stale lease left by a previous process even when this turn has zero tools.
     fs.rmSync(state, { force: true });
     if (Object.values(tools).some((tool) => typeof tool?.execute === "function")) {
-      server = await startIsolatedMcpServer(tools, { proxy, schema, waitLimitMs });
+      server = await startIsolatedMcpServer(tools, { proxy, schema, waitLimitMs, redact });
       fs.writeFileSync(state, JSON.stringify({ port: server.port, token: server.token }), { flag: "wx", mode: 0o600 });
     }
     return {
