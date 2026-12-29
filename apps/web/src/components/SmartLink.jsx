@@ -1,7 +1,7 @@
 import { useContext, useEffect, useState } from "react";
 import { LinkChat } from "../link-chat.js";
 import { Popover } from "radix-ui";
-import { CircleDot, Copy, ExternalLink, Globe, File, FileCode, FileText, FileX, Film, FolderGit2, GitCommitHorizontal, GitMerge, GitPullRequest, Image, MessagesSquare, Music, Workflow } from "lucide-react";
+import { CircleDot, Copy, ExternalLink, Globe, File, FileCode, FileText, FileX, Film, FolderGit2, GitBranch, GitCommitHorizontal, GitMerge, GitPullRequest, Image, MessagesSquare, Music, Workflow } from "lucide-react";
 import { toast } from "sonner";
 import { api, navigate } from "../api.js";
 import { isRtl, num, t } from "../i18n.js";
@@ -33,12 +33,18 @@ const STATES = {
   skipped: ["muted", () => t("ردشده")],
   manual: ["muted", () => t("دستی")],
 };
-const TONE = { ok: "bg-ok/15 text-ok", bad: "bg-bad/15 text-bad", signal: "bg-signal/15 text-signal", muted: "bg-muted text-muted-foreground" };
+const TONE = { ok: "bg-ok/12 text-ok-text", bad: "bg-bad/12 text-bad-text", signal: "bg-signal/12 text-signal-text", muted: "bg-muted text-muted-foreground" };
 
-function StateBadge({ state }) {
+// A state as a pill with a dot; `what` names it when it is not the card's own state («پایپ‌لاین موفق»).
+function StateBadge({ state, what }) {
   if (!state) return null;
   const [tone, label] = STATES[state] || ["muted", () => state];
-  return <span className={`shrink-0 rounded px-1.5 py-0.5 text-[10px] font-medium ${TONE[tone]}`}>{label()}</span>;
+  return (
+    <span className={`inline-flex shrink-0 items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-medium leading-4 ${TONE[tone]}`}>
+      <span className="size-1.5 rounded-full bg-current" aria-hidden />
+      {what ? `${what} ${label()}` : label()}
+    </span>
+  );
 }
 
 const REF_ICON = { mr: GitMerge, pr: GitPullRequest, issue: CircleDot, pipeline: Workflow, commit: GitCommitHorizontal, project: FolderGit2 };
@@ -71,14 +77,23 @@ function Card({ children, label }) {
   );
 }
 
-function OpenButton({ href, onClick }) {
-  const cls = "press inline-flex h-8 items-center gap-1.5 self-start rounded-lg border px-2.5 text-xs font-medium text-foreground hover:bg-muted";
-  if (onClick) return <button type="button" className={cls} onClick={onClick}>{t("باز کردن")}</button>;
+// The card's foot, under a rule: «باز کردن» (in a new tab) and, for a web address, «کپی».
+function Actions({ href, label, copy }) {
+  const copyIt = () => navigator.clipboard?.writeText(copy).then(() => toast.success(t("پیوند کپی شد")), () => toast.error(t("کپی نشد")));
+  const cls = "press inline-flex h-8 items-center gap-1.5 rounded-lg px-2 text-xs font-medium hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring";
   return (
-    <a href={href} target="_blank" rel="noopener noreferrer" className={cls}>
-      <ExternalLink className="size-3.5 rtl:-scale-x-100" aria-hidden />
-      {t("باز کردن")}
-    </a>
+    <div className="-mx-3.5 -mb-3.5 mt-0.5 flex items-center gap-1 border-t px-1.5 py-1.5">
+      <a href={href} target="_blank" rel="noopener noreferrer" className={`${cls} text-primary`}>
+        <ExternalLink className="size-3.5 rtl:-scale-x-100" aria-hidden />
+        {label || t("باز کردن")}
+      </a>
+      {copy ? (
+        <button type="button" onClick={copyIt} className={`${cls} ms-auto text-muted-foreground hover:text-foreground`}>
+          <Copy className="size-3.5" aria-hidden />
+          {t("کپی")}
+        </button>
+      ) : null}
+    </div>
   );
 }
 
@@ -186,7 +201,7 @@ function FileChip({ link }) {
         {file?.kind === "video" ? <video src={raw} controls preload="metadata" className="max-h-64 w-full rounded-lg bg-black" /> : null}
         {file?.kind === "audio" ? <audio src={raw} controls preload="metadata" className="w-full" /> : null}
         {file?.kind === "pdf" ? <p className="text-muted-foreground">{t("فایل PDF؛ با «باز کردن» در زبانهٔ تازه دیده می‌شود.")}</p> : null}
-        {file ? <OpenButton href={raw} /> : null}
+        {file ? <Actions href={raw} /> : null}
       </Card>
     </Popover.Root>
   );
@@ -233,6 +248,10 @@ function RepoChip({ link }) {
   const Icon = REF_ICON[link.kind] || FolderGit2;
   const host = link.type === "github" ? "GitHub" : "GitLab";
   const project = link.project.split("/").slice(-2).join("/");
+  const pipeline = card?.kind === "pipeline";
+  // A merge request's pipeline runs on «refs/merge-requests/12/head»: shown as «!12».
+  const mrRef = pipeline ? /^refs\/merge-requests\/(\d+)\/head$/.exec(card.title || "") : null;
+  const branch = pipeline ? (mrRef ? `!${mrRef[1]}` : card.title) : card?.source && card?.target ? `${card.source} → ${card.target}` : "";
   return (
     <Popover.Root open={open} onOpenChange={setOpen}>
       <Popover.Trigger asChild>
@@ -251,26 +270,29 @@ function RepoChip({ link }) {
         {loading ? <Loading /> : null}
         {card ? (
           <>
-            <div className="flex items-start gap-2">
-              <p className="min-w-0 flex-1 text-sm font-semibold leading-6 text-foreground" dir="auto">{card.title}</p>
+            {/* An English title stays in its own direction but sits on the card's start edge, like the rest. */}
+            {pipeline ? null : (
+              <p className="line-clamp-3 text-[13px] font-semibold leading-6 text-foreground">
+                <bdi dir="auto">{card.title}</bdi>
+              </p>
+            )}
+            <div className="flex flex-wrap items-center gap-1.5">
               <StateBadge state={card.state} />
+              {!pipeline && card.pipeline ? <StateBadge state={card.pipeline} what={t("پایپ‌لاین")} /> : null}
+              {pipeline && card.jobs ? <span className="text-[11px] text-muted-foreground">{t("{n} جاب", { n: num(card.jobs) })}</span> : null}
+              {pipeline && card.failed ? <span className="text-[11px] text-bad-text">{t("{n} جاب ناموفق", { n: num(card.failed) })}</span> : null}
             </div>
-            {card.source && card.target ? (
-              <bdi dir="ltr" className="block truncate text-[11px] text-muted-foreground">{`${card.source} → ${card.target}`}</bdi>
-            ) : null}
-            {card.author ? <p className="text-[11px] text-muted-foreground">{t("از {name}", { name: card.author })}</p> : null}
-            {card.pipeline || (card.kind === "pipeline" && card.jobs != null) ? (
-              <div className="flex items-center gap-2 text-[11px] text-muted-foreground">
-                <Workflow className="size-3.5" aria-hidden />
-                <span>{t("پایپ‌لاین")}</span>
-                <StateBadge state={card.pipeline || card.state} />
-                {card.kind === "pipeline" && card.failed ? <span>{t("{n} جاب ناموفق", { n: num(card.failed) })}</span> : null}
+            {branch ? (
+              <div className="flex min-w-0 items-center gap-1.5 text-[11px] text-muted-foreground">
+                {mrRef ? <GitMerge className="size-3.5 shrink-0" aria-hidden /> : <GitBranch className="size-3.5 shrink-0" aria-hidden />}
+                <bdi dir="ltr" className="min-w-0 truncate font-mono">{branch}</bdi>
               </div>
             ) : null}
+            {card.author ? <p className="text-[11px] text-muted-foreground">{t("از {name}", { name: card.author })}</p> : null}
           </>
         ) : null}
         {readable && !loading && data && !card ? <p className="text-muted-foreground">{t("جزئیات این مورد خوانده نشد.")}</p> : null}
-        <OpenButton href={link.url} />
+        <Actions href={link.url} label={t("باز کردن در {host}", { host })} copy={link.url} />
       </Card>
     </Popover.Root>
   );
@@ -303,10 +325,6 @@ function PlainLink({ href, className, children }) {
   } catch {
     /* shown as written */
   }
-  const copy = () => {
-    navigator.clipboard?.writeText(href).then(() => toast.success(t("پیوند کپی شد")), () => toast.error(t("کپی نشد")));
-    setOpen(false);
-  };
   return (
     <Popover.Root open={open} onOpenChange={setOpen}>
       <Popover.Trigger asChild>
@@ -335,13 +353,7 @@ function PlainLink({ href, className, children }) {
           <bdi dir="ltr" className="min-w-0 truncate">{host || href}</bdi>
         </div>
         <bdi dir="ltr" className="block max-h-24 overflow-auto break-all rounded-lg bg-muted/50 px-2 py-1.5 font-mono text-[11px] leading-5 text-foreground">{href}</bdi>
-        <div className="flex items-center gap-2">
-          <OpenButton href={href} />
-          <button type="button" onClick={copy} className="press inline-flex h-8 items-center gap-1.5 rounded-lg border px-2.5 text-xs font-medium text-foreground hover:bg-muted">
-            <Copy className="size-3.5" aria-hidden />
-            {t("کپی")}
-          </button>
-        </div>
+        <Actions href={href} copy={href} />
       </Card>
     </Popover.Root>
   );

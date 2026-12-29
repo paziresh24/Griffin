@@ -2,6 +2,7 @@ import { useState } from "react";
 import { ChevronDown, FoldVertical, Info, SquareTerminal } from "lucide-react";
 import { Markdown } from "./Markdown.jsx";
 import { num, t } from "../i18n.js";
+import { textDir } from "../dir.js";
 import { failedCount, groupTitle, hasDetail, notesTitle, rowTitle } from "../task-notes.js";
 import { clock, noteLine } from "../telegram.js";
 import { OutputBox, ShellCommand } from "./ToolViews.jsx";
@@ -72,14 +73,14 @@ export function NoteGroup({ notes }) {
       <button type="button" onClick={() => setOpen(!open)} aria-expanded={open} className="g-worklog-head flex max-w-full items-center gap-2 rounded-lg py-1 pe-2 text-sm text-muted-foreground transition-colors hover:text-foreground">
         <Info className="size-3.5 shrink-0" />
         <span className="shrink-0">{notesTitle(notes)}</span>
-        {!open ? <span className="min-w-0 truncate text-xs opacity-80" dir="auto">{noteLine(last)}</span> : null}
+        {!open ? <span className="min-w-0 truncate text-xs opacity-80" dir={textDir(noteLine(last))}>{noteLine(last)}</span> : null}
         <Chevron open={open} />
       </button>
       {open ? (
         <ul className="mt-1 divide-y overflow-hidden rounded-xl border">
           {notes.map((note, i) => (
             <li key={`${note.id}-${i}`} className="flex items-start gap-2 px-3 py-2 text-xs leading-5 text-muted-foreground">
-              <span className="min-w-0 flex-1 whitespace-pre-wrap break-words" dir="auto">{noteLine(note)}</span>
+              <span className="min-w-0 flex-1 whitespace-pre-wrap break-words" dir={textDir(noteLine(note))}>{noteLine(note)}</span>
               {note.at ? <span className="shrink-0 tabular-nums">{clock(note.at)}</span> : null}
             </li>
           ))}

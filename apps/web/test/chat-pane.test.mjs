@@ -85,7 +85,7 @@ test("plan v2 summary: steps, the current one, its state, and when the plan is w
   const running = plan({}, task("a", sub("a1", "done")), task("b", sub("b1", "done"), sub("b2", "doing")), task("c", sub("c1", "pending")));
   const s = planSummary(running, now);
   assert.deepEqual([s.steps, s.stepsDone, s.stepIndex, s.current.id, s.done, s.total], [3, 1, 1, "b2", 2, 4]);
-  assert.equal(planLive(running), true);
+  assert.equal(planLive(running, now), true);
   assert.equal(taskState(task("x", sub("x1", "skipped"))), "skipped");
   assert.equal(taskState(task("x", sub("x1", "done"), sub("x2", "blocked"))), "blocked");
   assert.equal(taskState({ id: "y", title: "y", status: "doing", subs: [] }), "doing", "a step with no sub-steps is its own unit");
@@ -95,10 +95,10 @@ test("plan v2 summary: steps, the current one, its state, and when the plan is w
   // Untouched for over a week: stalled, no longer a line in the chat.
   const stale = plan({ at: "2026-12-10T00:00:00Z" }, task("a", sub("a1", "pending")));
   assert.equal(planSummary(stale, now).stale, true);
-  assert.equal(planLive(stale), false);
-  assert.equal(planLive(plan({}, task("a", sub("a1", "done")))), false, "finished");
-  assert.equal(planLive({ ...running, state: "archived" }), false);
-  assert.equal(planLive({ ...running, state: "draft" }), true);
+  assert.equal(planLive(stale, now), false);
+  assert.equal(planLive(plan({}, task("a", sub("a1", "done"))), now), false, "finished");
+  assert.equal(planLive({ ...running, state: "archived" }, now), false);
+  assert.equal(planLive({ ...running, state: "draft" }, now), true);
   assert.equal(planSummary({ state: "proposed", tasks: running.tasks }).draft, true, "a v1 proposal reads as a draft");
   assert.equal(planSummary({ state: "active", tasks: [task("a", sub("a1", "in_progress"))] }).current.id, "a1", "v1 in_progress reads as doing");
   assert.equal(spanMinutes("2026-12-22T11:00:00Z", "2026-12-22T11:42:00Z"), 42);
