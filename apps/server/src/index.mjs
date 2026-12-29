@@ -147,6 +147,7 @@ import { hostTarget, ownerHost, runsOnHost } from "./providers/host-spawn.mjs";
 import { instructionPathsFor } from "./chat-origin.mjs";
 import { createModuleHost } from "./modules/host.mjs";
 import { createExtensions } from "./extensions/registry.mjs";
+import { createStoreClient } from "./extensions/store-client.mjs";
 import { filterToolsByProfile, publicProfile, rootCallerOf, rootChatOf, APP_TOOL_NAMES, CALLER_LABELS, SELF_MGMT_TOOLS, unique as uniqueTools } from "./agents/profiles.mjs";
 import { createIncidentStore, createIntake, incidentBucket, incidentView, isTeamReport, vaultAlerts } from "./incidents/index.mjs";
 import { createIncidentTools, createOpsRoom, formatChange } from "./incidents/opsroom.mjs";
@@ -6817,6 +6818,40 @@ const app = createApp({
       if (!ext) return c.json({ error: "not found" }, 404);
       store.bus.emit("chats", { type: "extensions" });
       return c.json({ extension: extView(ext) });
+    });
+    // The extension store (apps/store): this install browses, installs from it, submits what its owner
+    // wrote, and (when he is the store's admin) reviews. The install key stays in the secret store.
+    const storeClient = createStoreClient({ url: () => genv("STORE_URL", ""), secrets, extensions, installName: () => genv("PUBLIC_URL", "") || genv("ASSISTANT_NAME", "Griffin") });
+    const storeReply = async (c, fn, ok = 200) => {
+      try {
+        return c.json(await fn(), ok);
+      } catch (error) {
+        return c.json({ error: error.message }, error.status || (error.code === "invalid" ? 400 : 500));
+      }
+    };
+    api.get("/api/store", (c) => c.json(storeClient.status()));
+    api.put("/api/store/admin-token", async (c) => {
+      const body = await c.req.json().catch(() => ({}));
+      storeClient.setAdminToken(body.token || "");
+      return c.json(storeClient.status());
+    });
+    api.get("/api/store/catalog", (c) => storeReply(c, () => storeClient.catalog(c.req.query("q") || "")));
+    api.get("/api/store/mine", (c) => storeReply(c, () => storeClient.mine()));
+    api.get("/api/store/extensions/:id", (c) => storeReply(c, () => storeClient.get(c.req.param("id"), c.req.query("link") || "")));
+    api.post("/api/store/extensions/:id/install", (c) =>
+      storeReply(c, async () => {
+        const ext = await storeClient.install(c.req.param("id"), c.req.query("link") || "");
+        store.bus.emit("chats", { type: "extensions" });
+        return { extension: extView(ext) };
+      }, 201));
+    api.post("/api/store/submissions", async (c) => {
+      const body = await c.req.json().catch(() => ({}));
+      return storeReply(c, () => storeClient.submit(body), 201);
+    });
+    api.get("/api/store/admin/queue", (c) => storeReply(c, () => storeClient.queue()));
+    api.post("/api/store/admin/versions/:id", async (c) => {
+      const body = await c.req.json().catch(() => ({}));
+      return storeReply(c, () => storeClient.review(c.req.param("id"), body.decision, body.reason));
     });
     api.delete("/api/extensions/:id", (c) => {
       const ok = extensions.remove(c.req.param("id"));
