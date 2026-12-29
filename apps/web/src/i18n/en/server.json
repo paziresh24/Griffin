@@ -78,5 +78,6 @@
  "هر {total} اکانت Claude شرکت وصل است": "All {total} company Claude accounts are connected",
  "معلوم نیست موتور {engines} با کدام اکانت Claude وصل است": "Unknown which Claude account engine {engines} uses",
  "افزودن اکانت Claude": "Add a Claude account",
- "سهمیه": "Quota"
+ "سهمیه": "Quota",
+ "آدرس استور افزونه‌ها (مثلاً https://store.example.com)؛ خالی = این نصب به هیچ استوری وصل نیست": "Extension store address (e.g. https://store.example.com); empty = this install uses no store"
 }

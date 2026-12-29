@@ -94,7 +94,7 @@ function Empty({ icon: Icon, title, children }) {
 }
 
 function NoStore() {
-  return <Empty icon={Store} title={t("هنوز به استوری وصل نیست")}>{t("آدرس استور را در تنظیم STORE_URL بگذارید؛ این نصب خودش در آن ثبت‌نام می‌کند.")}</Empty>;
+  return <Empty icon={Store} title={t("هنوز به استوری وصل نیست")}>{t("آدرس استور را در تنظیمات ← پیکربندی، کلید STORE_URL بگذارید؛ این نصب خودش در آن ثبت‌نام می‌کند.")}</Empty>;
 }
 
 function ExtIcon({ on = true }) {

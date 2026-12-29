@@ -88,6 +88,7 @@ export const FEATURES = [
   { key: "SIGNATURE", group: "identity", title: t("امضای پیام‌ها"), help: t("زیر پیام‌هایی که دستیار می‌فرستد می‌آید. {name} نام دستیار، {owner} نام شما و {product} نام محصول است؛ مثلاً «— {name}، دستیار {owner} · {product}».") },
   { key: "LANGUAGE", group: "identity", title: t("زبان پیش‌فرض نصب"), help: t("پیام‌های سرور و تلگرام، و صفحهٔ کسی که خودش زبانی انتخاب نکرده، به این زبان است. هر کس از منوی کاربر زبان خودش را عوض می‌کند. اولین راه‌اندازی از منطقهٔ زمانی سرور و زبان مرورگر تعیینش می‌کند."), def: "fa", choices: { fa: "فارسی", en: "English" }, since: "2026-12-21" }, // i18n-ignore (language names)
   { key: "PUBLIC_URL", group: "identity", title: t("آدرس عمومی"), help: t("برای لینک نمودار و فایل در پیام‌رسان‌ها."), restart: true },
+  { key: "STORE_URL", group: "identity", title: t("آدرس استور افزونه‌ها"), help: t("استوری که «افزونه‌ها» از آن نصب و به آن منتشر می‌کند. خالی: به هیچ استوری وصل نیست.") },
   { key: "GIT_NAME", group: "git", title: t("نام شما برای کامیت‌ها"), help: t("با ایمیل کامیت کامل می‌شود. خالی: کامیت‌ها با نام دستیار ساخته می‌شوند.") },
   { key: "GIT_EMAIL", group: "git", title: t("ایمیل شما برای کامیت‌ها"), help: t("همراه با نام کامیت.") },
   { key: "GIT_BRANCH_PREFIX", group: "git", title: t("پیشوند شاخهٔ چت‌ها"), help: t("مثلاً alex یعنی شاخه‌ها alex/<id> می‌شوند. خالی: نام دستیار.") },
