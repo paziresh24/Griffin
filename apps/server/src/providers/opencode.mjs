@@ -318,7 +318,10 @@ export function createOpenCodeProvider({
             };
             fs.writeFileSync(path.join(configDir, "opencode.json"), JSON.stringify(config, null, 2), { encoding: "utf8", mode: 0o600 });
 
-            const args = ["run", ...(flavor?.args || []), "--format", "json", "-m", modelRef];
+            // --print-logs at ERROR: opencode 1.x writes a refused request («Free usage limit reached») only to its
+            // log and then neither exits nor prints a json error, so the turn hung on «running» for good
+            // (2026-12-29, two requests at once on a free account). On stderr the turn can end it (below).
+            const args = ["run", ...(flavor?.args || []), ...(flavor ? [] : ["--print-logs", "--log-level", "ERROR"]), "--format", "json", "-m", modelRef];
             if (sessionId) args.push("--session", sessionId);
             args.push(String(promptText || ""));
 
@@ -377,6 +380,13 @@ export function createOpenCodeProvider({
             child.stderr?.on("data", (chunk) => {
               stderrText += String(chunk || "");
               if (stderrText.length > 8_000) stderrText = stderrText.slice(-8_000);
+              // A spent free allowance never recovers inside this run: end it now as a plan limit, so the
+              // chat moves to another engine instead of waiting on a process that will not finish.
+              const spent = !lastError && String(chunk || "").split("\n").find((line) => OPENCODE_SPENT.test(line));
+              if (spent) {
+                lastError = Object.assign(new Error((/Free usage limit[^"]*/i.exec(spent) || [spent])[0].trim().slice(0, 300)), { code: "plan_limit", autoFallback: true });
+                try { child.kill("SIGTERM"); } catch {}
+              }
             });
 
             const rl = readline.createInterface({ input: child.stdout, crlfDelay: Infinity });

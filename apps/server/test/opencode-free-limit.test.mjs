@@ -44,3 +44,36 @@ it("a spent free allowance is a plan limit that moves the chat", async () => {
     fs.rmSync(tmp, { recursive: true, force: true });
   }
 });
+
+// opencode 1.x on a refused free request: the error goes only to its log (stderr with --print-logs), no json
+// error, and the process stays up. The turn ended only when someone stopped it.
+it("a spent free allowance seen only on stderr ends the run as a plan limit instead of hanging", async () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "griffin-ocfree-"));
+  let args = [];
+  let killed = false;
+  const spawnImpl = (_bin, a) => {
+    args = a;
+    const child = fakeChild();
+    child.kill = () => {
+      killed = true;
+      setImmediate(() => {
+        child.stdout.end();
+        child.emit("close", null);
+      });
+    };
+    setImmediate(() => child.stderr.write('timestamp=x level=ERROR message="stream error" error.error="AI_APICallError: Free usage limit reached. Free models work in OpenCode; subscribe to OpenCode Go to keep going"\n'));
+    return child; // never exits by itself
+  };
+  try {
+    const oc = createOpenCodeProvider({ id: "openai-opencode", dataDir: tmp, defaultModel: "opencode/deepseek-v4.1-flash-free", spawnImpl });
+    const result = await (await oc.create({}).send("hi")).wait();
+    assert.ok(args.includes("--print-logs"), "opencode is asked to print its errors to stderr");
+    assert.equal(killed, true, "the stuck process is ended");
+    assert.equal(result.status, "error");
+    assert.equal(result.error.code, "plan_limit");
+    assert.equal(result.error.autoFallback, true);
+    assert.match(result.error.message, /Free usage limit reached/);
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
