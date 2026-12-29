@@ -477,6 +477,9 @@ test("jobs over HTTP: the page's login cookie writes as the owner, the owner tok
     assert.equal(jobs.get(job.id).options.promptChatId, "unknown", "the token (a script or a job's Bash) is not the owner");
     const made = await (await send("POST", "/api/jobs", { name: "n", prompt: "n", triggerType: "manual" }, asToken)).json();
     assert.equal(jobs.get(made.job.id).options.promptChatId, "unknown");
+    assert.match(made.note || "", /jobs_create/, "a token write says it runs limited and how to fix it");
+    const fromPage = await (await send("POST", "/api/jobs", { name: "p", prompt: "p", triggerType: "manual" }, asPage)).json();
+    assert.equal(fromPage.note, undefined, "the owner's page gets no note");
     finish();
     await done;
     assert.equal((await send("PATCH", `/api/jobs/${job.id}`, { prompt: "later, by token" }, asToken)).status, 200);
