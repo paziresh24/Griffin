@@ -122,3 +122,14 @@ test("extension commands expand on any engine, from a file or from the manifest"
   assert.equal(expandExtensionSlash("/review feat-x", list), null, "a bare name is not an extension command");
   assert.equal(expandExtensionSlash("hello", list), null);
 });
+
+test("a plugin in a folder of a repo installs from that folder (a marketplace's git-subdir entry)", () => {
+  const exts = createExtensions({ dataDir: tmp(), version: "0.4.0" });
+  const repo = tmp();
+  plugin(path.join(repo, "plugins", "review-kit"));
+  const ext = exts.install({ path: repo, subdir: "./plugins/review-kit" });
+  assert.equal(ext.id, "review-kit");
+  assert.deepEqual(ext.skills.map((s) => s.name), ["code-review"]);
+  assert.throws(() => exts.install({ path: repo, subdir: "../../etc" }), /no folder/);
+  assert.throws(() => exts.install({ path: repo, subdir: "plugins/none" }), /no folder/);
+});
