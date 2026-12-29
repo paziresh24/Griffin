@@ -1066,7 +1066,8 @@ export function createAcpProvider(flavor, { id, defaultModel = flavor.defaultMod
                 const failure = outcome ? await outcome(result) : undefined;
                 if (failure) return finish({ status: "error", error: limitErrorWithReset(failure) });
                 const usage = usageOf(result?.usage) || streamUsage;
-                if (usage) emit({ type: "turn-ended", usage: reportedSize && !usage.contextWindow ? { ...usage, contextWindow: reportedSize } : usage });
+                // The turn's total across all its requests (summed): never a context size (runner compactDue).
+                if (usage) emit({ type: "turn-ended", usage: { ...usage, summed: true, ...(reportedSize && !usage.contextWindow ? { contextWindow: reportedSize } : {}) } });
                 return finish(cancelled ? { status: "cancelled" } : { status: "finished" });
               }
               const stopErr = takeReplyError(result);

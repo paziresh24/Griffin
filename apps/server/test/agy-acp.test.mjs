@@ -96,7 +96,7 @@ describe("agy-acp provider", () => {
     assert.equal(events.filter((e) => e.type === "text-delta").map((e) => e.text).join(""), "start late");
     assert.equal(events.find((e) => e.type === "tool-call-completed").callId, "bg1");
     // The agent's own window (usage_update size) rides on the turn's usage for the gauge.
-    assert.deepEqual(events.find((e) => e.type === "turn-ended").usage, { input: 100, output: 20, cacheRead: 60, cacheWrite: 0, contextWindow: 100 });
+    assert.deepEqual(events.find((e) => e.type === "turn-ended").usage, { input: 100, output: 20, cacheRead: 60, cacheWrite: 0, summed: true, contextWindow: 100 });
   });
 
   it("an account that is not signed in fails with code auth, not a hang", async () => {
