@@ -46,7 +46,7 @@ import { ScheduledPeek, SendLater } from "./Notes.jsx";
 import { Home } from "./Home.jsx";
 import { QueuePeek } from "./QueuePeek.jsx";
 import { TasksPeek } from "./TasksPeek.jsx";
-import { inPeek, queueDropped, queueLabel, queueRemoved } from "../queue-peek.js";
+import { editLossWarning, inPeek, queueDropped, queueLabel, queueRemoved } from "../queue-peek.js";
 import { UsageAdvice } from "./UsageAdvice.jsx";
 import { ComposerUsage } from "./ComposerStats.jsx";
 import { WhyButton, WhyPanel } from "./Why.jsx";
@@ -647,6 +647,10 @@ function UserMessage() {
   // Until the reloaded timeline drops this message, it and what follows stay dimmed with a spinner:
   // the server may take a while, and nothing used to show the click had done anything (owner 2026-11-07).
   const act = async (body) => {
+    // Its pictures and files do not come back to the box with the text: said before, not found out after
+    // (owner 2026-12-29: an edit dropped two PDFs and the text went again without them, unread).
+    const loss = body.conversation !== false ? editLossWarning({ images: custom?.imageIds?.length || custom?.images || 0, files: custom?.files || [] }) : null;
+    if (loss && !(await askConfirm(loss))) return;
     setBusy(true);
     setRewindOpen(false);
     let gone = false;
