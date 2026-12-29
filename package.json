@@ -9,7 +9,8 @@
     "apps/server",
     "apps/broker",
     "apps/web",
-    "apps/status"
+    "apps/status",
+    "apps/store"
   ],
   "bin": {
     "griffin": "bin/griffin.mjs"

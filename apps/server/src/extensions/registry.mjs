@@ -129,6 +129,23 @@ export function parseExtension(dir, folder = path.basename(dir)) {
 }
 
 /**
+ * The bytes of an extension at one commit, into an empty folder (no .git left). The store reads
+ * submissions the same way an install does. Only an https address and a full commit id.
+ */
+export function fetchExtension({ url, sha, into, git = "git" }) {
+  if (!/^https:\/\/[^\s]+$/.test(String(url || ""))) throw Object.assign(new Error("url must be an https git address"), { code: "invalid" });
+  if (!SHA.test(String(sha || ""))) throw Object.assign(new Error("sha must be a full 40-character commit id"), { code: "invalid" });
+  const run = (args) => execFileSync(git, args, { cwd: into, stdio: ["ignore", "pipe", "pipe"], timeout: 120_000, env: { ...process.env, GIT_TERMINAL_PROMPT: "0" } });
+  run(["init", "-q"]);
+  run(["fetch", "-q", "--depth", "1", url, sha]);
+  run(["checkout", "-q", "FETCH_HEAD"]);
+  fs.rmSync(path.join(into, ".git"), { recursive: true, force: true });
+}
+
+/** A folder inside `dir` named by a relative path, or null when it would leave `dir`. */
+export const insideDir = (dir, rel) => inside(dir, String(rel || "").replace(/^\.\//, ""));
+
+/**
  * The installed extensions of one install, plus the built-in parts listed as extensions (modules,
  * bundled skills: their files stay where they are; this only shows them in the same list).
  * @param version this core's version, checked against an extension's engines.griffin
@@ -163,21 +180,13 @@ export function createExtensions({ dataDir, version, builtins = () => [], git = 
   const enabled = () => installed().filter((e) => e.enabled);
 
   // The bytes come in at a pinned commit, never a moving branch (docs/plugins.md).
-  function fetchGit(url, sha, into) {
-    if (!/^https:\/\/[^\s]+$/.test(String(url || ""))) throw Object.assign(new Error("url must be an https git address"), { code: "invalid" });
-    if (!SHA.test(String(sha || ""))) throw Object.assign(new Error("sha must be a full 40-character commit id"), { code: "invalid" });
-    const run = (args) => execFileSync(git, args, { cwd: into, stdio: ["ignore", "pipe", "pipe"], timeout: 120_000, env: { ...process.env, GIT_TERMINAL_PROMPT: "0" } });
-    run(["init", "-q"]);
-    run(["fetch", "-q", "--depth", "1", url, sha]);
-    run(["checkout", "-q", "FETCH_HEAD"]);
-    fs.rmSync(path.join(into, ".git"), { recursive: true, force: true });
-  }
+  const fetchGit = (url, sha, into) => fetchExtension({ url, sha, into, git });
 
   /**
    * Install from {url, sha} (a git checkout at that commit) or {path} (developer mode: a copy of a
    * folder on this server). An installed id is replaced only with replace: true.
    */
-  function install({ url, sha, subdir = "", path: from, replace = false } = {}) {
+  function install({ url, sha, subdir = "", path: from, replace = false, origin = null } = {}) {
     fs.mkdirSync(installedDir, { recursive: true });
     const staging = fs.mkdtempSync(path.join(root, ".staging-"));
     try {
@@ -198,7 +207,7 @@ export function createExtensions({ dataDir, version, builtins = () => [], git = 
       }
       fs.renameSync(top, target);
       const state = readState();
-      state[ext.id] = { enabled: state[ext.id]?.enabled ?? true, source: from ? { path: String(from), dev: true } : { url, sha, ...(subdir ? { subdir: String(subdir) } : {}) }, at: new Date().toISOString() };
+      state[ext.id] = { enabled: state[ext.id]?.enabled ?? true, source: from ? { path: String(from), dev: true } : { url, sha, ...(subdir ? { subdir: String(subdir) } : {}), ...(origin ? { origin } : {}) }, at: new Date().toISOString() };
       writeState(state);
       return installed().find((e) => e.id === ext.id);
     } finally {
