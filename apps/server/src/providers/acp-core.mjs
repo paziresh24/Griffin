@@ -97,6 +97,7 @@ export function createAcpConnection({ flavor, bin, env, args, prepare = () => {}
   let ready = null;
   let nextId = 0;
   let agentInfo = null;
+  let promptCapabilities = {};
   let authMethods = [];
   let stderrTail = "";
   const pending = new Map();
@@ -162,6 +163,7 @@ export function createAcpConnection({ flavor, bin, env, args, prepare = () => {}
       })
         .then((r) => {
           agentInfo = r?.agentInfo || null;
+          promptCapabilities = r?.agentCapabilities?.promptCapabilities || {};
           authMethods = Array.isArray(r?.authMethods) ? r.authMethods : [];
           if (!versionAtLeast(agentInfo?.version, flavor.minVersion)) throw Object.assign(new Error(`${flavor.key} ${agentInfo?.version} is too old; ${flavor.minVersion.join(".")} or newer is needed`), { code: "engine_unavailable" });
           return r;
@@ -192,6 +194,10 @@ export function createAcpConnection({ flavor, bin, env, args, prepare = () => {}
     },
     get agentInfo() {
       return agentInfo;
+    },
+    // What the agent takes in a prompt besides text ({image, audio, embeddedContext}), from initialize.
+    get promptCapabilities() {
+      return promptCapabilities;
     },
     // What the agent offers at initialize: {id, name, type?: "terminal"|"env_var"|undefined (agent-managed), …}.
     get authMethods() {
@@ -604,6 +610,21 @@ export function toolView(u = {}, prev = null) {
       return { ...base, name: plainToolName(title || kind), args: raw };
   }
 }
+/**
+ * A session/prompt's content: the text, and the owner's pictures as ACP image blocks when the agent takes
+ * images (agy advertises promptCapabilities.image). Pictures go only with the owner's own words — never
+ * with Griffin's «(سیستم) …» carry-on notes after a stall or a dropped request — and an agent that takes
+ * no images is told one came, instead of answering «no picture was attached» (2026-12-29, Gemini on agy:
+ * every picture was dropped and the chat insisted nothing was sent).
+ */
+export function promptBlocks(text, images = [], capabilities = {}) {
+  const blocks = [{ type: "text", text }];
+  if (!images.length || String(text).startsWith("(سیستم)")) return blocks;
+  if (capabilities?.image) return [...blocks, ...images.map((image) => ({ type: "image", mimeType: image.mimeType || "image/png", data: image.data }))];
+  blocks[0] = { type: "text", text: `${text}\n\n[${images.length} picture(s) attached — this engine cannot see pictures. Say so, and ask the owner to describe it or to switch the chat to a model that sees images.]` };
+  return blocks;
+}
+
 // An MCP content array as this bridge hands it to the agent: [{type:"text", text}, {type:"image", …}].
 const looksLikeMcpContent = (row) => row && typeof row === "object" && (row.type === "text" || row.type === "image" || row.type === "resource");
 // Antigravity gives a tool's MCP result back as ONE text: the content array itself, JSON-stringified
@@ -942,6 +963,7 @@ export function createAcpProvider(flavor, { id, defaultModel = flavor.defaultMod
             });
 
             let text = typeof message === "string" ? message : String(message?.text || "");
+            const images = typeof message === "string" ? [] : (message?.images || []).filter((image) => image?.data);
             // A fresh session (account moved, session lost, rewind) knows nothing of the chat: seed it
             // with the earlier turns, as the Claude and OpenAI providers do. Also inject system rules
             // for ACP registry agents that lack flavor.sessionMeta (Kimi/Qwen/Gemini CLI).
@@ -978,7 +1000,7 @@ export function createAcpProvider(flavor, { id, defaultModel = flavor.defaultMod
             let promptText = text;
             for (let attempt = 0; ; attempt += 1) {
               try {
-                result = await guarded(c.request("session/prompt", { sessionId, prompt: [{ type: "text", text: promptText }] }, 0));
+                result = await guarded(c.request("session/prompt", { sessionId, prompt: promptBlocks(promptText, images, c.promptCapabilities) }, 0));
                 break;
               } catch (promptError) {
                 if (promptError?.stalled && !cancelled && stalls < 2) {

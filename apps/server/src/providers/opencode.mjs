@@ -233,6 +233,9 @@ export function createOpenCodeProvider({
         const baseRef = toModelRef(sendOptions.model?.id || options.model?.id || options.model || defaultModel, flavor?.modelPrefix, fallbackModel);
         const modelRef = variant ? `${baseRef.replace(/#.*$/, "")}#${variant}` : baseRef;
         const asked = typeof message === "string" ? message : String(message?.text || "");
+        // The owner's pictures: attached with -f (opencode reads them as the message's images). They were
+        // dropped before (2026-12-29), so a picture sent to a Gemini/OpenCode chat «never arrived».
+        const images = typeof message === "string" ? [] : (message?.images || []).filter((image) => image?.data);
         const promptText = seed?.length ? acpSeedPrompt(seed, asked) : asked;
         seed = null;
 
@@ -324,6 +327,14 @@ export function createOpenCodeProvider({
             const args = ["run", ...(flavor?.args || []), ...(flavor ? [] : ["--print-logs", "--log-level", "ERROR"]), "--format", "json", "-m", modelRef];
             if (sessionId) args.push("--session", sessionId);
             args.push(String(promptText || ""));
+            // After the message: -f takes every word after it (yargs array), so nothing may follow the files.
+            // They live in this turn's own config folder, removed when the turn ends.
+            images.forEach((image, i) => {
+              const ext = String(image.mimeType || "image/png").split("/")[1]?.replace(/[^a-z0-9]/gi, "") || "png";
+              const file = path.join(configHome, `picture-${i + 1}.${ext}`);
+              fs.writeFileSync(file, Buffer.from(String(image.data), "base64"), { mode: 0o600 });
+              args.push("-f", file);
+            });
 
             const isolatedEnv = buildIsolatedProcessEnv({
               extra: {

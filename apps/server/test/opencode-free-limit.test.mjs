@@ -77,3 +77,36 @@ it("a spent free allowance seen only on stderr ends the run as a plan limit inst
     fs.rmSync(tmp, { recursive: true, force: true });
   }
 });
+
+// 2026-12-29: a picture sent to an OpenCode chat (Gemini, the free models) never reached the model.
+it("the owner's pictures go to opencode as attached files, after the message", async () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "griffin-ocimg-"));
+  let args = [];
+  let bytes = null;
+  const spawnImpl = (_bin, a) => {
+    args = a;
+    const at = a.indexOf("-f");
+    bytes = at >= 0 ? fs.readFileSync(a[at + 1]) : null;
+    const child = fakeChild();
+    setImmediate(() => {
+      child.stdout.write(JSON.stringify({ type: "text", part: { id: "p1", text: "a cat" } }) + "\n");
+      child.stdout.end();
+      child.exitCode = 0;
+      child.emit("close", 0);
+    });
+    return child;
+  };
+  try {
+    const oc = createOpenCodeProvider({ id: "openai-opencode", dataDir: tmp, defaultModel: "opencode/deepseek-v4.1-flash-free", spawnImpl });
+    const result = await (await oc.create({}).send({ text: "what is this?", images: [{ data: Buffer.from("PNGDATA").toString("base64"), mimeType: "image/png" }] })).wait();
+    assert.equal(result.status, "finished");
+    const at = args.indexOf("-f");
+    assert.ok(at > args.indexOf("what is this?"), "the file comes after the message, so -f cannot take the message");
+    assert.match(args[at + 1], /picture-1\.png$/);
+    assert.equal(String(bytes), "PNGDATA");
+    await new Promise((resolve) => setTimeout(resolve, 50)); // the turn's cleanup runs right after wait() settles
+    assert.equal(fs.existsSync(args[at + 1]), false, "removed with the turn");
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
