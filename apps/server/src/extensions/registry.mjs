@@ -1,0 +1,235 @@
+import { execFileSync } from "node:child_process";
+import fs from "node:fs";
+import path from "node:path";
+
+// Extensions (docs/plugins.md): a Claude Code plugin folder, read natively, plus an optional griffin/
+// part. This file only reads and keeps them; nothing in an extension runs here. Skills and commands
+// are text the engines read (skills.mjs, slash-commands.mjs), so they work on every engine. MCP
+// servers and hooks are listed as "later in the sandbox" until that part lands — never run in-process.
+//
+//   <data>/extensions/installed/<id>/   one folder per installed extension (a checkout at a pinned sha,
+//                                       or a copy of a local folder in developer mode)
+//   <data>/extensions/state.json        { <id>: { enabled, source: {url, sha} | {path, dev: true}, at } }
+
+export const EXT_ID = /^[a-z0-9][a-z0-9-]{0,63}$/;
+const SHA = /^[0-9a-f]{40}$/;
+const NAME = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
+const MAX_ITEMS = 200;
+// Parts of a Claude Code plugin Griffin reads, runs later, or does not take at all (shown on its page).
+export const READ_PARTS = ["skills", "commands"];
+const LATER_PARTS = ["agents", "mcpServers", "hooks"];
+const UNSUPPORTED_KEYS = ["lspServers", "outputStyles", "themes", "monitors", "channels", "workflows"];
+
+const readJson = (file) => {
+  try {
+    return JSON.parse(fs.readFileSync(file, "utf8"));
+  } catch (error) {
+    if (error.code === "ENOENT") return null;
+    throw new Error(`${path.basename(file)}: ${error.message}`);
+  }
+};
+const dirsIn = (root) => {
+  try {
+    return fs.readdirSync(root, { withFileTypes: true }).filter((d) => d.isDirectory() && NAME.test(d.name)).map((d) => d.name).sort().slice(0, MAX_ITEMS);
+  } catch {
+    return [];
+  }
+};
+const mdIn = (root) => {
+  try {
+    return fs.readdirSync(root, { withFileTypes: true }).filter((f) => f.isFile() && /\.md$/i.test(f.name)).map((f) => f.name).sort().slice(0, MAX_ITEMS);
+  } catch {
+    return [];
+  }
+};
+// A manifest path ("./x") must stay inside the extension folder.
+function inside(dir, rel) {
+  const target = path.resolve(dir, String(rel || ""));
+  return target === dir || target.startsWith(dir + path.sep) ? target : null;
+}
+const asList = (value) => (Array.isArray(value) ? value : value ? [value] : []);
+
+/** "1.2.3" → [1,2,3]; anything else → null. */
+const semver = (v) => {
+  const m = /^(\d+)\.(\d+)\.(\d+)/.exec(String(v || "").trim());
+  return m ? m.slice(1).map(Number) : null;
+};
+const cmp = (a, b) => a[0] - b[0] || a[1] - b[1] || a[2] - b[2];
+/** Whether this core runs an extension that asks for `range` (">=x.y.z" or "x.y.z"; empty = any). */
+export function compatible(range, version) {
+  const want = String(range || "").trim();
+  if (!want) return true;
+  const have = semver(version);
+  const need = semver(want.replace(/^>=\s*/, ""));
+  if (!have || !need) return false;
+  return want.startsWith(">=") ? cmp(have, need) >= 0 : cmp(have, need) === 0;
+}
+
+/**
+ * Read one extension folder. Throws Error{code:"invalid"} with a message fit to show.
+ * @returns {{id, name, version, description, author, engines, skills:[{name, dir}], commands:[{name, file}],
+ *           later:string[], unsupported:string[]}}
+ */
+export function parseExtension(dir, folder = path.basename(dir)) {
+  const fail = (message) => Object.assign(new Error(`extension ${folder}: ${message}`), { code: "invalid" });
+  let manifest;
+  let griffin;
+  try {
+    manifest = readJson(path.join(dir, ".claude-plugin", "plugin.json")) || {};
+    griffin = readJson(path.join(dir, "griffin", "extension.json")) || {};
+  } catch (error) {
+    throw fail(error.message);
+  }
+  const id = String(manifest.name || folder).trim();
+  if (!EXT_ID.test(id)) throw fail(`name «${id}» is not a-z, 0-9 and dashes`);
+
+  const skillRoots = [path.join(dir, "skills"), ...asList(manifest.skills).map((p) => inside(dir, p))].filter(Boolean);
+  const skills = [];
+  for (const root of skillRoots) {
+    for (const name of dirsIn(root)) {
+      if (fs.existsSync(path.join(root, name, "SKILL.md")) && !skills.some((s) => s.name === name)) skills.push({ name, dir: path.join(root, name) });
+    }
+  }
+  // commands: a list of paths replaces the default folder (Claude Code's rule); each path a .md or a folder of them.
+  const commandPaths = manifest.commands && typeof manifest.commands !== "object" ? asList(manifest.commands) : Array.isArray(manifest.commands) ? manifest.commands : null;
+  const commandFiles = [];
+  for (const p of commandPaths ? commandPaths.map((x) => inside(dir, x)).filter(Boolean) : [path.join(dir, "commands")]) {
+    if (/\.md$/i.test(p) && fs.existsSync(p)) commandFiles.push(p);
+    else for (const f of mdIn(p)) commandFiles.push(path.join(p, f));
+  }
+  const commands = commandFiles.map((file) => ({ name: path.basename(file).replace(/\.md$/i, "").toLowerCase(), file }));
+  // The manifest's object form: { "<name>": { source: "./x.md" } | { content: "…", description } }.
+  if (manifest.commands && typeof manifest.commands === "object" && !Array.isArray(manifest.commands)) {
+    for (const [name, spec] of Object.entries(manifest.commands).slice(0, MAX_ITEMS)) {
+      const file = spec?.source ? inside(dir, spec.source) : null;
+      if (file) commands.push({ name: name.toLowerCase(), file });
+      else if (typeof spec?.content === "string") commands.push({ name: name.toLowerCase(), content: spec.content, description: String(spec.description || ""), argumentHint: String(spec.argumentHint || "") });
+    }
+  }
+  const okCommands = commands.filter((c) => /^[a-z0-9_-]+$/.test(c.name));
+
+  const later = [];
+  if (mdIn(path.join(dir, "agents")).length || manifest.agents) later.push("agents");
+  if (manifest.mcpServers || fs.existsSync(path.join(dir, ".mcp.json"))) later.push("mcpServers");
+  if (manifest.hooks || fs.existsSync(path.join(dir, "hooks", "hooks.json"))) later.push("hooks");
+  const unsupported = UNSUPPORTED_KEYS.filter((k) => manifest[k] || (k === "lspServers" && fs.existsSync(path.join(dir, ".lsp.json"))));
+
+  return {
+    id,
+    name: String(manifest.displayName || manifest.name || id).slice(0, 80),
+    version: String(manifest.version || "").slice(0, 40),
+    description: String(manifest.description || "").replace(/\s+/g, " ").trim().slice(0, 400),
+    author: String(manifest.author?.name || "").slice(0, 80),
+    engines: { griffin: String(griffin.engines?.griffin || "").trim() },
+    skills,
+    commands: okCommands,
+    later: later.filter((p) => LATER_PARTS.includes(p)),
+    unsupported,
+  };
+}
+
+/**
+ * The installed extensions of one install, plus the built-in parts listed as extensions (modules,
+ * bundled skills: their files stay where they are; this only shows them in the same list).
+ * @param version this core's version, checked against an extension's engines.griffin
+ * @param builtins () => [{id, name, description, builtin: true, ...}]
+ */
+export function createExtensions({ dataDir, version, builtins = () => [], git = "git" }) {
+  const root = path.join(dataDir, "extensions");
+  const installedDir = path.join(root, "installed");
+  const stateFile = path.join(root, "state.json");
+  const readState = () => readJson(stateFile) || {};
+  const writeState = (state) => {
+    fs.mkdirSync(root, { recursive: true });
+    const tmp = `${stateFile}.${process.pid}.tmp`;
+    fs.writeFileSync(tmp, JSON.stringify(state, null, 2));
+    fs.renameSync(tmp, stateFile);
+  };
+
+  function installed() {
+    const state = readState();
+    return dirsIn(installedDir).map((folder) => {
+      const dir = path.join(installedDir, folder);
+      const s = state[folder] || {};
+      try {
+        const ext = parseExtension(dir, folder);
+        const fits = compatible(ext.engines.griffin, version);
+        return { ...ext, dir, source: s.source || null, enabled: fits && s.enabled !== false, compatible: fits, installedAt: s.at || null };
+      } catch (error) {
+        return { id: folder, name: folder, dir, error: error.message, enabled: false, compatible: false, source: s.source || null };
+      }
+    });
+  }
+  const enabled = () => installed().filter((e) => e.enabled);
+
+  // The bytes come in at a pinned commit, never a moving branch (docs/plugins.md).
+  function fetchGit(url, sha, into) {
+    if (!/^https:\/\/[^\s]+$/.test(String(url || ""))) throw Object.assign(new Error("url must be an https git address"), { code: "invalid" });
+    if (!SHA.test(String(sha || ""))) throw Object.assign(new Error("sha must be a full 40-character commit id"), { code: "invalid" });
+    const run = (args) => execFileSync(git, args, { cwd: into, stdio: ["ignore", "pipe", "pipe"], timeout: 120_000, env: { ...process.env, GIT_TERMINAL_PROMPT: "0" } });
+    run(["init", "-q"]);
+    run(["fetch", "-q", "--depth", "1", url, sha]);
+    run(["checkout", "-q", "FETCH_HEAD"]);
+    fs.rmSync(path.join(into, ".git"), { recursive: true, force: true });
+  }
+
+  /**
+   * Install from {url, sha} (a git checkout at that commit) or {path} (developer mode: a copy of a
+   * folder on this server). An installed id is replaced only with replace: true.
+   */
+  function install({ url, sha, path: from, replace = false } = {}) {
+    fs.mkdirSync(installedDir, { recursive: true });
+    const staging = fs.mkdtempSync(path.join(root, ".staging-"));
+    try {
+      if (from) {
+        const src = path.resolve(String(from));
+        if (!fs.statSync(src).isDirectory()) throw Object.assign(new Error("path is not a folder"), { code: "invalid" });
+        fs.cpSync(src, staging, { recursive: true, filter: (p) => path.basename(p) !== ".git" });
+      } else fetchGit(url, sha, staging);
+      const ext = parseExtension(staging, path.basename(String(from || url || "")).replace(/\.git$/, ""));
+      if (!compatible(ext.engines.griffin, version)) throw Object.assign(new Error(`needs Griffin ${ext.engines.griffin}; this one is ${version}`), { code: "invalid" });
+      const target = path.join(installedDir, ext.id);
+      if (fs.existsSync(target)) {
+        if (!replace) throw Object.assign(new Error(`«${ext.id}» is already installed`), { code: "exists" });
+        fs.rmSync(target, { recursive: true, force: true });
+      }
+      fs.renameSync(staging, target);
+      const state = readState();
+      state[ext.id] = { enabled: state[ext.id]?.enabled ?? true, source: from ? { path: String(from), dev: true } : { url, sha }, at: new Date().toISOString() };
+      writeState(state);
+      return installed().find((e) => e.id === ext.id);
+    } finally {
+      fs.rmSync(staging, { recursive: true, force: true });
+    }
+  }
+
+  function setEnabled(id, on) {
+    if (!installed().some((e) => e.id === id)) return null;
+    const state = readState();
+    state[id] = { ...(state[id] || {}), enabled: Boolean(on) };
+    writeState(state);
+    return installed().find((e) => e.id === id);
+  }
+
+  function remove(id) {
+    if (!EXT_ID.test(String(id || "")) || !fs.existsSync(path.join(installedDir, id))) return false;
+    fs.rmSync(path.join(installedDir, id), { recursive: true, force: true });
+    const state = readState();
+    delete state[id];
+    writeState(state);
+    return true;
+  }
+
+  return {
+    installed,
+    enabled,
+    list: () => [...builtins().map((b) => ({ ...b, builtin: true, enabled: b.enabled !== false, compatible: true })), ...installed()],
+    install,
+    setEnabled,
+    remove,
+    /** Skill folders of the enabled extensions, for skills.mjs (named <id>:<skill>). */
+    skillRoots: () => enabled().flatMap((e) => e.skills.map((s) => ({ name: `${e.id}:${s.name}`, dir: s.dir }))),
+    /** Command files of the enabled extensions, for slash-commands.mjs (named <id>:<command>). */
+    commandFiles: () => enabled().flatMap((e) => e.commands.map((c) => ({ ...c, name: `${e.id}:${c.name}` }))),
+  };
+}
