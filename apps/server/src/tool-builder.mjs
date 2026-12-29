@@ -136,7 +136,7 @@ export function createToolBuilder({ store, runner, confirm, isYes, createBuildCh
   function tool(chat, { requester }) {
     return {
       description:
-        "Build a missing READ-ONLY tool into Griffin when no tool can do what this work needs (e.g. an MR's diff, a paged read). Asks the owner once; on yes a separate build chat writes it with tests and opens a Draft MR, and its report comes back here by itself — end your turn after calling it. Not for writes, credentials or anything a terminal command can already do.",
+        "Build a missing READ-ONLY tool into Griffin when no tool can do what this work needs (e.g. an MR's diff, a paged read). Asks the owner once; on yes a separate build chat writes it with tests and opens a Draft MR, and its report comes back here by itself — end your turn after calling it. Not for writes, credentials or anything a terminal command can already do. Not for missing ACCESS either — a refused login (401/403), an expired or unreadable vault secret, a missing credential, an unreachable host, a tool name that is not in this install: new code fixes none of these. Ask the owner first with ask_owner (what failed, word for word, and which access is missing); build only when the access is there and no tool reads it.",
       inputSchema: {
         type: "object",
         properties: {
