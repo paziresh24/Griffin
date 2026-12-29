@@ -35,6 +35,7 @@ export const SETTINGS_PAGES = [
     sections: [
       { id: "account", label: t("حساب و نشست‌ها"), description: t("نام شما در منو، زبان رابط، ورود دومرحله‌ای و نشست‌های فعال.") },
       { id: "secrets", ownerOnly: true, label: t("سکرت‌ها"), description: t("کلیدهای موتورها و ابزارها، رمزنگاری‌شده روی همین سرور.") },
+      { id: "access", ownerOnly: true, label: t("دسترسی‌ها"), description: t("هر کلاستر، سرور و سرویسی که دستیار به آن می‌رسد، با سکرتی که می‌خواند و وضعیتش؛ «بررسی» نشان می‌دهد همین حالا کار می‌کند یا نه.") },
     ],
   },
   // The owner's and admins' own page: people, usage, change log and defaults as its tabs (2026-12-21:

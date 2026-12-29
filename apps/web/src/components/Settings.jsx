@@ -28,6 +28,7 @@ import { SttSection } from "./SttSection.jsx";
 import { AgentsPage } from "./Agents.jsx";
 import { AppearanceSection } from "./Appearance.jsx";
 import { ExtensionsSection } from "./Extensions.jsx";
+import { AccessSection } from "./Access.jsx";
 import { enablePush, pushSupportIssue } from "../push.js";
 import { setUiPrefs, useFlag, useUiPrefs } from "../ui-prefs.js";
 import { DEFAULT_SECTION, FIRST_SECTION, SETTINGS_GROUPS, linkedRow, linkedSection, pageOf, pagesFor, searchSettings, sectionId, settingsIndex } from "../settings-map.js";
@@ -362,6 +363,8 @@ export function SettingsPage({ onBack, onSection, theme, onTheme, modal = false 
               </div>
             ) : current.id === "server" ? (
               <StatusSection />
+            ) : current.id === "access" ? (
+              <AccessSection />
             ) : current.id === "secrets" ? (
               <SecretsSection />
             ) : current.id === "feedback" ? (
