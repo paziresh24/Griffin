@@ -1167,9 +1167,11 @@ export function createRunner({
       if (type === "usage") {
         rememberWindow(entry.provider, data?.model || entry.model, data?.contextWindow);
         // The context the last request sent: an engine's own `context` (Codex), else OpenAI's prompt_tokens
-        // (cache included), else input + cache (ACP agents report the cached part apart). The next turn is
-        // compacted first when it is too much (compactDue).
-        const tokens = Number(data?.context) || Number(data?.prompt_tokens) || (Number(data?.input) || 0) + (Number(data?.cacheRead) || 0) + (Number(data?.cacheWrite) || 0);
+        // (cache included, one completion each), else input + cache. A turn's total over all its requests
+        // (summed: ACP agents, OpenCode) is no context size: 20 requests of 28k read as 555k and compacted every
+        // Antigravity turn, the next one waiting for it (2026-12-29). The next turn is compacted first when it is
+        // too much (compactDue).
+        const tokens = Number(data?.context) || (data?.summed ? 0 : Number(data?.prompt_tokens) || (Number(data?.input) || 0) + (Number(data?.cacheRead) || 0) + (Number(data?.cacheWrite) || 0));
         if (tokens) entry.ctx = { tokens, window: Number(data?.contextWindow) || 0, provider: entry.provider, model: data?.model || entry.model };
       }
       if (type === "run.finished" && entry.ctx) store.setKv?.(`${CTX_KEY}${chatId}`, entry.ctx);

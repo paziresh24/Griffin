@@ -457,7 +457,7 @@ export function createOpenCodeProvider({
             const exitCode = await closePromise;
 
             if (totalUsage.input || totalUsage.output) {
-              await emit({ type: "turn-ended", usage: totalUsage });
+              await emit({ type: "turn-ended", usage: { ...totalUsage, summed: true } });
             }
             if (lastError) throw lastError;
             if (exitCode !== 0 && !emittedText && !abort.signal.aborted) {
