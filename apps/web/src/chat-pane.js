@@ -126,8 +126,8 @@ export function planSummary(plan, now = Date.now()) {
 }
 
 /** Whether the plan is worth a line in the chat: running, paused or a draft (not finished, closed or stale). */
-export const planLive = (plan) => {
-  const s = planSummary(plan);
+export const planLive = (plan, now = Date.now()) => {
+  const s = planSummary(plan, now);
   return Boolean(plan) && (s.draft || (s.active && !s.finished && !s.stale));
 };
 
