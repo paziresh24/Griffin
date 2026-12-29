@@ -1,10 +1,11 @@
+import { createConnections, deriveConnections } from "./connections.mjs";
 import fs from "node:fs";
 import http from "node:http";
 import path from "node:path";
 import { createKube, ToolInputError } from "./kube.mjs";
 import { createProbe } from "./probe.mjs";
 import { createSsh } from "./ssh.mjs";
-import { createTools } from "./tools.mjs";
+import { createTools, sandboxHosts } from "./tools.mjs";
 import { createVault } from "./vault.mjs";
 import { loadSite } from "./site.mjs";
 import { brokerCapabilities } from "./capabilities.mjs";
@@ -24,7 +25,7 @@ export function onlyTools(tools, list) {
   return Object.fromEntries(Object.entries(tools).filter(([name]) => names.includes(name)));
 }
 
-export function createBrokerServer({ tools, probe, vault = null, brokerTools = "", allToolNames = null, log = console }) {
+export function createBrokerServer({ tools, probe, vault = null, brokerTools = "", allToolNames = null, connections = null, log = console }) {
   return http.createServer(async (req, res) => {
     const send = (status, body) => {
       res.writeHead(status, { "content-type": "application/json" });
@@ -34,6 +35,15 @@ export function createBrokerServer({ tools, probe, vault = null, brokerTools = "
       if (req.method === "GET" && req.url === "/healthz") return send(200, { ok: true, vault: vault?.state?.() ?? null });
       if (req.method === "GET" && req.url === "/capabilities") return send(200, { ok: true, ...(await brokerCapabilities({ tools, vault, brokerTools })) });
       if (req.method === "GET" && req.url === "/probe" && probe) return send(200, await probe());
+      // Connections (names, targets, states — never a credential), for the app's «دسترسی‌ها» page.
+      if (connections && req.method === "GET" && req.url === "/connections") return send(200, { ok: true, connections: await connections.list() });
+      if (connections && req.method === "POST" && req.url === "/connections/check") {
+        try {
+          return send(200, { ok: true, result: await connections.check((await readJson(req)).id) });
+        } catch (error) {
+          return send(400, { ok: false, error: error.message });
+        }
+      }
       // Tool credentials, managed from the app's Settings → Secrets. Names out, values only in.
       if (req.url === "/secrets" && vault?.list) {
         if (req.method === "GET") return send(200, { ok: true, ...(await vault.list()) });
@@ -144,13 +154,28 @@ if (import.meta.url === `file://${process.argv[1]}`) {
   // An install whose credential cannot read the platform's Grafana token hides those tools.
   const grafanaOff = genv("GRAFANA") === "off" ? { grafana: {} } : {};
   const brokerTools = genv("BROKER_TOOLS");
-  const allTools = createTools({ kube, vault, sshRun, ...grafanaOff });
+  // The site config decides which tool packs are on (kube, gitlab, shell, …); without it only the
+  // credential-free network tools were exposed.
+  const allTools = createTools({ kube, vault, sshRun, site: { ...site, clusters }, ...grafanaOff });
+  // Connections: derived on each read from the site config and the vault's item names, so a secret
+  // set in Settings shows at once. Their three read-only tools join the others.
+  const debugHosts = { ...sandboxHosts(), ...(site.debugHosts || {}) };
+  const connections = createConnections({
+    kube,
+    tools: allTools,
+    list: async () => {
+      const listed = await vault.list().catch(() => ({ items: [] }));
+      return deriveConnections({ site: { ...site, clusters }, items: listed.items || [], infisical: listed.infisical || null, toolNames: Object.keys(allTools), debugHosts });
+    },
+  });
+  Object.assign(allTools, connections.tools);
   const server = createBrokerServer({
     tools: onlyTools(allTools, brokerTools),
     probe: createProbe({ clusters, kube }),
     vault,
     brokerTools,
     allToolNames: new Set(Object.keys(allTools)),
+    connections,
   });
   fs.mkdirSync(path.dirname(socketPath), { recursive: true });
   fs.rmSync(socketPath, { force: true });

@@ -7032,6 +7032,13 @@ const app = createApp({
     });
     // Doctor (self-check / self-repair), capability checklist, and the setup wizard (apps/web Setup.jsx).
     api.get("/api/capabilities", async (c) => c.json(await getCapabilities()));
+    // Connections (the broker's: each cluster, SSH host and API with its state; never a credential).
+    const fromBroker = (c, method, urlPath, body) =>
+      brokerRequest(toolSource.socketPath, method, urlPath, body, 30_000)
+        .then((r) => c.json(r.body, r.status < 500 ? r.status : 502))
+        .catch((error) => c.json({ ok: false, error: error.message }, 502));
+    api.get("/api/connections", (c) => fromBroker(c, "GET", "/connections"));
+    api.post("/api/connections/:id/check", (c) => fromBroker(c, "POST", "/connections/check", { id: c.req.param("id") }));
     api.get("/api/doctor", async (c) => c.json(await doctor.report()));
     // Where the server's time goes (stall.mjs): the last stalls of the loop and a CPU profile of ?ms.
     api.get("/api/doctor/profile", async (c) => {

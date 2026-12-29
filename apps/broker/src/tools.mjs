@@ -70,7 +70,7 @@ export function sandboxHost(env = process.env) {
   };
 }
 
-function sandboxHosts() {
+export function sandboxHosts() {
   const sandbox = sandboxHost();
   return sandbox ? { sandbox } : {};
 }
