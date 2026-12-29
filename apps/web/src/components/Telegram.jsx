@@ -9,7 +9,7 @@ import { uiFlag, uiPrefsReady, useFlag } from "../ui-prefs.js";
 import { TelegramFolders } from "./TelegramChat.jsx";
 import { NovaSheet, useIsMobile } from "./NovaSheet.jsx";
 import { ago } from "../chat-list.js";
-import { isRtlText } from "../dir.js";
+import { isRtlText, textDir } from "../dir.js";
 import { exactTime } from "../elapsed.js";
 import { isRtl, locale, num, t } from "../i18n.js";
 import {
@@ -730,7 +730,7 @@ export function NoteRow({ note }) {
   if (note.kind === "watch") {
     const body = (
       <span className="flex items-start gap-2 text-xs leading-5">
-        <span className="min-w-0 flex-1 whitespace-pre-wrap break-words" dir="auto">{noteLine(named)}</span>
+        <span className="min-w-0 flex-1 whitespace-pre-wrap break-words" dir={textDir(noteLine(named))}>{noteLine(named)}</span>
         <span className="shrink-0 tabular-nums text-muted-foreground">{clock(note.at)}</span>
       </span>
     );
@@ -771,7 +771,7 @@ export function NoteRow({ note }) {
   const switchedOn = note.kind === "unwatched" && person?.watch;
   return (
     <div className="flex flex-wrap items-center justify-center gap-2 px-4 text-center text-xs leading-5 text-muted-foreground">
-      <span className="min-w-0 whitespace-pre-wrap break-words" dir="auto">{switchedOn ? t("✅ {v} پیام داد — پاسخ خودکار به او روشن شد", { v: named.name || t("کسی") }) : noteLine(named)}</span>
+      <span className="min-w-0 whitespace-pre-wrap break-words" dir={switchedOn ? undefined : textDir(noteLine(named))}>{switchedOn ? t("✅ {v} پیام داد — پاسخ خودکار به او روشن شد", { v: named.name || t("کسی") }) : noteLine(named)}</span>
       {note.kind === "unwatched" && note.text ? <span className="w-full truncate opacity-80" dir="auto">«{note.text}»</span> : null}
       {note.kind === "unwatched" && !switchedOn ? <span className="w-full opacity-80">{watchHint()}</span> : null}
       {note.kind === "unwatched" && note.personId && !switchedOn ? (

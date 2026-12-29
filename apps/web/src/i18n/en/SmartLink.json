@@ -17,5 +17,7 @@
   "جزئیات این مورد خوانده نشد.": "Its details could not be read.",
   "پیوند کپی شد": "Link copied",
   "کپی نشد": "Copy failed",
-  "کپی": "Copy"
+  "کپی": "Copy",
+  "باز کردن در {host}": "Open in {host}",
+  "{n} جاب": "{n} jobs"
 }
