@@ -80,7 +80,6 @@
   "دسترسی به صدها مدل (Claude، Gemini، DeepSeek، Qwen) با یک کلید sk-or-v1": "Access hundreds of models (Claude, Gemini, DeepSeek, Qwen) with a single sk-or-v1 key",
   "Synthetic.new (روی موتور Claude Code)": "Synthetic.new (on the Claude Code engine)",
   "پایانهٔ Anthropic-compatible سرویس Synthetic با قفل خودکار سهمیهٔ هفتگی": "Synthetic's Anthropic-compatible endpoint with automatic weekly quota lock",
-  "اشتراک مدل‌های کدنویسی باز (opencode.ai/inference/go/v1) با هدر نشست پایدار": "Open coding models subscription (opencode.ai/inference/go/v1) with a persistent session header",
   "Qoder (توکن دسترسی شخصی PAT)": "Qoder (personal access token, PAT)",
   "اتصال با Personal Access Token از qoder.com/account/integrations": "Connect with a Personal Access Token from qoder.com/account/integrations",
   "ساخت توکن در qoder.com": "Create a token at qoder.com",
@@ -330,7 +329,6 @@
   "کلید StepFun، جهانی یا چین": "StepFun key, global or China",
   "OpenRouter با کلید": "OpenRouter with a key",
   "مدل‌های باز روی Claude Code": "Open models on Claude Code",
-  "اشتراک مدل‌های باز کدنویسی": "Open coding models subscription",
   "Qoder با توکن": "Qoder with a token",
   "توکن دسترسی شخصی Qoder": "Qoder personal access token",
   "کلید حساب Cursor": "Cursor account key",
@@ -382,5 +380,8 @@
   "تنظیم پراکسی": "Set a proxy",
   "مثلاً حساب شخصی": "e.g. personal account",
   "این سرویس رایگان ممکن است درخواست‌ها را ذخیره کند؛ با معتمد، ترمینال، فایل‌های سرور و اسرار هم به آن می‌رسد.": "This free service may store requests; as trusted, it also reaches the terminal, server files and secrets.",
-  "نشست وب Xiaomi MiMo به‌طور پیش‌فرض در حالت ایزوله (بدون دسترسی به شل و اسرار سرور) اجرا می‌شود.": "The Xiaomi MiMo web session runs in isolated mode by default (no access to the shell or server secrets)."
+  "نشست وب Xiaomi MiMo به‌طور پیش‌فرض در حالت ایزوله (بدون دسترسی به شل و اسرار سرور) اجرا می‌شود.": "The Xiaomi MiMo web session runs in isolated mode by default (no access to the shell or server secrets).",
+  "OpenCode Go (روی موتور Claude Code)": "OpenCode Go (on the Claude Code engine)",
+  "دیپ‌سیک با اشتراک OpenCode Go، از پایانهٔ opencode.ai/inference/go/anthropic روی موتور کامل Claude Code": "DeepSeek on an OpenCode Go subscription, through opencode.ai/inference/go/anthropic on the full Claude Code engine",
+  "دیپ‌سیک روی موتور Claude Code": "DeepSeek on the Claude Code engine"
 }

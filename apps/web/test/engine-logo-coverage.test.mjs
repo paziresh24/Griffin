@@ -62,6 +62,7 @@ test("GET /api/usage rows (logo = the ACP agent, the claude endpoint, no OpenAI 
   assert.equal(engineLogoId({ kind: "openai", logo: null, baseUrl: "https://api.subq.ai/v1" }), null);
   assert.equal(engineIconSrc({ id: "openai-subq", kind: "openai", logo: null, baseUrl: "https://api.subq.ai/v1" }), "/api/engines/openai-subq/icon");
   assert.equal(engineLogoId({ kind: "openai", preset: "opencode-go", baseUrl: "https://opencode.ai/inference/go/v1" }), "opencode");
+  assert.equal(engineLogoId({ kind: "claude", endpoint: "opencode-go" }), "opencode");
   assert.equal(engineLogoId({ kind: "claude", endpoint: "synthetic", logo: "synthetic" }), "synthetic");
   for (const kind of ["claude", "cursor", "opencode", "qoder"]) assert.ok(Object.hasOwn(ENGINE_LOGOS, engineLogoId({ id: kind, kind })), kind);
 });

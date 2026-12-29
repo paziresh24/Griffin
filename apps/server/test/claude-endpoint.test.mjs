@@ -282,3 +282,17 @@ test("Synthetic runs Claude Code on its native Anthropic API with syn: aliases a
   assert.equal(own.CLAUDE_CODE_AUTO_COMPACT_WINDOW, "300000");
   assert.equal(own.CLAUDE_CODE_MAX_CONTEXT_TOKENS, "300000");
 });
+
+test("OpenCode Go runs DeepSeek on Claude Code through its Anthropic route, with the Go key and a 1M window", async () => {
+  const { CLAUDE_ENDPOINTS, endpointEnv, endpointOf, endpointModel, endpointChatBase } = await import("../src/providers/claude-endpoint.mjs");
+  const preset = endpointOf({ endpoint: "opencode-go" });
+  assert.equal(preset.baseUrl, "https://opencode.ai/inference/go/anthropic");
+  assert.ok(CLAUDE_ENDPOINTS.some((e) => e.id === "opencode-go" && e.keyFile === "opencode-go.api-key"));
+  assert.equal(endpointModel(preset, "opus"), "deepseek-v4.1-flash");
+  // Helper calls never go to …/go/v1 without the session header it asks for.
+  assert.equal(endpointChatBase("opencode-go"), null);
+  const env = endpointEnv(preset, "KEY", "deepseek-v4.1-flash", {});
+  assert.equal(env.ANTHROPIC_BASE_URL, "https://opencode.ai/inference/go/anthropic");
+  assert.equal(env.ANTHROPIC_DEFAULT_HAIKU_MODEL, "deepseek-v4.1-flash");
+  assert.equal(env.CLAUDE_CODE_AUTO_COMPACT_WINDOW, "1000000");
+});
