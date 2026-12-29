@@ -177,7 +177,7 @@ export function createExtensions({ dataDir, version, builtins = () => [], git = 
    * Install from {url, sha} (a git checkout at that commit) or {path} (developer mode: a copy of a
    * folder on this server). An installed id is replaced only with replace: true.
    */
-  function install({ url, sha, path: from, replace = false } = {}) {
+  function install({ url, sha, subdir = "", path: from, replace = false } = {}) {
     fs.mkdirSync(installedDir, { recursive: true });
     const staging = fs.mkdtempSync(path.join(root, ".staging-"));
     try {
@@ -186,16 +186,19 @@ export function createExtensions({ dataDir, version, builtins = () => [], git = 
         if (!fs.statSync(src).isDirectory()) throw Object.assign(new Error("path is not a folder"), { code: "invalid" });
         fs.cpSync(src, staging, { recursive: true, filter: (p) => path.basename(p) !== ".git" });
       } else fetchGit(url, sha, staging);
-      const ext = parseExtension(staging, path.basename(String(from || url || "")).replace(/\.git$/, ""));
+      // A plugin in a folder of a repo (a marketplace's git-subdir or "./plugins/x" entry).
+      const top = subdir ? inside(staging, String(subdir).replace(/^\.\//, "")) : staging;
+      if (!top || !fs.existsSync(top) || !fs.statSync(top).isDirectory()) throw Object.assign(new Error(`no folder «${subdir}» in that commit`), { code: "invalid" });
+      const ext = parseExtension(top, path.basename(subdir ? top : String(from || url || "")).replace(/\.git$/, ""));
       if (!compatible(ext.engines.griffin, version)) throw Object.assign(new Error(`needs Griffin ${ext.engines.griffin}; this one is ${version}`), { code: "invalid" });
       const target = path.join(installedDir, ext.id);
       if (fs.existsSync(target)) {
         if (!replace) throw Object.assign(new Error(`«${ext.id}» is already installed`), { code: "exists" });
         fs.rmSync(target, { recursive: true, force: true });
       }
-      fs.renameSync(staging, target);
+      fs.renameSync(top, target);
       const state = readState();
-      state[ext.id] = { enabled: state[ext.id]?.enabled ?? true, source: from ? { path: String(from), dev: true } : { url, sha }, at: new Date().toISOString() };
+      state[ext.id] = { enabled: state[ext.id]?.enabled ?? true, source: from ? { path: String(from), dev: true } : { url, sha, ...(subdir ? { subdir: String(subdir) } : {}) }, at: new Date().toISOString() };
       writeState(state);
       return installed().find((e) => e.id === ext.id);
     } finally {
