@@ -56,6 +56,7 @@ export function createStoreClient({ url, secrets, extensions, installName = () =
     },
     catalog: (query = "") => asInstall(`/api/catalog${query ? `?q=${encodeURIComponent(query)}` : ""}`),
     get: (id, link = "") => asInstall(`/api/extensions/${encodeURIComponent(id)}${q(link)}`),
+    byLink: (token) => asInstall(`/api/link/${encodeURIComponent(token)}`),
     mine: () => asInstall("/api/mine"),
     submit: ({ url: repo, sha, subdir = "", visibility = "private" }) => asInstall("/api/submissions", { method: "POST", body: { url: repo, sha, subdir, visibility } }),
     /** Install (or update to) the latest approved version: the commit the store admin approved. */

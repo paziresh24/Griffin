@@ -6837,6 +6837,7 @@ const app = createApp({
     });
     api.get("/api/store/catalog", (c) => storeReply(c, () => storeClient.catalog(c.req.query("q") || "")));
     api.get("/api/store/mine", (c) => storeReply(c, () => storeClient.mine()));
+    api.get("/api/store/link/:token", (c) => storeReply(c, () => storeClient.byLink(c.req.param("token"))));
     api.get("/api/store/extensions/:id", (c) => storeReply(c, () => storeClient.get(c.req.param("id"), c.req.query("link") || "")));
     api.post("/api/store/extensions/:id/install", (c) =>
       storeReply(c, async () => {
