@@ -13,7 +13,6 @@
   "بازبینی": "Review",
   "افزونه‌ها": "Extensions",
   "هنوز به استوری وصل نیست": "Not connected to a store yet",
-  "آدرس استور را در تنظیم STORE_URL بگذارید؛ این نصب خودش در آن ثبت‌نام می‌کند.": "Set the store's address in STORE_URL; this install signs up on its own.",
   "هنوز روی این نصب اجرا نمی‌شود": "Does not run on this install yet",
   "به‌زودی": "soon",
   "جستجوی افزونه": "Search extensions",
@@ -70,5 +69,6 @@
   "رد کن": "Reject",
   "بخش‌های گریفین و استور افزونه‌ها: روشن و خاموش کردن، نصب از استور، انتشار افزونهٔ خودتان و تنظیمات هر کدام.": "Griffin's parts and the extension store: switching on and off, installing from the store, publishing your own, and each one's settings.",
   "کد لینک افزونه": "Extension link code",
-  "در حال دریافت از ریپوی افزونه؛ چند ثانیه طول می‌کشد…": "Fetching from the extension's repository; this takes a few seconds…"
+  "در حال دریافت از ریپوی افزونه؛ چند ثانیه طول می‌کشد…": "Fetching from the extension's repository; this takes a few seconds…",
+  "آدرس استور را در تنظیمات ← پیکربندی، کلید STORE_URL بگذارید؛ این نصب خودش در آن ثبت‌نام می‌کند.": "Set the store's address in Settings → Configuration, key STORE_URL; this install signs up on its own."
 }

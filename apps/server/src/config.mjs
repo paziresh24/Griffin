@@ -14,6 +14,7 @@ export const CONFIG_SCHEMA = [
   { key: "INSTALL_MODE", label: "حالت نصب: personal = غیرمتمرکز، هر نفر گریفین خودش را دارد و همکاران از راه شبکهٔ ایجنت‌ها و پیام‌رسان به او می‌رسند (پیش‌فرض)؛ central = متمرکز، یک گریفین برای چند نفر که هر کدام دستیار خودش را دارد. هیچ‌کدام شبکهٔ ایجنت‌ها یا ابزاری را خاموش نمی‌کند", options: ["personal", "central"], live: true },
   { key: "REQUIRE_2FA", label: "اجبار ورود دومرحله‌ای: off = اختیاری (پیش‌فرض، به همه پیشنهاد می‌شود)؛ owner = فقط مالک؛ members = همهٔ اعضا؛ all = مالک و همهٔ اعضا. تا کسی که اجباری است راه‌اندازی نکرده، صفحه‌اش فقط راه‌اندازی ورود دومرحله‌ای را باز می‌کند؛ برای عضو، پس‌کی هم کافی است", options: ["off", "owner", "members", "all"], live: true },
   { key: "PUBLIC_URL", label: "آدرس عمومی (لینک‌های نمودار/فایل در پیام‌رسان‌ها)", live: false },
+  { key: "STORE_URL", label: "آدرس استور افزونه‌ها (مثلاً https://store.example.com)؛ خالی = این نصب به هیچ استوری وصل نیست" },
   { key: "OPS_MODE", label: "اتاق عملیات هشدارها", options: ["off", "record", "critical", "shadow"], live: false },
   { key: "WORKTREE_LINK", label: "فایل‌های ignore‌شدهٔ ریپو (مثل .env یا app.db) که در worktree هر گفتگوی تازه به‌صورت لینک از پوشهٔ اصلی ریپو آورده شوند؛ با ویرگول. ریپو هم می‌تواند فایل .worktreeinclude داشته باشد. فقط فایل‌هایی که git نادیده می‌گیرد", live: true },
   { key: "SELF_HEAL", label: "تعمیر خودکار هر ۱۵ دقیقه (پیش‌فرض روشن)", options: ["on", "off"], live: false },
