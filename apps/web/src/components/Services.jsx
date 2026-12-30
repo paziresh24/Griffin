@@ -145,7 +145,7 @@ function SecretLine({ secret, editing, onEdit, onCancel, onSaved }) {
           </p>
         </div>
         {!editing ? (
-          <Button size="sm" variant={set || secret.optional ? "secondary" : "primary"} onClick={onEdit}>{set ? t("تغییر") : t("وصل کردن")}</Button>
+          <Button size="sm" variant={set || secret.optional ? "secondary" : "primary"} onClick={onEdit}>{set ? t("تغییر") : t("وصل کن")}</Button>
         ) : null}
       </div>
       {editing ? (
