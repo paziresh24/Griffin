@@ -138,7 +138,7 @@ import { businessDocsConfig, businessDocsFeature } from "./business-docs.mjs";
 import { createPeerAuth, isPeerCaller, PEER_CONNECTION_TOOL, PEER_INVITE_TOOL, peerConnectionTool } from "./peer-auth.mjs";
 import { createPeerTasks } from "./peer-tasks.mjs";
 import { createMcpHandler } from "./mcp.mjs";
-import { brokerRequest, createToolSource } from "./tools.mjs";
+import { brokerRequest, createToolSource, SERVICES_OFF } from "./tools.mjs";
 import { DEFAULT_AGENT } from "./agents/registry.mjs";
 import { seedPackAgents } from "./agents/import.mjs";
 import { griffinStatePaths } from "./providers/state-guard.mjs";
@@ -448,10 +448,28 @@ const modules = await createModuleHost({
 // Extensions (docs/plugins.md): Claude Code plugin folders read natively. The modules and the bundled
 // skills are listed with them as built-in extensions; their files stay where they are.
 const SERVER_VERSION = JSON.parse(fs.readFileSync(new URL("../package.json", import.meta.url), "utf8")).version;
+// The broker's services (GitLab, Kubernetes, Arvan, NSIN, …) are built-in extensions too: the last list
+// the broker gave (toolSource.serviceList), each with its connection; one the site has no config for is
+// not shown. Switching one off is per install (SERVICES_OFF); its tools then leave every chat.
+let brokerServices = [];
+const serviceExtension = (s) => ({
+  id: `broker:${s.id}`,
+  name: s.name,
+  kind: "service",
+  service: s.id,
+  status: s.status,
+  secrets: s.secrets,
+  targets: s.targets,
+  tools: s.tools,
+  checkable: s.checkable,
+  ...(s.error ? { error: s.error } : {}),
+  enabled: !(store.getKv(SERVICES_OFF) || []).includes(s.id),
+});
 const extensions = createExtensions({
   dataDir: DATA,
   version: SERVER_VERSION,
   builtins: () => [
+    ...brokerServices.filter((s) => s.status !== "unconfigured" && s.id !== "other").map(serviceExtension),
     ...modules.list().map((m) => ({ id: m.id, name: m.title, description: m.description, version: m.version, kind: "module" })),
     { id: "griffin-skills", name: "Skillهای همراه گریفین", kind: "skills", skills: listSkills({ userDir: null }).map((s) => ({ name: s.name })) }, // i18n-ignore: product name
   ],
@@ -6804,7 +6822,21 @@ const app = createApp({
     // Extensions (docs/plugins.md): the owner installs from a git address at a pinned commit, or (developer
     // mode) from a folder on this server; nothing in one runs on install.
     const extView = ({ dir: _dir, skills = [], commands = [], ...e }) => ({ ...e, skills: skills.map((s) => s.name), commands: commands.map((x) => x.name) });
-    api.get("/api/extensions", (c) => mcpReply(c, () => ({ version: SERVER_VERSION, extensions: extensions.list().map(extView) })));
+    api.get("/api/extensions", async (c) => {
+      brokerServices = await toolSource.serviceList({ fresh: c.req.query("fresh") === "1" });
+      return mcpReply(c, () => ({ version: SERVER_VERSION, extensions: extensions.list().map(extView) }));
+    });
+    // A broker service's read-only check (each cluster's /version, gitlab_version, arvan_domains, …).
+    api.post("/api/extensions/:id/check", async (c) => {
+      const id = c.req.param("id");
+      if (!id.startsWith("broker:")) return c.json({ error: "only a service has a connection check" }, 400);
+      try {
+        const r = await brokerRequest(toolSource.socketPath, "POST", "/connections/check", { id: id.slice("broker:".length) }, 30_000);
+        return c.json(r.body, r.status < 500 ? r.status : 502);
+      } catch (error) {
+        return c.json({ ok: false, error: error.message }, 502);
+      }
+    });
     api.post("/api/extensions", async (c) => {
       const body = await c.req.json().catch(() => ({}));
       try {
@@ -6817,6 +6849,16 @@ const app = createApp({
     });
     api.patch("/api/extensions/:id", async (c) => {
       const body = await c.req.json().catch(() => ({}));
+      if (c.req.param("id").startsWith("broker:")) {
+        const svc = c.req.param("id").slice("broker:".length);
+        if (!brokerServices.some((s) => s.id === svc)) return c.json({ error: "not found" }, 404);
+        const off = new Set(store.getKv(SERVICES_OFF) || []);
+        if (body.enabled === false) off.add(svc);
+        else off.delete(svc);
+        store.setKv(SERVICES_OFF, [...off]);
+        store.bus.emit("chats", { type: "extensions" });
+        return c.json({ extension: serviceExtension(brokerServices.find((s) => s.id === svc)) });
+      }
       const ext = extensions.setEnabled(c.req.param("id"), body.enabled !== false);
       if (!ext) return c.json({ error: "not found" }, 404);
       store.bus.emit("chats", { type: "extensions" });
@@ -7035,13 +7077,6 @@ const app = createApp({
     });
     // Doctor (self-check / self-repair), capability checklist, and the setup wizard (apps/web Setup.jsx).
     api.get("/api/capabilities", async (c) => c.json(await getCapabilities()));
-    // Connections (the broker's: each cluster, SSH host and API with its state; never a credential).
-    const fromBroker = (c, method, urlPath, body) =>
-      brokerRequest(toolSource.socketPath, method, urlPath, body, 30_000)
-        .then((r) => c.json(r.body, r.status < 500 ? r.status : 502))
-        .catch((error) => c.json({ ok: false, error: error.message }, 502));
-    api.get("/api/connections", (c) => fromBroker(c, "GET", "/connections"));
-    api.post("/api/connections/:id/check", (c) => fromBroker(c, "POST", "/connections/check", { id: c.req.param("id") }));
     api.get("/api/doctor", async (c) => c.json(await doctor.report()));
     // Where the server's time goes (stall.mjs): the last stalls of the loop and a CPU profile of ?ms.
     api.get("/api/doctor/profile", async (c) => {
@@ -7140,7 +7175,7 @@ const app = createApp({
       syncBrokerSecret: async (name, value) => {
         const listed = await brokerRequest(toolSource.socketPath, "GET", "/secrets", undefined, 10_000);
         if (listed.status !== 200 || listed.body?.backend !== "broker") return;
-        await brokerRequest(toolSource.socketPath, "PUT", `/secrets/${encodeURIComponent(name)}`, { value }, 10_000);
+        await brokerRequest(toolSource.socketPath, "PUT", "/secrets", { name, value }, 10_000);
       },
       hasBrokerSecret: async (name) => {
         const listed = await brokerRequest(toolSource.socketPath, "GET", "/secrets", undefined, 10_000);

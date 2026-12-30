@@ -103,3 +103,25 @@ test("brokerRequest delivers a DELETE body intact (explicit content-length)", as
     server.close();
   }
 });
+
+test("a chat gets no tool of a service that is switched off or not ready; with no service list, nothing is held back", async () => {
+  const defs = ["arvan_domains", "nsin_domains", "gitlab_version", "dns_lookup", "acme_query"].map((name) => ({ name, description: name, inputSchema: { type: "object" } }));
+  let services = [
+    { id: "arvan", status: "ready", tools: ["arvan_domains"] },
+    { id: "nsin", status: "missing", tools: ["nsin_domains"] },
+    { id: "gitlab", status: "ready", tools: ["gitlab_version"] },
+    { id: "network", status: "error", tools: ["dns_lookup"] },
+    { id: "other", status: "ready", tools: ["acme_query"] },
+  ];
+  const kv = new Map();
+  const store = { getKv: (k) => kv.get(k), setKv: (k, v) => kv.set(k, v) };
+  const request = async (_socket, method, url) => (url === "/tools" ? { status: 200, body: defs } : url === "/connections" ? { status: 200, body: { ok: true, services } } : { status: 404, body: {} });
+  const { SERVICES_OFF } = await import("../src/tools.mjs");
+  const source = createToolSource({ socketPath: "/x", exists: () => true, request, store });
+  assert.deepEqual(Object.keys(await source.customTools("c")).sort(), ["acme_query", "arvan_domains", "dns_lookup", "gitlab_version"], "NSIN has no key: its tools stay back; network is in error but keeps its tools");
+  kv.set(SERVICES_OFF, ["gitlab"]);
+  assert.ok(!Object.keys(await source.customTools("c")).includes("gitlab_version"), "switched off: gone from chats");
+  const bare = createToolSource({ socketPath: "/x", exists: () => true, request: async (_s, _m, url) => (url === "/tools" ? { status: 200, body: defs } : { status: 404, body: {} }), store: null });
+  assert.equal(Object.keys(await bare.customTools("c")).length, defs.length, "an older broker without /connections: all tools, as before");
+  services = [];
+});

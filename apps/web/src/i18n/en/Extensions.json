@@ -72,5 +72,9 @@
   "در حال دریافت از ریپوی افزونه؛ چند ثانیه طول می‌کشد…": "Fetching from the extension's repository; this takes a few seconds…",
   "آدرس استور را در تنظیمات ← پیکربندی، کلید STORE_URL بگذارید؛ این نصب خودش در آن ثبت‌نام می‌کند.": "Set the store's address in Settings → Configuration, key STORE_URL; this install signs up on its own.",
   "آدرس استور افزونه‌ها": "Extension store address",
-  "استوری که «افزونه‌ها» از آن نصب و به آن منتشر می‌کند. خالی: به هیچ استوری وصل نیست.": "The store Extensions installs from and publishes to. Empty: no store."
+  "استوری که «افزونه‌ها» از آن نصب و به آن منتشر می‌کند. خالی: به هیچ استوری وصل نیست.": "The store Extensions installs from and publishes to. Empty: no store.",
+  "افزونه‌های من": "My extensions",
+  "سرویس‌های این نصب": "This install's services",
+  "هر سرویسی که دستیار به آن وصل می‌شود، با کلیدی که لازم دارد. خاموش کنید تا ابزارهایش از همهٔ گفتگوها برداشته شود.": "Every service the assistant connects to, with the key it needs. Switch one off to take its tools out of every chat.",
+  "نصب‌شده از استور": "Installed from the store"
 }
