@@ -74,7 +74,7 @@ const TOOLS = {
   artifact: { icon: AppWindow, label: t("آرتیفکت"), subtitle: (a) => a.title || a.id },
   // preview_start draws its own card (PreviewCard); the rest are plain rows.
   preview_start: { icon: AppWindow, label: t("پیش‌نمایش اپ"), subtitle: (a) => a.title || a.command, open: true },
-  preview_restart: { icon: AppWindow, label: t("اجرای دوبارهٔ پیش‌نمایش"), subtitle: (a) => a.id },
+  preview_restart: { icon: AppWindow, label: t("اجرای دوبارهٔ پیش‌نمایش"), subtitle: (a) => a.id, open: true },
   preview_stop: { icon: AppWindow, label: t("توقف پیش‌نمایش"), subtitle: (a) => a.id },
   preview_list: { icon: AppWindow, label: t("پیش‌نمایش‌های این گفتگو") },
   preview_logs: { icon: ScrollText, label: t("لاگ پیش‌نمایش"), subtitle: (a) => a.id },
@@ -445,7 +445,7 @@ export function ToolCard(props) {
   if (props.toolName === "visualize") return <ChartCard {...props} />;
   // A settings card the owner applies with their own click (settings-suggest.mjs); the agent changed nothing.
   if (props.toolName === "settings_suggest") return <SettingsSuggestCard {...props} />;
-  if (props.toolName === "preview_start") return <PreviewCard {...props} />;
+  if (props.toolName === "preview_start" || props.toolName === "preview_restart") return <PreviewCard {...props} />;
   if (props.toolName === "artifact" && !props.isError && !props.result?.cancelled) return <Suspense fallback={<GenericToolCard {...props} />}><ArtifactCard {...props} /></Suspense>;
   if (props.toolName === "ask_agent") return <PeerCard {...props} />;
   // Cursor's `task` and Claude Code's `Agent` (older `Task`): a sub-agent with its own subchat.

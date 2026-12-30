@@ -71,7 +71,9 @@ const DRAWN_PARTS = new Set(["text", "reasoning", "tool"]);
 // A browser screenshot is the result to look at when the run ends with it, and one step among many while the
 // agent is still clicking around (a design check takes dozens): it never marks where the work ends, so the
 // ones taken after the last real step land in the answer and the earlier ones stay folded (owner 2026-12-28).
-const TAIL_RESULT_TOOLS = new Set(["browser_screenshot"]);
+// A preview the same way: the app the run ends with is its result («کجا ببینمش؟» with the card folded away,
+// 2026-12-30), the ones started along the way stay in the log (and in the artifacts panel).
+const TAIL_RESULT_TOOLS = new Set(["browser_screenshot", "preview_start", "preview_restart"]);
 const tailResult = (part) => part?.type === "tool" && TAIL_RESULT_TOOLS.has(part.name);
 
 export function splitRun(parts) {

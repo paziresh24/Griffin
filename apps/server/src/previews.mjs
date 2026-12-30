@@ -625,7 +625,7 @@ exit 0
               ...agentView(rec),
               ...(outcome === "slow" ? { note: `the port did not open in ${args?.waitSec || 25}s; the app may still be starting — look at preview_logs` } : {}),
               log: lastLines(logTail, 12),
-              shown: "the owner sees it in the card under this call",
+              shown: "a card: under your answer when the preview is your last step, otherwise inside the folded work steps; always listed in the chat's artifacts panel. Tell the owner where, as it is",
             });
           } catch (error) {
             return text({ error: error.message }, true);
@@ -638,7 +638,7 @@ exit 0
         async execute(args) {
           try {
             const { rec, outcome, logTail } = await restart(owned(args?.id).id);
-            return text({ ...agentView(rec), outcome, log: lastLines(logTail, 12) }, outcome === "dead");
+            return text({ ...agentView(rec), outcome, log: lastLines(logTail, 12), shown: "a card: under your answer when the preview is your last step, otherwise inside the folded work steps; always listed in the chat's artifacts panel. Tell the owner where, as it is", }, outcome === "dead");
           } catch (error) {
             return text({ error: error.message }, true);
           }
