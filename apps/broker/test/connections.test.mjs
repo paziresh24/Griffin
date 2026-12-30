@@ -47,6 +47,15 @@ test("an install's own names for the cluster token and SSH key, and its own serv
   assert.equal(deriveServices({ site, items: [], toolNames: ["ssh_exec"] }).find((s) => s.id === "ssh").secrets[0].item, SSH_KEY_ITEM);
 });
 
+test("a vault that cannot list its keys makes a keyed service an error, not missing", () => {
+  const svc = (listError) => deriveServices({ site: {}, items: [], toolNames: ["arvan_domains", "dns_lookup"], listError }).find((s) => s.id === "arvan");
+  assert.equal(svc(null).status, "missing");
+  const failed = svc("http_403");
+  assert.equal(failed.status, "error");
+  assert.match(failed.error, /http_403/);
+  assert.equal(deriveServices({ site: {}, items: [], toolNames: ["dns_lookup"], listError: "x" }).find((s) => s.id === "network").status, "ready", "a keyless service is not touched");
+});
+
 test("Infisical's own login state wins over its item: an auth error is an error", () => {
   const items = [{ name: "infisical__universal-auth", source: "broker" }];
   const bad = deriveServices({ site: {}, items, toolNames, infisical: { connected: false, error: "401 invalid client secret" } });

@@ -41,8 +41,10 @@ const matches = (prefixes) => (name) => prefixes.some((p) => name.startsWith(p))
  * @param debugHosts the shell hosts debug_exec reaches (sandbox included)
  * @param kubeItem / sshItem  the install's names for the cluster token and the SSH key
  * @param extra      more catalogue entries (an install's own services)
+ * @param listError  why the vault could not list its items: a key not seen then may still be there, so
+ *                   the service is "error" (its tools stay) rather than "missing" (its tools are held back)
  */
-export function deriveServices({ site = {}, items = [], infisical = null, toolNames = [], debugHosts = {}, kubeItem = "kube__token", sshItem = site.ssh?.keySlug || SSH_KEY_ITEM, extra = [] }) {
+export function deriveServices({ site = {}, items = [], infisical = null, toolNames = [], debugHosts = {}, kubeItem = "kube__token", sshItem = site.ssh?.keySlug || SSH_KEY_ITEM, extra = [], listError = null }) {
   const rename = { kube__token: kubeItem, [SSH_KEY_ITEM]: sshItem };
   const targets = {
     kubernetes: Object.entries(site.clusters || {}).map(([name, c]) => (c?.api ? `${name} ${c.api}` : name)),
@@ -61,6 +63,10 @@ export function deriveServices({ site = {}, items = [], infisical = null, toolNa
     });
     let status = !tools.length ? "unconfigured" : secrets.some((s) => !s.optional && !s.source) ? "missing" : "ready";
     let error = null;
+    if (status === "missing" && listError) {
+      status = "error";
+      error = `cannot list the vault's keys: ${String(listError).slice(0, 240)}`;
+    }
     if (svc.id === "infisical" && status === "ready" && infisical && !infisical.connected && infisical.error) {
       status = "error";
       error = String(infisical.error).slice(0, 300);

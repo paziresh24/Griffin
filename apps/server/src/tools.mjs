@@ -82,11 +82,12 @@ export function createToolSource({ socketPath, refreshMs = 5 * 60_000, request =
     }
     return services.list || [];
   }
-  /** Tools a chat does not get: those of a service the owner switched off, or one not ready (no credential). */
+  /** Tools a chat does not get: those of a service the owner switched off, or one whose key is not set.
+   *  A service in "error" keeps its tools: a failed check or an unreadable key list is not proof it cannot work. */
   function heldBack(list) {
     const off = new Set(store?.getKv?.(SERVICES_OFF) || []);
     const held = new Set();
-    for (const s of list) if (off.has(s.id) || (s.status !== "ready" && s.id !== "other")) for (const name of s.tools || []) held.add(name);
+    for (const s of list) if (off.has(s.id) || s.status === "missing" || s.status === "unconfigured") for (const name of s.tools || []) held.add(name);
     return held;
   }
 

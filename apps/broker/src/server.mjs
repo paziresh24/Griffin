@@ -165,8 +165,8 @@ if (import.meta.url === `file://${process.argv[1]}`) {
     tools: allTools,
     site: { ...site, clusters },
     list: async () => {
-      const listed = await vault.list().catch(() => ({ items: [] }));
-      return deriveServices({ site: { ...site, clusters }, items: listed.items || [], infisical: listed.infisical || null, toolNames: Object.keys(onlyTools(allTools, brokerTools)), debugHosts });
+      const listed = await vault.list().catch((error) => ({ items: [], error: error.message }));
+      return deriveServices({ site: { ...site, clusters }, items: listed.items || [], infisical: listed.infisical || null, toolNames: Object.keys(onlyTools(allTools, brokerTools)), debugHosts, listError: listed.error || null });
     },
   });
   Object.assign(allTools, connections.tools);
