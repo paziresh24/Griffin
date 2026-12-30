@@ -4377,6 +4377,8 @@ const runner = createRunner({
       ...(onHost ? { onHost: true } : {}),
       // Per-run, never cached on the account. Only tools already filtered by Griffin may run.
       griffinToolsOnly: sharedTools,
+      // The chat's own worktree, with file access: Codex's sandbox may be workspace-write there (codex-cli.mjs).
+      ownWorktree: Boolean(repoContext?.dir && fileAccess),
       claudeCode: usingClaudeCode,
       runSecurityProfile,
       // Commits from the owner's chats carry his own GitLab identity, whatever a repo's local config

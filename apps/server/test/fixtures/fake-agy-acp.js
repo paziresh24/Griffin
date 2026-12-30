@@ -66,6 +66,11 @@ let sessions = 0;
           upd(sid, { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "\n⚠ failed to construct executor: plan model not specified; you must specify a valid model\n" } });
           return ok({ stopReason: "end_turn" });
         }
+        if (process.env.FAKE_CONTENT_BLOCKED) {
+          upd(sid, { sessionUpdate: "agent_thought_chunk", content: { type: "text", text: "Planning the answer." } });
+          upd(sid, { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "\n⚠ agent executor error: generating and executing: A response attempt was blocked by content safety filters\nOutput retries exhausted after 4 attempts\n" } });
+          return ok({ stopReason: "end_turn" });
+        }
         if (process.env.FAKE_LICENSE_TEXT) {
           upd(sid, { sessionUpdate: "usage_update", used: 0, size: 1048576 });
           upd(sid, { sessionUpdate: "agent_message_chunk", content: { type: "text", text: `\n⚠ ${licenseError}\n` } });

@@ -810,7 +810,7 @@ export function createAcpProvider(flavor, { id, defaultModel = flavor.defaultMod
             // Said up front, so the agent does not try its own shell, get refused and try again (Kimi: 46/225 refusals).
             const nativeNote = !trusted || nativeAccess === true ? ""
               : nativeAccess === "read" ? "Your own built-in tools may only read in this chat; make no edits and run no commands."
-              : "Your own built-in shell and file tools are turned off in this chat; use only the griffin tools.";
+              : "Your own built-in shell and file tools are turned off in this chat (calling them returns permission denied); use only Griffin's MCP tools (repo_list, repo_read, repo_search, repo_edit, repo_write, repo_git, tool_search/tool_call, debug_exec).";
             const rules = [options.rules ? String(options.rules).trim() : "", nativeNote].filter(Boolean).join("\n\n");
             const meta = rules && flavor.sessionMeta ? flavor.sessionMeta(rules, c.agentInfo) : null;
             const bindNative = (sid) => {
@@ -1085,6 +1085,8 @@ export function createAcpProvider(flavor, { id, defaultModel = flavor.defaultMod
             const sessionGone = sessionId && /^session not found(?:\s*:|\s*$)/i.test(msg.trim());
             const code = error?.code || (sessionGone ? "agent_not_found"
               : flavor.licenseText?.test(msg) ? "license_required"
+              // A content filter's refusal of this request («… retries exhausted») is no spent plan (agy-acp.mjs).
+              : flavor.blockedText?.test(msg) ? "content_blocked"
               : limitText.test(msg) ? "plan_limit"
               : authText.test(msg) ? "auth" : null);
             const resetsAt = code === "plan_limit" ? (error?.resetsAt || resetFromText(msg)) : null;

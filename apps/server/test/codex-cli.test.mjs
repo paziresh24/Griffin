@@ -167,6 +167,20 @@ describe("codex-cli provider", () => {
     }
   });
 
+  let sbCase = 0;
+  it("Griffin-tools-only Codex writes in a trusted chat's own worktree; plan mode, no worktree or isolation stay read-only", async () => {
+    const run = async ({ expect, profile, options, mode, raw = false }) => {
+      const p = createCodexCliProvider({ id: idOf(`openai-sb-${++sbCase}`), dataDir, ...(profile ? { securityProfile: profile } : {}), spawnImpl: spawnWith({ FAKE_EXPECT_SANDBOX: expect }), env });
+      const res = await (await p.create({ cwd: dataDir, customTools: tools, griffinToolsOnly: true, ...options }).send("hello", mode ? { mode } : {})).wait();
+      return raw ? res : res.status;
+    };
+    assert.equal(await run({ expect: "workspace-write", options: { ownWorktree: true } }), "finished");
+    assert.equal(await run({ expect: "read-only", options: { ownWorktree: true }, mode: "plan" }), "finished");
+    assert.equal(await run({ expect: "read-only", options: {} }), "finished");
+    const iso = await run({ expect: "read-only", options: { ownWorktree: true }, profile: SECURITY_ISOLATED, raw: true });
+    assert.equal(iso.status, "finished", JSON.stringify(iso.error));
+  });
+
   it("an isolated profile gets a read-only sandbox", async () => {
     const p = createCodexCliProvider({ id: idOf("openai-t4"), dataDir, securityProfile: SECURITY_ISOLATED, spawnImpl, env });
     assert.equal(p.securityProfile, SECURITY_ISOLATED);
