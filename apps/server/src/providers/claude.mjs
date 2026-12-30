@@ -12,6 +12,7 @@ import { NO_FILE_TOOLS, fileGuard, fileGuardHooks } from "./file-scope.mjs";
 import { stateGuard, denyOutput, instructionGuardOptions } from "./state-guard.mjs";
 import { planModeRefusal } from "./plan-mode-guard.mjs";
 import { gitIdentityRefusal } from "./git-identity-guard.mjs";
+import { secretWriteRefusal } from "./secret-write-guard.mjs";
 import { peerBridgeRefusal } from "./peer-bridge-guard.mjs";
 import { RTK_NOTE, rtkEnabled, rtkFor, withRtk, withRtkPath } from "./rtk.mjs";
 import { hostConfigDir, hostSpawner, hostTarget } from "./host-spawn.mjs";
@@ -1589,8 +1590,12 @@ export function makeAgent(sessionId, options, { apiKey, defaultModel, lastLimits
       const rtk = rtkBase && { ...rtkBase, cwd: options.cwd, configDirs: [mainConfigDir()], active: () => rtkEnabled() && ["agent", "auto"].includes(liveMode) };
       const rtked = withRtk(guarded, rtk);
       const bridged = full && genv("PEER_BRIDGE_GUARD", "on") !== "off" ? { ...(rtked || {}), PreToolUse: [...(rtked?.PreToolUse || []), { matcher: "mcp__.*", ...bridgeHook }] } : rtked;
+      // Every chat with file tools: no key into a skill, note or instruction file later chats read
+      // (secret-write-guard.mjs). A chain with no guard hooks has no built-in file tools to write with.
+      const secretHook = { matcher: "Write|Edit|MultiEdit|NotebookEdit", hooks: [async (input) => ((why) => (why ? denyOutput(why) : {}))(secretWriteRefusal(input?.tool_name, input?.tool_input || {}))] };
+      const kept2 = bridged ? { ...bridged, PreToolUse: [...(bridged.PreToolUse || []), secretHook] } : bridged;
       // Every chat, guarded or not: the Persian note rides on each user turn (no tool is gated by it).
-      const prompted = { ...(bridged || {}), UserPromptSubmit: [...(guarded?.UserPromptSubmit || []), languageHook] };
+      const prompted = { ...(kept2 || {}), UserPromptSubmit: [...(guarded?.UserPromptSubmit || []), languageHook] };
       // A subagent's prompt is Claude Code's generic one: give it the capability map and the rules
       // that bind every agent here (capability-map.mjs subagentBrief, built per run in index.mjs).
       const hooks = options.subagentContext ? { ...prompted, SubagentStart: [...(prompted.SubagentStart || []), subagentHook(options.subagentContext)] } : prompted;

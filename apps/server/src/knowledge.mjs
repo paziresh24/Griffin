@@ -1,3 +1,4 @@
+import { holdsSecret } from "./providers/secret-write-guard.mjs";
 import fs from "node:fs";
 import path from "node:path";
 import { spawn, spawnSync } from "node:child_process";
@@ -214,8 +215,9 @@ export function createKnowledge({
   }
 
   function scan(body) {
-    if (SECRET_RE.test(body)) {
-      return "body looks like it contains a secret/token/JWT — refused";
+    // Also a key already seen in a tool result (redact.mjs), whatever its shape: access lives in a connection.
+    if (SECRET_RE.test(body) || holdsSecret(body)) {
+      return "body looks like it contains a secret/token/JWT — refused. Access lives in a connection: keep the key on its service (Settings → Extensions) and write only its name in the note.";
     }
     return null;
   }

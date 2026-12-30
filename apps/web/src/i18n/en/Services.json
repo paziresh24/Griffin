@@ -55,5 +55,9 @@
   "نام کلید": "Key name",
   "مسیر": "Path",
   "محیط": "Environment",
-  "فیلد": "Field"
+  "فیلد": "Field",
+  "آخرین استفاده {ago} با {tool}؛ {n} بار در هفتهٔ گذشته": "Last used {ago} by {tool}; {n} times in the past week",
+  "گزارش استفاده": "Usage log",
+  "موفق": "Succeeded",
+  "ناموفق": "Failed"
 }

@@ -7,6 +7,7 @@ import { fileGuard } from "./file-scope.mjs";
 import { tr } from "../i18n.mjs";
 import { gitIdentityRefusal } from "./git-identity-guard.mjs";
 import { planModeRefusal } from "./plan-mode-guard.mjs";
+import { secretWriteRefusal } from "./secret-write-guard.mjs";
 import { instructionGuardOptions, stateGuard } from "./state-guard.mjs";
 import { engineEnv } from "./isolation.mjs";
 
@@ -263,6 +264,8 @@ export function createLocalTools({
     }
     const gitRefusal = gitIdentityRefusal(name, input);
     if (gitRefusal) return gitRefusal;
+    const secretRefusal = secretWriteRefusal(name, input);
+    if (secretRefusal) return secretRefusal;
     if (fGuard) {
       const fileRefusal = fGuard(name, input);
       if (fileRefusal) return fileRefusal;
