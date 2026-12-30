@@ -26,7 +26,7 @@ const until = async (check, ms = 2000) => {
   throw new Error("timeout");
 };
 
-function setup({ account = null, burstMs = 0, caughtUp = true, network = null } = {}) {
+function setup({ account = null, burstMs = 0, caughtUp = true, network = null, triage = null } = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "griffin-tg2-"));
   const store = openStore(path.join(dir, "db.sqlite"));
   const sends = [];
@@ -55,7 +55,7 @@ function setup({ account = null, burstMs = 0, caughtUp = true, network = null } 
     picked: (key, id) => picked.push([key, id]),
   };
   const acc = store.createIntegration({ kind: "telegram_account", name: "acc", secret: JSON.stringify({ session: "s", apiId: 1, apiHash: "h" }), settings: {} });
-  const integrations = createIntegrations({ store, runner, asks: null, channelFactories: { telegram_account: account || (() => fake) }, burstMs, network, log: {} });
+  const integrations = createIntegrations({ store, runner, asks: null, channelFactories: { telegram_account: account || (() => fake) }, burstMs, network, triage, log: {} });
   integrations.startAll();
   if (caughtUp) integrations.desk.caughtUp(acc.id); // the real account reports this after its catch-up
   const app = new Hono();
@@ -1636,4 +1636,46 @@ test("a forwarded chat's answer comes back to the mother; «X ربطی نداش�
   } finally {
     cleanup();
   }
+});
+
+test("gate: a GIF alone asks nothing; the small model's SKIP holds chit-chat, ACT and errors run it", async () => {
+  const asked = [];
+  let answer = "SKIP شوخی بین دوستان";
+  const triage = async (prompt) => {
+    asked.push(prompt);
+    if (answer instanceof Error) throw answer;
+    return answer;
+  };
+  const { store, sends, acc, desk, watched, cleanup } = setup({ triage });
+  try {
+    const friend = watched("2001", "دوست");
+    assert.equal(await desk.colleague(acc.id, "2001", { person: friend, text: "[گیف]", messageId: 1 }), "queued");
+    assert.equal(asked.length, 0, "a bare GIF is held like a greeting: no model at all");
+
+    assert.equal(await desk.colleague(acc.id, "2001", { person: friend, text: "خخخ عالی بود دیروز", messageId: 2 }), "triaged");
+    assert.equal(sends.length, 0, "SKIP: the mother chat is not woken");
+    assert.match(asked[0], /خخخ عالی بود دیروز/);
+    assert.equal(store.getKv(`tgstate:${friend.id}`).state, "no_reply");
+
+    answer = "ACT گزارش خطا";
+    assert.equal(await desk.colleague(acc.id, "2001", { person: friend, text: "پایپ‌لاین دیپلوی فیل شده", messageId: 3 }), "run");
+    assert.equal(sends.length, 1);
+
+    answer = new Error("helper down");
+    assert.equal(await desk.colleague(acc.id, "2001", { person: friend, text: "یه سوال داشتم", messageId: 4 }), "run", "no answer = run as before");
+
+    answer = "SKIP";
+    assert.equal(await desk.colleague(acc.id, "2001", { person: friend, text: "گریفین این رو ببین", messageId: 5 }), "run", "a call word never goes through the gate");
+  } finally {
+    cleanup();
+  }
+});
+
+test("gate: triageVerdict reads only a leading SKIP", async () => {
+  const { triageVerdict } = await import("../src/integrations/desk.mjs");
+  assert.equal(triageVerdict("SKIP: سلام و تشکر"), "سلام و تشکر");
+  assert.equal(triageVerdict("**SKIP**"), "گپ");
+  assert.equal(triageVerdict("ACT — question"), null);
+  assert.equal(triageVerdict("I would SKIP this"), null);
+  assert.equal(triageVerdict(""), null);
 });

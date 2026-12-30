@@ -5261,6 +5261,9 @@ const ledgerAndInbox = (chatId = null) => {
 };
 const integrations = createIntegrations({
   inbox,
+  // The Telegram gate (desk.mjs TRIAGE_PROMPT): the small model says ACT or SKIP before a mother-chat turn.
+  // TELEGRAM_TRIAGE=off (live) runs every batch as before.
+  triage: async (prompt) => (genv("TELEGRAM_TRIAGE", "on") === "off" ? "" : helperText(prompt, { task: "title", timeoutMs: 20_000 })),
   // A colleague's agent is reached over the agents' network, not in Telegram (network-first.mjs).
   network,
   // A Bot API mirror for Telegram bots on a host that cannot reach api.telegram.org (bots.mjs).
