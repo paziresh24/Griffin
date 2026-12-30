@@ -1085,6 +1085,8 @@ export function createAcpProvider(flavor, { id, defaultModel = flavor.defaultMod
             const sessionGone = sessionId && /^session not found(?:\s*:|\s*$)/i.test(msg.trim());
             const code = error?.code || (sessionGone ? "agent_not_found"
               : flavor.licenseText?.test(msg) ? "license_required"
+              // A content filter's refusal of this request («… retries exhausted») is no spent plan (agy-acp.mjs).
+              : flavor.blockedText?.test(msg) ? "content_blocked"
               : limitText.test(msg) ? "plan_limit"
               : authText.test(msg) ? "auth" : null);
             const resetsAt = code === "plan_limit" ? (error?.resetsAt || resetFromText(msg)) : null;

@@ -47,6 +47,12 @@ const AGY_AUTH = new RegExp(`authentication required|not signed in|unauthenticat
 const ONLY_TOS_BANNER = /^⚠?\s*This service has been disabled in this account for violation of Terms of Service\.\s*Please submit an appeal to continue using this product\.?$/i;
 // A ⚠ line held after the answer began (acp-core bannerStart) is a quota error only in agy's own words, never a
 // model's «⚠ mind the rate limit» note.
+// Google's content filter refused the model's answer for this request, four times («⚠ agent executor error: …
+// A response attempt was blocked by content safety filters / Output retries exhausted after 4 attempts»). Its
+// «exhausted» read as a spent plan: the account's Claude pool was marked spent for an hour and chats moved away
+// while 91% of it was left (2026-12-30); after a thought the line even ended the turn «finished». The request is
+// the problem, not the account: its own code, no limit mark, no move.
+export const AGY_CONTENT_BLOCKED = /blocked by content safety|content safety filters?/i;
 const AGY_BANNER_LIMIT = /quota reached|RESOURCE_EXHAUSTED|exhausted your|\bresets? (?:in|at|after) \d/i;
 // One model request Google's side dropped («⚠ INVALID_ARGUMENT (code 400): …», 5xx): not the account, not a quota.
 const AGY_UPSTREAM = /^⚠\s*[A-Z][A-Z_]{3,}\s*\(code (?:400|5\d\d)\):/;
@@ -59,6 +65,7 @@ export function agyReplyError(text, { sawThought = false, toolCalls = 0, banner 
   // The vendor sends this exact sentence with an end_turn; a thought before it does not make it an answer
   // (42 ops alarms ended «finished» on it). Longer text quoting it stays a legitimate explanation.
   if (ONLY_TOS_BANNER.test(trimmed.replace(/\s+/g, " "))) return { message: trimmed, code: "auth" };
+  if (trimmed.startsWith("⚠") && trimmed.length <= 500 && AGY_CONTENT_BLOCKED.test(trimmed)) return { message: tr("فیلتر محتوای Google پاسخ این مدل را برای همین درخواست رد کرد؛ این سقف مصرف نیست. دوباره بفرستید یا مدل دیگری را انتخاب کنید."), code: "content_blocked" };
   if (sawThought || toolCalls > 0) return null;
   if (!trimmed || trimmed.length > 500) return null;
   if (AGY_NO_EXECUTOR.test(trimmed)) return { message: tr("Antigravity نتوانست مدل را آماده کند؛ معمولاً یعنی راه اینترنت این حساب قطع است. ({detail})", { detail: trimmed.replace(/^⚠\s*/, "") }), code: ENGINE_UNAVAILABLE };
@@ -173,6 +180,7 @@ export const AGY_FLAVOR = {
   liveModels: true,
   authText: AGY_AUTH,
   licenseText: AGY_LICENSE_TEXT,
+  blockedText: AGY_CONTENT_BLOCKED,
   replyError: agyReplyError,
   // agy prints a quota or account banner as the turn's LAST message chunk, also after thoughts and tools
   // («…answer.\n\n⚠ Third-party quota reached … Resets in 142h6m47s.», owner 2026-12-21): from a line that opens

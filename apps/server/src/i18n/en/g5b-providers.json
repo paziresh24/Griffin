@@ -118,5 +118,6 @@
   "کدکس جواب ورود را نگرفت ({reason})؛ «شروع دوباره» را بزنید.": "Codex did not take the sign-in answer ({reason}); press “Start again”.",
   "ورود کامل نشد ({reason})؛ «شروع دوباره» را بزنید.": "Sign-in did not finish ({reason}); press “Start again”.",
   "اول حساب موتور را وصل کنید.": "Connect the engine account first.",
-  "Antigravity نتوانست مدل را آماده کند؛ معمولاً یعنی راه اینترنت این حساب قطع است. ({detail})": "Antigravity could not set up the model; usually this account's internet route is down. ({detail})"
+  "Antigravity نتوانست مدل را آماده کند؛ معمولاً یعنی راه اینترنت این حساب قطع است. ({detail})": "Antigravity could not set up the model; usually this account's internet route is down. ({detail})",
+  "فیلتر محتوای Google پاسخ این مدل را برای همین درخواست رد کرد؛ این سقف مصرف نیست. دوباره بفرستید یا مدل دیگری را انتخاب کنید.": "Google's content filter refused this model's answer for this request; this is not a usage limit. Send it again or pick another model."
 }

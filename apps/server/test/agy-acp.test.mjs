@@ -164,6 +164,19 @@ describe("agy-acp provider", () => {
     assert.equal(deltas.some((d) => d.type === "text-delta"), false, "the line is not shown as the answer");
   });
 
+  it("a content-filter refusal after a thought is content_blocked: no plan limit, no «finished» with the banner as the answer", async () => {
+    const { agyReplyError } = await import("../src/providers/agy-acp.mjs");
+    const banner = "⚠ agent executor error: generating and executing: A response attempt was blocked by content safety filters\nOutput retries exhausted after 4 attempts";
+    assert.equal(agyReplyError(banner, { sawThought: true }).code, "content_blocked");
+    assert.equal(agyReplyError(banner).code, "content_blocked");
+    const blocked = createAgyAcpProvider({ id: idOf("openai-content-blocked"), dataDir, spawnImpl: spawnWith({ FAKE_SIGNED_IN: "1", FAKE_CONTENT_BLOCKED: "1" }), env });
+    const deltas = [];
+    const res = await (await blocked.create().send("hello", { onDelta: (d) => deltas.push(d.update) })).wait();
+    assert.equal(res.status, "error");
+    assert.equal(res.error.code, "content_blocked");
+    assert.equal(deltas.some((d) => d.type === "text-delta" && /content safety/.test(d.text)), false);
+  });
+
   it("detects ToS-disabled and #3501 license banners emitted as normal text with end_turn, without leaking text-delta", async () => {
     const blockedText = createAgyAcpProvider({ id: idOf("openai-blocked-text"), dataDir, spawnImpl: spawnWith({ FAKE_SIGNED_IN: "1", FAKE_BLOCKED_TEXT: "1" }), env });
     const check = await blockedText.probe();
