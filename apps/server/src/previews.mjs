@@ -606,7 +606,7 @@ exit 0
     return {
       preview_start: {
         description:
-          `Run an app ${where} and show it to the owner as a live preview in the chat. \`command\` runs in \`dir\` (default: this chat's worktree) and must listen on 0.0.0.0:$PORT — $PORT is given to it (Vite: \`npm run dev -- --host 0.0.0.0 --port $PORT\`; Next: \`npx next dev -H 0.0.0.0 -p $PORT\`; Flask: \`flask run --host 0.0.0.0 --port $PORT\`). Without \`command\`, the folder is served as static files. ${local ? "Install dependencies first with your own shell (it runs on this same machine, as the same user). The owner sees the page in a card with reload, device sizes, logs and stop; you do not get the owner's link: to look at the app yourself use curl on \`localUrl\` from your shell." : "Install dependencies first with debug_exec (host sandbox; node is there, npm may need \`apk add npm\`). The owner sees the page in a card with reload, device sizes, logs and stop; you do not get the owner's link: to look at the app yourself use curl on \`localUrl\` from debug_exec."} Root-relative URLs (/assets/x.js) only work when the install has a preview host; otherwise build with relative paths (Vite \`--base ./\`). A preview stops after ${idleText(idleMs)} without a look. On failure you get the last log lines.`,
+          `Run an app ${where} and show it to the owner as a live preview in the chat. \`command\` runs in \`dir\` (default: this chat's worktree) and must listen on 0.0.0.0:$PORT — $PORT is given to it (Vite: \`npm run dev -- --host 0.0.0.0 --port $PORT\`; Next: \`npx next dev -H 0.0.0.0 -p $PORT\`; Flask: \`flask run --host 0.0.0.0 --port $PORT\`). Without \`command\`, the folder is served as static files. ${local ? "Install dependencies first with your own shell (it runs on this same machine, as the same user). The owner opens the page from this turn's work log or the chat's Artifacts panel (reload, device sizes, logs and stop); you do not get the owner's link: to look at the app yourself use curl on \`localUrl\` from your shell." : "Install dependencies first with debug_exec (host sandbox; node is there, npm may need \`apk add npm\`). The owner opens the page from this turn's work log or the chat's Artifacts panel (reload, device sizes, logs and stop); you do not get the owner's link: to look at the app yourself use curl on \`localUrl\` from debug_exec."} Root-relative URLs (/assets/x.js) only work when the install has a preview host; otherwise build with relative paths (Vite \`--base ./\`). A preview stops after ${idleText(idleMs)} without a look. On failure you get the last log lines.`,
         inputSchema: {
           type: "object",
           properties: {
@@ -625,7 +625,7 @@ exit 0
               ...agentView(rec),
               ...(outcome === "slow" ? { note: `the port did not open in ${args?.waitSec || 25}s; the app may still be starting — look at preview_logs` } : {}),
               log: lastLines(logTail, 12),
-              shown: "the owner sees it in the card under this call",
+              shown: "the owner opens it from this turn's work log or the chat's Artifacts panel; do not say a card is right under your message",
             });
           } catch (error) {
             return text({ error: error.message }, true);
