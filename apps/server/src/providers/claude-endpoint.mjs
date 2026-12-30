@@ -68,6 +68,20 @@ export const CLAUDE_ENDPOINTS = [
       { id: "hf:openai/gpt-oss-120b", name: "GPT-OSS-120B", contextWindow: 128_000 },
     ],
   },
+  // OpenCode Go's Anthropic-compatible address: DeepSeek on the full Claude Code harness. The org's usage
+  // (2026-12-29, 7 days) had every install that ran DeepSeek well on this route (as a custom endpoint); the
+  // one on the OpenAI-compatible card ran Griffin's own loop and kept hitting «300 tool rounds». No
+  // x-opencode-session here: the Anthropic route answers without it (only …/go/v1 asks for one), so
+  // there is no chatBaseUrl either and one-line helper calls use another account.
+  {
+    id: "opencode-go",
+    label: "OpenCode Go",
+    baseUrl: "https://opencode.ai/inference/go/anthropic",
+    // The key the OpenCode Go preset of the OpenAI-compatible engine already reads (index.mjs OPENAI_PRESETS).
+    keyFile: "opencode-go.api-key",
+    defaultModel: "deepseek-v4.1-flash",
+    models: [{ id: "deepseek-v4.1-flash", name: "DeepSeek V4.1 Flash", contextWindow: 1_000_000 }],
+  },
   // BigModel (Zhipu CN) Coding Plan Anthropic-compatible endpoint (paired with zcode-bigmodel OAuth or API key).
   {
     id: "bigmodel",

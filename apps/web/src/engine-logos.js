@@ -63,6 +63,7 @@ export function engineLogoId(p) {
     if (p.endpoint === "stepcode" || p.endpoint === "stepcode-oversea") return "stepcode";
     if (p.endpoint === "openrouter") return "openrouter";
     if (p.endpoint === "synthetic") return "synthetic";
+    if (p.endpoint === "opencode-go") return "opencode";
     return p.endpoint ? null : "claude";
   }
   const url = String(p.baseUrl || "");
