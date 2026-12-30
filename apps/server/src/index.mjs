@@ -86,7 +86,7 @@ import { createMotherTools, globalContext, isGlobalChat, motherContext, motherIn
 import { deliverable } from "./integrations/format.mjs";
 import { fillPersianNames } from "./integrations/fa-names.mjs";
 import { createHeldMode } from "./held-mode.mjs";
-import { classify, confirmWithOwner, consentOf, controlVerdict, deleteGuard, fenceBackdoors, guardTools, isYes, noteOwnerAnswer, secretsGate } from "./guard.mjs";
+import { classify, cleanPolicy, confirmWithOwner, consentOf, controlVerdict, deleteGuard, fenceBackdoors, guardTools, isYes, noteOwnerAnswer, policyGuard, secretsGate, TOOL_POLICY } from "./guard.mjs";
 import { REVIEW_TIMEOUT_MS, reviewChanges } from "./review.mjs";
 import { laterTool } from "./later.mjs";
 import { linkSharedMemory, ownerClaudeInstructions, projectSlug, repoMemoryRules } from "./shared-memory.mjs";
@@ -412,8 +412,11 @@ let hasBookingRepoAccess = false;
 // winning (skills.mjs); every Claude account folder links that skills folder (an older login made before it
 // existed gets the link now).
 const USER_SKILLS_DIR = path.join(mainConfigDir(), "skills");
+// Bundled skills the owner turned off in «افزونه‌های من» (names); read on every use, so a switch applies at once.
+const SKILLS_OFF = "extensions:skills-off";
+const skillsOff = () => new Set(store.getKv(SKILLS_OFF) || []);
 try {
-  installBundledSkills({ userDir: USER_SKILLS_DIR });
+  installBundledSkills({ userDir: USER_SKILLS_DIR, off: skillsOff() });
   for (const id of fs.existsSync(path.join(DATA, "claude-accounts")) ? fs.readdirSync(path.join(DATA, "claude-accounts")) : []) {
     const dir = accountLoginDir(DATA, id);
     if (dir) linkSharedEntries({ dir, main: mainConfigDir(), names: ["skills"] });
@@ -471,7 +474,7 @@ const extensions = createExtensions({
   builtins: () => [
     ...brokerServices.filter((s) => s.status !== "unconfigured" && s.id !== "other").map(serviceExtension),
     ...modules.list().map((m) => ({ id: m.id, name: m.title, description: m.description, version: m.version, kind: "module" })),
-    { id: "griffin-skills", name: "Skillهای همراه گریفین", kind: "skills", skills: listSkills({ userDir: null }).map((s) => ({ name: s.name })) }, // i18n-ignore: product name
+    { id: "griffin-skills", name: "Skillهای همراه گریفین", kind: "skills", skills: listSkills({ userDir: null }).map((s) => ({ name: s.name, description: s.description, enabled: !skillsOff().has(s.name) })) }, // i18n-ignore: product name
   ],
 });
 modules.seedAgents();
@@ -3898,6 +3901,9 @@ const runner = createRunner({
     // (guard.mjs deleteGuard, 2026-10-29): own namespace only for a colleague, Deployment/StatefulSet
     // and the 4th delete in an hour ask the owner. Outermost, so its yes is the only question.
     filtered = deleteGuard(filtered, { chatId: chat.id, asks, store, caller: rootCaller, passThrough: (colleagueRoot && !fullGrant) || access.guardMode === "refuse" });
+    // His tool rules (Settings → «قواعد ابزارها»): outermost, in every chain, his own chats included —
+    // a deny is refused before any other guard runs, an ask asks him.
+    filtered = policyGuard(filtered, { rules: store.getKv(TOOL_POLICY) || [], chatId: chat.id, asks, store, caller: rootCaller });
     // What a colleague's conversation may not do on «بپرس» it asks the owner for once: his yes moves the
     // conversation to «بدون پرسیدن» and its next turn starts by itself with the full tools
     // (colleague-access.mjs). It used to leave a chat suggestion he had to start himself (handoff.mjs).
@@ -3953,7 +3959,7 @@ const runner = createRunner({
     // too (it loads no user-scope skills of its own); nobody else gets any.
     const sharedSkills = memberOwnChain && memberRowNow ? new Set(skillSharing(store).forRole(roleOf(memberRowNow), listSkills({ userDir: USER_SKILLS_DIR }).filter((s) => s.source === "user")).map((s) => s.name)) : null;
     // Extension skills: the owner's chats (a member enables his own once shared installs get per-user extensions).
-    const skillScope = access.asOwner ? { userDir: USER_SKILLS_DIR, extra: extensions.skillRoots() } : sharedSkills?.size ? { userDir: USER_SKILLS_DIR, allow: (name) => sharedSkills.has(name) } : { userDir: null };
+    const skillScope = { off: skillsOff(), ...(access.asOwner ? { userDir: USER_SKILLS_DIR, extra: extensions.skillRoots() } : sharedSkills?.size ? { userDir: USER_SKILLS_DIR, allow: (name) => sharedSkills.has(name) } : { userDir: null }) };
     filtered[SKILL_TOOL] = skillTool(skillScope);
     // The design process (design-check.mjs, design-critique.mjs): where someone builds UI — the owner's chains and
     // a member's own chat, which opens only the member's files. The page runs in the sandbox's browser (browser_*'s,
@@ -6823,10 +6829,55 @@ const app = createApp({
     });
     // Extensions (docs/plugins.md): the owner installs from a git address at a pinned commit, or (developer
     // mode) from a folder on this server; nothing in one runs on install.
-    const extView = ({ dir: _dir, skills = [], commands = [], ...e }) => ({ ...e, skills: skills.map((s) => s.name), commands: commands.map((x) => x.name) });
+    const extView = ({ dir: _dir, skills = [], commands = [], ...e }) => ({ ...e, skills: skills.map(({ dir: _d, ...s }) => (e.builtin ? s : s.name)), commands: commands.map((x) => x.name) });
+    // An extension's secret settings live in the broker's vault as ext__<id>__<KEY> (a value or a reference
+    // to the owner's secret manager, refs.mjs); the list says only which are set.
+    const extKeyItem = (id, key) => `ext__${id}__${key}`;
     api.get("/api/extensions", async (c) => {
       brokerServices = await toolSource.serviceList({ fresh: c.req.query("fresh") === "1" });
-      return mcpReply(c, () => ({ version: SERVER_VERSION, extensions: extensions.list().map(extView) }));
+      const vaultItems = await brokerSecrets("GET").then((r) => r.body?.items || [], () => []);
+      const keyed = (e) => {
+        if (!e.userConfig?.some((k) => k.sensitive)) return e;
+        return { ...e, userConfig: e.userConfig.map((k) => (k.sensitive ? { ...k, item: extKeyItem(e.id, k.key), set: vaultItems.find((i) => i.name === extKeyItem(e.id, k.key)) || null } : k)) };
+      };
+      return mcpReply(c, () => ({ version: SERVER_VERSION, extensions: extensions.list().map(extView).map(keyed) }));
+    });
+    // His tool rules; the names offered while writing one are the tools this install's services bring.
+    api.get("/api/tool-policy", (c) => c.json({ rules: store.getKv(TOOL_POLICY) || [], tools: [...new Set(brokerServices.flatMap((s) => s.tools || []))].sort() }));
+    api.put("/api/tool-policy", async (c) => {
+      const body = await c.req.json().catch(() => ({}));
+      try {
+        const rules = cleanPolicy(body.rules);
+        store.setKv(TOOL_POLICY, rules);
+        return c.json({ rules });
+      } catch (error) {
+        return c.json({ error: error.message }, 400);
+      }
+    });
+    // Its settings, from the install dialog or its card: plain ones in its state, secret ones into the vault.
+    api.put("/api/extensions/:id/config", async (c) => {
+      const id = c.req.param("id");
+      const body = await c.req.json().catch(() => ({}));
+      const ext = extensions.installed().find((e) => e.id === id);
+      if (!ext) return c.json({ error: "not found" }, 404);
+      const secretKeys = new Set((ext.userConfig || []).filter((k) => k.sensitive).map((k) => k.key));
+      const plain = {};
+      try {
+        for (const [key, value] of Object.entries(body.values || {})) {
+          if (!secretKeys.has(key)) {
+            plain[key] = value;
+            continue;
+          }
+          if (!String(value ?? "").trim()) continue;
+          const r = await brokerSecrets("PUT", { name: extKeyItem(id, key), value: String(value) });
+          if (r.status !== 200) return c.json({ error: `${key}: ${r.body?.error || `http_${r.status}`}` }, 400);
+        }
+        const out = extensions.setConfig(id, plain);
+        store.bus.emit("chats", { type: "extensions" });
+        return c.json({ extension: extView(out) });
+      } catch (error) {
+        return c.json({ error: error.message }, 400);
+      }
     });
     // A broker service's read-only check (each cluster's /version, gitlab_version, arvan_domains, …).
     api.post("/api/extensions/:id/check", async (c) => {
@@ -6860,6 +6911,18 @@ const app = createApp({
         store.setKv(SERVICES_OFF, [...off]);
         store.bus.emit("chats", { type: "extensions" });
         return c.json({ extension: serviceExtension(brokerServices.find((s) => s.id === svc)) });
+      }
+      // One bundled skill on or off (body.skill): its copy leaves or rejoins the Claude skills folder too.
+      if (c.req.param("id") === "griffin-skills") {
+        const name = String(body.skill || "");
+        if (!listSkills({ userDir: null }).some((s) => s.name === name)) return c.json({ error: "not found" }, 404);
+        const off = skillsOff();
+        if (body.enabled === false) off.add(name);
+        else off.delete(name);
+        store.setKv(SKILLS_OFF, [...off]);
+        installBundledSkills({ userDir: USER_SKILLS_DIR, off });
+        store.bus.emit("chats", { type: "extensions" });
+        return c.json({ ok: true });
       }
       const ext = extensions.setEnabled(c.req.param("id"), body.enabled !== false);
       if (!ext) return c.json({ error: "not found" }, 404);

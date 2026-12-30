@@ -207,7 +207,7 @@ function ModuleCard({ mod, busy, title, onSwitch, onFix, settingsOf, config, onO
           config={config}
           onOwnSaved={onOwnSaved}
           head={details.length ? (
-            <button type="button" onClick={() => setOpen(!open)} aria-expanded={open} className="inline-flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground">
+            <button type="button" onClick={() => setOpen(!open)} aria-expanded={open} className="inline-flex min-h-6 items-center gap-1 rounded text-xs text-muted-foreground hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none">
               {t("جزئیات")}<ChevronDown className={`size-3 transition-transform ${open ? "rotate-180" : ""}`} />
             </button>
           ) : null}
@@ -241,7 +241,7 @@ function ModuleSettings({ mod, settings, config, onOwnSaved, head = null, under 
     <div className="space-y-1.5 pt-0.5">
       <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
         {n ? (
-          <button type="button" onClick={() => setOpen(!open)} aria-expanded={open} className="inline-flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground">
+          <button type="button" onClick={() => setOpen(!open)} aria-expanded={open} className="inline-flex min-h-6 items-center gap-1 rounded text-xs text-muted-foreground hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none">
             <SlidersHorizontal className="size-3.5" />{t("تنظیمات")}<span className="tabular-nums opacity-70">{n.toLocaleString(locale)}</span>
             <ChevronDown className={`size-3 transition-transform ${open ? "rotate-180" : ""}`} />
           </button>

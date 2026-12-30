@@ -54,9 +54,10 @@ const entries = (root) => {
 
 /**
  * Every skill: the person's Claude skills folder first, then the bundled ones it does not shadow.
- * `allow(name)`: which of the owner's own installed skills a member sees (sharing.mjs); bundled ones always.
+ * `allow(name)`: which of the owner's own installed skills a member sees (sharing.mjs); bundled ones always,
+ * except those the owner turned off (`off`, «افزونه‌های من»).
  */
-export function listSkills({ userDir, bundledDir = BUNDLED_SKILLS_DIR, allow = null, extra = [] }) {
+export function listSkills({ userDir, bundledDir = BUNDLED_SKILLS_DIR, allow = null, extra = [], off = null }) {
   const seen = new Map();
   for (const [root, source] of [[userDir, "user"], [bundledDir, "bundled"]]) {
     if (!root) continue;
@@ -65,6 +66,7 @@ export function listSkills({ userDir, bundledDir = BUNDLED_SKILLS_DIR, allow = n
       const dir = path.join(root, name);
       const kind = source === "user" && fs.existsSync(path.join(dir, BUNDLED_MARK)) ? "bundled" : source;
       if (kind === "user" && allow && !allow(name)) continue;
+      if (kind === "bundled" && off?.has(name)) continue;
       const meta = parseFrontmatter(fs.readFileSync(path.join(dir, "SKILL.md"), "utf8").slice(0, 8000));
       const description = String(meta.description || "").replace(/\s+/g, " ").trim().slice(0, DESCRIPTION_MAX);
       seen.set(name, { name, description, source: kind, dir });
@@ -72,11 +74,11 @@ export function listSkills({ userDir, bundledDir = BUNDLED_SKILLS_DIR, allow = n
   }
   // Skills of the enabled extensions ([{name: "<id>:<skill>", dir}]): their names carry the extension id,
   // so they never shadow a skill above or each other.
-  for (const { name, dir } of extra) {
+  for (const { name, dir, vars } of extra) {
     if (seen.has(name) || !NAME.test(name)) continue;
     try {
       const meta = parseFrontmatter(fs.readFileSync(path.join(dir, "SKILL.md"), "utf8").slice(0, 8000));
-      seen.set(name, { name, description: String(meta.description || "").replace(/\s+/g, " ").trim().slice(0, DESCRIPTION_MAX), source: "extension", dir });
+      seen.set(name, { name, description: String(meta.description || "").replace(/\s+/g, " ").trim().slice(0, DESCRIPTION_MAX), source: "extension", dir, ...(vars ? { vars } : {}) });
     } catch {
       /* removed while listing */
     }
@@ -85,9 +87,9 @@ export function listSkills({ userDir, bundledDir = BUNDLED_SKILLS_DIR, allow = n
 }
 
 /** A skill's SKILL.md or one file under its folder; never a path outside that folder. */
-export function readSkill({ userDir, bundledDir = BUNDLED_SKILLS_DIR, allow = null, extra = [], name, file = "SKILL.md" }) {
+export function readSkill({ userDir, bundledDir = BUNDLED_SKILLS_DIR, allow = null, extra = [], off = null, name, file = "SKILL.md" }) {
   if (!NAME.test(String(name || ""))) throw new Error("invalid skill name");
-  const skill = listSkills({ userDir, bundledDir, allow, extra }).find((s) => s.name === name);
+  const skill = listSkills({ userDir, bundledDir, allow, extra, off }).find((s) => s.name === name);
   if (!skill) throw new Error(`no skill named "${name}"`);
   const rel = String(file || "SKILL.md").replace(/\\/g, "/");
   if (path.isAbsolute(rel) || rel.split("/").includes("..")) throw new Error("file must be a relative path inside the skill folder");
@@ -109,7 +111,9 @@ export function readSkill({ userDir, bundledDir = BUNDLED_SKILLS_DIR, allow = nu
   } finally {
     fs.closeSync(fd);
   }
-  const text = stat.size > READ_MAX ? `${buf.toString("utf8")}\n… [truncated: ${stat.size - READ_MAX} more bytes]` : buf.toString("utf8");
+  let text = stat.size > READ_MAX ? `${buf.toString("utf8")}\n… [truncated: ${stat.size - READ_MAX} more bytes]` : buf.toString("utf8");
+  // An extension's ${CLAUDE_PLUGIN_ROOT}, ${user_config.KEY}, … (registry.mjs skillRoots); others stay as written.
+  if (skill.vars) text = text.replace(/\$\{(CLAUDE_PLUGIN_ROOT|CLAUDE_PLUGIN_DATA|user_config\.[A-Za-z_][A-Za-z0-9_]*)\}/g, (all, key) => (key in skill.vars ? skill.vars[key] : all));
   return { name, file: rel, source: skill.source, text, ...(rel === "SKILL.md" ? { files: filesOf(root) } : {}) };
 }
 
@@ -128,9 +132,10 @@ function filesOf(root, sub = "", out = []) {
  * Copies each bundled skill into the Claude skills folder where none of that name exists, and refreshes
  * or removes the copies it made before (BUNDLED_MARK). Never touches a folder without the mark.
  */
-export function installBundledSkills({ userDir, bundledDir = BUNDLED_SKILLS_DIR }) {
+export function installBundledSkills({ userDir, bundledDir = BUNDLED_SKILLS_DIR, off = null }) {
   const done = { installed: [], kept: [], removed: [] };
-  const bundled = entries(bundledDir);
+  // A bundled skill the owner turned off leaves the Claude folder too, so Claude Code stops reading it.
+  const bundled = entries(bundledDir).filter((name) => !off?.has(name));
   try {
     fs.mkdirSync(userDir, { recursive: true });
   } catch {
@@ -169,7 +174,7 @@ export function skillsPromptBlock(list, max = 30) {
 }
 
 /** The `skill` tool: list the skills or read one. Read-only. */
-export function skillTool({ userDir, bundledDir = BUNDLED_SKILLS_DIR, allow = null, extra = [] }) {
+export function skillTool({ userDir, bundledDir = BUNDLED_SKILLS_DIR, allow = null, extra = [], off = null }) {
   const ok = (value) => ({ content: [{ type: "text", text: JSON.stringify(value) }] });
   const fail = (error) => ({ isError: true, content: [{ type: "text", text: JSON.stringify({ error: String(error?.message || error) }) }] });
   return {
@@ -186,8 +191,8 @@ export function skillTool({ userDir, bundledDir = BUNDLED_SKILLS_DIR, allow = nu
     },
     async execute(args) {
       try {
-        if (!args?.name || args.action === "list") return ok({ skills: listSkills({ userDir, bundledDir, allow, extra }).map(({ dir, ...s }) => s) });
-        return ok(readSkill({ userDir, bundledDir, allow, extra, name: args.name, file: args.file }));
+        if (!args?.name || args.action === "list") return ok({ skills: listSkills({ userDir, bundledDir, allow, extra, off }).map(({ dir, vars, ...s }) => s) });
+        return ok(readSkill({ userDir, bundledDir, allow, extra, off, name: args.name, file: args.file }));
       } catch (error) {
         return fail(error);
       }

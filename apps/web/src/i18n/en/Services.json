@@ -38,5 +38,22 @@
   "کار می‌کند": "Works",
   "کار نکرد": "Did not work",
   "{n} میلی‌ثانیه": "{n} ms",
-  "بررسی شبکه": "Network checks"
+  "بررسی شبکه": "Network checks",
+  "خود مقدار": "The value itself",
+  "فرمان کمکی": "Helper command",
+  "مقدار از کجا بیاید": "Where the value comes from",
+  "نام کلید در Infisical": "Key name in Infisical",
+  "مسیر در Infisical": "Path in Infisical",
+  "محیط در Infisical": "Environment in Infisical",
+  "ارجاع 1Password": "1Password reference",
+  "شناسهٔ آیتم": "Item id",
+  "شناسهٔ آیتم در Bitwarden": "Item id in Bitwarden",
+  "فیلد در Bitwarden": "Field in Bitwarden",
+  "فرمانی که روی همین سرور اجرا می‌شود و مقدار را چاپ می‌کند. فقط ارجاع ذخیره می‌شود و هر بار که ابزاری لازمش دارد خوانده می‌شود.": "A command that runs on this server and prints the value. Only the reference is stored; it is read each time a tool needs it.",
+  "فقط ارجاع ذخیره می‌شود؛ مقدار هر بار که ابزاری لازمش دارد از {kind} خوانده می‌شود و هیچ‌وقت به مدل یا مرورگر نمی‌رسد.": "Only the reference is stored; the value is read from {kind} each time a tool needs it and never reaches the model or the browser.",
+  "از {kind}: {where}": "From {kind}: {where}",
+  "نام کلید": "Key name",
+  "مسیر": "Path",
+  "محیط": "Environment",
+  "فیلد": "Field"
 }

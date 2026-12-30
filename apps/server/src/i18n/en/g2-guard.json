@@ -80,5 +80,6 @@
   "خواندن سکرت از پروژهٔ Infisical «{project}» (مال کس دیگری)": "Read a secret from Infisical project \"{project}\" (someone else's)",
   "نوشتن سکرت در پروژهٔ Infisical «{project}» (مال کس دیگری)": "Write a secret to Infisical project \"{project}\" (someone else's)",
   "{kind} است: حذفش اگر هنوز استفاده می‌شود یعنی قطع سرویس، و Argo برش نمی‌گرداند": "It is a {kind}: deleting it while still in use means an outage, and Argo will not bring it back",
-  "این حذف شمارهٔ {n} در یک ساعت گذشتهٔ همین گفتگوست (سقف بی‌پرسش {cap})": "This is delete number {n} in this chat in the past hour (limit without asking: {cap})"
+  "این حذف شمارهٔ {n} در یک ساعت گذشتهٔ همین گفتگوست (سقف بی‌پرسش {cap})": "This is delete number {n} in this chat in the past hour (limit without asking: {cap})",
+  "اجرای «{name}» (قاعدهٔ «{pattern}»)؟": "Run «{name}» (rule «{pattern}»)?"
 }

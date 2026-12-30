@@ -130,5 +130,7 @@
   "توکن‌های هر نفر و سهمش از کل نصب.": "Each person's tokens and their share of the install.",
   "چه کسی، چه چیزی را، کی تغییر داد.": "Who changed what, and when.",
   "دسترسی و سقف هر کسی که از این به بعد اضافه شود.": "Access and limits for everyone added from now on.",
-  "سرویس‌هایی که دستیار به آن‌ها وصل است (گیت‌لب، کلاستر، آروان، انسین و …) با کلید و وضعیت اتصال هر کدام، بخش‌های گریفین، و استور افزونه‌ها.": "The services the assistant is connected to (GitLab, clusters, ArvanCloud, NSIN, …) with each one's key and connection state, Griffin's parts, and the extension store."
+  "سرویس‌هایی که دستیار به آن‌ها وصل است (گیت‌لب، کلاستر، آروان، انسین و …) با کلید و وضعیت اتصال هر کدام، بخش‌های گریفین، و استور افزونه‌ها.": "The services the assistant is connected to (GitLab, clusters, ArvanCloud, NSIN, …) with each one's key and connection state, Griffin's parts, and the extension store.",
+  "قواعد ابزارها": "Tool rules",
+  "برای هر ابزار یا الگویی از نام ابزارها: مجاز، بپرس یا ممنوع؛ در همهٔ گفتگوها، گفتگوهای خود شما هم.": "For each tool or tool-name pattern: allow, ask or deny; in every chat, your own included."
 }

@@ -28,6 +28,7 @@ import { SttSection } from "./SttSection.jsx";
 import { AgentsPage } from "./Agents.jsx";
 import { AppearanceSection } from "./Appearance.jsx";
 import { ExtensionsSection } from "./Extensions.jsx";
+import { ToolRulesSection } from "./ToolRules.jsx";
 import { enablePush, pushSupportIssue } from "../push.js";
 import { setUiPrefs, useFlag, useUiPrefs } from "../ui-prefs.js";
 import { DEFAULT_SECTION, FIRST_SECTION, SETTINGS_GROUPS, linkedRow, linkedSection, pageOf, pagesFor, searchSettings, sectionId, settingsIndex } from "../settings-map.js";
@@ -409,6 +410,8 @@ export function SettingsPage({ onBack, onSection, theme, onTheme, modal = false 
               current.id === "team-usage" ? <UsageDashboard /> : current.id === "team-log" ? <AuditLog /> : current.id === "team-defaults" ? <TeamDefaults /> : <UsersSection />
             ) : current.id === "market" ? (
               <ExtensionsSection />
+            ) : current.id === "tool-rules" ? (
+              <ToolRulesSection />
             ) : (
               <div className="space-y-6">
                 {member ? <MyUsage /> : null}

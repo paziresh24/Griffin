@@ -133,3 +133,33 @@ test("a plugin in a folder of a repo installs from that folder (a marketplace's 
   await assert.rejects(exts.install({ path: repo, subdir: "../../etc" }), /no folder/);
   await assert.rejects(exts.install({ path: repo, subdir: "plugins/none" }), /no folder/);
 });
+
+test("what an extension asks of the install: settings and keys, permissions, the servers it connects to", async () => {
+  const root = tmp();
+  write(path.join(root, ".claude-plugin", "plugin.json"), JSON.stringify({
+    name: "tickets",
+    userConfig: {
+      TEAM: { type: "string", title: "Team", description: "Which team", default: "ops" },
+      API_TOKEN: { type: "string", title: "API token", sensitive: true, required: true, default: "never-shown" },
+      "bad key": { type: "string" },
+    },
+    mcpServers: { gitlab: { url: "https://gitlab.example.com/mcp" }, local: { command: "/usr/bin/tickets-mcp" } },
+  }));
+  write(path.join(root, "skills", "triage", "SKILL.md"), "---\ndescription: triage\n---\nTeam ${user_config.TEAM}, token ${user_config.API_TOKEN}, files in ${CLAUDE_PLUGIN_ROOT}/x, ${OTHER}.\n");
+  write(path.join(root, "griffin", "extension.json"), JSON.stringify({ permissions: { tools: ["gitlab_mr"], hosts: "api.example.com", ai: true } }));
+  const ext = parseExtension(root);
+  assert.deepEqual(ext.userConfig.map((c) => [c.key, c.sensitive, c.default]), [["TEAM", false, "ops"], ["API_TOKEN", true, undefined]]);
+  assert.deepEqual(ext.permissions, { tools: ["gitlab_mr"], hosts: ["api.example.com"], pages: [], ai: true, jobs: false });
+  assert.deepEqual(ext.connects, [{ name: "gitlab", url: "https://gitlab.example.com/mcp" }, { name: "local", command: "tickets-mcp" }]);
+
+  const exts = createExtensions({ dataDir: tmp(), version: "0.4.0" });
+  const installed = await exts.install({ path: root });
+  // A secret setting never lands in the extension's state; a plain one does.
+  assert.throws(() => exts.setConfig("tickets", { API_TOKEN: "x" }), /not a setting/);
+  assert.equal(exts.setConfig("tickets", { TEAM: "billing" }).config.TEAM, "billing");
+  const read = readSkill({ userDir: null, bundledDir: tmp(), extra: exts.skillRoots(), name: "tickets:triage" });
+  assert.equal(read.text.trim().split("\n").pop(), `Team billing, token \${user_config.API_TOKEN}, files in ${path.join(path.dirname(installed.dir), "tickets")}/x, \${OTHER}.`);
+  // Back to its default when cleared.
+  exts.setConfig("tickets", { TEAM: "" });
+  assert.match(readSkill({ userDir: null, bundledDir: tmp(), extra: exts.skillRoots(), name: "tickets:triage" }).text, /Team ops,/);
+});

@@ -1,13 +1,13 @@
 import { useCallback, useEffect, useState } from "react";
-import { Dialog, Tabs } from "radix-ui";
-import { AlertTriangle, Bot, Check, Copy, Download, FileCode2, Loader2, Plug, Puzzle, Search, ShieldCheck, Sparkles, Store, Trash2, Upload, Webhook, X } from "lucide-react";
+import { Collapsible, Dialog, Tabs } from "radix-ui";
+import { AlertTriangle, Bot, Check, CheckCircle2, ChevronDown, Copy, Download, FileCode2, Loader2, Plug, Puzzle, Search, Settings2, ShieldCheck, Sparkles, Store, Trash2, Upload, Webhook, X } from "lucide-react";
 import { toast } from "sonner";
 import { api } from "../api.js";
 import { readSetting, writeSetting } from "../brand.js";
 import { isRtl, locale, t } from "../i18n.js";
 import { Button, Field, IconButton, Select, TextInput } from "./form.jsx";
 import { ModulesSection } from "./Modules.jsx";
-import { ServiceCard } from "./Services.jsx";
+import { KeySourceFields, ServiceCard, keyWhere, useKeySource } from "./Services.jsx";
 import { Switch } from "./Switch.jsx";
 
 // Settings → «افزونه‌ها» (docs/plugins.md): the modules as before, and the extension store beside them —
@@ -45,7 +45,6 @@ export function ExtensionsSection() {
   }, [loadStore]);
   const tabs = [
     { value: "mine", label: t("افزونه‌های من") },
-    { value: "modules", label: t("ماژول‌ها") },
     { value: "store", label: t("استور") },
     { value: "publish", label: t("انتشار") },
     ...(store?.admin ? [{ value: "review", label: t("بازبینی") }] : []),
@@ -61,7 +60,6 @@ export function ExtensionsSection() {
         ))}
       </Tabs.List>
       <Tabs.Content value="mine"><MineTab /></Tabs.Content>
-      <Tabs.Content value="modules"><ModulesSection /></Tabs.Content>
       <Tabs.Content value="store"><StoreTab store={store} onInstalled={() => setTab("mine")} /></Tabs.Content>
       <Tabs.Content value="publish"><PublishTab store={store} onAdmin={loadStore} /></Tabs.Content>
       {store?.admin ? <Tabs.Content value="review"><ReviewTab /></Tabs.Content> : null}
@@ -70,6 +68,7 @@ export function ExtensionsSection() {
 }
 
 // ——— shared bits ———
+const missingSettings = (e) => (e.userConfig || []).some((k) => k.required && (k.sensitive ? !k.set : !(e.config?.[k.key] ?? k.default)));
 
 function Loading() {
   return <p className="flex items-center gap-2 text-sm text-muted-foreground"><Loader2 className="size-4 animate-spin" />{t("در حال خواندن…")}</p>;
@@ -137,6 +136,7 @@ function StoreTab({ store, onInstalled }) {
   const [installed, setInstalled] = useState(new Set());
   const [open, setOpen] = useState(null); // { id } from the list, or { link } from a shared link code
   const [link, setLink] = useState("");
+  const [didInstall, setDidInstall] = useState(false);
   const load = useCallback(async () => {
     try {
       const [catalog, mine] = await Promise.all([api(`/api/store/catalog${query ? `?q=${encodeURIComponent(query)}` : ""}`), api("/api/extensions")]);
@@ -175,7 +175,20 @@ function StoreTab({ store, onInstalled }) {
           {list.map((e) => <StoreCard key={e.id} ext={e} installed={installed.has(e.id)} onOpen={() => setOpen({ id: e.id })} />)}
         </div>
       )}
-      <ExtensionDialog target={open} installed={installed} onClose={() => setOpen(null)} onInstalled={() => { setOpen(null); setLink(""); onInstalled(); }} />
+      <ExtensionDialog
+        target={open}
+        installed={installed}
+        onClose={() => {
+          setOpen(null);
+          if (didInstall) onInstalled();
+          setDidInstall(false);
+        }}
+        onInstalled={() => {
+          setLink("");
+          setDidInstall(true);
+          load();
+        }}
+      />
     </div>
   );
 }
@@ -201,63 +214,193 @@ function StoreCard({ ext, installed, onOpen }) {
 }
 
 /** One extension from the store: what it brings, then «نصب» (or «به‌روزرسانی»). Nothing in it runs on install. */
+// What an extension says it will use, in plain words (griffin/extension.json permissions + its keys).
+function permissionLines(m) {
+  const p = m.permissions || {};
+  const join = (list) => list.join(t("، "));
+  const keys = (m.userConfig || []).filter((k) => k.sensitive).length;
+  return [
+    p.tools?.length ? t("این ابزارهای گریفین را صدا می‌زند: {list}", { list: join(p.tools) }) : null,
+    p.hosts?.length ? t("به این مقصدها وصل می‌شود: {list}", { list: join(p.hosts) }) : null,
+    p.pages?.length ? t("این صفحه‌ها را به گریفین اضافه می‌کند: {list}", { list: join(p.pages) }) : null,
+    p.jobs ? t("جاب زمان‌بندی‌شده می‌سازد") : null,
+    p.ai ? t("از مدل کوچک گریفین استفاده می‌کند") : null,
+    keys ? t("{n} کلید لازم دارد که در گام بعد وصل می‌کنید", { n: n(keys) }) : null,
+  ].filter(Boolean);
+}
+
+// A server it brings that does what one of this install's services already does (docs/plugins.md «تداخل»).
+function overlaps(m, services) {
+  return (m.connects || []).flatMap((c) => {
+    const hay = `${c.name} ${c.url || ""}`.toLowerCase();
+    const s = services.find((x) => hay.includes(String(x.service || "").toLowerCase()) || hay.includes(String(x.name || "").toLowerCase()));
+    return s ? [{ server: c.name, service: s.name }] : [];
+  });
+}
+
+const STEPS = [t("دسترسی‌ها"), t("اتصال"), t("تمام")];
+
+// The install dialog: 1) what it adds, what it asks for, what it overlaps; 2) its keys and settings
+// (only when it has any); 3) done, and where to find it.
 function ExtensionDialog({ target, installed: installedIds, onClose, onInstalled }) {
   const [ext, setExt] = useState(null);
   const [error, setError] = useState(null);
   const [busy, setBusy] = useState(false);
+  const [step, setStep] = useState(0);
+  const [mine, setMine] = useState(null); // the installed copy, with its keys' state
+  const [services, setServices] = useState([]);
   const key = target?.link || target?.id || "";
   useEffect(() => {
     setExt(null);
     setError(null);
+    setStep(0);
+    setMine(null);
     if (!target) return;
     const url = target.link ? `/api/store/link/${encodeURIComponent(target.link)}` : `/api/store/extensions/${encodeURIComponent(target.id)}`;
     api(url).then(setExt, (e) => setError(e.message));
+    api("/api/extensions").then((r) => setServices(r.extensions.filter((e) => e.kind === "service")), () => setServices([]));
   }, [key]); // eslint-disable-line react-hooks/exhaustive-deps
   const id = ext?.id || target?.id || "";
   const installed = installedIds.has(id);
   const m = ext?.latest?.manifest || {};
+  const perms = permissionLines(m);
+  const clash = overlaps(m, services);
   async function install() {
     setBusy(true);
     try {
       await api(`/api/store/extensions/${encodeURIComponent(id)}/install${target?.link ? `?link=${encodeURIComponent(target.link)}` : ""}`, { method: "POST" });
-      toast.success(t("«{name}» نصب شد", { name: m.name || id }));
+      const now = (await api("/api/extensions")).extensions.find((e) => e.id === id) || null;
+      setMine(now);
       onInstalled();
+      setStep(now?.userConfig?.length ? 1 : 2);
     } catch (e) {
       toast.error(e.message);
     } finally {
       setBusy(false);
     }
   }
+  const title = m.name || id || t("افزونه");
   return (
-    <Modal open={Boolean(target)} onClose={busy ? () => {} : onClose} title={m.name || id || t("افزونه")}>
+    <Modal open={Boolean(target)} onClose={busy ? () => {} : onClose} title={title}>
       {error ? <Failed error={error} /> : !ext ? <Loading /> : (
         <div className="space-y-4">
-          <div className="flex items-start gap-3">
-            <ExtIcon />
-            <div className="min-w-0 space-y-1">
-              {m.description ? <p dir="auto" className="text-start text-sm leading-6">{m.description}</p> : null}
-              <p className="text-xs text-muted-foreground">{[m.author, ext.latest?.version ? t("نسخهٔ {v}", { v: ext.latest.version }) : "", t("{n} نصب", { n: n(ext.installs) })].filter(Boolean).join(" · ")}</p>
-            </div>
-          </div>
-          <div className="space-y-2 rounded-lg border bg-background/60 p-3">
-            <p className="text-xs font-medium text-foreground/80">{t("چه چیزی اضافه می‌کند")}</p>
-            <ul className="space-y-1 text-sm">
-              {(m.skills || []).map((s) => <li key={`s-${s}`} className="flex items-center gap-2"><Sparkles className="size-3.5 text-muted-foreground" aria-hidden /><span dir="ltr">{ext.id}:{s}</span><span className="text-xs text-muted-foreground">{t("skill — روی همهٔ موتورها")}</span></li>)}
-              {(m.commands || []).map((c) => <li key={`c-${c}`} className="flex items-center gap-2"><FileCode2 className="size-3.5 text-muted-foreground" aria-hidden /><span dir="ltr">/{ext.id}:{c}</span><span className="text-xs text-muted-foreground">{t("فرمان در گفتگو")}</span></li>)}
-            </ul>
-            {(m.later || []).length ? <p className="text-xs leading-5 text-muted-foreground">{t("این بخش‌ها هنوز روی این نصب اجرا نمی‌شوند: {parts}", { parts: m.later.map((k) => PART_LABEL[k] || k).join(t("، ")) })}</p> : null}
-            {(m.unsupported || []).length ? <p className="text-xs leading-5 text-muted-foreground">{t("گریفین این بخش‌ها را برنمی‌دارد: {parts}", { parts: m.unsupported.join(t("، ")) })}</p> : null}
-          </div>
-          <p className="flex items-start gap-1.5 text-xs leading-5 text-muted-foreground"><ShieldCheck className="mt-0.5 size-3.5 shrink-0 text-ok" aria-hidden />{t("این نسخه را مدیر استور بازبینی و تأیید کرده؛ هنگام نصب هیچ کدی از آن اجرا نمی‌شود.")}</p>
-          <div className="flex flex-wrap gap-2">
-            <Button variant="primary" icon={Download} busy={busy} onClick={install}>{installed ? t("به‌روزرسانی") : t("نصب")}</Button>
-            <Button onClick={onClose} disabled={busy}>{t("بستن")}</Button>
-          </div>
-          {busy ? <p className="text-xs text-muted-foreground">{t("در حال دریافت از ریپوی افزونه؛ چند ثانیه طول می‌کشد…")}</p> : null}
+          <ol className="flex items-center gap-2 text-xs text-muted-foreground" aria-label={t("گام‌های نصب")}>
+            {STEPS.map((label, i) => (
+              <li key={label} aria-current={i === step ? "step" : undefined} className={`flex items-center gap-1.5 ${i === step ? "font-medium text-foreground" : ""}`}>
+                <span className={`grid size-5 place-items-center rounded-full border text-[11px] ${i < step ? "border-ok bg-ok/10 text-ok" : i === step ? "border-primary text-primary" : ""}`}>{i < step ? <Check className="size-3" aria-hidden /> : n(i + 1)}</span>
+                {label}
+                {i < STEPS.length - 1 ? <span className="mx-1 h-px w-4 bg-border" aria-hidden /> : null}
+              </li>
+            ))}
+          </ol>
+          {step === 0 ? (
+            <>
+              <div className="flex items-start gap-3">
+                <ExtIcon />
+                <div className="min-w-0 space-y-1">
+                  {m.description ? <p dir="auto" className="text-start text-sm leading-6">{m.description}</p> : null}
+                  <p className="text-xs text-muted-foreground">{[m.author, ext.latest?.version ? t("نسخهٔ {v}", { v: ext.latest.version }) : "", t("{n} نصب", { n: n(ext.installs) })].filter(Boolean).join(" · ")}</p>
+                </div>
+              </div>
+              <div className="space-y-2 rounded-lg border bg-background/60 p-3">
+                <p className="text-xs font-medium text-foreground/80">{t("چه چیزی اضافه می‌کند")}</p>
+                <ul className="space-y-1 text-sm">
+                  {(m.skills || []).map((s) => <li key={`s-${s}`} className="flex items-center gap-2"><Sparkles className="size-3.5 text-muted-foreground" aria-hidden /><span dir="ltr">{ext.id}:{s}</span><span className="text-xs text-muted-foreground">{t("skill — روی همهٔ موتورها")}</span></li>)}
+                  {(m.commands || []).map((c) => <li key={`c-${c}`} className="flex items-center gap-2"><FileCode2 className="size-3.5 text-muted-foreground" aria-hidden /><span dir="ltr">/{ext.id}:{c}</span><span className="text-xs text-muted-foreground">{t("فرمان در گفتگو")}</span></li>)}
+                </ul>
+                {(m.later || []).length ? <p className="text-xs leading-5 text-muted-foreground">{t("این بخش‌ها هنوز روی این نصب اجرا نمی‌شوند: {parts}", { parts: m.later.map((k) => PART_LABEL[k] || k).join(t("، ")) })}</p> : null}
+                {(m.unsupported || []).length ? <p className="text-xs leading-5 text-muted-foreground">{t("گریفین این بخش‌ها را برنمی‌دارد: {parts}", { parts: m.unsupported.join(t("، ")) })}</p> : null}
+              </div>
+              <div className="space-y-2 rounded-lg border bg-background/60 p-3">
+                <p className="text-xs font-medium text-foreground/80">{t("دسترسی‌ها")}</p>
+                {perms.length ? (
+                  <ul className="space-y-1 text-sm leading-6">{perms.map((line) => <li key={line} dir="auto" className="text-start">{line}</li>)}</ul>
+                ) : <p className="text-sm leading-6 text-muted-foreground">{t("دسترسی خاصی نمی‌خواهد؛ فقط متن skill و فرمان به گفتگوها اضافه می‌کند.")}</p>}
+                {clash.map((c) => (
+                  <p key={c.server} className="flex items-start gap-1.5 text-xs leading-5 text-warn"><AlertTriangle className="mt-0.5 size-3.5 shrink-0" aria-hidden />{t("اتصال «{server}» همان کار سرویس «{service}» را می‌کند که همین حالا دارید.", c)}</p>
+                ))}
+              </div>
+              <p className="flex items-start gap-1.5 text-xs leading-5 text-muted-foreground"><ShieldCheck className="mt-0.5 size-3.5 shrink-0 text-ok" aria-hidden />{t("این نسخه را مدیر استور بازبینی و تأیید کرده؛ هنگام نصب هیچ کدی از آن اجرا نمی‌شود.")}</p>
+              <div className="flex flex-wrap gap-2">
+                <Button variant="primary" icon={Download} busy={busy} onClick={install}>{installed ? t("به‌روزرسانی") : t("نصب")}</Button>
+                <Button onClick={onClose} disabled={busy}>{t("بستن")}</Button>
+              </div>
+              {busy ? <p className="text-xs text-muted-foreground">{t("در حال دریافت از ریپوی افزونه؛ چند ثانیه طول می‌کشد…")}</p> : null}
+            </>
+          ) : null}
+          {step === 1 && mine ? <ExtensionSettings ext={mine} onDone={() => setStep(2)} skipLabel={t("بعداً")} /> : null}
+          {step === 2 ? (
+            <>
+              <p className="flex items-start gap-2 text-sm leading-6"><CheckCircle2 className="mt-1 size-4 shrink-0 text-ok" aria-hidden />{t("«{name}» نصب شد و در همهٔ گفتگوهای تازه در دسترس است.", { name: title })}</p>
+              {(m.skills || []).length ? (
+                <p className="text-xs leading-5 text-muted-foreground">{t("از دستیار بخواهید از skill «{skill}» استفاده کند.", { skill: `${id}:${m.skills[0]}` })}</p>
+              ) : null}
+              {(m.commands || []).length ? (
+                <p className="text-xs leading-5 text-muted-foreground">{t("در گفتگو «/» بزنید تا فرمان‌هایش را ببینید.")}</p>
+              ) : null}
+              {mine && missingSettings(mine) ? (
+                <p className="flex items-start gap-1.5 text-xs leading-5 text-warn"><AlertTriangle className="mt-0.5 size-3.5 shrink-0" aria-hidden />{t("چند تنظیم لازم هنوز خالی است؛ از «افزونه‌های من» ← «تنظیمات» کاملش کنید.")}</p>
+              ) : null}
+              <Button variant="primary" onClick={onClose}>{t("بستن")}</Button>
+            </>
+          ) : null}
         </div>
       )}
     </Modal>
   );
+}
+
+// An extension's settings: plain ones as fields, secret ones with a source (the same picker as a service's key).
+function ExtensionSettings({ ext, onDone, skipLabel = t("بیخیال") }) {
+  const [values, setValues] = useState(() => Object.fromEntries((ext.userConfig || []).filter((k) => !k.sensitive).map((k) => [k.key, ext.config?.[k.key] ?? k.default ?? ""])));
+  const [secretValues, setSecretValues] = useState({});
+  const [saving, setSaving] = useState(false);
+  async function save(e) {
+    e.preventDefault();
+    setSaving(true);
+    try {
+      await api(`/api/extensions/${encodeURIComponent(ext.id)}/config`, { method: "PUT", body: { values: { ...values, ...secretValues } } });
+      toast.success(t("تنظیمات «{name}» ذخیره شد", { name: ext.name || ext.id }));
+      onDone(true);
+    } catch (err) {
+      toast.error(err.message);
+    } finally {
+      setSaving(false);
+    }
+  }
+  return (
+    <form onSubmit={save} className="space-y-4">
+      {(ext.userConfig || []).map((k) => (
+        <div key={k.key} className="space-y-1.5">
+          <div className="flex flex-wrap items-baseline gap-x-2">
+            <span className="text-sm font-medium">{k.title}</span>
+            {k.required ? <span className="text-[11px] text-muted-foreground">{t("لازم")}</span> : null}
+            {k.sensitive ? <span dir="auto" className="text-[11px] text-muted-foreground">{k.set ? keyWhere(k.set) : t("تنظیم نشده")}</span> : null}
+          </div>
+          {k.description ? <p dir="auto" className="text-start text-xs leading-5 text-muted-foreground">{k.description}</p> : null}
+          {k.sensitive ? (
+            <SecretSetting label={k.title} onValue={(v) => setSecretValues((x) => ({ ...x, [k.key]: v }))} />
+          ) : k.type === "boolean" ? (
+            <Select value={String(values[k.key] || "false")} onChange={(v) => setValues({ ...values, [k.key]: v })} options={[{ value: "true", label: t("بله") }, { value: "false", label: t("نه") }]} aria-label={k.title} className="w-32" />
+          ) : (
+            <TextInput ltr={k.type !== "string"} inputMode={k.type === "number" ? "numeric" : undefined} value={values[k.key]} onChange={(e) => setValues({ ...values, [k.key]: e.target.value })} aria-label={k.title} />
+          )}
+        </div>
+      ))}
+      <div className="flex flex-wrap gap-2">
+        <Button variant="primary" type="submit" busy={saving}>{t("ذخیره")}</Button>
+        <Button type="button" onClick={() => onDone(false)} disabled={saving}>{skipLabel}</Button>
+      </div>
+    </form>
+  );
+}
+
+function SecretSetting({ label, onValue }) {
+  const src = useKeySource();
+  useEffect(() => {
+    onValue(src.value);
+  }, [src.value]); // eslint-disable-line react-hooks/exhaustive-deps
+  return <KeySourceFields src={src} label={label} autoFocus={false} />;
 }
 
 function Modal({ open, onClose, title, children }) {
@@ -286,16 +429,18 @@ function sourceLine(source) {
   return source.url ? `${source.url.replace(/^https:\/\//, "").replace(/\.git$/, "")}${source.subdir ? `/${source.subdir}` : ""} @ ${source.sha?.slice(0, 8)}` : "";
 }
 
-// «افزونه‌های من»: the services this install serves (built in, each with its connection), then what was
-// installed from the store. Modules keep their own tab.
+// «افزونه‌های من»: everything this install runs, in one place — the services (built in, each with its
+// connection), the modules, the bundled skills, then what was installed from the store.
 function MineTab() {
   const [all, setAll] = useState(null);
   const [error, setError] = useState(null);
   const [busy, setBusy] = useState(null);
   const [removing, setRemoving] = useState(null);
+  const [settingsOf, setSettingsOf] = useState(null);
   const load = useCallback((fresh = false) => api(`/api/extensions${fresh ? "?fresh=1" : ""}`).then((r) => { setAll(r.extensions); setError(null); }, (e) => setError(e.message)), []);
   const list = all ? all.filter((e) => !e.builtin) : null;
   const services = all ? all.filter((e) => e.kind === "service") : [];
+  const bundled = all?.find((e) => e.id === "griffin-skills");
   useEffect(() => {
     load();
   }, [load]);
@@ -337,6 +482,14 @@ function MineTab() {
           {services.map((e) => <ServiceCard key={e.id} ext={e} busy={busy === e.id} onSwitch={(on) => toggle(e, on)} onChanged={() => load(true)} />)}
         </section>
       ) : null}
+      <section className="space-y-2.5" aria-labelledby="ext-modules">
+        <div>
+          <h3 id="ext-modules" className="text-sm font-medium">{t("ماژول‌ها")}</h3>
+          <p className="mt-0.5 text-xs leading-5 text-muted-foreground">{t("صفحه‌ها، جاب‌ها و منبع‌های داده‌ای که به گریفین اضافه می‌شوند.")}</p>
+        </div>
+        <ModulesSection />
+      </section>
+      {bundled?.skills?.length ? <BundledSkills ext={bundled} onChanged={() => load()} /> : null}
       <section className="space-y-2.5" aria-labelledby="ext-installed">
         <h3 id="ext-installed" className="text-sm font-medium">{t("نصب‌شده از استور")}</h3>
         {!list.length ? <Empty icon={Puzzle} title={t("هنوز افزونه‌ای نصب نشده")}>{t("از زبانهٔ «استور» یکی نصب کنید.")}</Empty> : null}
@@ -352,10 +505,12 @@ function MineTab() {
               </div>
               {e.description ? <p dir="auto" className="text-start text-xs leading-5 text-muted-foreground">{e.description}</p> : null}
               <Parts manifest={e} />
+              {missingSettings(e) ? <p className="flex items-start gap-1.5 text-xs text-warn"><AlertTriangle className="mt-0.5 size-3.5 shrink-0" aria-hidden />{t("چند تنظیم لازم هنوز خالی است.")}</p> : null}
               {e.error ? <p className="flex items-start gap-1.5 text-xs text-bad"><AlertTriangle className="mt-0.5 size-3.5 shrink-0" aria-hidden />{e.error}</p> : null}
               <p dir="auto" className="truncate text-[11px] text-muted-foreground">{sourceLine(e.source)}</p>
             </div>
             <div className="flex shrink-0 items-center gap-1">
+              {e.userConfig?.length ? <IconButton label={t("تنظیمات «{name}»", { name: e.name || e.id })} onClick={() => setSettingsOf(e)}><Settings2 className="size-4" /></IconButton> : null}
               <Switch checked={e.enabled} disabled={!e.compatible} busy={busy === e.id} label={e.name || e.id} onCheckedChange={(on) => toggle(e, on)} />
               <IconButton label={t("حذف")} tone="danger" onClick={() => setRemoving(e)}><Trash2 className="size-4" /></IconButton>
             </div>
@@ -363,6 +518,9 @@ function MineTab() {
         </div>
       ))}
       </section>
+      <Modal open={Boolean(settingsOf)} onClose={() => setSettingsOf(null)} title={t("تنظیمات «{name}»", { name: settingsOf?.name || settingsOf?.id || "" })}>
+        {settingsOf ? <ExtensionSettings ext={settingsOf} onDone={(saved) => { setSettingsOf(null); if (saved) load(); }} /> : null}
+      </Modal>
       <Modal open={Boolean(removing)} onClose={() => busy || setRemoving(null)} title={t("حذف «{name}»", { name: removing?.name || removing?.id || "" })}>
         <p className="text-sm leading-6">{t("skillها و فرمان‌های این افزونه از همهٔ گفتگوها برداشته می‌شوند. هر وقت بخواهید می‌توانید دوباره نصبش کنید.")}</p>
         <div className="mt-4 flex gap-2">
@@ -371,6 +529,54 @@ function MineTab() {
         </div>
       </Modal>
     </div>
+  );
+}
+
+// The skills that ship with Griffin, each with its own switch: off takes it out of every engine's list
+// (and out of Claude Code's skills folder).
+function BundledSkills({ ext, onChanged }) {
+  const [open, setOpen] = useState(false);
+  const [busy, setBusy] = useState(null);
+  const skills = ext.skills || [];
+  const on = skills.filter((s) => s.enabled).length;
+  async function toggle(skill, enabled) {
+    setBusy(skill.name);
+    try {
+      await api("/api/extensions/griffin-skills", { method: "PATCH", body: { skill: skill.name, enabled } });
+      await onChanged();
+    } catch (e) {
+      toast.error(e.message);
+    } finally {
+      setBusy(null);
+    }
+  }
+  return (
+    <section className="space-y-2.5" aria-labelledby="ext-bundled">
+      <h3 id="ext-bundled" className="text-sm font-medium">{t("Skillهای همراه گریفین")}</h3>
+      <Collapsible.Root open={open} onOpenChange={setOpen} className="rounded-xl border bg-card">
+        <Collapsible.Trigger className="press flex min-h-11 w-full items-center gap-3 rounded-xl p-3.5 text-start focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/30">
+          <ExtIcon on={on > 0} />
+          <span className="min-w-0 flex-1">
+            <span className="block text-sm font-medium">{t("{on} از {all} روشن", { on: n(on), all: n(skills.length) })}</span>
+            <span className="block text-xs leading-5 text-muted-foreground">{t("دستورالعمل‌هایی که گریفین با خودش دارد؛ روی همهٔ موتورها.")}</span>
+          </span>
+          <ChevronDown className={`size-4 shrink-0 text-muted-foreground transition-transform ${open ? "rotate-180" : ""}`} aria-hidden />
+        </Collapsible.Trigger>
+        <Collapsible.Content>
+          <ul className="divide-y border-t">
+            {skills.map((s) => (
+              <li key={s.name} className="flex items-start gap-3 px-3.5 py-2.5">
+                <div className="min-w-0 flex-1 space-y-0.5">
+                  <p dir="ltr" className="text-start text-sm">{s.name}</p>
+                  {s.description ? <p dir="auto" className="line-clamp-2 text-start text-xs leading-5 text-muted-foreground">{s.description}</p> : null}
+                </div>
+                <Switch checked={s.enabled} busy={busy === s.name} label={s.name} onCheckedChange={(v) => toggle(s, v)} />
+              </li>
+            ))}
+          </ul>
+        </Collapsible.Content>
+      </Collapsible.Root>
+    </section>
   );
 }
 

@@ -1199,3 +1199,62 @@ export function deleteGuard(tools, { chatId, asks, store = null, caller = "?", p
     },
   };
 }
+
+// The owner's tool rules (docs/plugins.md «ابزار نوشتنی پشت گارد»): for a tool name or a pattern with *
+// (e.g. `mcp__*__*delete*`, `kube_*`), allow, ask or deny. The strictest matching rule wins; nothing gets
+// past a deny. "allow" relaxes nothing the other guards ask for — it only documents the owner's choice.
+// Kept in kv `tools:policy` as [{ pattern, action }]; applied in every chain, his own chats included.
+export const TOOL_POLICY = "tools:policy";
+export const POLICY_ACTIONS = ["allow", "ask", "deny"];
+const RANK = { allow: 0, ask: 1, deny: 2 };
+const globRe = (pattern) => new RegExp(`^${String(pattern).replace(/[.+?^${}()|[\]\\]/g, "\\$&").replace(/\*/g, ".*")}$`);
+
+/** The strictest rule matching `name`, or null. */
+export function ruleFor(name, rules = []) {
+  let best = null;
+  for (const r of rules || []) {
+    if (!POLICY_ACTIONS.includes(r?.action) || !r.pattern || !globRe(r.pattern).test(name)) continue;
+    if (!best || RANK[r.action] > RANK[best.action]) best = r;
+  }
+  return best;
+}
+
+/** Valid rules only, without duplicates; throws with a message fit to show. */
+export function cleanPolicy(rules) {
+  if (!Array.isArray(rules)) throw new Error("rules must be a list");
+  const out = [];
+  for (const r of rules.slice(0, 200)) {
+    const pattern = String(r?.pattern || "").trim();
+    if (!/^[A-Za-z0-9_*.:-]{1,120}$/.test(pattern)) throw new Error(`«${pattern}» is not a tool name or pattern (letters, digits, _ - . : and *)`);
+    if (!POLICY_ACTIONS.includes(r?.action)) throw new Error(`«${r?.action}» is not allow, ask or deny`);
+    if (!out.some((x) => x.pattern === pattern)) out.push({ pattern, action: r.action });
+  }
+  return out;
+}
+
+export function policyGuard(tools, { rules = [], chatId, asks, store = null, caller = "?" } = {}) {
+  if (!rules?.length) return tools;
+  const out = { ...tools };
+  for (const name of Object.keys(out)) {
+    const rule = ruleFor(name, rules);
+    if (!rule || rule.action === "allow" || !out[name]?.execute) continue;
+    const tool = out[name];
+    const inner = tool.execute.bind(tool);
+    out[name] = {
+      ...tool,
+      async execute(args) {
+        // i18n-ignore-start: refusals for the model and audit-log details
+        if (rule.action === "deny") {
+          store?.recordApproval?.({ chatId, caller, tool: name, args: redactArgs(name, args), decision: "blocked", detail: `قاعدهٔ Owner: ${rule.pattern} → deny` });
+          return refused(`Owner این ابزار را با قاعدهٔ «${rule.pattern}» بسته است؛ از راه دیگری هم دورش نزن و به درخواست‌کننده بگو این کار انجام نمی‌شود`);
+        }
+        const conf = await confirmWithOwner(store, asks, chatId, tr("اجرای «{name}» (قاعدهٔ «{pattern}»)؟", { name, pattern: rule.pattern }), { detail: actionDetail(name, args) || null });
+        store?.recordApproval?.({ chatId, caller, tool: name, args: redactArgs(name, args), decision: isYes(conf) ? "approved" : "denied", approver: "owner", detail: `قاعدهٔ Owner: ${rule.pattern} → ask` });
+        if (!isYes(conf)) return refused("Owner این کار را تأیید نکرد؛ دوباره نپرس و به درخواست‌کننده بگو انجام نشد", conf);
+        // i18n-ignore-end
+        return inner(args);
+      },
+    };
+  }
+  return out;
+}

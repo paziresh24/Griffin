@@ -15,6 +15,7 @@ import path from "node:path";
 export const EXT_ID = /^[a-z0-9][a-z0-9-]{0,63}$/;
 const SHA = /^[0-9a-f]{40}$/;
 const NAME = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
+const CONFIG_KEY = /^[A-Za-z_][A-Za-z0-9_]{0,63}$/;
 const MAX_ITEMS = 200;
 // Parts of a Claude Code plugin Griffin reads, runs later, or does not take at all (shown on its page).
 export const READ_PARTS = ["skills", "commands"];
@@ -115,6 +116,32 @@ export function parseExtension(dir, folder = path.basename(dir)) {
   if (manifest.hooks || fs.existsSync(path.join(dir, "hooks", "hooks.json"))) later.push("hooks");
   const unsupported = UNSUPPORTED_KEYS.filter((k) => manifest[k] || (k === "lspServers" && fs.existsSync(path.join(dir, ".lsp.json"))));
 
+  // What it asks of the install, for the install dialog: its settings and keys (Claude Code's userConfig),
+  // the permissions its griffin/ part declares, and the servers it would connect to (a duplicate of a
+  // service this install already has is shown there).
+  const userConfig = Object.entries(manifest.userConfig && typeof manifest.userConfig === "object" ? manifest.userConfig : {})
+    .filter(([key]) => CONFIG_KEY.test(key))
+    .slice(0, 50)
+    .map(([key, c]) => ({
+      key,
+      title: String(c?.title || key).slice(0, 80),
+      description: String(c?.description || "").replace(/\s+/g, " ").trim().slice(0, 300),
+      type: ["string", "number", "boolean", "directory", "file"].includes(c?.type) ? c.type : "string",
+      sensitive: c?.sensitive === true,
+      required: c?.required === true,
+      ...(c?.default !== undefined && c?.sensitive !== true ? { default: String(c.default).slice(0, 200) } : {}),
+    }));
+  const p = griffin.permissions && typeof griffin.permissions === "object" ? griffin.permissions : {};
+  const strings = (v, max) => asList(v).map((x) => String(x).slice(0, 120)).filter(Boolean).slice(0, max);
+  const permissions = { tools: strings(p.tools, 50), hosts: strings(p.hosts, 50), pages: strings(p.pages, 20), ai: p.ai === true, jobs: p.jobs === true };
+  let servers = {};
+  try {
+    servers = (manifest.mcpServers && typeof manifest.mcpServers === "object" ? manifest.mcpServers : readJson(path.join(dir, ".mcp.json"))?.mcpServers) || {};
+  } catch {
+    servers = {};
+  }
+  const connects = Object.entries(servers).slice(0, 20).map(([name, c]) => ({ name: String(name).slice(0, 64), ...(c?.url ? { url: String(c.url).slice(0, 200) } : { command: String(c?.command || "").split(/[\\/]/).pop().slice(0, 64) }) }));
+
   return {
     id,
     name: String(manifest.displayName || manifest.name || id).slice(0, 80),
@@ -126,6 +153,9 @@ export function parseExtension(dir, folder = path.basename(dir)) {
     commands: okCommands,
     later: later.filter((p) => LATER_PARTS.includes(p)),
     unsupported,
+    userConfig,
+    permissions,
+    connects,
   };
 }
 
@@ -183,7 +213,7 @@ export function createExtensions({ dataDir, version, builtins = () => [], git = 
       try {
         const ext = parseExtension(dir, folder);
         const fits = compatible(ext.engines.griffin, version);
-        return { ...ext, dir, source: s.source || null, enabled: fits && s.enabled !== false, compatible: fits, installedAt: s.at || null };
+        return { ...ext, dir, source: s.source || null, enabled: fits && s.enabled !== false, compatible: fits, installedAt: s.at || null, config: s.config || {} };
       } catch (error) {
         return { id: folder, name: folder, dir, error: error.message, enabled: false, compatible: false, source: s.source || null };
       }
@@ -235,6 +265,23 @@ export function createExtensions({ dataDir, version, builtins = () => [], git = 
     return installed().find((e) => e.id === id);
   }
 
+  /** Its non-secret settings (userConfig entries that are not sensitive); a secret one never lands here. */
+  function setConfig(id, values = {}) {
+    const ext = installed().find((e) => e.id === id);
+    if (!ext || ext.error) return null;
+    const plain = new Map((ext.userConfig || []).filter((c) => !c.sensitive).map((c) => [c.key, c]));
+    const state = readState();
+    const config = { ...(state[id]?.config || {}) };
+    for (const [key, value] of Object.entries(values || {})) {
+      if (!plain.has(key)) throw Object.assign(new Error(`«${key}» is not a setting of ${id}`), { code: "invalid" });
+      if (value === null || value === "") delete config[key];
+      else config[key] = String(value).slice(0, 2000);
+    }
+    state[id] = { ...(state[id] || {}), config };
+    writeState(state);
+    return installed().find((e) => e.id === id);
+  }
+
   function remove(id) {
     if (!EXT_ID.test(String(id || "")) || !fs.existsSync(path.join(installedDir, id))) return false;
     fs.rmSync(path.join(installedDir, id), { recursive: true, force: true });
@@ -250,9 +297,18 @@ export function createExtensions({ dataDir, version, builtins = () => [], git = 
     list: () => [...builtins().map((b) => ({ ...b, builtin: true, enabled: b.enabled !== false, compatible: true })), ...installed()],
     install,
     setEnabled,
+    setConfig,
     remove,
-    /** Skill folders of the enabled extensions, for skills.mjs (named <id>:<skill>). */
-    skillRoots: () => enabled().flatMap((e) => e.skills.map((s) => ({ name: `${e.id}:${s.name}`, dir: s.dir }))),
+    /**
+     * Skill folders of the enabled extensions, for skills.mjs (named <id>:<skill>), with the variables
+     * Claude Code fills in a skill's text: ${CLAUDE_PLUGIN_ROOT}, ${CLAUDE_PLUGIN_DATA} and each
+     * non-secret ${user_config.KEY} (a secret one stays a placeholder: its value never reaches a model).
+     */
+    skillRoots: () => enabled().flatMap((e) => {
+      const vars = { CLAUDE_PLUGIN_ROOT: e.dir, CLAUDE_PLUGIN_DATA: path.join(root, "data", e.id) };
+      for (const c of e.userConfig || []) if (!c.sensitive) vars[`user_config.${c.key}`] = e.config?.[c.key] ?? c.default ?? "";
+      return e.skills.map((s) => ({ name: `${e.id}:${s.name}`, dir: s.dir, vars }));
+    }),
     /** Command files of the enabled extensions, for slash-commands.mjs (named <id>:<command>). */
     commandFiles: () => enabled().flatMap((e) => e.commands.map((c) => ({ ...c, name: `${e.id}:${c.name}` }))),
   };
