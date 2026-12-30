@@ -30,13 +30,14 @@ const toolsMatching = (toolNames, test) => toolNames.filter((name) => test(name)
  * @param infisical vault.list().infisical: { connected, error } when Infisical is configured
  * @param toolNames the tools this broker exposes
  * @param debugHosts the shell hosts debug_exec reaches (sandbox included)
+ * @param kubeItems  the vault item(s) the clusters authenticate with, in the order kube.mjs reads them
  */
-export function deriveConnections({ site = {}, items = [], infisical = null, toolNames = [], debugHosts = {} }) {
+export function deriveConnections({ site = {}, items = [], infisical = null, toolNames = [], debugHosts = {}, kubeItems = ["kube__token"] }) {
   const out = [];
   const state = (cred) => (present(cred) ? "ready" : "missing");
 
   for (const [name, config] of Object.entries(site.clusters || {})) {
-    const cred = credentialFor(items, ["kube__token"]);
+    const cred = credentialFor(items, kubeItems);
     out.push({
       id: `kube:${name}`,
       kind: "kubernetes",
@@ -81,10 +82,13 @@ export function deriveConnections({ site = {}, items = [], infisical = null, too
 
   // Every other `<service>__<key>` item (arvan__api-key, nsin__api-key, mikrotik__edge, …) is the
   // credential of a service connection; its tools are the ones named after it.
+  // An item a connection above already reads (a cluster token named after its platform) is not a
+  // service of its own.
+  const used = new Set(out.map((c) => c.credential?.item).filter(Boolean));
   const services = new Map();
   for (const item of items) {
     const prefix = String(item.name).split("__")[0];
-    if (!prefix || prefix === item.name || OWN_PREFIXES.has(prefix) || services.has(prefix)) continue;
+    if (!prefix || prefix === item.name || used.has(item.name) || OWN_PREFIXES.has(prefix) || services.has(prefix)) continue;
     services.set(prefix, item);
   }
   for (const [prefix, item] of services) {

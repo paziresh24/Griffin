@@ -93,3 +93,13 @@ test("the agent tools: list by kind, find by host or tool, and never a credentia
   assert.deepEqual(none.connections, []);
   assert.match(none.hint, /ask the owner/);
 });
+
+test("a cluster token under another name is read as the clusters' credential, not listed as a service", () => {
+  const items = [{ name: "platform__kube-token", source: "openbao" }, { name: "arvan__api-key", source: "broker" }];
+  const conns = deriveConnections({ site, items, toolNames, debugHosts, kubeItems: ["platform__kube-token"] });
+  const prod = conns.find((c) => c.id === "kube:prod");
+  assert.equal(prod.status, "ready");
+  assert.deepEqual(prod.credential, { item: "platform__kube-token", source: "openbao" });
+  assert.ok(!conns.some((c) => c.id === "platform"), "the cluster token is not a service connection too");
+  assert.ok(conns.some((c) => c.id === "arvan"));
+});
