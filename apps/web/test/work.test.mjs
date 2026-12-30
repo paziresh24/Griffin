@@ -30,7 +30,7 @@ test("no tools: only thinking goes to the log", () => {
   assert.deepEqual(answer.map((p) => p.text), ["سلام"]);
 });
 
-test("previews stay in the log; a browser screenshot at the end of a run is in the answer, the ones along the way stay in the log", () => {
+test("a preview or browser screenshot at the end of a run is in the answer, the ones along the way stay in the log", () => {
   const parts = [
     { type: "tool", name: "preview_start" },
     { type: "tool", name: "browser_screenshot", callId: "s1" },
@@ -43,8 +43,9 @@ test("previews stay in the log; a browser screenshot at the end of a run is in t
   assert.deepEqual(answer, parts.slice(3));
   // A run that does nothing but look: its screenshot is the answer.
   assert.equal(splitRun([{ type: "tool", name: "browser_screenshot" }]).answer.length, 1);
-  // A preview at the end still folds (the artifacts panel lists it).
-  assert.deepEqual(splitRun([{ type: "tool", name: "preview_start" }, { type: "text", text: "x" }]).work.length, 1);
+  // A preview the run ends with is its result; restarted at the end, too (2026-12-30).
+  assert.deepEqual(splitRun([{ type: "tool", name: "preview_start" }, { type: "text", text: "x" }]).work.length, 0);
+  assert.deepEqual(splitRun([{ type: "tool", name: "repo_edit" }, { type: "tool", name: "preview_restart" }, { type: "text", text: "x" }]).answer.map((p) => p.name || p.text), ["preview_restart", "x"]);
 });
 
 // An ask_owner result as the timeline stores it (MCP content, first text part is the JSON).
