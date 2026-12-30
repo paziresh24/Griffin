@@ -50,6 +50,8 @@ export function createVault({
   }
 
   return {
+    // The raw local entry (refs.mjs reads it to tell a reference from a value); never served.
+    peek: (slug) => local?.get(slug) ?? null,
     async item(slug) {
       const own = local?.get(slug);
       if (own) return own;

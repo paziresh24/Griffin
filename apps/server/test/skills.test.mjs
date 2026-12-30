@@ -100,3 +100,24 @@ test("skillsPromptBlock: names and one line each, capped", () => {
   assert.match(block, /and 5 more/);
   assert.equal(skillsPromptBlock([]), "");
 });
+
+test("a bundled skill turned off leaves every list and the Claude folder; the person's own of that name stays", () => {
+  const user = tmp();
+  const bundled = tmp();
+  skill(bundled, "design", "bundled design");
+  skill(bundled, "qa", "bundled qa");
+  skill(user, "mine", "the person's own");
+  installBundledSkills({ userDir: user, bundledDir: bundled });
+  const off = new Set(["design"]);
+  const done = installBundledSkills({ userDir: user, bundledDir: bundled, off });
+  assert.deepEqual(done.removed, ["design"]);
+  assert.equal(fs.existsSync(path.join(user, "design")), false);
+  assert.deepEqual(listSkills({ userDir: user, bundledDir: bundled, off }).map((s) => s.name).sort(), ["mine", "qa"]);
+  assert.throws(() => readSkill({ userDir: user, bundledDir: bundled, off, name: "design" }));
+  // On again: the copy comes back.
+  installBundledSkills({ userDir: user, bundledDir: bundled, off: new Set() });
+  assert.equal(fs.existsSync(path.join(user, "design", "SKILL.md")), true);
+  // A person's own skill named like a bundled one is never removed by the switch.
+  skill(user, "qa2", "own");
+  assert.equal(listSkills({ userDir: user, bundledDir: bundled, off: new Set(["qa2"]) }).some((s) => s.name === "qa2"), true);
+});

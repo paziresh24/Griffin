@@ -59,7 +59,7 @@ export function deriveServices({ site = {}, items = [], infisical = null, toolNa
     const secrets = svc.secrets.map(({ item, optional = false }) => {
       const name = rename[item] || item;
       const hit = items.find((i) => i.name === name);
-      return { item: name, source: hit ? hit.source || "broker" : null, ...(optional ? { optional: true } : {}) };
+      return { item: name, source: hit ? hit.source || "broker" : null, ...(hit?.ref ? { ref: hit.ref } : {}), ...(optional ? { optional: true } : {}) };
     });
     let status = !tools.length ? "unconfigured" : secrets.some((s) => !s.optional && !s.source) ? "missing" : "ready";
     let error = null;

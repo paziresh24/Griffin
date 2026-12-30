@@ -1,0 +1,13 @@
+{
+  "بپرس": "Ask",
+  "ممنوع": "Deny",
+  "مجاز": "Allow",
+  "نام یک ابزار یا الگویی با * (مثلاً kube_* یا *delete*). «بپرس» پیش از هر اجرا از شما تأیید می‌گیرد، «ممنوع» هرگز اجرا نمی‌شود. اگر چند قاعده بخورد، سخت‌گیرانه‌ترین برنده است و «مجاز» چیزی را که بقیهٔ گاردها می‌پرسند باز نمی‌کند.": "A tool name or a pattern with * (for example kube_* or *delete*). «Ask» gets your approval before each run, «Deny» never runs. When several rules match, the strictest wins, and «Allow» does not open anything the other guards ask about.",
+  "ابزار یا الگو": "Tool or pattern",
+  "کار قاعده": "Rule action",
+  "افزودن قاعده": "Add rule",
+  "کار قاعدهٔ {pattern}": "Action of rule {pattern}",
+  "حذف قاعدهٔ {pattern}": "Remove rule {pattern}",
+  "هنوز قاعده‌ای نیست": "No rules yet",
+  "همهٔ ابزارها با همان گاردهای همیشگی اجرا می‌شوند. برای ابزاری که می‌خواهید همیشه بپرسد یا هرگز اجرا نشود، قاعده بگذارید.": "Every tool runs with the usual guards. Add a rule for a tool that should always ask or never run."
+}

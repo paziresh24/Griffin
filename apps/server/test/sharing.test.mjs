@@ -151,7 +151,7 @@ test("skills: a member sees only the owner's skills shared with their role, plus
 
 test("index.mjs: a member's skill scope is the shared set, never his whole folder", () => {
   const index = fs.readFileSync(new URL("../src/index.mjs", import.meta.url), "utf8");
-  assert.match(index, /const skillScope = access\.asOwner \? \{ userDir: USER_SKILLS_DIR, extra: extensions\.skillRoots\(\) \} : sharedSkills\?\.size \? \{ userDir: USER_SKILLS_DIR, allow: \(name\) => sharedSkills\.has\(name\) \} : \{ userDir: null \};/);
+  assert.match(index, /const skillScope = \{ off: skillsOff\(\), \.\.\.\(access\.asOwner \? \{ userDir: USER_SKILLS_DIR, extra: extensions\.skillRoots\(\) \} : sharedSkills\?\.size \? \{ userDir: USER_SKILLS_DIR, allow: \(name\) => sharedSkills\.has\(name\) \} : \{ userDir: null \}\) \};/);
   assert.match(index, /skillsPromptBlock\(listSkills\(skillScope\)/);
   assert.doesNotMatch(index, /skillsPromptBlock\(listSkills\(\{ userDir: access\.asOwner/);
 });

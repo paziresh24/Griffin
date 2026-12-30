@@ -3,7 +3,7 @@ import { BarChart3, Boxes, CheckCircle2, ChevronDown, CircleHelp, Cloud, Databas
 import { toast } from "sonner";
 import { api } from "../api.js";
 import { locale, t } from "../i18n.js";
-import { Button, TextInput } from "./form.jsx";
+import { Button, Select, TextInput } from "./form.jsx";
 import { Switch } from "./Switch.jsx";
 
 // «افزونه‌های من» → the services this install's broker serves (GitLab, Kubernetes, Arvan, NSIN, …) as
@@ -35,6 +35,28 @@ const SECRET_LABEL = {
   "ssh-bastion__owner-key": t("کلید SSH"),
 };
 const SOURCE = { broker: t("در گاوصندوق همین سرور"), openbao: t("از OpenBao"), infisical: t("از Infisical") };
+// Where a key's value comes from when it is set here (broker refs.mjs). Anything but «مقدار» stores only a
+// pointer; the broker reads the value from that secret manager when a tool needs it.
+const KINDS = [
+  { value: "value", label: t("خود مقدار") },
+  { value: "infisical", label: "Infisical" },
+  { value: "1password", label: "1Password" },
+  { value: "bitwarden", label: "Bitwarden" },
+  { value: "command", label: t("فرمان کمکی") },
+];
+const KIND_NAME = { infisical: "Infisical", "1password": "1Password", bitwarden: "Bitwarden", command: t("فرمان کمکی") };
+const REF_PREFIX = "griffin-ref:";
+const BLANK = { value: "", name: "", path: "/", environment: "prod", ref: "", id: "", field: "password", command: "" };
+function refValue(kind, f) {
+  if (kind === "value") return f.value.trim();
+  const pick = {
+    infisical: { name: f.name.trim(), path: f.path.trim() || "/", environment: f.environment.trim() || "prod" },
+    "1password": { ref: f.ref.trim() },
+    bitwarden: { id: f.id.trim(), field: f.field.trim() || "password" },
+    command: { command: f.command.trim() },
+  }[kind];
+  return Object.values(pick)[0] ? REF_PREFIX + JSON.stringify({ kind, ...pick }) : "";
+}
 const STATE = {
   ready: { label: t("وصل"), tone: "bg-ok/10 text-ok" },
   missing: { label: t("نیاز به اتصال"), tone: "bg-warn/10 text-warn" },
@@ -114,18 +136,77 @@ export function ServiceCard({ ext, busy, onSwitch, onChanged }) {
   );
 }
 
+// One key's source and value, shared by the service cards and an extension's install dialog.
+export function useKeySource() {
+  const [kind, setKind] = useState("value");
+  const [f, setF] = useState(BLANK);
+  return {
+    kind,
+    setKind,
+    value: refValue(kind, f),
+    field: (key) => ({ value: f[key], onChange: (e) => setF({ ...f, [key]: e.target.value }) }),
+    reset: () => setF(BLANK),
+  };
+}
+
+export function KeySourceFields({ src, label, autoFocus = true }) {
+  const { kind, setKind, field } = src;
+  return (
+    <div className="space-y-2">
+      <div className="flex flex-wrap items-center gap-2">
+        <Select value={kind} onChange={setKind} options={KINDS} aria-label={t("مقدار از کجا بیاید")} className="w-full sm:w-40" />
+        {kind === "value" ? <TextInput type="password" autoComplete="off" autoFocus={autoFocus} ltr {...field("value")} placeholder={t("مقدار را اینجا بگذارید")} aria-label={label} className="min-w-0 flex-1" /> : null}
+        {kind === "infisical" ? (
+          <div className="grid w-full gap-2 sm:grid-cols-[1fr_7rem_6rem]">
+            <Labeled text={t("نام کلید")}><TextInput ltr autoFocus={autoFocus} {...field("name")} placeholder="GITLAB_TOKEN" aria-label={t("نام کلید در Infisical")} /></Labeled>
+            <Labeled text={t("مسیر")}><TextInput ltr {...field("path")} aria-label={t("مسیر در Infisical")} /></Labeled>
+            <Labeled text={t("محیط")}><TextInput ltr {...field("environment")} aria-label={t("محیط در Infisical")} /></Labeled>
+          </div>
+        ) : null}
+        {kind === "1password" ? <TextInput ltr autoFocus={autoFocus} {...field("ref")} placeholder="op://vault/item/field" aria-label={t("ارجاع 1Password")} className="min-w-0 flex-1" /> : null}
+        {kind === "bitwarden" ? (
+          <div className="grid w-full gap-2 sm:grid-cols-[1fr_8rem]">
+            <Labeled text={t("شناسهٔ آیتم")}><TextInput ltr autoFocus={autoFocus} {...field("id")} aria-label={t("شناسهٔ آیتم در Bitwarden")} /></Labeled>
+            <Labeled text={t("فیلد")}><TextInput ltr {...field("field")} aria-label={t("فیلد در Bitwarden")} /></Labeled>
+          </div>
+        ) : null}
+        {kind === "command" ? <TextInput ltr autoFocus={autoFocus} {...field("command")} placeholder="pass show gitlab/token" aria-label={t("فرمان کمکی")} className="min-w-0 flex-1" /> : null}
+      </div>
+      {kind !== "value" ? (
+        <p className="text-[11px] leading-5 text-muted-foreground">
+          {kind === "command"
+            ? t("فرمانی که روی همین سرور اجرا می‌شود و مقدار را چاپ می‌کند. فقط ارجاع ذخیره می‌شود و هر بار که ابزاری لازمش دارد خوانده می‌شود.")
+            : t("فقط ارجاع ذخیره می‌شود؛ مقدار هر بار که ابزاری لازمش دارد از {kind} خوانده می‌شود و هیچ‌وقت به مدل یا مرورگر نمی‌رسد.", { kind: KIND_NAME[kind] })}
+        </p>
+      ) : null}
+    </div>
+  );
+}
+
+const Labeled = ({ text, children }) => (
+  <label className="block min-w-0 space-y-1">
+    <span className="block text-[11px] text-muted-foreground">{text}</span>
+    {children}
+  </label>
+);
+
+/** Where a set key's value comes from, in words. */
+export function keyWhere(item) {
+  return item?.ref ? t("از {kind}: {where}", { kind: KIND_NAME[item.ref.kind] || item.ref.kind, where: item.ref.label }) : SOURCE[item?.source] || item?.source || "";
+}
+
 function SecretLine({ secret, editing, onEdit, onCancel, onSaved }) {
-  const [value, setValue] = useState("");
+  const src = useKeySource();
   const [saving, setSaving] = useState(false);
   const label = SECRET_LABEL[secret.item] || secret.item;
   async function save(e) {
     e.preventDefault();
-    if (!value.trim()) return;
+    if (!src.value) return;
     setSaving(true);
     try {
-      await api("/api/secrets", { method: "PUT", body: { scope: "tools", name: secret.item, value } });
+      await api("/api/secrets", { method: "PUT", body: { scope: "tools", name: secret.item, value: src.value } });
       toast.success(t("«{name}» ذخیره شد", { name: label }));
-      setValue("");
+      src.reset();
       onSaved();
     } catch (err) {
       toast.error(err.message);
@@ -140,8 +221,8 @@ function SecretLine({ secret, editing, onEdit, onCancel, onSaved }) {
         <KeyRound className={`size-3.5 shrink-0 ${set ? "text-muted-foreground" : secret.optional ? "text-muted-foreground" : "text-warn"}`} aria-hidden />
         <div className="min-w-0 flex-1" title={secret.item}>
           <p className="text-xs">{label}</p>
-          <p className="text-[11px] leading-5 text-muted-foreground">
-            {set ? SOURCE[secret.source] || secret.source : secret.optional ? t("تنظیم نشده") : t("تنظیم نشده؛ تا وصلش نکنید ابزارهایش به گفتگوها داده نمی‌شوند")}
+          <p dir="auto" className="truncate text-start text-[11px] leading-5 text-muted-foreground">
+            {set ? keyWhere(secret) : secret.optional ? t("تنظیم نشده") : t("تنظیم نشده؛ تا وصلش نکنید ابزارهایش به گفتگوها داده نمی‌شوند")}
           </p>
         </div>
         {!editing ? (
@@ -149,20 +230,12 @@ function SecretLine({ secret, editing, onEdit, onCancel, onSaved }) {
         ) : null}
       </div>
       {editing ? (
-        <form onSubmit={save} className="flex flex-wrap items-center gap-2 sm:ms-5.5">
-          <TextInput
-            type="password"
-            autoComplete="off"
-            autoFocus
-            ltr
-            value={value}
-            onChange={(e) => setValue(e.target.value)}
-            placeholder={t("مقدار را اینجا بگذارید")}
-            aria-label={label}
-            className="min-w-0 flex-1"
-          />
-          <Button size="sm" variant="primary" type="submit" busy={saving} disabled={!value.trim()}>{t("ذخیره")}</Button>
-          <Button size="sm" type="button" onClick={onCancel} disabled={saving}>{t("بیخیال")}</Button>
+        <form onSubmit={save} className="space-y-2 sm:ms-5.5">
+          <KeySourceFields src={src} label={label} />
+          <div className="flex gap-2">
+            <Button size="sm" variant="primary" type="submit" busy={saving} disabled={!src.value}>{t("ذخیره")}</Button>
+            <Button size="sm" type="button" onClick={onCancel} disabled={saving}>{t("بیخیال")}</Button>
+          </div>
         </form>
       ) : null}
     </div>

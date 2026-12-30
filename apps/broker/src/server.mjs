@@ -7,6 +7,7 @@ import { createProbe } from "./probe.mjs";
 import { createSsh } from "./ssh.mjs";
 import { createTools, sandboxHosts } from "./tools.mjs";
 import { createVault } from "./vault.mjs";
+import { withRefs } from "./refs.mjs";
 import { loadSite } from "./site.mjs";
 import { brokerCapabilities } from "./capabilities.mjs";
 
@@ -129,11 +130,18 @@ if (import.meta.url === `file://${process.argv[1]}`) {
   } catch (error) {
     console.error(`[broker] no local secret store: ${error.message}`);
   }
-  const vault = createVault({
+  // An item may be a reference to the owner's own secret manager (refs.mjs): read through on use.
+  // Infisical references go through the broker's own Infisical client (bound late: the tools take the vault).
+  const vault = withRefs(createVault({
     local,
     url: genv("BAO_URL"),
     tokenAge: genv("BAO_TOKEN_AGE"),
     identity: genv("AGE_IDENTITY"),
+  }), {
+    infisicalGet: async (q) => {
+      if (!allTools.infisical_get) throw new Error("Infisical is not connected on this server");
+      return (await allTools.infisical_get.execute(q))?.value;
+    },
   });
   // Keep the periodic machine token alive; a token that cannot renew (or shrinks under a week)
   // will soon refuse every vault read, so it is said loudly in the log.
