@@ -38,7 +38,7 @@ const OWNER_ASK_WAIT_MS = 3 * 60_000;
 const CHAT_MENU_SIZE = 8;
 const CHAT_LAST_MAX = 1500;
 
-export function createIntegrations({ store, runner, timelines = null, asks, network = null, peerAuth = null, publicUrl = "", fetchImpl = fetch, telegramProxy = null, channelFactories = {}, login = null, pendingWork = () => 0, burstMs = 0, watched = isWatched, ownerAskWaitMs = OWNER_ASK_WAIT_MS, telegramApp = () => null, saveTelegramApp = null, ownerJobApprovals = () => false, telegramBotApi: telegramBotApiRaw = "", inbox = null, sendFiles = () => true, modelChoices = null, transcribe = null, voiceCache = null, voiceSettings = () => ({}), log = console }) {
+export function createIntegrations({ store, runner, timelines = null, asks, network = null, triage = null, peerAuth = null, publicUrl = "", fetchImpl = fetch, telegramProxy = null, channelFactories = {}, login = null, pendingWork = () => 0, burstMs = 0, watched = isWatched, ownerAskWaitMs = OWNER_ASK_WAIT_MS, telegramApp = () => null, saveTelegramApp = null, ownerJobApprovals = () => false, telegramBotApi: telegramBotApiRaw = "", inbox = null, sendFiles = () => true, modelChoices = null, transcribe = null, voiceCache = null, voiceSettings = () => ({}), log = console }) {
   const channels = new Map(); // integrationId -> channel
   const partsHeld = new Map(); // `${integrationId}:${externalChat}` -> { total, parts, at, timer, args } (receivePeerAgent)
   // Each ask_owner gets a short id embedded in Telegram callback_data so buttons cannot
@@ -279,7 +279,7 @@ export function createIntegrations({ store, runner, timelines = null, asks, netw
   const ownerAccount = (ch) => ch?.kind === "telegram_account" && !ch.member;
   const accountEntry = () => [...channels.entries()].find(([, ch]) => ownerAccount(ch)) || null;
   const desk = createDesk({
-    store, runner, timelines, pendingWork, burstMs, log, motherChat, network,
+    store, runner, timelines, pendingWork, burstMs, log, motherChat, network, triage,
     channelOf: (id) => channels.get(id),
     accountChannel: () => accountEntry()?.[1] || null,
   });

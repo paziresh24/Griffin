@@ -57,6 +57,24 @@ const LATE_MS = 60_000; // a caught-up message older than this came while Griffi
 // i18n-dynamic-start
 const GREETING_WHY = "فقط سلام و احوال‌پرسی؛ با پیام بعدی‌اش جواب می‌گیرد";
 // i18n-dynamic-end
+// The gate before a turn (owner 2026-12-30: chatting and trading GIFs with a colleague friend burned
+// tokens on every message): every batch used to start a whole turn of the mother chat even
+// when the turn's only decision was «nothing to do». Now the install's small model answers one line
+// first; SKIP means no turn. Anything else — ACT, an error, no answer in time — runs the turn as before.
+export const TRIAGE_PROMPT = (name, transcript) =>
+  `A colleague wrote to ${OWNER.name || "the owner"} in Telegram. Decide whether the owner's assistant must act or answer now.\n` +
+  "Answer with one line: ACT or SKIP, then at most eight words why (in Persian).\n" +
+  "ACT: a question, a request, a problem or error report, a decision or an answer someone is waiting for, anything about work.\n" +
+  "SKIP: greetings, thanks, jokes, emoji, a GIF or sticker, small talk between friends, a reply that only closes a topic the owner already answered.\n" +
+  "When unsure, ACT.\n\n" +
+  `From ${name}:\n${String(transcript || "").slice(-3000)}`;
+/** The reason when the small model said SKIP; null = run the turn (ACT, unclear, or no answer). */
+export function triageVerdict(answer) {
+  const line = String(answer || "").trim().split("\n")[0] || "";
+  const m = /^\W*SKIP\b[\s:،,\-–—]*(.*)$/i.exec(line);
+  return m ? (m[1].replace(/[*_`]/g, "").trim().slice(0, 120) || "گپ") : null; // i18n-ignore: a fallback reason
+}
+
 // Telegram's answer to a change that cannot be made now or ever — not worth keeping a draft for.
 const PERMANENT = /MESSAGE_NOT_MODIFIED|EDIT_TIME_EXPIRED|MESSAGE_ID_INVALID|no longer in the chat/i;
 const SEEN_MS = 2 * 3_600_000; // one supervisor note per finding in this window
@@ -77,7 +95,7 @@ const isGroup = (p) => String(p.external_id).startsWith("-") || ["group", "chann
 const sep = () => tr("، ");
 const plain = (text) => String(text || "").replace(/[\p{Extended_Pictographic}\u{FE0F}\u{200D}]/gu, "").replace(/[ \t]+\n/g, "\n").trim();
 
-export function createDesk({ store, runner, channelOf, accountChannel = () => null, motherChat, timelines = null, pendingWork = () => 0, burstMs = 0, network = null, log = console, now = Date.now }) {
+export function createDesk({ store, runner, channelOf, accountChannel = () => null, motherChat, timelines = null, pendingWork = () => 0, burstMs = 0, network = null, triage = null, log = console, now = Date.now }) {
   const runs = new Map(); // peer key -> run timestamps of the last hour (the brake)
   const turns = new Map(); // mother chatId -> { sent: [texts], changed: [lines], held } for the turn in flight
   let recentIn = []; // watched people's messages of the last SAME_ISSUE_MS (the supervisor's same-issue check)
@@ -295,10 +313,24 @@ export function createDesk({ store, runner, channelOf, accountChannel = () => nu
     if (same) item.at = same.at; // /agent on a waiting message: it keeps its place in the order
     if (taken.length) store.setKv(WAITING, waitingList().filter((w) => !(w.kind === "brake" && w.personId === person.id)));
     const kept = takeMedia(integrationId, key);
-    return run(integrationId, key, person, name, [...taken.filter((w) => w !== same), item], [...kept.images, ...images], { force: byOwner, files: [...kept.files, ...files] });
+    const all = [...taken.filter((w) => w !== same), item];
+    const gate = !byOwner && !called && !asked && !wantsGriffin(text) && !images.length && !files.length && !kept.images.length && !kept.files.length;
+    return run(integrationId, key, person, name, all, [...kept.images, ...images], { force: byOwner, files: [...kept.files, ...files], gate });
   }
 
-  async function run(integrationId, key, person, name, items, images = [], { force = false, files = [] } = {}) {
+  async function run(integrationId, key, person, name, items, images = [], { force = false, files = [], gate = false } = {}) {
+    if (gate && triage) {
+      let why = null;
+      try {
+        why = triageVerdict(await triage(TRIAGE_PROMPT(name, transcript(integrationId, key, name, items))));
+      } catch (error) {
+        log.warn?.(`[telegram] triage failed, running the turn: ${error.message}`);
+      }
+      if (why) {
+        outcome({ personId: person.id, name, chatId: motherChatId(store, integrationId, key) }, "no_reply", tr("گپ بود؛ اجرایی لازم نبود ({why})", { why }));
+        return "triaged";
+      }
+    }
     if (!force && !brakeOk(key)) {
       queue(integrationId, key, person, name, items, now() + BRAKE_MS, tr("بیش از ۲۰ بار در ساعت"), { media: { images, files } });
       if (!waitingList().some((w) => w.kind === "brake" && w.personId === person.id)) {
@@ -548,7 +580,8 @@ export function createDesk({ store, runner, channelOf, accountChannel = () => nu
       outcome({ personId: person.id, name, chatId: motherChatId(store, integrationId, key) }, "no_reply", tr("فقط سلام و احوال‌پرسی بود و پیامی بعدش نیامد: {said}", { said }));
       return "greeting";
     }
-    return run(integrationId, key, person, name, batch.items, media.images, { force, files: media.files });
+    const gate = !force && !asked && !media.images.length && !media.files.length;
+    return run(integrationId, key, person, name, batch.items, media.images, { force, files: media.files, gate });
   }
   async function drain(t = now()) {
     for (const { key: kvKey } of store.db.prepare("SELECT key FROM kv WHERE key >= 'pickup:' AND key < 'pickup;'").all()) {
