@@ -22,9 +22,9 @@ export function createStoreApp(store, { adminToken, registration = "open" }) {
     const install = store.installByToken(token);
     return install ? { install } : {};
   };
-  const answer = (c, fn, ok = 200) => {
+  const answer = async (c, fn, ok = 200) => {
     try {
-      const value = fn();
+      const value = await fn();
       return value == null ? c.json({ error: "not found" }, 404) : c.json(value, ok);
     } catch (error) {
       const status = { auth: 401, forbidden: 403, invalid: 400 }[error.code] || 500;

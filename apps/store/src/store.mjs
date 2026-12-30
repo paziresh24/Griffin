@@ -138,12 +138,12 @@ export function openStore({ dbPath, fetch = fetchExtension }) {
      * A new version from its owner: fetched at that commit, checked, queued for review. The first
      * version of an id makes the caller its owner; nobody else may submit under that id.
      */
-    submit(install, { url, sha, subdir = "", visibility = "private" }) {
+    async submit(install, { url, sha, subdir = "", visibility = "private" }) {
       if (!install) throw fail("an install key is required", "auth");
       if (!VISIBILITY.includes(visibility)) throw fail(`visibility must be one of ${VISIBILITY.join(", ")}`);
       const work = fs.mkdtempSync(path.join(os.tmpdir(), "griffin-store-"));
       try {
-        fetch({ url, sha, into: work });
+        await fetch({ url, sha, subdir, into: work });
         const top = subdir ? insideDir(work, subdir) : work;
         if (!top || !fs.existsSync(top) || !fs.statSync(top).isDirectory()) throw fail(`no folder «${subdir}» in that commit`);
         const check = checkSubmission(top);

@@ -35,7 +35,7 @@ function plugin(root, { name = "review-kit", engines = "" } = {}) {
   return root;
 }
 
-test("parseExtension reads a Claude Code plugin as it is: what Griffin takes, runs later, or does not take", () => {
+test("parseExtension reads a Claude Code plugin as it is: what Griffin takes, runs later, or does not take", async () => {
   const ext = parseExtension(plugin(tmp()));
   assert.equal(ext.id, "review-kit");
   assert.equal(ext.version, "1.2.0");
@@ -46,7 +46,7 @@ test("parseExtension reads a Claude Code plugin as it is: what Griffin takes, ru
   assert.deepEqual(ext.unsupported, ["lspServers"]);
 });
 
-test("parseExtension refuses a name that could escape its folder or clash", () => {
+test("parseExtension refuses a name that could escape its folder or clash", async () => {
   const dir = tmp();
   write(path.join(dir, ".claude-plugin", "plugin.json"), JSON.stringify({ name: "../evil" }));
   assert.throws(() => parseExtension(dir), { code: "invalid" });
@@ -55,7 +55,7 @@ test("parseExtension refuses a name that could escape its folder or clash", () =
   assert.throws(() => parseExtension(bad), { code: "invalid" });
 });
 
-test("compatible: >=x.y.z, an exact version, or nothing", () => {
+test("compatible: >=x.y.z, an exact version, or nothing", async () => {
   assert.equal(compatible("", "0.4.0"), true);
   assert.equal(compatible(">=0.4.0", "0.4.0"), true);
   assert.equal(compatible(">=0.4.0", "0.10.1"), true);
@@ -64,19 +64,19 @@ test("compatible: >=x.y.z, an exact version, or nothing", () => {
   assert.equal(compatible(">=0.4.0", "dev"), false);
 });
 
-test("an install keeps extensions apart: install, enable, list with built-ins, names carry the id, remove", () => {
+test("an install keeps extensions apart: install, enable, list with built-ins, names carry the id, remove", async () => {
   const data = tmp();
   const exts = createExtensions({ dataDir: data, version: "0.4.0", builtins: () => [{ id: "jobs", name: "Jobs", kind: "module" }] });
   const src = plugin(tmp());
-  const ext = exts.install({ path: src });
+  const ext = await exts.install({ path: src });
   assert.equal(ext.enabled, true);
   assert.deepEqual(ext.source, { path: src, dev: true });
   assert.deepEqual(exts.list().map((e) => [e.id, Boolean(e.builtin)]), [["jobs", true], ["review-kit", false]]);
   assert.deepEqual(exts.skillRoots().map((s) => s.name), ["review-kit:code-review"]);
   assert.deepEqual(exts.commandFiles().map((c) => c.name).sort(), ["review-kit:quick", "review-kit:review"]);
 
-  assert.throws(() => exts.install({ path: src }), { code: "exists" });
-  assert.equal(exts.install({ path: src, replace: true }).id, "review-kit");
+  await assert.rejects(exts.install({ path: src }), { code: "exists" });
+  assert.equal((await exts.install({ path: src, replace: true })).id, "review-kit");
 
   exts.setEnabled("review-kit", false);
   assert.deepEqual(exts.skillRoots(), [], "a switched-off extension brings nothing");
@@ -88,22 +88,22 @@ test("an install keeps extensions apart: install, enable, list with built-ins, n
   assert.equal(exts.remove("../x"), false);
 });
 
-test("an extension this core cannot run is never installed", () => {
+test("an extension this core cannot run is never installed", async () => {
   const exts = createExtensions({ dataDir: tmp(), version: "0.4.0" });
-  assert.throws(() => exts.install({ path: plugin(tmp(), { engines: ">=0.9.0" }) }), /needs Griffin >=0.9.0/);
-  assert.equal(exts.install({ path: plugin(tmp(), { engines: ">=0.4.0" }) }).compatible, true);
+  await assert.rejects(exts.install({ path: plugin(tmp(), { engines: ">=0.9.0" }) }), /needs Griffin >=0.9.0/);
+  assert.equal((await exts.install({ path: plugin(tmp(), { engines: ">=0.4.0" }) })).compatible, true);
 });
 
-test("a git install takes an https address and a full commit id only (no moving branch)", () => {
+test("a git install takes an https address and a full commit id only (no moving branch)", async () => {
   const exts = createExtensions({ dataDir: tmp(), version: "0.4.0" });
-  assert.throws(() => exts.install({ url: "git@github.com:a/b.git", sha: "a".repeat(40) }), /https/);
-  assert.throws(() => exts.install({ url: "https://github.com/a/b.git", sha: "main" }), /40-character/);
+  await assert.rejects(exts.install({ url: "git@github.com:a/b.git", sha: "a".repeat(40) }), /https/);
+  await assert.rejects(exts.install({ url: "https://github.com/a/b.git", sha: "main" }), /40-character/);
 });
 
-test("extension skills reach the skill tool as <id>:<skill> and never shadow a skill of the same short name", () => {
+test("extension skills reach the skill tool as <id>:<skill> and never shadow a skill of the same short name", async () => {
   const data = tmp();
   const exts = createExtensions({ dataDir: data, version: "0.4.0" });
-  exts.install({ path: plugin(tmp()) });
+  await exts.install({ path: plugin(tmp()) });
   const bundled = tmp();
   write(path.join(bundled, "code-review", "SKILL.md"), "---\ndescription: the bundled one\n---\nx\n");
   const list = listSkills({ userDir: null, bundledDir: bundled, extra: exts.skillRoots() });
@@ -112,9 +112,9 @@ test("extension skills reach the skill tool as <id>:<skill> and never shadow a s
   assert.match(read.text, /Read the diff/);
 });
 
-test("extension commands expand on any engine, from a file or from the manifest", () => {
+test("extension commands expand on any engine, from a file or from the manifest", async () => {
   const exts = createExtensions({ dataDir: tmp(), version: "0.4.0" });
-  exts.install({ path: plugin(tmp()) });
+  await exts.install({ path: plugin(tmp()) });
   const list = exts.commandFiles();
   assert.deepEqual(extensionCommands(list).find((c) => c.name === "review-kit:review").argumentHint, "<branch>");
   assert.match(expandExtensionSlash("/review-kit:review feat-x", list), /Review branch feat-x against main/);
@@ -123,13 +123,13 @@ test("extension commands expand on any engine, from a file or from the manifest"
   assert.equal(expandExtensionSlash("hello", list), null);
 });
 
-test("a plugin in a folder of a repo installs from that folder (a marketplace's git-subdir entry)", () => {
+test("a plugin in a folder of a repo installs from that folder (a marketplace's git-subdir entry)", async () => {
   const exts = createExtensions({ dataDir: tmp(), version: "0.4.0" });
   const repo = tmp();
   plugin(path.join(repo, "plugins", "review-kit"));
-  const ext = exts.install({ path: repo, subdir: "./plugins/review-kit" });
+  const ext = await exts.install({ path: repo, subdir: "./plugins/review-kit" });
   assert.equal(ext.id, "review-kit");
   assert.deepEqual(ext.skills.map((s) => s.name), ["code-review"]);
-  assert.throws(() => exts.install({ path: repo, subdir: "../../etc" }), /no folder/);
-  assert.throws(() => exts.install({ path: repo, subdir: "plugins/none" }), /no folder/);
+  await assert.rejects(exts.install({ path: repo, subdir: "../../etc" }), /no folder/);
+  await assert.rejects(exts.install({ path: repo, subdir: "plugins/none" }), /no folder/);
 });
