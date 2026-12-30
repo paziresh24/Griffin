@@ -6805,7 +6805,7 @@ const app = createApp({
     api.post("/api/extensions", async (c) => {
       const body = await c.req.json().catch(() => ({}));
       try {
-        const ext = extensions.install({ url: body.url, sha: body.sha, subdir: body.subdir, path: body.path, replace: body.replace === true });
+        const ext = await extensions.install({ url: body.url, sha: body.sha, subdir: body.subdir, path: body.path, replace: body.replace === true });
         store.bus.emit("chats", { type: "extensions" });
         return c.json({ extension: extView(ext) }, 201);
       } catch (error) {

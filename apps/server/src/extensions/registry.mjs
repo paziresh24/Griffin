@@ -1,4 +1,5 @@
-import { execFileSync } from "node:child_process";
+import { execFile } from "node:child_process";
+import { promisify } from "node:util";
 import fs from "node:fs";
 import path from "node:path";
 
@@ -132,13 +133,24 @@ export function parseExtension(dir, folder = path.basename(dir)) {
  * The bytes of an extension at one commit, into an empty folder (no .git left). The store reads
  * submissions the same way an install does. Only an https address and a full commit id.
  */
-export function fetchExtension({ url, sha, into, git = "git" }) {
+const execFileAsync = promisify(execFile);
+// Async, never execFileSync: a big repo took over a minute and froze the whole process meanwhile —
+// the store's pod stopped answering its health probe and was restarted mid-submission (2026-12-30).
+// With a subdir only that folder's files are downloaded (blob-less partial fetch + sparse checkout).
+export async function fetchExtension({ url, sha, into, subdir = "", git = "git" }) {
   if (!/^https:\/\/[^\s]+$/.test(String(url || ""))) throw Object.assign(new Error("url must be an https git address"), { code: "invalid" });
   if (!SHA.test(String(sha || ""))) throw Object.assign(new Error("sha must be a full 40-character commit id"), { code: "invalid" });
-  const run = (args) => execFileSync(git, args, { cwd: into, stdio: ["ignore", "pipe", "pipe"], timeout: 120_000, env: { ...process.env, GIT_TERMINAL_PROMPT: "0" } });
-  run(["init", "-q"]);
-  run(["fetch", "-q", "--depth", "1", url, sha]);
-  run(["checkout", "-q", "FETCH_HEAD"]);
+  const run = (args) => execFileAsync(git, args, { cwd: into, timeout: 120_000, maxBuffer: 8 * 1024 * 1024, env: { ...process.env, GIT_TERMINAL_PROMPT: "0" } });
+  const folder = String(subdir || "").replace(/^\.\//, "").replace(/\/+$/, "");
+  await run(["init", "-q"]);
+  try {
+    await run(["fetch", "-q", "--depth", "1", "--filter=blob:none", url, sha]);
+    if (folder) await run(["sparse-checkout", "set", "--no-cone", `/${folder}/`]);
+  } catch {
+    // A server without partial clone: the whole commit, as before.
+    await run(["fetch", "-q", "--depth", "1", url, sha]);
+  }
+  await run(["checkout", "-q", "FETCH_HEAD"]);
   fs.rmSync(path.join(into, ".git"), { recursive: true, force: true });
 }
 
@@ -180,13 +192,13 @@ export function createExtensions({ dataDir, version, builtins = () => [], git = 
   const enabled = () => installed().filter((e) => e.enabled);
 
   // The bytes come in at a pinned commit, never a moving branch (docs/plugins.md).
-  const fetchGit = (url, sha, into) => fetchExtension({ url, sha, into, git });
+  const fetchGit = (url, sha, into, subdir) => fetchExtension({ url, sha, into, subdir, git });
 
   /**
    * Install from {url, sha} (a git checkout at that commit) or {path} (developer mode: a copy of a
    * folder on this server). An installed id is replaced only with replace: true.
    */
-  function install({ url, sha, subdir = "", path: from, replace = false, origin = null } = {}) {
+  async function install({ url, sha, subdir = "", path: from, replace = false, origin = null } = {}) {
     fs.mkdirSync(installedDir, { recursive: true });
     const staging = fs.mkdtempSync(path.join(root, ".staging-"));
     try {
@@ -194,7 +206,7 @@ export function createExtensions({ dataDir, version, builtins = () => [], git = 
         const src = path.resolve(String(from));
         if (!fs.statSync(src).isDirectory()) throw Object.assign(new Error("path is not a folder"), { code: "invalid" });
         fs.cpSync(src, staging, { recursive: true, filter: (p) => path.basename(p) !== ".git" });
-      } else fetchGit(url, sha, staging);
+      } else await fetchGit(url, sha, staging, subdir);
       // A plugin in a folder of a repo (a marketplace's git-subdir or "./plugins/x" entry).
       const top = subdir ? inside(staging, String(subdir).replace(/^\.\//, "")) : staging;
       if (!top || !fs.existsSync(top) || !fs.statSync(top).isDirectory()) throw Object.assign(new Error(`no folder «${subdir}» in that commit`), { code: "invalid" });
