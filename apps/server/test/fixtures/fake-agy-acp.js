@@ -62,6 +62,10 @@ let sessions = 0;
           upd(sid, { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "\n⚠ This service has been disabled in this account for violation of Terms of Service. Please submit an appeal to continue using this product.\n" } });
           return ok({ stopReason: "end_turn" });
         }
+        if (process.env.FAKE_NO_EXECUTOR) {
+          upd(sid, { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "\n⚠ failed to construct executor: plan model not specified; you must specify a valid model\n" } });
+          return ok({ stopReason: "end_turn" });
+        }
         if (process.env.FAKE_LICENSE_TEXT) {
           upd(sid, { sessionUpdate: "usage_update", used: 0, size: 1048576 });
           upd(sid, { sessionUpdate: "agent_message_chunk", content: { type: "text", text: `\n⚠ ${licenseError}\n` } });

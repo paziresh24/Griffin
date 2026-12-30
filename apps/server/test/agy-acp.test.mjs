@@ -151,6 +151,19 @@ describe("agy-acp provider", () => {
     assert.equal((await run.wait()).error.code, "auth");
   });
 
+  it("an agy that cannot build its executor (no model plan, the VPN exit down) is an unavailable engine, not an answer", async () => {
+    const down = createAgyAcpProvider({ id: idOf("openai-no-executor"), dataDir, spawnImpl: spawnWith({ FAKE_SIGNED_IN: "1", FAKE_NO_EXECUTOR: "1" }), env });
+    const check = await down.probe();
+    assert.equal(check.ok, false);
+    assert.equal(check.status, 503, "no verdict on the login");
+    const deltas = [];
+    const res = await (await down.create().send("hello", { onDelta: (d) => deltas.push(d.update) })).wait();
+    assert.equal(res.status, "error");
+    assert.equal(res.error.code, "engine_unavailable");
+    assert.match(res.error.message, /failed to construct executor/);
+    assert.equal(deltas.some((d) => d.type === "text-delta"), false, "the line is not shown as the answer");
+  });
+
   it("detects ToS-disabled and #3501 license banners emitted as normal text with end_turn, without leaking text-delta", async () => {
     const blockedText = createAgyAcpProvider({ id: idOf("openai-blocked-text"), dataDir, spawnImpl: spawnWith({ FAKE_SIGNED_IN: "1", FAKE_BLOCKED_TEXT: "1" }), env });
     const check = await blockedText.probe();
