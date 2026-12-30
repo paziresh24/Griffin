@@ -5,6 +5,7 @@ import path from "node:path";
 import { spawn } from "node:child_process";
 import { describe, it } from "node:test";
 import { openMcpTurn } from "../src/providers/mcp-bridge.mjs";
+import { redactResult } from "../src/redact.mjs";
 
 function fixture(t) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "mcp-bridge-"));
@@ -50,6 +51,24 @@ const tool = (result) => ({ inputSchema: { type: "object" }, execute: async () =
 const names = (answer) => answer.result.tools.map((entry) => entry.name);
 
 describe("session-bound MCP bridge", () => {
+  // 2026-12-29: on Gemini/agy infisical_get answered «***» while Claude got the value, so no non-Claude
+  // chat could use a secret. A trusted engine now gets what Claude gets; an isolated one keeps the mask.
+  it("masks secrets for an isolated engine only", async (t) => {
+    const f = fixture(t);
+    const secret = { name: "SUBQ_API_KEY", value: "s3cr3t-value-0123456789abcdef", note: "token=abcdef0123456789xyz" };
+    redactResult("infisical_get", secret); // the run's event log masks the value field and remembers it, as in a real turn
+    const call = async (redact, chatId) => {
+      const turn = await f.open({ chatId, tools: { infisical_get: tool(secret) }, ...(redact === undefined ? {} : { redact }) });
+      return JSON.parse((await f.client(turn.command)("tools/call", { name: "infisical_get" })).result.content[0].text);
+    };
+    assert.equal((await call(false, "trusted")).value, secret.value, "trusted: the value, as Claude gets it");
+    const masked = await call(true, "isolated");
+    assert.notEqual(masked.value, secret.value);
+    assert.doesNotMatch(JSON.stringify(masked), /abcdef0123456789xyz/);
+    assert.notEqual((await call(undefined, "default")).value, secret.value, "masked unless a caller says trusted");
+  });
+
+
   it("keeps the original command on resume and uses the new turn's tool grants", async (t) => {
     const f = fixture(t);
     const first = await f.open({ chatId: "chat", tools: { first: tool("first") } });

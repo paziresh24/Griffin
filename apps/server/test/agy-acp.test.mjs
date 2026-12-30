@@ -25,6 +25,35 @@ after(() => {
 const tools = { echo: { description: "echo", inputSchema: { type: "object", properties: {} }, execute: async () => "hi" } };
 
 describe("agy-acp provider", () => {
+  // 2026-12-29: every picture sent to a Gemini chat on agy was dropped (the prompt was text only) and the
+  // model kept answering «no picture was attached», though agy advertises promptCapabilities.image.
+  it("the owner's pictures reach an agent that takes images; one that does not is told a picture came", async () => {
+    const picture = { text: "PICTURE look", images: [{ data: "aGk=", mimeType: "image/jpeg" }] };
+    const p = createAgyAcpProvider({ id: idOf("openai-img"), dataDir, spawnImpl, env });
+    const events = [];
+    await (await p.create({ cwd: dataDir }).send(picture, { onDelta: (d) => events.push(d.update) })).wait();
+    assert.equal(events.filter((e) => e.type === "text-delta").map((e) => e.text).join(""), "text:plain,image:image/jpeg:aGk=");
+
+    const blind = createAgyAcpProvider({ id: idOf("openai-noimg"), dataDir, spawnImpl: spawnWith({ FAKE_SIGNED_IN: "1", FAKE_NO_IMAGES: "1" }), env });
+    const seen = [];
+    await (await blind.create({ cwd: dataDir }).send(picture, { onDelta: (d) => seen.push(d.update) })).wait();
+    assert.equal(seen.filter((e) => e.type === "text-delta").map((e) => e.text).join(""), "text:told");
+  });
+
+  it("the owner's PDFs reach an agent that takes embedded context; a refused PDF is retried as a note", async () => {
+    const pdf = { text: "PICTURE read this", files: [{ name: "report.pdf", mimeType: "application/pdf", data: "JVBERg==" }] };
+    const text = (events) => events.filter((e) => e.type === "text-delta").map((e) => e.text).join("");
+    const p = createAgyAcpProvider({ id: idOf("openai-pdf"), dataDir, spawnImpl, env });
+    const events = [];
+    await (await p.create({ cwd: dataDir }).send(pdf, { onDelta: (d) => events.push(d.update) })).wait();
+    assert.equal(text(events), "text:plain,pdf:application/pdf:JVBERg==");
+
+    const refusing = createAgyAcpProvider({ id: idOf("openai-pdf-refused"), dataDir, spawnImpl: spawnWith({ FAKE_SIGNED_IN: "1", FAKE_REFUSE_PDF: "1" }), env });
+    const seen = [];
+    assert.deepEqual(await (await refusing.create({ cwd: dataDir }).send(pdf, { onDelta: (d) => seen.push(d.update) })).wait(), { status: "finished" });
+    assert.equal(text(seen), "text:told");
+  });
+
   it("streams a turn: thinking, text, tool call, finish; the session id becomes the agent id", async () => {
     const p = createAgyAcpProvider({ id: idOf("openai-a1"), dataDir, spawnImpl, env });
     const agent = p.create({ cwd: dataDir, customTools: tools, rules: "be brief" });

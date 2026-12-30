@@ -41,7 +41,7 @@ let sessions = 0;
     const ok = (result) => out({ id: m.id, result });
     const no = (message, code = -32000) => out({ id: m.id, error: { code, message } });
     switch (m.method) {
-      case "initialize": return ok({ protocolVersion: 1, agentInfo: { name: "fake", version: process.env.FAKE_VERSION || "1.5.21" }, authMethods: process.env.FAKE_TERMINAL_AUTH ? [{ id: "login", name: "Log in", type: "terminal", args: ["--login"] }] : [], agentCapabilities: { _meta: { antigravity: { systemPrompt: { append: true } } } } });
+      case "initialize": return ok({ protocolVersion: 1, agentInfo: { name: "fake", version: process.env.FAKE_VERSION || "1.5.21" }, authMethods: process.env.FAKE_TERMINAL_AUTH ? [{ id: "login", name: "Log in", type: "terminal", args: ["--login"] }] : [], agentCapabilities: { ...(process.env.FAKE_NO_IMAGES ? {} : { promptCapabilities: { image: true, embeddedContext: true } }), _meta: { antigravity: { systemPrompt: { append: true } } } } });
       case "authenticate": return process.env.FAKE_LICENSE_AT === "authenticate" ? no(licenseError) : signedIn ? ok({}) : no("Authentication required");
       case "session/new": if (process.env.FAKE_NEW_NEEDS_AUTH && !signedIn) return no("Authentication required"); process.stderr.write(`NEW ${JSON.stringify({ mcp: m.params.mcpServers.map((s) => s.name), append: m.params._meta?.antigravity?.systemPrompt?.append })}\n`); return ok({ sessionId: `s1-${process.pid}-${++sessions}`, ...(process.env.FAKE_LIVE_MODELS ? { configOptions: [{ id: "model", category: "model", currentValue: models[0].value, options: models }] } : {}) });
       case "session/close": return ok({});
@@ -56,6 +56,13 @@ let sessions = 0;
         const sid = m.params.sessionId;
         const text = m.params.prompt[0].text;
         if (process.env.FAKE_LICENSE_AT === "prompt") return no(licenseError);
+        if (text.startsWith("PICTURE")) {
+          // Says what reached it: the content blocks' types (and mime types), and the text's tail.
+          if (process.env.FAKE_REFUSE_PDF && m.params.prompt.some((b) => b.type === "resource")) return no("Invalid params: unsupported resource");
+          const got = m.params.prompt.map((b) => (b.type === "image" ? `image:${b.mimeType}:${b.data}` : b.type === "resource" ? `pdf:${b.resource.mimeType}:${b.resource.blob}` : `text:${b.text.includes("cannot see pictures") || b.text.includes("cannot read them") ? "told" : "plain"}`)).join(",");
+          upd(sid, { sessionUpdate: "agent_message_chunk", content: { type: "text", text: got } });
+          return ok({ stopReason: "end_turn" });
+        }
         if (process.env.FAKE_BLOCKED) return no("This service has been disabled in this account for violation of Terms of Service");
         if (process.env.FAKE_BLOCKED_TEXT) {
           upd(sid, { sessionUpdate: "usage_update", used: 0, size: 1048576 });

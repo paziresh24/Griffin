@@ -97,6 +97,7 @@ export function createAcpConnection({ flavor, bin, env, args, prepare = () => {}
   let ready = null;
   let nextId = 0;
   let agentInfo = null;
+  let promptCapabilities = {};
   let authMethods = [];
   let stderrTail = "";
   const pending = new Map();
@@ -162,6 +163,7 @@ export function createAcpConnection({ flavor, bin, env, args, prepare = () => {}
       })
         .then((r) => {
           agentInfo = r?.agentInfo || null;
+          promptCapabilities = r?.agentCapabilities?.promptCapabilities || {};
           authMethods = Array.isArray(r?.authMethods) ? r.authMethods : [];
           if (!versionAtLeast(agentInfo?.version, flavor.minVersion)) throw Object.assign(new Error(`${flavor.key} ${agentInfo?.version} is too old; ${flavor.minVersion.join(".")} or newer is needed`), { code: "engine_unavailable" });
           return r;
@@ -192,6 +194,10 @@ export function createAcpConnection({ flavor, bin, env, args, prepare = () => {}
     },
     get agentInfo() {
       return agentInfo;
+    },
+    // What the agent takes in a prompt besides text ({image, audio, embeddedContext}), from initialize.
+    get promptCapabilities() {
+      return promptCapabilities;
     },
     // What the agent offers at initialize: {id, name, type?: "terminal"|"env_var"|undefined (agent-managed), …}.
     get authMethods() {
@@ -604,6 +610,32 @@ export function toolView(u = {}, prev = null) {
       return { ...base, name: plainToolName(title || kind), args: raw };
   }
 }
+const pdfNote = (pdfs) => `[${pdfs.length} PDF file(s) attached (${pdfs.map((f) => f.name || "file.pdf").join(", ")}) — this engine cannot read them. Say so, and ask the owner to paste the text or to switch the chat to a model that reads PDFs.]`;
+
+/**
+ * A session/prompt's content: the text, the owner's pictures as ACP image blocks when the agent takes
+ * images (agy advertises promptCapabilities.image), and his PDFs as embedded resources when it takes
+ * embedded context. Pictures go only with the owner's own words — never
+ * with Griffin's «(سیستم) …» carry-on notes after a stall or a dropped request — and an agent that takes
+ * no images is told one came, instead of answering «no picture was attached» (2026-12-29, Gemini on agy:
+ * every picture was dropped and the chat insisted nothing was sent).
+ */
+export function promptBlocks(text, images = [], capabilities = {}, pdfs = []) {
+  if (String(text).startsWith("(سیستم)")) return [{ type: "text", text }];
+  const notes = [];
+  if (images.length && !capabilities?.image) notes.push(`[${images.length} picture(s) attached — this engine cannot see pictures. Say so, and ask the owner to describe it or to switch the chat to a model that sees images.]`);
+  if (pdfs.length && !capabilities?.embeddedContext) notes.push(pdfNote(pdfs));
+  const blocks = [{ type: "text", text: notes.length ? `${text}\n\n${notes.join("\n")}` : text }];
+  if (capabilities?.image) for (const image of images) blocks.push({ type: "image", mimeType: image.mimeType || "image/png", data: image.data });
+  if (capabilities?.embeddedContext) {
+    for (const file of pdfs) {
+      const name = String(file.name || "file.pdf").replace(/[^\w.\-\u0600-\u06ff ]/g, "_");
+      blocks.push({ type: "resource", resource: { uri: `file:///attachments/${encodeURIComponent(name)}`, mimeType: "application/pdf", blob: file.data } });
+    }
+  }
+  return blocks;
+}
+
 // An MCP content array as this bridge hands it to the agent: [{type:"text", text}, {type:"image", …}].
 const looksLikeMcpContent = (row) => row && typeof row === "object" && (row.type === "text" || row.type === "image" || row.type === "resource");
 // Antigravity gives a tool's MCP result back as ONE text: the content array itself, JSON-stringified
@@ -803,6 +835,7 @@ export function createAcpProvider(flavor, { id, defaultModel = flavor.defaultMod
               schema: flavor.mcpSchema || null,
               // Answer a person-waiting tool a little before the agent's own MCP client would cut it.
               waitLimitMs: flavor.mcpCallTimeoutMs ? Math.max(5_000, flavor.mcpCallTimeoutMs - 10_000) : 0,
+              redact: (options.runSecurityProfile ?? securityProfile) !== SECURITY_TRUSTED,
             });
             if (cancelled) return finish({ status: "cancelled" });
             const mcpServers = mcp.command ? [{ name: "griffin", command: mcp.command[0], args: mcp.command.slice(1), env: [] }] : [];
@@ -942,6 +975,9 @@ export function createAcpProvider(flavor, { id, defaultModel = flavor.defaultMod
             });
 
             let text = typeof message === "string" ? message : String(message?.text || "");
+            const images = typeof message === "string" ? [] : (message?.images || []).filter((image) => image?.data);
+            // PDFs (forEngine keeps them for these engines): an embedded resource when the agent takes one.
+            let pdfs = typeof message === "string" ? [] : (message?.files || []).filter((file) => file?.data && /pdf/i.test(String(file.mimeType || "")));
             // A fresh session (account moved, session lost, rewind) knows nothing of the chat: seed it
             // with the earlier turns, as the Claude and OpenAI providers do. Also inject system rules
             // for ACP registry agents that lack flavor.sessionMeta (Kimi/Qwen/Gemini CLI).
@@ -978,7 +1014,7 @@ export function createAcpProvider(flavor, { id, defaultModel = flavor.defaultMod
             let promptText = text;
             for (let attempt = 0; ; attempt += 1) {
               try {
-                result = await guarded(c.request("session/prompt", { sessionId, prompt: [{ type: "text", text: promptText }] }, 0));
+                result = await guarded(c.request("session/prompt", { sessionId, prompt: promptBlocks(promptText, images, c.promptCapabilities, pdfs) }, 0));
                 break;
               } catch (promptError) {
                 if (promptError?.stalled && !cancelled && stalls < 2) {
@@ -992,6 +1028,15 @@ export function createAcpProvider(flavor, { id, defaultModel = flavor.defaultMod
                   await applyModel();
                   promptText = "(سیستم) اتصال مدل وسط کار قطع شد و ساکت ماند. همان کار را از همان‌جا ادامه بده؛ کارهایی را که انجام شده تکرار نکن."; // i18n-ignore: prompt for the model
                   lastSeenAt = Date.now();
+                  continue;
+                }
+                // An agent that refuses the embedded PDF (it advertised embeddedContext but takes no PDF blob): the
+                // same words again once, the PDF replaced by a line saying one came — the turn is not lost.
+                if (pdfs.length && c.promptCapabilities?.embeddedContext && !cancelled && !promptError?.stalled && !TURN_BUSY.test(String(promptError?.message || promptError))) {
+                  console.warn(`[acp] ${flavor.key} refused an embedded PDF: ${String(promptError?.message || promptError).slice(0, 200)}`);
+                  promptText = `${promptText}\n\n${pdfNote(pdfs)}`;
+                  pdfs = [];
+                  attempt -= 1;
                   continue;
                 }
                 if (attempt >= 2 || cancelled || !TURN_BUSY.test(String(promptError?.message || promptError))) throw promptError;
