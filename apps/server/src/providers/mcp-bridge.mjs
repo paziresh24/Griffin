@@ -70,7 +70,32 @@ export const PROXY_TOOL_CALL = "tool_call";
 export const PROXY_CORE_TOOLS = ["repo_read", "repo_list", "repo_search", "repo_edit", "repo_write", "repo_git", "knowledge_list", "ask_owner", "tool_output_read"];
 
 export function searchTools(entries, query, limit = 8) {
-  const words = String(query || "").toLowerCase().split(/[^\p{L}\p{N}_]+/u).filter(Boolean);
+  const raw = String(query || "").trim();
+  const selectMatch = /^select\s*:\s*(.+)$/i.exec(raw);
+  if (selectMatch) {
+    const wanted = selectMatch[1]
+      .split(",")
+      .map((item) => item.trim().toLowerCase().replace(/^mcp__[^_]+__/, ""))
+      .filter(Boolean);
+    if (wanted.length) {
+      const exact = [];
+      const seen = new Set();
+      for (const w of wanted) {
+        const bare = w.replace(/^griffin_/, "");
+        for (const [name, def] of entries) {
+          const key = name.toLowerCase();
+          if (key === w || key === bare) {
+            if (!seen.has(name)) {
+              seen.add(name);
+              exact.push({ name, description: def.description || name, inputSchema: def.inputSchema || { type: "object", properties: {} } });
+            }
+          }
+        }
+      }
+      if (exact.length) return exact.slice(0, Math.max(limit, wanted.length));
+    }
+  }
+  const words = raw.toLowerCase().split(/[^\p{L}\p{N}_]+/u).filter(Boolean);
   const scored = entries.map(([name, def]) => {
     const hay = `${name} ${def.description || ""}`.toLowerCase();
     return [words.length ? words.filter((w) => hay.includes(w)).length : 1, name, def];

@@ -562,13 +562,17 @@ export function createCodexCliProvider({ id, defaultModel = DEFAULT_CODEX_CLI_MO
             if (interrupted) return finish({ status: "cancelled" });
             const model = String(sendOptions.model?.id || options.model?.id || options.model || defaultModel);
             const rules = options.rules ? String(options.rules).trim() : "";
+            const toolsOnlyNote = options.griffinToolsOnly && trusted
+              ? "Note: Codex's internal sandbox is set to read-only only because Codex's own built-in shell and file tools are turned off in this chat. The workspace IS writable through Griffin's MCP tools (repo_edit, repo_write, repo_git, Bash, Edit, Write, debug_exec) — use those tools instead of reporting the folder as read-only."
+              : "";
+            const developerInstructions = [rules, toolsOnlyNote].filter(Boolean).join("\n\n");
             const threadParams = {
               model,
               cwd: options.cwd || process.cwd(),
               approvalPolicy: "never",
               sandbox: options.griffinToolsOnly ? "read-only" : codexSandboxMode(securityProfile, env),
               config,
-              ...(rules ? { developerInstructions: rules } : {}),
+              ...(developerInstructions ? { developerInstructions } : {}),
             };
             let started;
             let resumedThread = false;

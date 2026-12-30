@@ -36,4 +36,16 @@ describe("MCP proxy exposure", () => {
     assert.equal(searchTools(entries, "kubernetes object")[0].name, "kube_get");
     assert.equal(searchTools(entries, "", 2).length, 2);
   });
+
+  it("searchTools handles Claude Code select:name1,name2 syntax without crowding out exact matches", () => {
+    const crowded = {};
+    for (let i = 0; i < 12; i += 1) {
+      const name = `aaa_tool_${String(i).padStart(2, "0")}`;
+      crowded[name] = mk(name, "select an item by ref");
+    }
+    crowded.design_check = mk("design_check", "objective visual check");
+    crowded.debug_exec = mk("debug_exec", "run shell in sandbox");
+    const found = searchTools(Object.entries(crowded), "select:design_check,debug_exec");
+    assert.deepEqual(found.map((t) => t.name), ["design_check", "debug_exec"]);
+  });
 });

@@ -810,7 +810,7 @@ export function createAcpProvider(flavor, { id, defaultModel = flavor.defaultMod
             // Said up front, so the agent does not try its own shell, get refused and try again (Kimi: 46/225 refusals).
             const nativeNote = !trusted || nativeAccess === true ? ""
               : nativeAccess === "read" ? "Your own built-in tools may only read in this chat; make no edits and run no commands."
-              : "Your own built-in shell and file tools are turned off in this chat; use only the griffin tools.";
+              : "Your own built-in shell and file tools are turned off in this chat (calling them returns permission denied); use only Griffin's MCP tools (repo_list, repo_read, repo_search, repo_edit, repo_write, repo_git, tool_search/tool_call, debug_exec).";
             const rules = [options.rules ? String(options.rules).trim() : "", nativeNote].filter(Boolean).join("\n\n");
             const meta = rules && flavor.sessionMeta ? flavor.sessionMeta(rules, c.agentInfo) : null;
             const bindNative = (sid) => {
