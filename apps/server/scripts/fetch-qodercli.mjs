@@ -48,7 +48,45 @@ export async function fetchQodercli({ root, tries = 3, proxy = "", env = process
   }
 }
 
+// The SDK's downloaded runtime: dist/_worker (qodercli) and dist/_bundled when there is one.
+const RUNTIME_DIRS = ["_worker", "_bundled"];
+const versionOf = (dir) => {
+  try {
+    return JSON.parse(fs.readFileSync(path.join(dir, "package.json"), "utf8")).version || null;
+  } catch {
+    return null;
+  }
+};
+
+/**
+ * When download.qoder.com cannot be reached from the build host, the runtime the previous app image
+ * already has is the same bytes for the same SDK version (2026-12-30: that host was unreachable from
+ * the CI runner for hours and every app build failed, so no install could update). `previous` is that
+ * image's root, bind-mounted into the build step; only an identical SDK version is reused.
+ */
+export function reusePrevious({ root, previous, log = (line) => console.error(line) }) {
+  if (!previous) return false;
+  const prevRoot = ["app", "src"].map((dir) => path.join(previous, dir, "node_modules/@qoder-ai/qoder-agent-sdk")).find((dir) => fs.existsSync(dir));
+  const want = versionOf(root);
+  const have = prevRoot ? versionOf(prevRoot) : null;
+  if (!prevRoot || !want || have !== want) {
+    log(`qodercli: the previous image has no Qoder SDK ${want || "?"} to reuse (found ${have || "none"})`);
+    return false;
+  }
+  if (!fs.existsSync(path.join(prevRoot, "dist", "_worker", "runtime-info.json"))) {
+    log("qodercli: the previous image has the SDK but no downloaded runtime to reuse");
+    return false;
+  }
+  for (const dir of RUNTIME_DIRS) {
+    const from = path.join(prevRoot, "dist", dir);
+    if (fs.existsSync(from)) fs.cpSync(from, path.join(root, "dist", dir), { recursive: true, force: true });
+  }
+  log(`qodercli: download.qoder.com unreachable; reused the runtime of Qoder SDK ${want} from the previous app image`);
+  return true;
+}
+
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  const result = await fetchQodercli({ root: sdkRoot(), tries: Number(process.argv[2]) || 3, proxy: process.env.EGRESS_PROXY || "" });
-  if (!result.ok) process.exit(1);
+  const root = sdkRoot();
+  const result = await fetchQodercli({ root, tries: Number(process.argv[2]) || 3, proxy: process.env.EGRESS_PROXY || "" });
+  if (!result.ok && !reusePrevious({ root, previous: process.env.QODER_PREVIOUS || "" })) process.exit(1);
 }
