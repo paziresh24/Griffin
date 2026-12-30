@@ -6,6 +6,10 @@
 ARG NODE_SLIM=node:24-bookworm-slim
 ARG NODE_ALPINE=node:24-alpine
 ARG GOLANG_IMAGE=golang:1.25-bookworm
+# The previous app image, for the Qoder runtime when its host cannot be reached (fetch-qodercli.mjs).
+# Default: an image without it, so the reuse is a no-op.
+ARG PREV_APP=node:24-bookworm-slim
+FROM ${PREV_APP} AS prev-app
 
 # The Cursor SDK ships glibc native modules, so the app side uses Debian.
 FROM ${NODE_SLIM} AS deps
@@ -24,7 +28,7 @@ RUN if [ -d npm-cache ]; then QODER_SKIP_DOWNLOAD=1 npm ci --offline --cache npm
 COPY apps/server/scripts/fetch-qodercli.mjs /fetch-qodercli.mjs
 # A build may pass an egress proxy here (fetch-qodercli.mjs) when its own line to that host stalls.
 ARG EGRESS_PROXY=""
-RUN EGRESS_PROXY="$EGRESS_PROXY" node /fetch-qodercli.mjs
+RUN --mount=type=bind,from=prev-app,target=/prev EGRESS_PROXY="$EGRESS_PROXY" QODER_PREVIOUS=/prev node /fetch-qodercli.mjs
 
 FROM deps AS web
 COPY packages packages
