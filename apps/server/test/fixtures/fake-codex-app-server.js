@@ -28,6 +28,7 @@ readline.createInterface({ input: process.stdin }).on("line", (line) => {
       if (process.env.FAKE_GUARDED && (m.params.sandbox !== "read-only" || m.params.config?.["features.shell_tool"] !== false || !m.params.config?.mcp_servers?.griffin))
         return out({ id: m.id, error: { code: -32602, message: "missing guarded MCP access" } });
       if (process.env.FAKE_WEDGE === "1") return; // never answers: a wedged app-server
+      if (process.env.FAKE_EXPECT_SANDBOX && m.params.sandbox !== process.env.FAKE_EXPECT_SANDBOX) return out({ id: m.id, error: { code: -32600, message: `sandbox ${m.params.sandbox}, expected ${process.env.FAKE_EXPECT_SANDBOX}` } });
       if (m.method === "thread/resume" && m.params.threadId === "gone") return out({ id: m.id, error: { code: -32600, message: "thread not found: gone" } });
       if (m.method === "thread/resume" && m.params.threadId === "busy") return out({ id: m.id, error: { code: -32600, message: "thread busy: this thread already has an active writer" } });
       process.stderr.write(`CFG ${JSON.stringify({ sandbox: m.params.sandbox, approvalPolicy: m.params.approvalPolicy, mcp: Boolean(m.params.config?.mcp_servers?.griffin), model: m.params.model })}\n`);

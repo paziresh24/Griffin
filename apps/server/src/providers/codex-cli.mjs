@@ -446,6 +446,9 @@ const toolResult = (item) => ({
 // Codex's own sandbox (workspace-write / read-only) needs bubblewrap + user namespaces. The Griffin container has neither
 // («bubblewrap is missing»: every shell command of the chat failed), and the container is already the isolation boundary,
 // so a trusted engine runs without Codex's inner sandbox there. GRIFFIN_CODEX_SANDBOX forces a mode.
+// Chat modes in which a turn may change files (claude.mjs PERMISSION_MODES: plan and ask only read).
+const WRITE_MODES = new Set(["agent", "auto", "edits"]);
+
 export function codexSandboxMode(securityProfile, env = process.env, { hasBwrap } = {}) {
   const forced = String(env.GRIFFIN_CODEX_SANDBOX || "").trim();
   if (["read-only", "workspace-write", "danger-full-access"].includes(forced)) return forced;
@@ -562,7 +565,14 @@ export function createCodexCliProvider({ id, defaultModel = DEFAULT_CODEX_CLI_MO
             if (interrupted) return finish({ status: "cancelled" });
             const model = String(sendOptions.model?.id || options.model?.id || options.model || defaultModel);
             const rules = options.rules ? String(options.rules).trim() : "";
-            const toolsOnlyNote = options.griffinToolsOnly && trusted
+            const trusted = (options.runSecurityProfile ?? securityProfile) === SECURITY_TRUSTED;
+            // Griffin's tools only (Codex's own shell is off): a read-only sandbox made Codex tell the owner the folder
+            // could not be written, whatever the note below said (GPT-6.1 Terra quit 3 of 4 benchmark runs without
+            // trying a write, 2026-12-30, and a colleague's chat the same day). In a trusted chat's own worktree, in a
+            // mode that may write, the sandbox is workspace-write: Codex may also patch files there itself, confined
+            // to that folder. Everywhere else it stays read-only.
+            const writable = Boolean(options.griffinToolsOnly && options.ownWorktree && trusted && WRITE_MODES.has(sendOptions.mode || "agent"));
+            const toolsOnlyNote = options.griffinToolsOnly && trusted && !writable
               ? "Note: Codex's internal sandbox is set to read-only only because Codex's own built-in shell and file tools are turned off in this chat. The workspace IS writable through Griffin's MCP tools (repo_edit, repo_write, repo_git, Bash, Edit, Write, debug_exec) — use those tools instead of reporting the folder as read-only."
               : "";
             const developerInstructions = [rules, toolsOnlyNote].filter(Boolean).join("\n\n");
@@ -570,7 +580,7 @@ export function createCodexCliProvider({ id, defaultModel = DEFAULT_CODEX_CLI_MO
               model,
               cwd: options.cwd || process.cwd(),
               approvalPolicy: "never",
-              sandbox: options.griffinToolsOnly ? "read-only" : codexSandboxMode(securityProfile, env),
+              sandbox: options.griffinToolsOnly ? (writable ? "workspace-write" : "read-only") : codexSandboxMode(securityProfile, env),
               config,
               ...(developerInstructions ? { developerInstructions } : {}),
             };
@@ -605,8 +615,7 @@ export function createCodexCliProvider({ id, defaultModel = DEFAULT_CODEX_CLI_MO
             let lastRequest = null;
             let failure = null;
             const items = new Map();
-            // Codex asks to confirm a Griffin tool → whether this turn runs it (see requestHandler).
-            const trusted = (options.runSecurityProfile ?? securityProfile) === SECURITY_TRUSTED;
+            // Codex asks to confirm a Griffin tool → whether this turn runs it (see requestHandler): trusted, above.
             const offApprover = typeof srv.setApprover === "function"
               ? srv.setApprover(threadId, ({ itemId, toolName }) => {
                   if (trusted) return true;
