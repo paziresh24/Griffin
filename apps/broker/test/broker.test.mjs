@@ -344,7 +344,9 @@ test("tool packs follow the site config: nothing configured, nothing but credent
   const { enabledPacks } = await import("../src/tools.mjs");
   const bare = createTools({ site: { clusters: {}, routers: {}, debugHosts: {} }, kube: {}, vault: {}, sshRun: async () => ({}) });
   const names = Object.keys(bare);
-  assert.deepEqual(names.sort(), ["dns_lookup", "http_check", "tls_check"]);
+  // Credential-only packs (Infisical, Arvan, NSIN) are registered; the app holds them back until their key is set.
+  assert.deepEqual(names.filter((n) => !/^(infisical_|arvan_|nsin_)/.test(n)).sort(), ["dns_lookup", "http_check", "tls_check"]);
+  assert.ok(names.some((n) => n.startsWith("arvan_")) && names.some((n) => n.startsWith("nsin_")));
 
   const packs = enabledPacks({ clusters: {}, routers: {}, debugHosts: {} });
   assert.equal(packs.kubernetes, false);
@@ -363,16 +365,15 @@ test("tool packs follow the site config: nothing configured, nothing but credent
   assert.ok(Object.keys(some).includes("git_clone"), "repos ride on the gitlab config");
   assert.ok(!Object.keys(some).includes("mikrotik_print"));
   assert.ok(!Object.keys(some).includes("debug_exec"), "no shell host, no shell tool");
-  assert.ok(!Object.keys(some).includes("arvan_domains"), "vendor packs are opt-in");
 
   // An explicit switch wins over the inference.
   const forced = createTools({
-    site: { clusters: {}, routers: {}, debugHosts: {}, tools: { arvan: true } },
+    site: { clusters: {}, routers: {}, debugHosts: {}, tools: { arvan: false } },
     kube: {},
     vault: {},
     sshRun: async () => ({}),
   });
-  assert.ok(Object.keys(forced).includes("arvan_domains"));
+  assert.ok(!Object.keys(forced).includes("arvan_domains"));
 });
 
 test("without OpenBao, tool credentials live in the broker's own box and only names come back", async () => {

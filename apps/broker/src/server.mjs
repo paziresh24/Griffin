@@ -1,4 +1,4 @@
-import { createConnections, deriveConnections } from "./connections.mjs";
+import { createConnections, deriveServices } from "./connections.mjs";
 import fs from "node:fs";
 import http from "node:http";
 import path from "node:path";
@@ -35,8 +35,8 @@ export function createBrokerServer({ tools, probe, vault = null, brokerTools = "
       if (req.method === "GET" && req.url === "/healthz") return send(200, { ok: true, vault: vault?.state?.() ?? null });
       if (req.method === "GET" && req.url === "/capabilities") return send(200, { ok: true, ...(await brokerCapabilities({ tools, vault, brokerTools })) });
       if (req.method === "GET" && req.url === "/probe" && probe) return send(200, await probe());
-      // Connections (names, targets, states — never a credential), for the app's «دسترسی‌ها» page.
-      if (connections && req.method === "GET" && req.url === "/connections") return send(200, { ok: true, connections: await connections.list() });
+      // Services (names, targets, states — never a credential), for the app's extension cards.
+      if (connections && req.method === "GET" && req.url === "/connections") return send(200, { ok: true, services: await connections.list() });
       if (connections && req.method === "POST" && req.url === "/connections/check") {
         try {
           return send(200, { ok: true, result: await connections.check((await readJson(req)).id) });
@@ -157,15 +157,16 @@ if (import.meta.url === `file://${process.argv[1]}`) {
   // The site config decides which tool packs are on (kube, gitlab, shell, …); without it only the
   // credential-free network tools were exposed.
   const allTools = createTools({ kube, vault, sshRun, site: { ...site, clusters }, ...grafanaOff });
-  // Connections: derived on each read from the site config and the vault's item names, so a secret
-  // set in Settings shows at once. Their three read-only tools join the others.
+  // Services (built-in extensions): derived on each read from the tools, the site config and the
+  // vault's item names, so a secret set in the app shows at once. Their three read-only tools join the others.
   const debugHosts = { ...sandboxHosts(), ...(site.debugHosts || {}) };
   const connections = createConnections({
     kube,
     tools: allTools,
+    site: { ...site, clusters },
     list: async () => {
       const listed = await vault.list().catch(() => ({ items: [] }));
-      return deriveConnections({ site: { ...site, clusters }, items: listed.items || [], infisical: listed.infisical || null, toolNames: Object.keys(allTools), debugHosts });
+      return deriveServices({ site: { ...site, clusters }, items: listed.items || [], infisical: listed.infisical || null, toolNames: Object.keys(onlyTools(allTools, brokerTools)), debugHosts });
     },
   });
   Object.assign(allTools, connections.tools);

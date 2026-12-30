@@ -639,9 +639,9 @@ export function createTools({
         // «no access to my own host», and a one-line curl (the host's egress IP) went to Nova and
         // waited on the owner. The sandbox is on that same host; say so instead of a bare «not set».
         const { stdout, stderr } = await sshRun(target, command, { timeoutMs: 120_000 }).catch((error) => {
-          if (!/ssh__griffin is not set/.test(error?.message || "")) throw error;
+          if (!/__[\w-]+ is not set/.test(error?.message || "")) throw error;
           throw new ToolInputError(
-            "ssh_exec is not available on this install (no platform key ssh__griffin; this is not a missing access to your own host). " +
+            "ssh_exec is not available on this install (its SSH key is not set; this is not a missing access to your own host). " +
             "Your sandbox (debug_exec, host sandbox) runs on this same server: network questions — its public egress IP (curl -s https://api.ipify.org), " +
             "whether it reaches a host or port — are answered there directly, no login needed. To work on the server as your own console user, " +
             "ssh from the sandbox with the user and password your own secret store holds for it (fed to ssh, never printed)."
@@ -698,10 +698,11 @@ export const TOOL_PACKS = {
   // SSH to any host with one key: broad, so opt in ("tools": { "ssh": true }, user/key in "ssh").
   ssh: { prefixes: ["ssh_exec"], needs: () => false },
   vcenter: { prefixes: ["vcenter_"], needs: (site) => Boolean(site.vcenter?.infisical) },
-  // These only need a credential in the vault, which the broker cannot see from here: opt in.
-  infisical: { prefixes: ["infisical_"], needs: () => false },
-  arvan: { prefixes: ["arvan_"], needs: () => false },
-  nsin: { prefixes: ["nsin_"], needs: () => false },
+  // These need only a credential in the vault: registered always, and the app gives them to chats only
+  // when the service is on and its credential is set (connections.mjs status, the extension card).
+  infisical: { prefixes: ["infisical_"], needs: () => true },
+  arvan: { prefixes: ["arvan_"], needs: () => true },
+  nsin: { prefixes: ["nsin_"], needs: () => true },
   // No credentials at all — always available.
   net: { prefixes: ["dns_lookup", "http_check", "tls_check"], needs: () => true },
 };

@@ -7,6 +7,7 @@ import { readSetting, writeSetting } from "../brand.js";
 import { isRtl, locale, t } from "../i18n.js";
 import { Button, Field, IconButton, Select, TextInput } from "./form.jsx";
 import { ModulesSection } from "./Modules.jsx";
+import { ServiceCard } from "./Services.jsx";
 import { Switch } from "./Switch.jsx";
 
 // Settings → «افزونه‌ها» (docs/plugins.md): the modules as before, and the extension store beside them —
@@ -32,7 +33,7 @@ const n = (x) => Number(x || 0).toLocaleString(locale);
 const plural = (count, one) => `${n(count)} ${one}`;
 
 export function ExtensionsSection() {
-  const [tab, setTabState] = useState(() => readSetting(TAB_KEY, "modules"));
+  const [tab, setTabState] = useState(() => readSetting(TAB_KEY, "mine"));
   const [store, setStore] = useState(null);
   const setTab = (v) => {
     setTabState(v);
@@ -43,13 +44,13 @@ export function ExtensionsSection() {
     loadStore();
   }, [loadStore]);
   const tabs = [
+    { value: "mine", label: t("افزونه‌های من") },
     { value: "modules", label: t("ماژول‌ها") },
     { value: "store", label: t("استور") },
-    { value: "installed", label: t("نصب‌شده") },
     { value: "publish", label: t("انتشار") },
     ...(store?.admin ? [{ value: "review", label: t("بازبینی") }] : []),
   ];
-  const current = tabs.some((x) => x.value === tab) ? tab : "modules";
+  const current = tabs.some((x) => x.value === tab) ? tab : "mine";
   return (
     <Tabs.Root value={current} onValueChange={setTab} dir={isRtl ? "rtl" : "ltr"} className="space-y-5">
       <Tabs.List aria-label={t("افزونه‌ها")} className="inline-flex max-w-full gap-0.5 overflow-x-auto rounded-lg border bg-muted/40 p-0.5">
@@ -59,9 +60,9 @@ export function ExtensionsSection() {
           </Tabs.Trigger>
         ))}
       </Tabs.List>
+      <Tabs.Content value="mine"><MineTab /></Tabs.Content>
       <Tabs.Content value="modules"><ModulesSection /></Tabs.Content>
-      <Tabs.Content value="store"><StoreTab store={store} onInstalled={() => setTab("installed")} /></Tabs.Content>
-      <Tabs.Content value="installed"><InstalledTab /></Tabs.Content>
+      <Tabs.Content value="store"><StoreTab store={store} onInstalled={() => setTab("mine")} /></Tabs.Content>
       <Tabs.Content value="publish"><PublishTab store={store} onAdmin={loadStore} /></Tabs.Content>
       {store?.admin ? <Tabs.Content value="review"><ReviewTab /></Tabs.Content> : null}
     </Tabs.Root>
@@ -285,12 +286,16 @@ function sourceLine(source) {
   return source.url ? `${source.url.replace(/^https:\/\//, "").replace(/\.git$/, "")}${source.subdir ? `/${source.subdir}` : ""} @ ${source.sha?.slice(0, 8)}` : "";
 }
 
-function InstalledTab() {
-  const [list, setList] = useState(null);
+// «افزونه‌های من»: the services this install serves (built in, each with its connection), then what was
+// installed from the store. Modules keep their own tab.
+function MineTab() {
+  const [all, setAll] = useState(null);
   const [error, setError] = useState(null);
   const [busy, setBusy] = useState(null);
   const [removing, setRemoving] = useState(null);
-  const load = useCallback(() => api("/api/extensions").then((r) => { setList(r.extensions.filter((e) => !e.builtin)); setError(null); }, (e) => setError(e.message)), []);
+  const load = useCallback((fresh = false) => api(`/api/extensions${fresh ? "?fresh=1" : ""}`).then((r) => { setAll(r.extensions); setError(null); }, (e) => setError(e.message)), []);
+  const list = all ? all.filter((e) => !e.builtin) : null;
+  const services = all ? all.filter((e) => e.kind === "service") : [];
   useEffect(() => {
     load();
   }, [load]);
@@ -319,11 +324,22 @@ function InstalledTab() {
       setBusy(null);
     }
   }
-  if (error) return <Failed error={error} onRetry={load} />;
+  if (error) return <Failed error={error} onRetry={() => load()} />;
   if (!list) return <Loading />;
-  if (!list.length) return <Empty icon={Puzzle} title={t("هنوز افزونه‌ای نصب نشده")}>{t("از زبانهٔ «استور» یکی نصب کنید.")}</Empty>;
   return (
-    <div className="space-y-2.5">
+    <div className="space-y-6">
+      {services.length ? (
+        <section className="space-y-2.5" aria-labelledby="ext-services">
+          <div>
+            <h3 id="ext-services" className="text-sm font-medium">{t("سرویس‌های این نصب")}</h3>
+            <p className="mt-0.5 text-xs leading-5 text-muted-foreground">{t("هر سرویسی که دستیار به آن وصل می‌شود، با کلیدی که لازم دارد. خاموش کنید تا ابزارهایش از همهٔ گفتگوها برداشته شود.")}</p>
+          </div>
+          {services.map((e) => <ServiceCard key={e.id} ext={e} busy={busy === e.id} onSwitch={(on) => toggle(e, on)} onChanged={() => load(true)} />)}
+        </section>
+      ) : null}
+      <section className="space-y-2.5" aria-labelledby="ext-installed">
+        <h3 id="ext-installed" className="text-sm font-medium">{t("نصب‌شده از استور")}</h3>
+        {!list.length ? <Empty icon={Puzzle} title={t("هنوز افزونه‌ای نصب نشده")}>{t("از زبانهٔ «استور» یکی نصب کنید.")}</Empty> : null}
       {list.map((e) => (
         <div key={e.id} className={`rounded-xl border bg-card p-3.5 ${e.error ? "border-bad/40" : ""}`}>
           <div className="flex items-start gap-3">
@@ -346,6 +362,7 @@ function InstalledTab() {
           </div>
         </div>
       ))}
+      </section>
       <Modal open={Boolean(removing)} onClose={() => busy || setRemoving(null)} title={t("حذف «{name}»", { name: removing?.name || removing?.id || "" })}>
         <p className="text-sm leading-6">{t("skillها و فرمان‌های این افزونه از همهٔ گفتگوها برداشته می‌شوند. هر وقت بخواهید می‌توانید دوباره نصبش کنید.")}</p>
         <div className="mt-4 flex gap-2">

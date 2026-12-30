@@ -33,6 +33,9 @@ export function brokerRequest(socketPath, method, urlPath, body, timeoutMs = 180
   });
 }
 
+/** kv key: the broker services this install switched off (ids). */
+export const SERVICES_OFF = "extensions:services-off";
+
 export function createToolSource({ socketPath, refreshMs = 5 * 60_000, request = brokerRequest, store = null, exists = (p) => fs.existsSync(p) }) {
   let cache = { at: 0, defs: null };
   let warned = false;
@@ -65,6 +68,28 @@ export function createToolSource({ socketPath, refreshMs = 5 * 60_000, request =
     return cache.defs;
   }
 
+  // The broker's services (built-in extensions, broker connections.mjs): which tools each one owns and
+  // whether it is ready. Cached a minute; `fresh` after a secret or a switch changed.
+  let services = { at: 0, list: null };
+  async function serviceList({ fresh = false } = {}) {
+    if (!available()) return [];
+    if (!fresh && services.list && Date.now() - services.at < 60_000) return services.list;
+    try {
+      const { status, body } = await request(socketPath, "GET", "/connections", undefined, 10_000);
+      if (status === 200 && Array.isArray(body?.services)) services = { at: Date.now(), list: body.services };
+    } catch {
+      // the last list stands; with none, nothing is held back (as before services existed)
+    }
+    return services.list || [];
+  }
+  /** Tools a chat does not get: those of a service the owner switched off, or one not ready (no credential). */
+  function heldBack(list) {
+    const off = new Set(store?.getKv?.(SERVICES_OFF) || []);
+    const held = new Set();
+    for (const s of list) if (off.has(s.id) || (s.status !== "ready" && s.id !== "other")) for (const name of s.tools || []) held.add(name);
+    return held;
+  }
+
   async function listNames() {
     const defs = await definitions();
     return (defs || []).map((d) => d.name).filter(Boolean);
@@ -94,8 +119,10 @@ export function createToolSource({ socketPath, refreshMs = 5 * 60_000, request =
   async function customTools(chatId) {
     const defs = await definitions();
     if (!defs) return undefined;
+    const held = heldBack(await serviceList());
     const tools = {};
     for (const def of defs) {
+      if (held.has(def.name)) continue;
       tools[def.name] = {
         description: def.description,
         inputSchema: hidden(def.name, def.inputSchema),
@@ -116,7 +143,7 @@ export function createToolSource({ socketPath, refreshMs = 5 * 60_000, request =
     return tools;
   }
 
-  return { customTools, listNames, available, socketPath };
+  return { customTools, listNames, available, socketPath, serviceList };
 }
 
 function errorResult(message, attempts) {
