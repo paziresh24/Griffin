@@ -8,6 +8,7 @@ import { createSsh } from "./ssh.mjs";
 import { createTools, sandboxHosts } from "./tools.mjs";
 import { createVault } from "./vault.mjs";
 import { withRefs } from "./refs.mjs";
+import { createAudit, createUsage } from "./usage.mjs";
 import { loadSite } from "./site.mjs";
 import { brokerCapabilities } from "./capabilities.mjs";
 
@@ -17,6 +18,7 @@ import { brokerCapabilities } from "./capabilities.mjs";
 //   POST /tools/:name   -> { ok: true, result } | { ok: false, error, attempts? }
 //   GET  /probe         -> every cluster path, API checked with a real authenticated read
 //   POST /data/metrics  -> full Prometheus series for charts (not exposed to the agent)
+//   GET  /audit?limit=&item=&tool= -> recent tool calls with the vault items each read, newest first
 // BROKER_TOOLS=<name,name>: this broker serves only those tools. A host install that moved into Docker
 // gets the broker for the sandbox (debug_exec: previews, the browser) without a list of platform tools
 // it has no credentials for — its chats saw none before (a colleague, 2026-10-29). Empty = all.
@@ -26,7 +28,7 @@ export function onlyTools(tools, list) {
   return Object.fromEntries(Object.entries(tools).filter(([name]) => names.includes(name)));
 }
 
-export function createBrokerServer({ tools, probe, vault = null, brokerTools = "", allToolNames = null, connections = null, log = console }) {
+export function createBrokerServer({ tools, probe, vault = null, brokerTools = "", allToolNames = null, connections = null, usage = null, audit = null, log = console }) {
   return http.createServer(async (req, res) => {
     const send = (status, body) => {
       res.writeHead(status, { "content-type": "application/json" });
@@ -61,6 +63,10 @@ export function createBrokerServer({ tools, probe, vault = null, brokerTools = "
           return send(400, { ok: false, error: error.message });
         }
       }
+      if (audit && req.method === "GET" && req.url.startsWith("/audit")) {
+        const q = new URL(req.url, "http://x").searchParams;
+        return send(200, { ok: true, calls: audit.recent({ limit: Math.min(Number(q.get("limit")) || 200, 1000), item: q.get("item") || "", tool: q.get("tool") || "" }) });
+      }
       if (req.method === "GET" && req.url === "/tools") {
         return send(200, Object.entries(tools).map(([name, tool]) => ({ name, description: tool.description, inputSchema: tool.inputSchema })));
       }
@@ -84,15 +90,20 @@ export function createBrokerServer({ tools, probe, vault = null, brokerTools = "
       }
       const args = await readJson(req);
       const started = Date.now();
-      try {
-        const result = await tool.execute(args);
+      // Every call is audited with the vault items it read, and no value the vault served leaves in
+      // a result or an error (a tool that echoes its own request, a curl -v, an API that returns the key).
+      const { result, error, items } = usage
+        ? await usage.track(() => tool.execute(args))
+        : await tool.execute(args).then((r) => ({ result: r, items: [] }), (e) => ({ error: e, items: [] }));
+      const clean = usage ? usage.scrub : (v) => v;
+      audit?.record({ tool: match[1], items, ok: !error, error: error ? clean(error.message) : "" });
+      if (!error) {
         log.info?.(`[broker] ${match[1]} ok ${Date.now() - started}ms ${result?.source || ""}`);
-        return send(200, { ok: true, result });
-      } catch (error) {
-        const status = error instanceof ToolInputError ? 400 : 502;
-        log.info?.(`[broker] ${match[1]} failed ${Date.now() - started}ms: ${error.message}`);
-        return send(status, { ok: false, error: error.message, ...(error.attempts ? { attempts: error.attempts } : {}) });
+        return send(200, { ok: true, result: clean(result) });
       }
+      const status = error instanceof ToolInputError ? 400 : 502;
+      log.info?.(`[broker] ${match[1]} failed ${Date.now() - started}ms: ${clean(error.message)}`);
+      return send(status, { ok: false, error: clean(error.message), ...(error.attempts ? { attempts: clean(error.attempts) } : {}) });
     } catch (error) {
       log.error?.("[broker]", error);
       return send(500, { ok: false, error: "internal error" });
@@ -132,7 +143,8 @@ if (import.meta.url === `file://${process.argv[1]}`) {
   }
   // An item may be a reference to the owner's own secret manager (refs.mjs): read through on use.
   // Infisical references go through the broker's own Infisical client (bound late: the tools take the vault).
-  const vault = withRefs(createVault({
+  const usage = createUsage();
+  const vault = usage.watch(withRefs(createVault({
     local,
     url: genv("BAO_URL"),
     tokenAge: genv("BAO_TOKEN_AGE"),
@@ -142,7 +154,7 @@ if (import.meta.url === `file://${process.argv[1]}`) {
       if (!allTools.infisical_get) throw new Error("Infisical is not connected on this server");
       return (await allTools.infisical_get.execute(q))?.value;
     },
-  });
+  }));
   // Keep the periodic machine token alive; a token that cannot renew (or shrinks under a week)
   // will soon refuse every vault read, so it is said loudly in the log.
   const renew = () =>
@@ -185,6 +197,8 @@ if (import.meta.url === `file://${process.argv[1]}`) {
     brokerTools,
     allToolNames: new Set(Object.keys(allTools)),
     connections,
+    usage,
+    audit: createAudit({ dir: local ? genv("BROKER_DATA", "/broker-data") : null }),
   });
   fs.mkdirSync(path.dirname(socketPath), { recursive: true });
   fs.rmSync(socketPath, { force: true });

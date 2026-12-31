@@ -441,8 +441,11 @@ function MineTab() {
   const list = all ? all.filter((e) => !e.builtin) : null;
   const services = all ? all.filter((e) => e.kind === "service") : [];
   const bundled = all?.find((e) => e.id === "griffin-skills");
+  // The broker's log of tool calls (names and the keys each read, never a value), per service on its card.
+  const [calls, setCalls] = useState([]);
   useEffect(() => {
     load();
+    api("/api/connections/audit?limit=1000").then((r) => setCalls(r.calls || []), () => setCalls([]));
   }, [load]);
   async function toggle(ext, on) {
     setBusy(ext.id);
@@ -479,7 +482,7 @@ function MineTab() {
             <h3 id="ext-services" className="text-sm font-medium">{t("سرویس‌های این نصب")}</h3>
             <p className="mt-0.5 text-xs leading-5 text-muted-foreground">{t("هر سرویسی که دستیار به آن وصل می‌شود، با کلیدی که لازم دارد. خاموش کنید تا ابزارهایش از همهٔ گفتگوها برداشته شود.")}</p>
           </div>
-          {services.map((e) => <ServiceCard key={e.id} ext={e} busy={busy === e.id} onSwitch={(on) => toggle(e, on)} onChanged={() => load(true)} />)}
+          {services.map((e) => <ServiceCard key={e.id} ext={e} calls={calls.filter((c) => e.tools?.includes(c.tool))} busy={busy === e.id} onSwitch={(on) => toggle(e, on)} onChanged={() => load(true)} />)}
         </section>
       ) : null}
       <section className="space-y-2.5" aria-labelledby="ext-modules">

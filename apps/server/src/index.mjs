@@ -6842,6 +6842,13 @@ const app = createApp({
       };
       return mcpReply(c, () => ({ version: SERVER_VERSION, extensions: extensions.list().map(extView).map(keyed) }));
     });
+    // Every broker tool call with the vault items it read (broker usage.mjs): his access log, shown per
+    // service on its card. Never a value: the broker writes names only.
+    api.get("/api/connections/audit", async (c) => {
+      const q = new URLSearchParams({ limit: String(Math.min(Number(c.req.query("limit")) || 500, 1000)), item: c.req.query("item") || "", tool: c.req.query("tool") || "" });
+      const r = await brokerRequest(toolSource.socketPath, "GET", `/audit?${q}`, undefined, 20_000).catch((error) => ({ status: 502, body: { error: error.message } }));
+      return c.json(r.status === 200 ? { calls: r.body?.calls || [] } : { calls: [], error: r.body?.error || `http_${r.status}` });
+    });
     // His tool rules; the names offered while writing one are the tools this install's services bring.
     api.get("/api/tool-policy", (c) => c.json({ rules: store.getKv(TOOL_POLICY) || [], tools: [...new Set(brokerServices.flatMap((s) => s.tools || []))].sort() }));
     api.put("/api/tool-policy", async (c) => {

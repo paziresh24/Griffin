@@ -1,10 +1,11 @@
 import { useState } from "react";
-import { BarChart3, Boxes, CheckCircle2, ChevronDown, CircleHelp, Cloud, Database, GitBranch, Globe, KeyRound, Network, Puzzle, Router, Server, Terminal, XCircle } from "lucide-react";
+import { BarChart3, Boxes, CheckCircle2, ChevronDown, CircleHelp, Cloud, Database, GitBranch, Globe, History, KeyRound, Network, Puzzle, Router, Server, Terminal, XCircle } from "lucide-react";
 import { toast } from "sonner";
 import { api } from "../api.js";
 import { locale, t } from "../i18n.js";
 import { Button, Select, TextInput } from "./form.jsx";
 import { Switch } from "./Switch.jsx";
+import { agoPhrase } from "../shell-parts.js";
 
 // «افزونه‌های من» → the services this install's broker serves (GitLab, Kubernetes, Arvan, NSIN, …) as
 // built-in extensions (docs/plugins.md). Each card is the whole story of one service: what it is, whether
@@ -65,7 +66,7 @@ const STATE = {
 };
 const n = (x) => Number(x || 0).toLocaleString(locale);
 
-export function ServiceCard({ ext, busy, onSwitch, onChanged }) {
+export function ServiceCard({ ext, calls = [], busy, onSwitch, onChanged }) {
   const meta = ABOUT[ext.service] || { icon: Puzzle, about: "" };
   const Icon = meta.icon;
   const [check, setCheck] = useState(null);
@@ -73,6 +74,8 @@ export function ServiceCard({ ext, busy, onSwitch, onChanged }) {
   const state = !ext.enabled ? STATE.off : check && !check.busy && !check.ok ? STATE.error : STATE[ext.status] || STATE.ready;
   const [editing, setEditing] = useState(null);
   const [showTools, setShowTools] = useState(false);
+  const [showCalls, setShowCalls] = useState(false);
+  const week = calls.filter((c) => Date.now() - Date.parse(c.at) < 7 * 86_400_000).length;
 
   async function runCheck() {
     setCheck({ busy: true });
@@ -116,6 +119,11 @@ export function ServiceCard({ ext, busy, onSwitch, onChanged }) {
           ) : null}
           {ext.error ? <p className="text-xs leading-5 text-bad" dir="auto">{ext.error}</p> : null}
           {check && !check.busy ? <CheckLine check={check} /> : null}
+          {calls.length ? (
+            <p className="text-xs leading-5 text-muted-foreground">
+              {t("آخرین استفاده {ago} با {tool}؛ {n} بار در هفتهٔ گذشته", { ago: agoPhrase(calls[0].at), tool: calls[0].tool, n: n(week) })}
+            </p>
+          ) : null}
           <div className="flex flex-wrap items-center gap-2 pt-0.5">
             {ext.checkable && ext.status !== "missing" ? <Button size="sm" busy={Boolean(check?.busy)} onClick={runCheck}>{t("بررسی اتصال")}</Button> : null}
             {ext.tools?.length ? (
@@ -124,7 +132,27 @@ export function ServiceCard({ ext, busy, onSwitch, onChanged }) {
                 <ChevronDown className={`size-3.5 transition-transform ${showTools ? "rotate-180" : ""}`} aria-hidden />
               </button>
             ) : null}
+            {calls.length ? (
+              <button type="button" onClick={() => setShowCalls((v) => !v)} aria-expanded={showCalls} className="press inline-flex h-9 items-center gap-1 rounded-lg px-2 text-xs text-muted-foreground hover:bg-muted hover:text-foreground">
+                <History className="size-3.5" aria-hidden />
+                {t("گزارش استفاده")}
+                <ChevronDown className={`size-3.5 transition-transform ${showCalls ? "rotate-180" : ""}`} aria-hidden />
+              </button>
+            ) : null}
           </div>
+          {showCalls ? (
+            <ul className="divide-y rounded-lg border text-xs">
+              {calls.slice(0, 15).map((c, i) => (
+                <li key={`${c.at}-${i}`} className="grid grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-x-2.5 gap-y-0.5 px-2.5 py-1.5 sm:grid-cols-[auto_10rem_minmax(0,1fr)_auto]">
+                  {c.ok ? <CheckCircle2 className="size-3.5 text-ok" aria-label={t("موفق")} /> : <XCircle className="size-3.5 text-bad" aria-label={t("ناموفق")} />}
+                  <code dir="ltr" className="truncate text-start text-[11px]">{c.tool}</code>
+                  <span dir="ltr" className="hidden truncate text-start text-[11px] text-muted-foreground sm:block">{(c.items || []).join(", ")}</span>
+                  <span className="text-muted-foreground">{agoPhrase(c.at)}</span>
+                  {c.error ? <span className="col-start-2 col-end-[-1] truncate text-[11px] text-bad" dir="auto" title={c.error}>{c.error}</span> : null}
+                </li>
+              ))}
+            </ul>
+          ) : null}
           {showTools ? (
             <div className="flex flex-wrap gap-1" dir="ltr">
               {ext.tools.map((x) => <code key={x} className="rounded bg-muted px-1.5 py-0.5 text-[11px] text-muted-foreground">{x}</code>)}
