@@ -88,7 +88,7 @@ function redactSecrets(text, server) {
   return s;
 }
 
-function formatCallResult(res) {
+export function formatCallResult(res) {
   const raw = Array.isArray(res?.content) ? res.content : [];
   const parts = [];
   for (const item of raw) {

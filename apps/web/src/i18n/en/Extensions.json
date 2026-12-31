@@ -36,7 +36,6 @@
   "از زبانهٔ «استور» یکی نصب کنید.": "Install one from the Store tab.",
   "در حال توسعه": "In development",
   "حذف «{name}»": "Remove “{name}”",
-  "skillها و فرمان‌های این افزونه از همهٔ گفتگوها برداشته می‌شوند. هر وقت بخواهید می‌توانید دوباره نصبش کنید.": "This extension's skills and commands leave every chat. You can install it again any time.",
   "حذف کن": "Remove",
   "فرستادن یک افزونه به استور": "Send an extension to the store",
   "پوشهٔ یک پلاگین Claude Code (یا افزونهٔ گریفین) روی GitHub یا GitLab. استور آن را روی همان commit می‌خواند و دنبال رمز می‌گردد؛ بعد مدیر استور بازبینی‌اش می‌کند.": "A Claude Code plugin (or Griffin extension) folder on GitHub or GitLab. The store reads it at that commit and scans it for credentials; then the store's admin reviews it.",
@@ -103,5 +102,12 @@
   "بله": "Yes",
   "نه": "No",
   "از دستیار بخواهید از skill «{skill}» استفاده کند.": "Ask the assistant to use the «{skill}» skill.",
-  "در گفتگو «/» بزنید تا فرمان‌هایش را ببینید.": "Type «/» in a chat to see its commands."
+  "در گفتگو «/» بزنید تا فرمان‌هایش را ببینید.": "Type «/» in a chat to see its commands.",
+  "skillها، فرمان‌ها و سرورهای MCP این افزونه از همهٔ گفتگوها برداشته می‌شوند. هر وقت بخواهید می‌توانید دوباره نصبش کنید.": "This extension's skills, commands and MCP servers leave every chat. You can install it again any time.",
+  "محلی، در sandbox": "local, in the sandbox",
+  "اینترنتی، از بروکر": "remote, from the broker",
+  "دوباره بررسی کن": "Check again",
+  "بررسی سرورهای MCP": "Check MCP servers",
+  "فقط خواندن": "Read only",
+  "تغییر می‌دهد": "makes changes"
 }

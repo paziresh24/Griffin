@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { Collapsible, Dialog, Tabs } from "radix-ui";
-import { AlertTriangle, Bot, Check, CheckCircle2, ChevronDown, Copy, Download, FileCode2, Loader2, Plug, Puzzle, Search, Settings2, ShieldCheck, Sparkles, Store, Trash2, Upload, Webhook, X } from "lucide-react";
+import { AlertTriangle, Bot, Check, CheckCircle2, ChevronDown, Copy, Download, FileCode2, Loader2, Plug, Puzzle, Search, Settings2, ShieldCheck, Sparkles, Store, Trash2, Upload, Webhook, X, XCircle } from "lucide-react";
 import { toast } from "sonner";
 import { api } from "../api.js";
 import { readSetting, writeSetting } from "../brand.js";
@@ -112,7 +112,7 @@ function Pill({ tone = "bg-muted text-muted-foreground", children }) {
 /** What an extension brings, as chips: «۲ skill · ۳ فرمان», then what waits for the sandbox and what Griffin does not take. */
 function Parts({ manifest }) {
   if (!manifest) return null;
-  const have = [["skills", manifest.skills?.length], ["commands", manifest.commands?.length]].filter(([, c]) => c);
+  const have = [["skills", manifest.skills?.length], ["commands", manifest.commands?.length], ["mcpServers", manifest.mcpServers?.length]].filter(([, c]) => c);
   return (
     <div className="flex flex-wrap gap-1.5">
       {have.map(([k, c]) => {
@@ -518,6 +518,7 @@ function MineTab() {
               <IconButton label={t("حذف")} tone="danger" onClick={() => setRemoving(e)}><Trash2 className="size-4" /></IconButton>
             </div>
           </div>
+          {e.enabled && e.mcpServers?.length ? <div className="mt-2.5 sm:ps-12"><McpServers ext={e} /></div> : null}
         </div>
       ))}
       </section>
@@ -525,12 +526,53 @@ function MineTab() {
         {settingsOf ? <ExtensionSettings ext={settingsOf} onDone={(saved) => { setSettingsOf(null); if (saved) load(); }} /> : null}
       </Modal>
       <Modal open={Boolean(removing)} onClose={() => busy || setRemoving(null)} title={t("حذف «{name}»", { name: removing?.name || removing?.id || "" })}>
-        <p className="text-sm leading-6">{t("skillها و فرمان‌های این افزونه از همهٔ گفتگوها برداشته می‌شوند. هر وقت بخواهید می‌توانید دوباره نصبش کنید.")}</p>
+        <p className="text-sm leading-6">{t("skillها، فرمان‌ها و سرورهای MCP این افزونه از همهٔ گفتگوها برداشته می‌شوند. هر وقت بخواهید می‌توانید دوباره نصبش کنید.")}</p>
         <div className="mt-4 flex gap-2">
           <Button variant="primary" busy={busy === removing?.id} onClick={remove}>{t("حذف کن")}</Button>
           <Button onClick={() => setRemoving(null)} disabled={busy === removing?.id}>{t("بیخیال")}</Button>
         </div>
       </Modal>
+    </div>
+  );
+}
+
+// An extension's MCP servers, checked on demand: each one is started (through the broker) and asked
+// for its tools, so «works» is seen, not assumed. Its tools reach every engine as mcp__<id>_<server>__*.
+function McpServers({ ext }) {
+  const [state, setState] = useState(null); // null | { busy } | { servers } | { error }
+  async function check() {
+    setState({ busy: true });
+    try {
+      const r = await api(`/api/extensions/${encodeURIComponent(ext.id)}/check`, { method: "POST" });
+      setState({ servers: r.servers || [] });
+    } catch (e) {
+      setState({ error: e.message });
+    }
+  }
+  const where = (s) => (s.type === "stdio" ? t("محلی، در sandbox") : t("اینترنتی، از بروکر"));
+  return (
+    <div className="space-y-1.5 pt-0.5">
+      <Button size="sm" busy={Boolean(state?.busy)} onClick={check}>{state?.servers ? t("دوباره بررسی کن") : t("بررسی سرورهای MCP")}</Button>
+      {state?.error ? <p className="text-xs text-bad" dir="auto">{state.error}</p> : null}
+      {state?.servers ? (
+        <ul className="divide-y rounded-lg border text-xs">
+          {state.servers.map((s) => (
+            <li key={s.name} className="space-y-1 px-2.5 py-2">
+              <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
+                {s.error ? <XCircle className="size-3.5 shrink-0 text-bad" aria-label={t("ناموفق")} /> : <CheckCircle2 className="size-3.5 shrink-0 text-ok" aria-label={t("موفق")} />}
+                <code dir="ltr" className="break-all text-[11px]">{s.name}</code>
+                <span className="text-muted-foreground">{where(s)}</span>
+                {!s.error ? <span className="ms-auto shrink-0 text-muted-foreground">{t("{n} ابزار", { n: n(s.tools.length) })}</span> : null}
+              </div>
+              {s.error ? <p className="break-words text-[11px] leading-5 text-bad" dir="auto">{s.error}</p> : (
+                <div className="flex flex-wrap gap-1" dir="ltr">
+                  {s.tools.map((x) => <code key={x.name} title={x.risk === "read" ? t("فقط خواندن") : t("تغییر می‌دهد")} className={`rounded px-1.5 py-0.5 text-[11px] ${x.risk === "read" ? "bg-muted text-muted-foreground" : "bg-warn/10 text-warn"}`}>{x.name}</code>)}
+                </div>
+              )}
+            </li>
+          ))}
+        </ul>
+      ) : null}
     </div>
   );
 }
