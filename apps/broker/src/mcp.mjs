@@ -92,7 +92,8 @@ fs.mkdirSync(o.data,{recursive:true,mode:0o700});fs.chownSync(o.data,o.uid,o.uid
 child=spawn(o.command,o.args,{cwd:o.root,env:{PATH:"/usr/local/bin:/usr/bin:/bin",HOME:o.data,...o.env},uid:o.uid,gid:o.uid,stdio:["pipe","inherit","inherit"]});
 child.on("exit",c=>process.exit(c??1));child.on("error",e=>{process.stderr.write(String(e.message));process.exit(127)});
 if(rest.length)child.stdin.write(rest)});process.stdin.on("end",()=>child?child.stdin.end():process.exit(0));`;
-export const wrapperCmd = `node -e "eval(Buffer.from('${Buffer.from(WRAPPER).toString("base64")}','base64').toString())"`;
+// A box built from an older sandbox image has no Node: it is added once (like the browser's packages).
+export const wrapperCmd = `command -v node >/dev/null || apk add -q --no-cache nodejs npm >/dev/null 2>&1; node -e "eval(Buffer.from('${Buffer.from(WRAPPER).toString("base64")}','base64').toString())"`;
 
 // JSON-RPC over newline-delimited JSON (MCP stdio), with ping answered and other server requests refused.
 function stdioTransport(box, launch, spawnImpl = spawn) {
