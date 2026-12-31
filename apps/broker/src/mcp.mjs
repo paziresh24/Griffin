@@ -24,8 +24,14 @@ export class NeedFiles extends Error {}
 export function mcpBoxes(env = process.env, shared = null) {
   const keyFile = genv("MCP_KEY", "", env);
   const [host, port] = String(genv("MCP_ADDR", "127.0.0.1:2223", env)).split(":");
-  // A compose file that names the key before its box ever ran: no box yet, not a broken one.
-  return { secure: keyFile && fs.existsSync(keyFile) ? { host: host || "127.0.0.1", port: Number(port) || 2223, user: "root", keyFile } : null, shared };
+  const target = { host: host || "127.0.0.1", port: Number(port) || 2223, user: "root", keyFile };
+  return {
+    // Checked on each call: the box makes its key when it first starts, which may be after the broker.
+    get secure() {
+      return keyFile && fs.existsSync(keyFile) ? target : null;
+    },
+    shared,
+  };
 }
 
 // A user of its own per extension: its data folder is 0700 to it, so one extension does not read another's.
