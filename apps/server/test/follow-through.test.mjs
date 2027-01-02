@@ -352,3 +352,44 @@ test("tool-builder: when a subtask asked, its root is woken and told which threa
   assert.ok(sent.every((s) => s.text.includes(thread.id) && /subtasks steer/.test(s.text)));
   builder.stop();
 });
+
+// 2027-01-02 (owner: «چرا این چتا به این فضاحت متوقف شدن»): Antigravity closed a turn right after a tool call, with no
+// answer, as «finished»; the chat sat silent. Such a turn is sent on once, like an open promise; one that answers is not.
+test("runner: a vendor-program turn that ends right after a tool call, with no answer, is sent on once", async () => {
+  for (const [label, answer, wantSends] of [["cut after tool", "", 2], ["answered", "انجام شد.", 1]]) {
+    const store = tmpStore("griffin-ft-");
+    const sends = [];
+    const agent = {
+      agentId: "a1",
+      async send(message, options) {
+        sends.push(typeof message === "string" ? message : message?.text);
+        const n = sends.length;
+        return {
+          id: `r${n}`,
+          supports: () => true,
+          async cancel() {},
+          async wait() {
+            if (n === 1) {
+              await options.onDelta?.({ update: { type: "text-delta", text: "دارم بررسی می‌کنم." } });
+              await options.onDelta?.({ update: { type: "tool-call-started", callId: "c1", toolCall: { type: "debug_exec", args: {} } } });
+              await options.onDelta?.({ update: { type: "tool-call-completed", callId: "c1", toolCall: { type: "debug_exec", args: {}, result: "ok" } } });
+              if (answer) await options.onDelta?.({ update: { type: "text-delta", text: answer } });
+            } else await options.onDelta?.({ update: { type: "text-delta", text: "تمام شد." } });
+            return { status: "finished" };
+          },
+        };
+      },
+      close() {},
+    };
+    const runner = createRunner({ store, sdk: { kind: "openai", cli: true, create: async () => agent, resume: async () => agent }, agentOptions: async () => ({}), followThrough: () => true, log: { error() {} } });
+    const chat = store.createChat({ title: "t" });
+    await runner.send(chat.id, { text: "بررسی کن", ownerText: true });
+    await until(() => events(store, chat.id, "run.finished").length >= 1);
+    await new Promise((resolve) => setTimeout(resolve, 80));
+    assert.equal(sends.length, wantSends, label);
+    if (wantSends === 2) {
+      assert.equal(sends[1], followThroughNudge({ cut: true }));
+      assert.ok(events(store, chat.id, "note").some((e) => /وسط کار و بدون جواب/.test(dataOf(e).text)));
+    }
+  }
+});

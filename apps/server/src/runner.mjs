@@ -375,9 +375,13 @@ export function createRunner({
     if (event.type === "tool.done") observeDesign((entry.design ||= newDesignState()), event, (designSeq += 1));
     if (event.type === "tool.started") {
       entry.tail = "";
+      entry.endedOnTool = true;
       if (event.data?.name) (entry.turnTools ||= new Set()).add(String(event.data.name).replace(/^mcp:/, ""));
     }
-    else if (event.type === "text") entry.tail = (entry.tail || "") + String(event.data?.text || "");
+    else if (event.type === "text") {
+      entry.tail = (entry.tail || "") + String(event.data?.text || "");
+      if (entry.tail.trim()) entry.endedOnTool = false;
+    }
   }
   // A turn that closed on a promise with nothing left to wake it is sent on, once per message of
   // the owner (nudged clears on the next send). The OpenAI-compatible HTTP engine does this in its loop; the vendor-program engines
@@ -399,11 +403,14 @@ export function createRunner({
     if (entry.queue.length || kept.next(chatId) >= 0) return false;
     const chat = store.getChat(chatId);
     if (!chat || chat.archived || (sdkFor(chat)?.kind === "openai" && !sdkFor(chat)?.cli) || !followThrough(chat)) return false;
-    if (!leavesWorkOpen(entry.tail)) return false;
+    // A turn the engine closed right after a tool call, with no answer after it, stopped mid-work (Antigravity,
+    // 2027-01-02: «finished» after a tool call, the chat silent) — sent on like a promise left open.
+    const cut = Boolean(entry.endedOnTool);
+    if (!cut && !leavesWorkOpen(entry.tail)) return false;
     // The turn itself set up what wakes it (later, a job, a subtask, a Claude wake-up or watcher).
     for (const name of entry.turnTools || []) if (WAKE_TOOLS.has(name)) return false;
     if (Number(pendingWork(chatId)) > 0 || api.backgroundTasks(chatId).length || api.wakeups(chatId).length || isBlocked(chatId)) return false;
-    return !openReminder(chatId);
+    return !openReminder(chatId) && (cut ? "cut" : true);
   }
   // A reminder this chat set earlier (later.mjs) wakes it too.
   function openReminder(chatId) {
@@ -439,8 +446,9 @@ export function createRunner({
   function followUp(chatId, follow) {
     if (!follow || stopping || nudged.has(chatId)) return false;
     nudged.add(chatId);
-    store.appendEvent(chatId, null, "note", { text: tr("ایجنت گفت ادامه می‌دهد ولی چیزی بیدارش نمی‌کرد؛ خودکار دوباره راهش انداختم تا کار را تمام کند.") });
-    startRun(chatId, followThroughNudge({ claude: sdkFor(store.getChat(chatId))?.kind === "claude" }));
+    const cut = follow === "cut";
+    store.appendEvent(chatId, null, "note", { text: cut ? tr("نوبت ایجنت وسط کار و بدون جواب تمام شد؛ خودکار دوباره راهش انداختم تا کار را تمام کند.") : tr("ایجنت گفت ادامه می‌دهد ولی چیزی بیدارش نمی‌کرد؛ خودکار دوباره راهش انداختم تا کار را تمام کند.") });
+    startRun(chatId, followThroughNudge({ claude: sdkFor(store.getChat(chatId))?.kind === "claude", cut }));
     return true;
   }
 
@@ -1262,6 +1270,7 @@ export function createRunner({
       const goOn = async (text, modelOpts) => {
         emit("run.phase", { phase: "connecting" });
         entry.tail = "";
+        entry.endedOnTool = false;
         const next = await startSdkRun(store.getChat(chatId) || chat, text, {
           ...modelOpts,
           mode: sdkMode(store.getChat(chatId) || chat),

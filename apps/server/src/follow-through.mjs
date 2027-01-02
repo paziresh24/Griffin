@@ -39,7 +39,10 @@ export const WAKE_TOOLS = new Set(["later", "jobs_create", "jobs_run", "delegate
  * told to use `later` (the chat's own reminder) — naming a tool it does not have sent it looking for one.
  */
 // i18n-ignore-start: prompt for the model
-export function followThroughNudge({ claude = false } = {}) {
+export function followThroughNudge({ claude = false, cut = false } = {}) {
+  if (cut) {
+    return "[تذکر سیستمی — این پیام را سیستم فرستاده، نه Owner] نوبت قبلت بعد از یک فراخوانی ابزار، بدون هیچ جوابی تمام شد و کار نیمه‌کاره ماند. از همان‌جا که ماندی ادامه بده: نتیجهٔ آخرین ابزار را ببین، کار را تمام کن و نتیجه را بنویس. کارهای انجام‌شده را تکرار نکن.";
+  }
   const wait = claude
     ? "یک کار پس‌زمینه بگذار که تا تمام شدن آن صبر کند و بعد خودش تمام شود (Bash با run_in_background و یک حلقهٔ until که وضعیت را هر چند ثانیه می‌خواند، با سقف زمان)؛ با تمام شدنش دوباره بیدار می‌شوی و ادامه می‌دهی. برای انتظاری بیشتر از چند دقیقه later {in, text} بگذار."
     : "با later {in, text} یک یادآوری برای همین چت بگذار تا سر وقتش بیدار شوی و ادامه بدهی (مثلاً in: \"10m\" و متنی که بگوید چه چیزی را چک کنی).";

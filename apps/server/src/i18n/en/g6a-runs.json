@@ -60,5 +60,6 @@
   "فایل‌های رابط کاربری عوض شد ولی بررسی طراحی پاس نشده بود؛ خودکار برای design_check و design_critique برگرداندمش (دور {round} از {n}).": "UI files changed but the design check had not passed; sent it back automatically for design_check and design_critique (round {round} of {n}).",
   "سهمیهٔ {engine} تا {date} تمام شده است؛ این گفتگو فعلاً با {other} ادامه می‌دهد و بعد از آن به مدل خودش برمی‌گردد.": "{engine} has no quota until {date}; this chat goes on with {other} for now and returns to its own model after that.",
   "{engine} الان در دسترس نیست؛ این گفتگو فعلاً با {other} ادامه می‌دهد.": "{engine} is not available right now; this chat goes on with {other} for now.",
-  "موتور {engine} تا {date} سهمیه ندارد؛ این اجرا با {other} انجام شد.": "{engine} has no quota until {date}; this run went on {other}."
+  "موتور {engine} تا {date} سهمیه ندارد؛ این اجرا با {other} انجام شد.": "{engine} has no quota until {date}; this run went on {other}.",
+  "نوبت ایجنت وسط کار و بدون جواب تمام شد؛ خودکار دوباره راهش انداختم تا کار را تمام کند.": "The agent's turn ended mid-work with no answer; I sent it back on automatically to finish the job."
 }
