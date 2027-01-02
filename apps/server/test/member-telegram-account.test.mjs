@@ -256,3 +256,15 @@ test("by id too: the owner's person routes refuse a member's person, and a membe
     await ctx.cleanup();
   }
 });
+
+test("telegram_read gives up when Telegram never answers, instead of holding the turn", async () => {
+  const { createAccountTools } = await import("../src/integrations/telegram-account.mjs");
+  const never = new Promise(() => {});
+  const client = { getEntity: () => never, getDialogs: () => never, getMessages: () => never };
+  const tools = createAccountTools({ getClient: () => client, toolTimeoutMs: 50 });
+  const read = await tools.telegram_read.execute({ chat: "-100123" });
+  assert.equal(read.isError, true);
+  assert.match(read.content[0].text, /did not answer in/);
+  const dialogs = await tools.telegram_dialogs.execute({});
+  assert.equal(dialogs.isError, true);
+});

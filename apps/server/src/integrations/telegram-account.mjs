@@ -1185,7 +1185,7 @@ function groupInput(args) {
 }
 
 // fileRoots(): the chat's workspace roots a `file` may come from; without it telegram_send sends text only.
-export function createAccountTools({ getClient, markSent = () => {}, onSent = () => {}, record = null, networkFirst = null, fileRoots = null, transcribe = null, voiceCache = null, loadCustomFile = async () => (await import("teleproto/client/uploads")).CustomFile, loadApi = async () => (await import("teleproto")).Api, groupLog = INSTALL_GROUP_LOG, now = () => Date.now(), unattended = () => false, log = console }) {
+export function createAccountTools({ getClient, markSent = () => {}, onSent = () => {}, record = null, networkFirst = null, fileRoots = null, transcribe = null, voiceCache = null, loadCustomFile = async () => (await import("teleproto/client/uploads")).CustomFile, loadApi = async () => (await import("teleproto")).Api, groupLog = INSTALL_GROUP_LOG, now = () => Date.now(), unattended = () => false, log = console, toolTimeoutMs = 120_000 }) {
   const need = () => {
     const client = getClient();
     if (!client) throw new Error("no Telegram account is connected (Settings → اتصال‌ها)"); // i18n-ignore: tool result for the model
@@ -1219,8 +1219,25 @@ export function createAccountTools({ getClient, markSent = () => {}, onSent = ()
   const tehran = (seconds) => new Date(seconds * 1000).toLocaleString("sv-SE", { timeZone: "Asia/Tehran" });
   const text = (value) => ({ content: [{ type: "text", text: JSON.stringify(value) }] });
   const fail = (error) => ({ isError: true, content: [{ type: "text", text: JSON.stringify({ error: error.message }) }] });
+  // Telegram that never answers (account offline, Telegram blocked on this network) must not hold the
+  // agent's turn until the stall watchdog kills it. Reads only: a write that ran late may still have
+  // landed, and a timeout there would invite a duplicate (sends keep their own per-piece limit).
+  const bounded = (tools) => {
+    for (const name of ["telegram_dialogs", "telegram_read"]) {
+      const tool = tools[name];
+      const run = tool.execute;
+      tool.execute = (args) => {
+        let timer;
+        const late = new Promise((resolve) => {
+          timer = setTimeout(() => resolve(fail(new Error(`Telegram did not answer in ${Math.round(toolTimeoutMs / 1000)} s: the account may be offline or Telegram unreachable from this server`))), toolTimeoutMs);
+        });
+        return Promise.race([run(args), late]).finally(() => clearTimeout(timer));
+      };
+    }
+    return tools;
+  };
 
-  return {
+  return bounded({
     telegram_dialogs: {
       description: "List the owner's Telegram chats (groups, channels, people) from their own account, newest first. Filter with query.",
       inputSchema: { type: "object", properties: { query: { type: "string" }, limit: { type: "integer", minimum: 1, maximum: 300 } }, additionalProperties: false },
@@ -1543,5 +1560,5 @@ export function createAccountTools({ getClient, markSent = () => {}, onSent = ()
         }
       },
     },
-  };
+  });
 }
