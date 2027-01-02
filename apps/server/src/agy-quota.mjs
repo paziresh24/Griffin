@@ -99,6 +99,15 @@ export function agyExhausted(parsed, now = Date.now()) {
   return out;
 }
 
+/** The pools a fresh reading shows open in every window: a limit remembered for them is stale (a pool only reopens
+ * on a successful turn otherwise, and an account with both pools marked never gets one). */
+export function agyOpen(parsed) {
+  return AGY_FAMILIES.filter((family) => {
+    const windows = Object.values(parsed?.[family] || {});
+    return windows.length > 0 && windows.every((w) => w.remaining > 0);
+  });
+}
+
 const REFUSED = /eligibility check failed|not eligible for antigravity/i;
 
 const cache = new Map(); // key -> { at, value }
