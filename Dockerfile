@@ -74,7 +74,8 @@ ARG AGY_BASE=
 ENV AGY_BASE=$AGY_BASE
 COPY apps/server/scripts/fetch-agy.mjs /fetch-agy.mjs
 ENV NODE_USE_ENV_PROXY=1
-RUN : "$AGY_RETRY" && mkdir /out && node /fetch-agy.mjs /out
+# The previous app image (prev-app): its agy is reused when it is the pinned version (fetch-agy.mjs).
+RUN --mount=type=bind,from=prev-app,target=/prev : "$AGY_RETRY" && mkdir /out && AGY_PREVIOUS=/prev node /fetch-agy.mjs /out
 
 # Gemini Web engine (apps/server/src/gemini-web.mjs): github.com/ntthanh2603/gemini-web-to-api (MIT), a Go server
 # that exposes the signed-in gemini.google.com as OpenAI-shaped chat/image/video/music endpoints. Pinned to one
