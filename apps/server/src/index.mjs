@@ -204,7 +204,7 @@ import { createClaudeSignin } from "./claude-signin.mjs";
 import { cleanEnv as cleanAcpEnv, createAcpRegistryAuth } from "./providers/acp-agents.mjs";
 import { loadRegistry as loadAcpRegistry, pickDistribution as pickAcpDistribution } from "./providers/acp-registry.mjs";
 import { AGY_ACCESS_BLOCKED, createAgyAuth } from "./providers/agy-acp.mjs";
-import { AGY_FAMILIES, agyExhausted, agyFamilyName, agyFamilyOf } from "./agy-quota.mjs";
+import { AGY_FAMILIES, agyExhausted, agyFamilyName, agyFamilyOf, agyOpen } from "./agy-quota.mjs";
 import { createCodexCliAuth, stopAllAppServers } from "./providers/codex-cli.mjs";
 import { stopAllAcpConnections } from "./providers/acp-core.mjs";
 import { refreshKimiCatalog } from "./providers/kimi-catalog.mjs";
@@ -1707,6 +1707,7 @@ async function syncAgyPools(id) {
   try {
     const usage = await providers[id]?.usage?.({ fresh: true });
     for (const [family, until] of Object.entries(agyExhausted(usage?.pools))) store.setKv(poolLimitKey(id, family), until);
+    for (const family of agyOpen(usage?.pools)) store.deleteKv(poolLimitKey(id, family));
   } catch {}
 }
 // ---- Plan usage of the other subscription engines (Codex, Kimi Code, Copilot, Gemini CLI, Z.ai, OpenCode Go, …) ----

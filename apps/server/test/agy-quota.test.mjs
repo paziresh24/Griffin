@@ -5,7 +5,7 @@ import { fileURLToPath } from "node:url";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { agyExhausted, agyFamilyOf, agyUsageError, agyUsageRows, agyUsageWindows, parseAgyQuotaSummary, parseAgyUsage, readAgyUsage } from "../src/agy-quota.mjs";
+import { agyExhausted, agyFamilyOf, agyOpen, agyUsageError, agyUsageRows, agyUsageWindows, parseAgyQuotaSummary, parseAgyUsage, readAgyUsage } from "../src/agy-quota.mjs";
 import { agyDirs, agyPoolOfBanner, createAgyAcpProvider } from "../src/providers/agy-acp.mjs";
 import { pickRoute } from "../src/plan-fallback.mjs";
 
@@ -197,4 +197,14 @@ describe("routing with a spent pool", () => {
     const picked = pickRoute(list, { ...common, pinnedModel: "gemini-4-neon" });
     assert.equal(picked.model, "gemini-4-neon");
   });
+});
+
+it("agyOpen: a pool open in every window reopens; a spent or unread pool does not", () => {
+  const u = parseAgyUsage([
+    "Gemini Models\tFive Hour Limit Remaining\t100%\t2027-01-02T13:58:27Z",
+    "Gemini Models\tWeekly Limit Remaining\t100%\t2027-01-04T19:22:29Z",
+    "Claude and GPT models\tWeekly Limit Remaining\t0%\t2027-01-03T09:15:57Z",
+  ].join("\n"));
+  assert.deepEqual(agyOpen(u), ["gemini"]);
+  assert.deepEqual(agyOpen(null), []);
 });
