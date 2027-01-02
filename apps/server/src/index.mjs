@@ -147,6 +147,7 @@ import { hostTarget, ownerHost, runsOnHost } from "./providers/host-spawn.mjs";
 import { instructionPathsFor } from "./chat-origin.mjs";
 import { createModuleHost } from "./modules/host.mjs";
 import { createExtensions } from "./extensions/registry.mjs";
+import { createExtensionMcp } from "./extensions/mcp.mjs";
 import { createStoreClient } from "./extensions/store-client.mjs";
 import { filterToolsByProfile, publicProfile, rootCallerOf, rootChatOf, APP_TOOL_NAMES, CALLER_LABELS, SELF_MGMT_TOOLS, unique as uniqueTools } from "./agents/profiles.mjs";
 import { createIncidentStore, createIntake, incidentBucket, incidentView, isTeamReport, vaultAlerts } from "./incidents/index.mjs";
@@ -477,6 +478,7 @@ const extensions = createExtensions({
     { id: "griffin-skills", name: "Skillهای همراه گریفین", kind: "skills", skills: listSkills({ userDir: null }).map((s) => ({ name: s.name, description: s.description, enabled: !skillsOff().has(s.name) })) }, // i18n-ignore: product name
   ],
 });
+const extensionMcp = createExtensionMcp({ extensions, broker: (urlPath, body, ms) => brokerRequest(toolSource.socketPath, "POST", urlPath, body, ms) });
 modules.seedAgents();
 {
   const moved = modules.adoptChats();
@@ -4240,6 +4242,11 @@ const runner = createRunner({
         for (const [name, def] of Object.entries(mcpTools)) {
           if (!(name in filtered)) filtered[name] = def;
         }
+        // The enabled extensions' MCP servers (through the broker; docs/plugins.md), on every engine.
+        const extTools = await extensionMcp.toolsFor(nativeClaude ? { maxName: 64 - `mcp__${agentSlug()}__`.length } : {});
+        for (const [name, def] of Object.entries(extTools)) {
+          if (!(name in filtered)) filtered[name] = def;
+        }
       }
     }
 
@@ -6889,7 +6896,12 @@ const app = createApp({
     // A broker service's read-only check (each cluster's /version, gitlab_version, arvan_domains, …).
     api.post("/api/extensions/:id/check", async (c) => {
       const id = c.req.param("id");
-      if (!id.startsWith("broker:")) return c.json({ error: "only a service has a connection check" }, 400);
+      if (!id.startsWith("broker:")) {
+        // An extension's MCP servers: each one started and asked for its tools, right now.
+        const status = await extensionMcp.status(id).catch((error) => ({ error: error.message }));
+        if (!status) return c.json({ error: "not found or not enabled" }, 404);
+        return c.json({ ok: !status.error && status.servers.every((s) => !s.error), ...status });
+      }
       try {
         const r = await brokerRequest(toolSource.socketPath, "POST", "/connections/check", { id: id.slice("broker:".length) }, 30_000);
         return c.json(r.body, r.status < 500 ? r.status : 502);

@@ -6,6 +6,8 @@ FROM alpine:3.22
 RUN apk add --no-cache openssh-server bash curl ca-certificates python3 py3-pip jq bind-tools iputils \
       netcat-openbsd postgresql-client mariadb-client redis git openssl coreutils nodejs npm \
       chromium font-noto font-noto-arabic
+# uv (uvx): how most Python MCP servers are started; skipped where the Alpine release has no package.
+RUN apk add --no-cache uv || true
 # Extra python packages go to the persisted /root (pip install --user, or copy a wheel in).
 COPY entrypoint.sh /entrypoint.sh
 EXPOSE 2222

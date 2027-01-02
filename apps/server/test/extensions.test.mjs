@@ -14,7 +14,7 @@ const write = (file, text) => {
 };
 
 // A Claude Code plugin as it is published: manifest, a skill, a command file, a manifest command,
-// an agent and an MCP server (listed for later), an LSP server (not taken).
+// an agent (listed for later), an MCP server (run through the broker), an LSP server (not taken).
 function plugin(root, { name = "review-kit", engines = "" } = {}) {
   write(
     path.join(root, ".claude-plugin", "plugin.json"),
@@ -42,7 +42,8 @@ test("parseExtension reads a Claude Code plugin as it is: what Griffin takes, ru
   assert.equal(ext.description, "Review helpers");
   assert.deepEqual(ext.skills.map((s) => s.name), ["code-review"]);
   assert.deepEqual(ext.commands.map((c) => c.name).sort(), ["quick", "review"]);
-  assert.deepEqual(ext.later, ["agents", "mcpServers"]);
+  assert.deepEqual(ext.later, ["agents"]);
+  assert.deepEqual(ext.mcpServers, [{ name: "gh", type: "stdio", command: "gh-mcp", args: [], env: {} }]);
   assert.deepEqual(ext.unsupported, ["lspServers"]);
 });
 
@@ -162,4 +163,18 @@ test("what an extension asks of the install: settings and keys, permissions, the
   // Back to its default when cleared.
   exts.setConfig("tickets", { TEAM: "" });
   assert.match(readSkill({ userDir: null, bundledDir: tmp(), extra: exts.skillRoots(), name: "tickets:triage" }).text, /Team ops,/);
+});
+
+test("MCP servers: plugin.json paths or .mcp.json; a ${NAME} key not in userConfig becomes a secret setting", () => {
+  const dir = tmp();
+  write(path.join(dir, ".claude-plugin", "plugin.json"), JSON.stringify({ name: "gh-kit", mcpServers: "./servers.json", userConfig: { owner: { title: "Owner" } } }));
+  write(path.join(dir, "servers.json"), JSON.stringify({ mcpServers: {
+    github: { type: "http", url: "https://api.example.com/mcp/", headers: { Authorization: "Bearer ${GITHUB_PAT}", "X-Owner": "${user_config.owner}" } },
+    local: { command: "node", args: ["${CLAUDE_PLUGIN_ROOT}/s.js"], env: { REGION: "${REGION:-eu}" } },
+    broken: { args: ["no command"] },
+  } }));
+  const ext = parseExtension(dir);
+  assert.deepEqual(ext.mcpServers.map((s) => [s.name, s.type]), [["github", "http"], ["local", "stdio"]]);
+  assert.deepEqual(ext.userConfig.map((c) => [c.key, c.sensitive, Boolean(c.implied)]), [["owner", false, false], ["GITHUB_PAT", true, true], ["REGION", true, true]]);
+  assert.deepEqual(ext.connects, [{ name: "github", url: "https://api.example.com/mcp/" }, { name: "local", command: "node" }]);
 });

@@ -6,7 +6,8 @@ import path from "node:path";
 // Extensions (docs/plugins.md): a Claude Code plugin folder, read natively, plus an optional griffin/
 // part. This file only reads and keeps them; nothing in an extension runs here. Skills and commands
 // are text the engines read (skills.mjs, slash-commands.mjs), so they work on every engine. MCP
-// servers and hooks are listed as "later in the sandbox" until that part lands — never run in-process.
+// servers run through the broker (extensions/mcp.mjs: http from it, stdio in a sandbox box), never
+// in-process; agents and hooks are listed as "later" until that part lands.
 //
 //   <data>/extensions/installed/<id>/   one folder per installed extension (a checkout at a pinned sha,
 //                                       or a copy of a local folder in developer mode)
@@ -19,7 +20,7 @@ const CONFIG_KEY = /^[A-Za-z_][A-Za-z0-9_]{0,63}$/;
 const MAX_ITEMS = 200;
 // Parts of a Claude Code plugin Griffin reads, runs later, or does not take at all (shown on its page).
 export const READ_PARTS = ["skills", "commands"];
-const LATER_PARTS = ["agents", "mcpServers", "hooks"];
+const LATER_PARTS = ["agents", "hooks"];
 const UNSUPPORTED_KEYS = ["lspServers", "outputStyles", "themes", "monitors", "channels", "workflows"];
 
 const readJson = (file) => {
@@ -112,7 +113,6 @@ export function parseExtension(dir, folder = path.basename(dir)) {
 
   const later = [];
   if (mdIn(path.join(dir, "agents")).length || manifest.agents) later.push("agents");
-  if (manifest.mcpServers || fs.existsSync(path.join(dir, ".mcp.json"))) later.push("mcpServers");
   if (manifest.hooks || fs.existsSync(path.join(dir, "hooks", "hooks.json"))) later.push("hooks");
   const unsupported = UNSUPPORTED_KEYS.filter((k) => manifest[k] || (k === "lspServers" && fs.existsSync(path.join(dir, ".lsp.json"))));
 
@@ -134,13 +134,14 @@ export function parseExtension(dir, folder = path.basename(dir)) {
   const p = griffin.permissions && typeof griffin.permissions === "object" ? griffin.permissions : {};
   const strings = (v, max) => asList(v).map((x) => String(x).slice(0, 120)).filter(Boolean).slice(0, max);
   const permissions = { tools: strings(p.tools, 50), hosts: strings(p.hosts, 50), pages: strings(p.pages, 20), ai: p.ai === true, jobs: p.jobs === true };
-  let servers = {};
-  try {
-    servers = (manifest.mcpServers && typeof manifest.mcpServers === "object" ? manifest.mcpServers : readJson(path.join(dir, ".mcp.json"))?.mcpServers) || {};
-  } catch {
-    servers = {};
+  const mcpServers = readServers(dir, manifest);
+  const connects = mcpServers.map((c) => ({ name: c.name, ...(c.url ? { url: c.url.slice(0, 200) } : { command: c.command.split(/[\\/]/).pop().slice(0, 64) }) }));
+  // A Claude Code plugin names its keys as ${NAME} in .mcp.json (from the user's shell there): each one
+  // not declared in userConfig becomes a secret setting of its own, asked for on its card.
+  for (const key of new Set(JSON.stringify(mcpServers).match(/\$\{[A-Za-z_][A-Za-z0-9_]*(?=[:}])/g)?.map((m) => m.slice(2)) || [])) {
+    if (key.startsWith("CLAUDE_PLUGIN_") || userConfig.some((c) => c.key === key) || !CONFIG_KEY.test(key)) continue;
+    userConfig.push({ key, title: key, description: "", type: "string", sensitive: true, required: true, implied: true });
   }
-  const connects = Object.entries(servers).slice(0, 20).map(([name, c]) => ({ name: String(name).slice(0, 64), ...(c?.url ? { url: String(c.url).slice(0, 200) } : { command: String(c?.command || "").split(/[\\/]/).pop().slice(0, 64) }) }));
 
   return {
     id,
@@ -156,7 +157,40 @@ export function parseExtension(dir, folder = path.basename(dir)) {
     userConfig,
     permissions,
     connects,
+    mcpServers,
   };
+}
+
+// Its MCP servers: plugin.json `mcpServers` (an object, or a path or paths to JSON files) or .mcp.json,
+// either a { "<name>": {…} } map or one wrapped in { mcpServers: … }. Only the fields a server needs.
+function readServers(dir, manifest) {
+  const maps = [];
+  const fromFile = (rel) => {
+    const file = inside(dir, rel);
+    const j = file ? readJson(file) : null;
+    if (j) maps.push(j.mcpServers && typeof j.mcpServers === "object" ? j.mcpServers : j);
+  };
+  try {
+    const m = manifest.mcpServers;
+    if (m && typeof m === "object" && !Array.isArray(m)) maps.push(m.mcpServers && typeof m.mcpServers === "object" ? m.mcpServers : m);
+    else if (m) asList(m).forEach(fromFile);
+    else fromFile(".mcp.json");
+  } catch {
+    return [];
+  }
+  const strMap = (v) => (v && typeof v === "object" && !Array.isArray(v) ? Object.fromEntries(Object.entries(v).slice(0, 50).map(([k, x]) => [k, String(x ?? "")])) : {});
+  const out = [];
+  for (const map of maps) {
+    for (const [name, c] of Object.entries(map || {})) {
+      if (!NAME.test(name) || !c || typeof c !== "object" || out.some((s) => s.name === name) || out.length >= 20) continue;
+      const type = c.type === "http" || c.type === "sse" ? c.type : c.url && !c.command ? "http" : "stdio";
+      if (type === "stdio" && !c.command) continue;
+      out.push(type === "stdio"
+        ? { name, type, command: String(c.command), args: asList(c.args).map(String).slice(0, 50), env: strMap(c.env) }
+        : { name, type, url: String(c.url || ""), headers: strMap(c.headers) });
+    }
+  }
+  return out;
 }
 
 /**

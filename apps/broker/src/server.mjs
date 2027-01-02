@@ -10,6 +10,7 @@ import { createVault } from "./vault.mjs";
 import { withRefs } from "./refs.mjs";
 import { createAudit, createUsage } from "./usage.mjs";
 import { loadSite } from "./site.mjs";
+import { createMcpRunner, mcpBoxes, NeedFiles } from "./mcp.mjs";
 import { brokerCapabilities } from "./capabilities.mjs";
 
 // Tiny JSON API on a unix socket. Only the app container shares the socket directory;
@@ -19,6 +20,8 @@ import { brokerCapabilities } from "./capabilities.mjs";
 //   GET  /probe         -> every cluster path, API checked with a real authenticated read
 //   POST /data/metrics  -> full Prometheus series for charts (not exposed to the agent)
 //   GET  /audit?limit=&item=&tool= -> recent tool calls with the vault items each read, newest first
+//   POST /mcp           -> an extension's MCP server: { action: list|call, ext, hash, server, tool, args } (409 need_files)
+//   POST /mcp/stage     -> { ext, hash, tar }: its files into the box that runs its stdio servers
 // BROKER_TOOLS=<name,name>: this broker serves only those tools. A host install that moved into Docker
 // gets the broker for the sandbox (debug_exec: previews, the browser) without a list of platform tools
 // it has no credentials for — its chats saw none before (a colleague, 2026-10-29). Empty = all.
@@ -28,7 +31,7 @@ export function onlyTools(tools, list) {
   return Object.fromEntries(Object.entries(tools).filter(([name]) => names.includes(name)));
 }
 
-export function createBrokerServer({ tools, probe, vault = null, brokerTools = "", allToolNames = null, connections = null, usage = null, audit = null, log = console }) {
+export function createBrokerServer({ tools, probe, vault = null, brokerTools = "", allToolNames = null, connections = null, usage = null, audit = null, mcp = null, log = console }) {
   return http.createServer(async (req, res) => {
     const send = (status, body) => {
       res.writeHead(status, { "content-type": "application/json" });
@@ -78,6 +81,26 @@ export function createBrokerServer({ tools, probe, vault = null, brokerTools = "
           return send(error instanceof ToolInputError ? 400 : 502, { ok: false, error: error.message, ...(error.attempts ? { attempts: error.attempts } : {}) });
         }
       }
+      if (mcp && req.method === "POST" && req.url === "/mcp/stage") {
+        try {
+          return send(200, { ok: true, ...(await mcp.stage(await readJson(req, 48_000_000))) });
+        } catch (error) {
+          return send(error instanceof ToolInputError ? 400 : 502, { ok: false, error: error.message });
+        }
+      }
+      if (mcp && req.method === "POST" && req.url === "/mcp") {
+        const body = await readJson(req);
+        const name = `mcp:${body.ext}/${body.server?.name || ""}${body.tool ? `/${body.tool}` : ""}`;
+        const { result, error, items } = usage
+          ? await usage.track(() => mcp.run(body))
+          : await mcp.run(body).then((r) => ({ result: r, items: [] }), (e) => ({ error: e, items: [] }));
+        const clean = usage ? usage.scrub : (v) => v;
+        if (error instanceof NeedFiles) return send(409, { ok: false, need_files: true });
+        if (body.action === "call") audit?.record({ tool: name, items, ok: !error, error: error ? clean(error.message) : "" });
+        if (!error) return send(200, { ok: true, result: clean(result) });
+        log.info?.(`[broker] ${name} failed: ${clean(error.message)}`);
+        return send(error instanceof ToolInputError ? 400 : 502, { ok: false, error: clean(error.message) });
+      }
       const match = req.method === "POST" && req.url.match(/^\/tools\/([a-z0-9_]+)$/);
       if (!match) return send(404, { ok: false, error: "not found" });
       const tool = tools[match[1]];
@@ -111,12 +134,12 @@ export function createBrokerServer({ tools, probe, vault = null, brokerTools = "
   });
 }
 
-function readJson(req) {
+function readJson(req, max = 256_000) {
   return new Promise((resolve, reject) => {
     let body = "";
     req.on("data", (chunk) => {
       body += chunk;
-      if (body.length > 256_000) reject(new ToolInputError("body too large"));
+      if (body.length > max) reject(new ToolInputError("body too large"));
     });
     req.on("end", () => {
       try {
@@ -199,6 +222,7 @@ if (import.meta.url === `file://${process.argv[1]}`) {
     connections,
     usage,
     audit: createAudit({ dir: local ? genv("BROKER_DATA", "/broker-data") : null }),
+    mcp: createMcpRunner({ vault, boxes: mcpBoxes(env, sandboxHosts().sandbox || null) }),
   });
   fs.mkdirSync(path.dirname(socketPath), { recursive: true });
   fs.rmSync(socketPath, { force: true });

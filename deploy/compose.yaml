@@ -25,7 +25,7 @@ services:
     network_mode: host
     restart: unless-stopped
     user: *user
-    depends_on: [sandbox]
+    depends_on: [sandbox, mcp]
     environment:
       GRIFFIN_BAO_URL: http://127.0.0.1:18200
       GRIFFIN_BAO_TOKEN_AGE: /vault/machine.token.age
@@ -35,6 +35,9 @@ services:
       # debug_exec's default host (the sandbox service below) logs in with its own key, not yours.
       GRIFFIN_SANDBOX_KEY: /sandbox-keys/client
       GRIFFIN_SANDBOX_ADDR: 127.0.0.1:${GRIFFIN_SANDBOX_PORT:-2222}
+      # Extensions' stdio MCP servers that need a key run in the «mcp» box below (apps/broker/src/mcp.mjs).
+      GRIFFIN_MCP_KEY: /mcp-keys/client
+      GRIFFIN_MCP_ADDR: 127.0.0.1:${GRIFFIN_MCP_PORT:-2223}
       # git clone/fetch/push for per-chat worktrees (same path in the app and the sandbox).
       GRIFFIN_REPOS_ROOT: /workspace/repos
     volumes:
@@ -42,6 +45,7 @@ services:
       - ${GRIFFIN_CONFIG:-./config}:/config:ro
       - ${GRIFFIN_WORKSPACE:-./workspace}/repos:/workspace/repos
       - ${GRIFFIN_SANDBOX_DIR:-./sandbox}/keys:/sandbox-keys:ro
+      - ${GRIFFIN_SANDBOX_DIR:-./sandbox}/mcp-keys:/mcp-keys:ro
       # Tool credentials set from Settings → Secrets land here (encrypted) when there is no OpenBao.
       - broker-data:/broker-data
       # OpenBao is optional (profile "infra"): point these at its machine token and age identity;
@@ -68,6 +72,24 @@ services:
       # read-only here; only worktrees are writable.
       - ${GRIFFIN_WORKSPACE:-./workspace}/repos:/workspace/repos:ro
       - ${GRIFFIN_WORKSPACE:-./workspace}/repos/_wt:/workspace/repos/_wt
+    mem_limit: 2g
+    pids_limit: 512
+
+  # Extensions' MCP servers (docs/plugins.md): the same image as the sandbox, but only the broker logs
+  # in (its own key), no agent shell and no workspace. Each extension runs as a user of its own, with
+  # its keys sent on the server's stdin, so neither an agent nor another extension reads them.
+  mcp:
+    profiles: [tools]
+    build: { context: sandbox, network: host }
+    image: griffin-sandbox:local
+    restart: unless-stopped
+    hostname: griffin-mcp
+    ports: ["127.0.0.1:${GRIFFIN_MCP_PORT:-2223}:2222"]
+    environment:
+      BROKER_UID: ${GRIFFIN_UID:-1000}
+    volumes:
+      - ${GRIFFIN_SANDBOX_DIR:-./sandbox}/mcp-keys:/keys
+      - ${GRIFFIN_SANDBOX_DIR:-./sandbox}/mcp-srv:/srv
     mem_limit: 2g
     pids_limit: 512
 
