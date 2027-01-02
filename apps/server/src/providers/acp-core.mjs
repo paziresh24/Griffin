@@ -48,7 +48,9 @@ export function acpSeedPrompt(turns, text) {
 
 export const ACP_SETTLE = { debounceMs: 3_000, quietLimitMs: 120_000, unlearnedLimitMs: 15_000, pollMs: 100, now: () => Date.now() };
 const REQUEST_TIMEOUT_MS = 60_000;
-const DEFAULT_LIMIT_TEXT = /quota|rate.?limit|RESOURCE_EXHAUSTED|\b429\b|exhausted/i;
+// «Free usage limit reached … subscribe to OpenCode Go» (opencode over ACP) is a spent plan too: it stopped two
+// chats on 2027-01-02 that never moved to another engine.
+const DEFAULT_LIMIT_TEXT = /quota|rate.?limit|RESOURCE_EXHAUSTED|\b429\b|exhausted|usage limit|limit reached|insufficient (?:balance|credits)/i;
 const DEFAULT_AUTH_TEXT = /authentication required|not signed in|unauthenticated|\b401\b|login/i;
 
 // A plan-limit error that names its own reset («resets in 25m», «resets at 2026-…», «resets 14:00 UTC»)
@@ -1128,7 +1130,9 @@ export function createAcpProvider(flavor, { id, defaultModel = flavor.defaultMod
             if (!cancelled) flushPendingReply();
             const msg = String(error?.message || error);
             const sessionGone = sessionId && /^session not found(?:\s*:|\s*$)/i.test(msg.trim());
-            const code = error?.code || (sessionGone ? "agent_not_found"
+            // A JSON-RPC error carries a number (-32603 «Internal error»): only our own string codes stand; a
+            // number let a spent plan through unclassified, so the chat never moved on.
+            const code = (typeof error?.code === "string" && error.code) || (sessionGone ? "agent_not_found"
               : flavor.licenseText?.test(msg) ? "license_required"
               // A content filter's refusal of this request («… retries exhausted») is no spent plan (agy-acp.mjs).
               : flavor.blockedText?.test(msg) ? "content_blocked"
