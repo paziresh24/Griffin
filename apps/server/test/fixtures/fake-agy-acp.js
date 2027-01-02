@@ -126,6 +126,7 @@ let sessions = 0;
           return ok({ stopReason: "end_turn" });
         }
         if (text === "QUOTA") return no("RESOURCE_EXHAUSTED: quota exceeded");
+        if (text === "FREE_LIMIT") return no("Internal error: Free usage limit reached. Connect a provider or subscribe to OpenCode Go to keep going, or switch models.", -32603);
         // Recorded 2026-12-21 (owner's chat): agy ends a long turn with its quota banner as one more message chunk.
         if (text === "BANNER_AFTER_TOOLS") {
           upd(sid, { sessionUpdate: "agent_thought_chunk", content: { type: "text", text: "checking" } });

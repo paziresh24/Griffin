@@ -187,6 +187,24 @@ describe("registry-backed engine", () => {
     assert.equal(calls, 2, "the retry still ran");
   });
 
+  it("a spent free plan sent as a JSON-RPC Internal error (-32603) is a plan limit, so the chat moves on", async () => {
+    const agentRow = parseRegistry(registry)[0];
+    const provider = createAcpRegistryProvider({
+      id: "openai-reg-free",
+      agentId: "kimi-code",
+      settle: { debounceMs: 60, quietLimitMs: 800, unlearnedLimitMs: 600, pollMs: 20 },
+      dataDir: tmp,
+      env: { ...process.env, GRIFFIN_DATA: tmp },
+      spawnImpl: (_bin, args, opts) => spawn(process.execPath, [fake, ...args], opts),
+      loadRegistryImpl: async () => ({ agents: [agentRow] }),
+      installImpl: async () => ({ command: "kimi", args: ["acp"], env: { FAKE_SIGNED_IN: "1" } }),
+    });
+    ids.push(["acp-kimi-code", "openai-reg-free"]);
+    const res = await (await provider.create({ cwd: tmp }).send("FREE_LIMIT")).wait();
+    assert.equal(res.status, "error");
+    assert.equal(res.error.code, "plan_limit");
+  });
+
   it("an agent the registry does not have fails clearly and is retried next time", async () => {
     const provider = createAcpRegistryProvider({ id: "openai-reg2", agentId: "nope", dataDir: tmp, env: process.env, loadRegistryImpl: async () => ({ agents: [] }) });
     const res = await (await provider.create({ cwd: tmp }).send("hi")).wait();
